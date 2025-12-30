@@ -1,0 +1,164 @@
+import { GatewayExceptionFilter } from './gateway-exception.filter';
+import { HttpException, HttpStatus, NotFoundException, BadRequestException } from '@nestjs/common';
+import type { ArgumentsHost } from '@nestjs/common';
+
+describe('GatewayExceptionFilter', () => {
+  let filter: GatewayExceptionFilter;
+  let mockResponse: {
+    status: jest.Mock;
+    json: jest.Mock;
+  };
+  let mockRequest: {
+    url: string;
+    method: string;
+  };
+
+  beforeEach(() => {
+    filter = new GatewayExceptionFilter();
+    mockResponse = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    };
+    mockRequest = {
+      url: '/api/test',
+      method: 'GET',
+    };
+  });
+
+  const createMockHost = (): ArgumentsHost => ({
+    switchToHttp: () => ({
+      getResponse: () => mockResponse,
+      getRequest: () => mockRequest,
+    }),
+  }) as never;
+
+  it('should be defined', () => {
+    expect(filter).toBeDefined();
+  });
+
+  it('should catch HttpException and format error response', () => {
+    const exception = new NotFoundException('Resource not found');
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(404);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      success: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'Resource not found',
+      },
+      timestamp: expect.any(String),
+      path: '/api/test',
+    });
+  });
+
+  it('should handle BadRequestException', () => {
+    const exception = new BadRequestException('Invalid input');
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(400);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      success: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Invalid input',
+      },
+      timestamp: expect.any(String),
+      path: '/api/test',
+    });
+  });
+
+  it('should handle generic Error as internal server error', () => {
+    const exception = new Error('Something went wrong');
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(500);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      success: false,
+      error: {
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Something went wrong',
+      },
+      timestamp: expect.any(String),
+      path: '/api/test',
+    });
+  });
+
+  it('should handle unknown exceptions', () => {
+    const exception = 'string error';
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(500);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      success: false,
+      error: {
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'An unexpected error occurred',
+      },
+      timestamp: expect.any(String),
+      path: '/api/test',
+    });
+  });
+
+  it('should include details from HttpException response', () => {
+    const exception = new HttpException(
+      {
+        message: 'Validation failed',
+        details: { field: ['error1', 'error2'] },
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      success: false,
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Validation failed',
+        details: { field: ['error1', 'error2'] },
+      },
+      timestamp: expect.any(String),
+      path: '/api/test',
+    });
+  });
+
+  it('should map common HTTP status codes to error codes', () => {
+    const testCases = [
+      { status: 400, code: 'BAD_REQUEST' },
+      { status: 401, code: 'UNAUTHORIZED' },
+      { status: 403, code: 'FORBIDDEN' },
+      { status: 404, code: 'NOT_FOUND' },
+      { status: 409, code: 'CONFLICT' },
+      { status: 429, code: 'TOO_MANY_REQUESTS' },
+      { status: 500, code: 'INTERNAL_SERVER_ERROR' },
+      { status: 502, code: 'BAD_GATEWAY' },
+      { status: 503, code: 'SERVICE_UNAVAILABLE' },
+      { status: 504, code: 'GATEWAY_TIMEOUT' },
+    ];
+
+    testCases.forEach(({ status, code }) => {
+      const exception = new HttpException('Test error', status);
+      const host = createMockHost();
+
+      filter.catch(exception, host);
+
+      expect(mockResponse.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: expect.objectContaining({
+            code,
+          }),
+        }),
+      );
+    });
+  });
+});

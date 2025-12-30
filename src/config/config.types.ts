@@ -1,0 +1,28 @@
+import { z } from 'zod';
+
+export const ConfigSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.string().default('8080').transform(Number),
+
+  DATABASE_URL: z.string().min(1),
+
+  WORKOS_API_KEY: z.string().min(1),
+  WORKOS_CLIENT_ID: z.string().min(1),
+  WORKOS_COOKIE_PASSWORD: z.string().min(32),
+
+  // Legacy support - will be overridden by routes.json
+  BACKEND_URL: z.string().url().default('http://localhost:3000'),
+  BACKEND_TIMEOUT: z.string().default('30000').transform(Number),
+
+  // Service URLs (optional - defaults are in routes.json)
+  MEETING_SERVICE_URL: z.string().url().optional(),
+  TASK_SERVICE_URL: z.string().url().optional(),
+  COMMUNICATION_SERVICE_URL: z.string().url().optional(),
+
+  FRONTEND_URL: z.string().url().optional(),
+  APP_URL: z.string().url().optional(),
+
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;

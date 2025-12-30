@@ -1,0 +1,18 @@
+FROM oven/bun:1
+
+WORKDIR /app
+
+# Copy package files
+COPY package.json bun.lockb* ./
+
+# Install all dependencies (including dev dependencies)
+RUN bun install
+
+# Copy the rest of the application
+COPY . .
+
+# Expose ports
+EXPOSE 3000 9229
+
+# Start in development mode with watch
+CMD ["bun", "run", "start:dev"]

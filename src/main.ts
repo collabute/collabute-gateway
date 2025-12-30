@@ -1,0 +1,59 @@
+import { NestFactory } from '@nestjs/core';
+import { Logger } from '@nestjs/common';
+import cookieParser from 'cookie-parser';
+import { IncomingMessage } from 'http';
+import { Duplex } from 'stream';
+import { AppModule } from './app.module';
+import { ConfigService } from './config/config.service';
+import { WebSocketProxyService } from './proxy/services/websocket-proxy.service';
+
+async function bootstrap() {
+  const logger = new Logger('Bootstrap');
+
+  const app = await NestFactory.create(AppModule, {
+    logger: ['error', 'warn', 'log', 'debug'],
+  });
+
+  const configService = app.get(ConfigService);
+  const wsProxyService = app.get(WebSocketProxyService);
+
+  app.use(cookieParser());
+
+  app.enableShutdownHooks();
+
+  const port = configService.get('PORT');
+  const env = configService.get('NODE_ENV');
+
+  const server = await app.listen(port);
+
+  // Handle WebSocket upgrades
+  server.on('upgrade', async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    logger.debug(`WebSocket upgrade request received: ${request.url}`);
+
+    try {
+      // Note: For WebSocket, session validation would happen in the backend service
+      // We just forward the cookies/headers as-is
+
+      await wsProxyService.proxyWebSocket({
+        request,
+        socket,
+        head,
+        // Pass user context if available (would need session validation here)
+        userId: undefined,
+        organizationId: undefined,
+      });
+    } catch (error) {
+      logger.error('WebSocket upgrade error:', error);
+      socket.destroy();
+    }
+  });
+
+  logger.log(`Gateway running on port ${port} in ${env} mode`);
+  logger.log(`WebSocket proxy enabled for configured routes`);
+  logger.log('Services configured:');
+  logger.log('  - Meeting Service: http://localhost:3001 (WS: enabled)');
+  logger.log('  - Task Service: http://localhost:3004 (WS: disabled)');
+  logger.log('  - Communication Service: http://localhost:3002 (WS: enabled)');
+}
+
+bootstrap();

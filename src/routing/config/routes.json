@@ -1,0 +1,80 @@
+{
+  "publicRoutes": [
+    "/",
+    "/health",
+    "/healthz",
+    "/gateway-health",
+    "/api/auth/login",
+    "/api/auth/callback",
+    "/api/auth/logout",
+    "/api/auth/session",
+    "/api/auth/session/refresh",
+    "/api/auth/desktop/login",
+    "/api/auth/desktop/callback",
+    "/api/auth/google/desktop/callback",
+    "/api/slack/oauth/callback",
+    "/api/linear/oauth/callback",
+    "/api/inngest"
+  ],
+  "services": {
+    "meeting": {
+      "baseUrl": "http://localhost:3001",
+      "timeout": 30000,
+      "wsEnabled": true
+    },
+    "task": {
+      "baseUrl": "http://localhost:3004",
+      "timeout": 30000,
+      "wsEnabled": false
+    },
+    "communication": {
+      "baseUrl": "http://localhost:3002",
+      "timeout": 30000,
+      "wsEnabled": true
+    }
+  },
+  "routes": [
+    {
+      "pattern": "/api/meetings*",
+      "service": "meeting"
+    },
+    {
+      "pattern": "/api/audio*",
+      "service": "meeting"
+    },
+    {
+      "pattern": "/api/transcriptions*",
+      "service": "meeting"
+    },
+    {
+      "pattern": "/ws/meetings*",
+      "service": "meeting",
+      "handlerType": "websocket"
+    },
+    {
+      "pattern": "/api/tasks*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/linear*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/slack*",
+      "service": "communication"
+    },
+    {
+      "pattern": "/api/notifications*",
+      "service": "communication"
+    },
+    {
+      "pattern": "/ws/notifications*",
+      "service": "communication",
+      "handlerType": "websocket"
+    }
+  ],
+  "specialHandlers": {
+    "/api/inngest": "webhook",
+    "/api/audio/meetings/*/chunks": "file-upload"
+  }
+}

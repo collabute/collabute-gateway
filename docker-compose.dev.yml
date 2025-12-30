@@ -1,0 +1,58 @@
+
+
+services:
+  gateway-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: collabute-gateway-dev
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+      - "9229:9229"  # Debug port
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=${DATABASE_URL}
+      - WORKOS_API_KEY=${WORKOS_API_KEY}
+      - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
+      - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
+      - BACKEND_URL=${BACKEND_URL}
+      - BACKEND_TIMEOUT=${BACKEND_TIMEOUT:-30000}
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+      - /app/node_modules
+    networks:
+      - collabute-network
+    depends_on:
+      - postgres
+    command: bun run start:dev
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: collabute-postgres-dev
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-collabute}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - postgres-dev-data:/var/lib/postgresql/data
+    networks:
+      - collabute-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  collabute-network:
+    driver: bridge
+
+volumes:
+  postgres-dev-data:
+    driver: local

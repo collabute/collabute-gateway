@@ -1,0 +1,127 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { StaticRouteRegistryService } from './static-route-registry.service';
+import { ConfigService } from '@/config/config.service';
+
+describe('StaticRouteRegistryService', () => {
+  let service: StaticRouteRegistryService;
+
+  beforeEach(async () => {
+    const mockConfigService = {
+      get: jest.fn((key: string) => {
+        if (key === 'BACKEND_URL') return 'http://localhost:3000';
+        if (key === 'BACKEND_TIMEOUT') return 30000;
+        return '';
+      }),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        StaticRouteRegistryService,
+        {
+          provide: ConfigService,
+          useValue: mockConfigService,
+        },
+      ],
+    }).compile();
+
+    service = module.get<StaticRouteRegistryService>(StaticRouteRegistryService);
+  });
+
+  it('should be defined', () => {
+    expect(service).toBeDefined();
+  });
+
+  describe('isPublicRoute', () => {
+    it('should return true for public routes', () => {
+      expect(service.isPublicRoute('/')).toBe(true);
+      expect(service.isPublicRoute('/health')).toBe(true);
+      expect(service.isPublicRoute('/healthz')).toBe(true);
+      expect(service.isPublicRoute('/gateway-health')).toBe(true);
+      expect(service.isPublicRoute('/api/auth/login')).toBe(true);
+      expect(service.isPublicRoute('/api/auth/callback')).toBe(true);
+    });
+
+    it('should return false for protected routes', () => {
+      expect(service.isPublicRoute('/api/meetings')).toBe(false);
+      expect(service.isPublicRoute('/api/tasks')).toBe(false);
+      expect(service.isPublicRoute('/api/users')).toBe(false);
+    });
+
+    it('should match wildcard patterns', () => {
+      expect(service.isPublicRoute('/api/auth/login')).toBe(true);
+      expect(service.isPublicRoute('/api/auth/anything')).toBe(false);
+    });
+  });
+
+  describe('getRouteMatch', () => {
+    it('should return public standard route match', () => {
+      const match = service.getRouteMatch('/health');
+      expect(match.isPublic).toBe(true);
+      expect(match.handlerType).toBe('standard');
+      expect(match.backendUrl).toBeDefined();
+      expect(match.timeout).toBeDefined();
+      expect(match.service).toBeDefined();
+    });
+
+    it('should return protected standard route match for meeting service', () => {
+      const match = service.getRouteMatch('/api/meetings');
+      expect(match.isPublic).toBe(false);
+      expect(match.handlerType).toBe('standard');
+      expect(match.service).toBe('meeting');
+      expect(match.backendUrl).toBe('http://localhost:3001');
+      expect(match.timeout).toBe(30000);
+    });
+
+    it('should return protected standard route match for task service', () => {
+      const match = service.getRouteMatch('/api/tasks');
+      expect(match.isPublic).toBe(false);
+      expect(match.handlerType).toBe('standard');
+      expect(match.service).toBe('task');
+      expect(match.backendUrl).toBe('http://localhost:3004');
+    });
+
+    it('should return protected standard route match for communication service', () => {
+      const match = service.getRouteMatch('/api/slack');
+      expect(match.isPublic).toBe(false);
+      expect(match.handlerType).toBe('standard');
+      expect(match.service).toBe('communication');
+      expect(match.backendUrl).toBe('http://localhost:3002');
+    });
+
+    it('should return websocket handler type for meeting service', () => {
+      const match = service.getRouteMatch('/ws/meetings/123');
+      expect(match.handlerType).toBe('websocket');
+      expect(match.service).toBe('meeting');
+    });
+
+    it('should return websocket handler type for communication service', () => {
+      const match = service.getRouteMatch('/ws/notifications');
+      expect(match.handlerType).toBe('websocket');
+      expect(match.service).toBe('communication');
+    });
+
+    it('should return webhook handler type', () => {
+      const match = service.getRouteMatch('/api/inngest');
+      expect(match.isPublic).toBe(true);
+      expect(match.handlerType).toBe('webhook');
+    });
+
+    it('should return file-upload handler type for pattern match', () => {
+      const match = service.getRouteMatch('/api/audio/meetings/123/chunks');
+      expect(match.handlerType).toBe('file-upload');
+      expect(match.service).toBe('meeting');
+    });
+  });
+
+  describe('getBackendUrl', () => {
+    it('should return default meeting service URL (deprecated)', () => {
+      expect(service.getBackendUrl()).toBe('http://localhost:3001');
+    });
+  });
+
+  describe('getBackendTimeout', () => {
+    it('should return default meeting service timeout (deprecated)', () => {
+      expect(service.getBackendTimeout()).toBe(30000);
+    });
+  });
+});
