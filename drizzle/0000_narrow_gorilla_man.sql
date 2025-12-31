@@ -1,0 +1,334 @@
+CREATE TYPE "public"."AudioChunkStatus" AS ENUM('RECEIVED', 'PROCESSING', 'TRANSCRIBED', 'FAILED');--> statement-breakpoint
+CREATE TYPE "public"."LinearSyncStatus" AS ENUM('PENDING', 'SYNCED', 'FAILED');--> statement-breakpoint
+CREATE TYPE "public"."MeetingSource" AS ENUM('MANUAL', 'GOOGLE_MEET', 'ZOOM');--> statement-breakpoint
+CREATE TYPE "public"."MeetingStatus" AS ENUM('SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED');--> statement-breakpoint
+CREATE TYPE "public"."NotificationChannel" AS ENUM('SLACK_DM', 'SLACK_CHANNEL', 'EMAIL');--> statement-breakpoint
+CREATE TYPE "public"."NotificationStatus" AS ENUM('PENDING', 'SENT', 'DELIVERED', 'FAILED');--> statement-breakpoint
+CREATE TYPE "public"."TaskPriority" AS ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT');--> statement-breakpoint
+CREATE TYPE "public"."TaskStatus" AS ENUM('PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');--> statement-breakpoint
+CREATE TABLE "account" (
+	"id" text PRIMARY KEY NOT NULL,
+	"account_id" text NOT NULL,
+	"provider_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"access_token" text,
+	"refresh_token" text,
+	"id_token" text,
+	"access_token_expires_at" timestamp,
+	"refresh_token_expires_at" timestamp,
+	"scope" text,
+	"password" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "invitation" (
+	"id" text PRIMARY KEY NOT NULL,
+	"organization_id" text NOT NULL,
+	"email" text NOT NULL,
+	"role" text,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"expires_at" timestamp NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"inviter_id" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "member" (
+	"id" text PRIMARY KEY NOT NULL,
+	"organization_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"role" text DEFAULT 'member' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "organization" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"slug" text NOT NULL,
+	"logo" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"metadata" text,
+	CONSTRAINT "organization_slug_unique" UNIQUE("slug")
+);
+--> statement-breakpoint
+CREATE TABLE "session" (
+	"id" text PRIMARY KEY NOT NULL,
+	"expires_at" timestamp NOT NULL,
+	"token" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp NOT NULL,
+	"ip_address" text,
+	"user_agent" text,
+	"user_id" text NOT NULL,
+	"active_organization_id" text,
+	CONSTRAINT "session_token_unique" UNIQUE("token")
+);
+--> statement-breakpoint
+CREATE TABLE "user" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text,
+	"email" text NOT NULL,
+	"email_verified" boolean DEFAULT false NOT NULL,
+	"image" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "user_email_unique" UNIQUE("email")
+);
+--> statement-breakpoint
+CREATE TABLE "verification" (
+	"id" text PRIMARY KEY NOT NULL,
+	"identifier" text NOT NULL,
+	"value" text NOT NULL,
+	"expires_at" timestamp NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "audio_chunks" (
+	"id" text PRIMARY KEY NOT NULL,
+	"sequence_number" integer NOT NULL,
+	"start_time" real NOT NULL,
+	"end_time" real NOT NULL,
+	"duration" real NOT NULL,
+	"storage_url" text NOT NULL,
+	"mime_type" text DEFAULT 'audio/webm' NOT NULL,
+	"size_bytes" integer NOT NULL,
+	"status" "AudioChunkStatus" DEFAULT 'RECEIVED' NOT NULL,
+	"processed_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"meeting_id" text NOT NULL,
+	CONSTRAINT "audio_chunks_meeting_sequence_unique" UNIQUE("meeting_id","sequence_number")
+);
+--> statement-breakpoint
+CREATE TABLE "google_identities" (
+	"id" text PRIMARY KEY NOT NULL,
+	"google_email" text NOT NULL,
+	"google_user_id" text,
+	"refresh_token" text,
+	"granted_scopes" text[],
+	"access_token_expires_at" timestamp with time zone,
+	"is_connected" boolean DEFAULT true NOT NULL,
+	"last_refreshed_at" timestamp with time zone,
+	"token_error" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"user_id" text NOT NULL,
+	CONSTRAINT "google_identities_user_id_unique" UNIQUE("user_id")
+);
+--> statement-breakpoint
+CREATE TABLE "linear_identities" (
+	"id" text PRIMARY KEY NOT NULL,
+	"linear_user_id" text NOT NULL,
+	"linear_email" text,
+	"linear_display_name" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"user_id" text NOT NULL,
+	"workspace_id" text NOT NULL,
+	CONSTRAINT "linear_identities_user_workspace_unique" UNIQUE("user_id","workspace_id")
+);
+--> statement-breakpoint
+CREATE TABLE "linear_teams" (
+	"id" text PRIMARY KEY NOT NULL,
+	"linear_team_id" text NOT NULL,
+	"linear_team_name" text NOT NULL,
+	"linear_team_key" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"workspace_id" text NOT NULL,
+	CONSTRAINT "linear_teams_team_workspace_unique" UNIQUE("linear_team_id","workspace_id")
+);
+--> statement-breakpoint
+CREATE TABLE "linear_workspaces" (
+	"id" text PRIMARY KEY NOT NULL,
+	"linear_organization_id" text NOT NULL,
+	"linear_organization_name" text NOT NULL,
+	"access_token" text NOT NULL,
+	"refresh_token" text,
+	"token_expires_at" timestamp with time zone,
+	"default_team_id" text,
+	"default_team_name" text,
+	"installer_user_id" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"organization_id" text NOT NULL,
+	CONSTRAINT "linear_workspaces_organization_id_unique" UNIQUE("organization_id")
+);
+--> statement-breakpoint
+CREATE TABLE "task_linear_issues" (
+	"id" text PRIMARY KEY NOT NULL,
+	"linear_issue_id" text,
+	"linear_issue_key" text,
+	"linear_issue_url" text,
+	"sync_status" "LinearSyncStatus" DEFAULT 'PENDING' NOT NULL,
+	"sync_attempts" integer DEFAULT 0 NOT NULL,
+	"last_synced_at" timestamp with time zone,
+	"sync_error" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"task_id" text NOT NULL,
+	"workspace_id" text NOT NULL,
+	CONSTRAINT "task_linear_issues_task_id_unique" UNIQUE("task_id")
+);
+--> statement-breakpoint
+CREATE TABLE "meeting_participants" (
+	"id" text PRIMARY KEY NOT NULL,
+	"display_name" text NOT NULL,
+	"email" text,
+	"matched_user_id" text,
+	"match_confidence" real,
+	"joined_at" timestamp with time zone,
+	"left_at" timestamp with time zone,
+	"meeting_id" text NOT NULL,
+	CONSTRAINT "meeting_participants_meeting_email_unique" UNIQUE("meeting_id","email")
+);
+--> statement-breakpoint
+CREATE TABLE "meetings" (
+	"id" text PRIMARY KEY NOT NULL,
+	"title" text,
+	"source" "MeetingSource" DEFAULT 'MANUAL' NOT NULL,
+	"external_id" text,
+	"meeting_url" text,
+	"status" "MeetingStatus" DEFAULT 'SCHEDULED' NOT NULL,
+	"scheduled_start" timestamp with time zone,
+	"scheduled_end" timestamp with time zone,
+	"actual_start" timestamp with time zone,
+	"actual_end" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"organization_id" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "task_notifications" (
+	"id" text PRIMARY KEY NOT NULL,
+	"channel" "NotificationChannel" NOT NULL,
+	"status" "NotificationStatus" DEFAULT 'PENDING' NOT NULL,
+	"slack_channel_id" text,
+	"slack_message_ts" text,
+	"sent_at" timestamp with time zone,
+	"delivered_at" timestamp with time zone,
+	"error_message" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"task_id" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "slack_channels" (
+	"id" text PRIMARY KEY NOT NULL,
+	"channel_id" text NOT NULL,
+	"channel_name" text NOT NULL,
+	"is_private" boolean DEFAULT false NOT NULL,
+	"workspace_id" text NOT NULL,
+	CONSTRAINT "slack_channels_channel_workspace_unique" UNIQUE("channel_id","workspace_id")
+);
+--> statement-breakpoint
+CREATE TABLE "slack_identities" (
+	"id" text PRIMARY KEY NOT NULL,
+	"slack_user_id" text NOT NULL,
+	"slack_username" text,
+	"slack_email" text,
+	"slack_display_name" text,
+	"slack_avatar" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"user_id" text NOT NULL,
+	"workspace_id" text NOT NULL,
+	CONSTRAINT "slack_identities_user_id_unique" UNIQUE("user_id"),
+	CONSTRAINT "slack_identities_user_workspace_unique" UNIQUE("slack_user_id","workspace_id")
+);
+--> statement-breakpoint
+CREATE TABLE "slack_workspaces" (
+	"id" text PRIMARY KEY NOT NULL,
+	"team_id" text NOT NULL,
+	"team_name" text NOT NULL,
+	"access_token" text NOT NULL,
+	"bot_user_id" text NOT NULL,
+	"installer_user_id" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"organization_id" text NOT NULL,
+	CONSTRAINT "slack_workspaces_team_id_unique" UNIQUE("team_id"),
+	CONSTRAINT "slack_workspaces_organization_id_unique" UNIQUE("organization_id")
+);
+--> statement-breakpoint
+CREATE TABLE "tasks" (
+	"id" text PRIMARY KEY NOT NULL,
+	"title" text NOT NULL,
+	"description" text,
+	"extracted_text" text,
+	"confidence" real,
+	"status" "TaskStatus" DEFAULT 'PENDING' NOT NULL,
+	"priority" "TaskPriority" DEFAULT 'MEDIUM' NOT NULL,
+	"due_date" timestamp with time zone,
+	"completed_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"meeting_id" text NOT NULL,
+	"assignee_id" text,
+	"created_by_id" text
+);
+--> statement-breakpoint
+CREATE TABLE "transcription_segments" (
+	"id" text PRIMARY KEY NOT NULL,
+	"text" text NOT NULL,
+	"start_time" real NOT NULL,
+	"end_time" real NOT NULL,
+	"speaker_label" text,
+	"speaker_id" text,
+	"confidence" real,
+	"transcription_id" text NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "transcriptions" (
+	"id" text PRIMARY KEY NOT NULL,
+	"full_text" text NOT NULL,
+	"language" text DEFAULT 'en',
+	"confidence" real,
+	"word_count" integer,
+	"duration_seconds" real,
+	"model_used" text,
+	"processed_at" timestamp with time zone NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"meeting_id" text NOT NULL,
+	CONSTRAINT "transcriptions_meeting_id_unique" UNIQUE("meeting_id")
+);
+--> statement-breakpoint
+ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "invitation" ADD CONSTRAINT "invitation_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_user_id_fk" FOREIGN KEY ("inviter_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "member" ADD CONSTRAINT "member_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "member" ADD CONSTRAINT "member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "invitation_organizationId_idx" ON "invitation" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "invitation_email_idx" ON "invitation" USING btree ("email");--> statement-breakpoint
+CREATE INDEX "member_organizationId_idx" ON "member" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "member_userId_idx" ON "member" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "organization_slug_uidx" ON "organization" USING btree ("slug");--> statement-breakpoint
+CREATE INDEX "session_userId_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");--> statement-breakpoint
+CREATE INDEX "audio_chunks_meeting_id_idx" ON "audio_chunks" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX "audio_chunks_status_idx" ON "audio_chunks" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "google_identities_email_idx" ON "google_identities" USING btree ("google_email");--> statement-breakpoint
+CREATE INDEX "google_identities_google_user_id_idx" ON "google_identities" USING btree ("google_user_id");--> statement-breakpoint
+CREATE INDEX "linear_identities_user_id_idx" ON "linear_identities" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "linear_identities_linear_user_id_idx" ON "linear_identities" USING btree ("linear_user_id");--> statement-breakpoint
+CREATE INDEX "linear_teams_workspace_id_idx" ON "linear_teams" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX "linear_workspaces_org_id_idx" ON "linear_workspaces" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "linear_workspaces_linear_org_id_idx" ON "linear_workspaces" USING btree ("linear_organization_id");--> statement-breakpoint
+CREATE INDEX "task_linear_issues_task_id_idx" ON "task_linear_issues" USING btree ("task_id");--> statement-breakpoint
+CREATE INDEX "task_linear_issues_sync_status_idx" ON "task_linear_issues" USING btree ("sync_status");--> statement-breakpoint
+CREATE INDEX "task_linear_issues_workspace_id_idx" ON "task_linear_issues" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX "meeting_participants_meeting_id_idx" ON "meeting_participants" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX "meetings_organization_id_idx" ON "meetings" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "meetings_external_id_idx" ON "meetings" USING btree ("external_id");--> statement-breakpoint
+CREATE INDEX "meetings_status_idx" ON "meetings" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "task_notifications_task_id_idx" ON "task_notifications" USING btree ("task_id");--> statement-breakpoint
+CREATE INDEX "task_notifications_status_idx" ON "task_notifications" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "slack_identities_slack_user_id_idx" ON "slack_identities" USING btree ("slack_user_id");--> statement-breakpoint
+CREATE INDEX "slack_workspaces_team_id_idx" ON "slack_workspaces" USING btree ("team_id");--> statement-breakpoint
+CREATE INDEX "tasks_meeting_id_idx" ON "tasks" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX "tasks_assignee_id_idx" ON "tasks" USING btree ("assignee_id");--> statement-breakpoint
+CREATE INDEX "tasks_status_idx" ON "tasks" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "transcription_segments_transcription_id_idx" ON "transcription_segments" USING btree ("transcription_id");--> statement-breakpoint
+CREATE INDEX "transcriptions_meeting_id_idx" ON "transcriptions" USING btree ("meeting_id");

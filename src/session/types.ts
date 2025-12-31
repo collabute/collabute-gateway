@@ -11,6 +11,7 @@ export interface SessionUser {
   email: string;
   name: string | null;
   image: string | null;
+  organizationId?: string;
 }
 
 export interface RequestUser {

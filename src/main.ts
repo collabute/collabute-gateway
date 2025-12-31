@@ -48,12 +48,17 @@ async function bootstrap() {
     }
   });
 
+  const meetingUrl = configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+  const taskUrl = configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
+  const communicationUrl =
+    configService.get('COMMUNICATION_SERVICE_URL') ?? 'http://localhost:3002';
+
   logger.log(`Gateway running on port ${port} in ${env} mode`);
   logger.log(`WebSocket proxy enabled for configured routes`);
-  logger.log('Services configured:');
-  logger.log('  - Meeting Service: http://localhost:3001 (WS: enabled)');
-  logger.log('  - Task Service: http://localhost:3004 (WS: disabled)');
-  logger.log('  - Communication Service: http://localhost:3002 (WS: enabled)');
+  logger.log('Backend services:');
+  logger.log(`  - Meeting: ${meetingUrl}`);
+  logger.log(`  - Task: ${taskUrl}`);
+  logger.log(`  - Communication: ${communicationUrl}`);
 }
 
 bootstrap();

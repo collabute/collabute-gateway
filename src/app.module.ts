@@ -7,6 +7,7 @@ import { ProxyModule } from './proxy/proxy.module';
 import { CommonModule } from './common/common.module';
 import { GatewayModule } from './gateway/gateway.module';
 import { HealthModule } from './health/health.module';
+import { AuthModule } from './auth/auth.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { HealthModule } from './health/health.module';
     ProxyModule,
     CommonModule,
     HealthModule,
+    AuthModule, // Auth routes must be before GatewayModule (catch-all)
     GatewayModule,
   ],
 })

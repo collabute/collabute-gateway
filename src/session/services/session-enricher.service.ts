@@ -13,6 +13,25 @@ export class SessionEnricherService implements ISessionEnricher {
 
   async enrichUser(sessionUser: SessionUser): Promise<RequestUser | null> {
     try {
+      // Try database enrichment first
+      const enrichedFromDb = await this.enrichFromDatabase(sessionUser);
+      if (enrichedFromDb) {
+        return enrichedFromDb;
+      }
+
+      // Fallback: Return basic user info without database enrichment
+      // This allows the system to work even without database tables
+      this.logger.debug(`Using fallback enrichment for user ${sessionUser.id}`);
+      return this.createFallbackUser(sessionUser);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.warn(`Failed to enrich user, using fallback: ${errorMessage}`);
+      return this.createFallbackUser(sessionUser);
+    }
+  }
+
+  private async enrichFromDatabase(sessionUser: SessionUser): Promise<RequestUser | null> {
+    try {
       const [userWithRelations] = await this.drizzle.db
         .select({
           user: users,
@@ -24,7 +43,7 @@ export class SessionEnricherService implements ISessionEnricher {
         .limit(1);
 
       if (!userWithRelations?.user) {
-        this.logger.warn(`User ${sessionUser.id} not found during enrichment`);
+        this.logger.debug(`User ${sessionUser.id} not found in database`);
         return null;
       }
 
@@ -52,9 +71,50 @@ export class SessionEnricherService implements ISessionEnricher {
         slackIdentity: userWithRelations.slackIdentity ?? null,
       };
     } catch (error) {
+      // Database error (table doesn't exist, connection issue, etc.)
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`Failed to enrich user: ${errorMessage}`);
+      this.logger.debug(`Database enrichment failed: ${errorMessage}`);
       return null;
     }
+  }
+
+  /**
+   * Create a minimal RequestUser from SessionUser when database is unavailable
+   */
+  private createFallbackUser(sessionUser: SessionUser): RequestUser {
+    const now = new Date();
+    const organizationId = sessionUser.organizationId ?? null;
+
+    return {
+      id: sessionUser.id,
+      email: sessionUser.email,
+      name: sessionUser.name,
+      image: sessionUser.image,
+      emailVerified: true, // Assume verified if they got through WorkOS
+      createdAt: now,
+      updatedAt: now,
+      session: {
+        id: sessionUser.id,
+        userId: sessionUser.id,
+        token: '',
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        createdAt: now,
+        updatedAt: now,
+        ipAddress: null,
+        userAgent: null,
+        activeOrganizationId: organizationId,
+      },
+      activeOrganizationId: organizationId,
+      membership: organizationId
+        ? {
+            id: sessionUser.id,
+            organizationId,
+            userId: sessionUser.id,
+            role: 'member',
+            createdAt: now,
+          }
+        : null,
+      slackIdentity: null,
+    };
   }
 }

@@ -6,7 +6,6 @@ import { ConfigService } from '@/config/config.service';
 describe('HealthController', () => {
   let controller: HealthController;
   let drizzleService: jest.Mocked<DrizzleService>;
-  let configService: jest.Mocked<ConfigService>;
 
   beforeEach(async () => {
     const mockDb = {
@@ -19,7 +18,9 @@ describe('HealthController', () => {
 
     const mockConfigService = {
       get: jest.fn((key: string) => {
-        if (key === 'BACKEND_URL') return 'http://localhost:3000';
+        if (key === 'MEETING_SERVICE_URL') return 'http://localhost:3001';
+        if (key === 'TASK_SERVICE_URL') return 'http://localhost:3004';
+        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://localhost:3002';
         return '';
       }),
     };
@@ -40,7 +41,6 @@ describe('HealthController', () => {
 
     controller = module.get<HealthController>(HealthController);
     drizzleService = module.get(DrizzleService);
-    configService = module.get(ConfigService);
   });
 
   it('should be defined', () => {
@@ -50,6 +50,13 @@ describe('HealthController', () => {
   describe('simpleHealth', () => {
     it('should return ok status', () => {
       const result = controller.simpleHealth();
+      expect(result).toEqual({ status: 'ok' });
+    });
+  });
+
+  describe('simpleHealthAlias', () => {
+    it('should return ok status', () => {
+      const result = controller.simpleHealthAlias();
       expect(result).toEqual({ status: 'ok' });
     });
   });
@@ -66,9 +73,12 @@ describe('HealthController', () => {
 
       expect(result.status).toBe('healthy');
       expect(result.checks.database).toBe('healthy');
-      expect(result.checks.backend).toBe('healthy');
+      expect(result.checks.services.meeting).toBe('healthy');
+      expect(result.checks.services.task).toBe('healthy');
+      expect(result.checks.services.communication).toBe('healthy');
       expect(result).toHaveProperty('timestamp');
       expect(result).toHaveProperty('uptime');
+      expect(result).toHaveProperty('version');
     });
 
     it('should return unhealthy when database check fails', async () => {
@@ -82,43 +92,37 @@ describe('HealthController', () => {
 
       expect(result.status).toBe('unhealthy');
       expect(result.checks.database).toBe('unhealthy');
-      expect(result.checks.backend).toBe('healthy');
     });
 
-    it('should return unhealthy when backend check fails', async () => {
+    it('should return degraded when a service check fails', async () => {
       (drizzleService.db.execute as jest.Mock).mockResolvedValue({});
 
-      global.fetch = jest.fn().mockRejectedValue(new Error('Backend Error')) as never;
-
-      const result = await controller.gatewayHealth();
-
-      expect(result.status).toBe('unhealthy');
-      expect(result.checks.database).toBe('healthy');
-      expect(result.checks.backend).toBe('unhealthy');
-    });
-
-    it('should return unhealthy when backend returns non-ok status', async () => {
-      (drizzleService.db.execute as jest.Mock).mockResolvedValue({});
-
-      global.fetch = jest.fn().mockResolvedValue({
-        ok: false,
+      global.fetch = jest.fn().mockImplementation((url: string) => {
+        if (url.includes('3001')) {
+          return Promise.reject(new Error('Service Error'));
+        }
+        return Promise.resolve({ ok: true });
       }) as never;
 
       const result = await controller.gatewayHealth();
 
-      expect(result.status).toBe('unhealthy');
-      expect(result.checks.backend).toBe('unhealthy');
+      expect(result.status).toBe('degraded');
+      expect(result.checks.database).toBe('healthy');
+      expect(result.checks.services.meeting).toBe('unhealthy');
+      expect(result.checks.services.task).toBe('healthy');
     });
 
     it('should return unhealthy when all checks fail', async () => {
       (drizzleService.db.execute as jest.Mock).mockRejectedValue(new Error('DB Error'));
-      global.fetch = jest.fn().mockRejectedValue(new Error('Backend Error')) as never;
+      global.fetch = jest.fn().mockRejectedValue(new Error('Service Error')) as never;
 
       const result = await controller.gatewayHealth();
 
       expect(result.status).toBe('unhealthy');
       expect(result.checks.database).toBe('unhealthy');
-      expect(result.checks.backend).toBe('unhealthy');
+      expect(result.checks.services.meeting).toBe('unhealthy');
+      expect(result.checks.services.task).toBe('unhealthy');
+      expect(result.checks.services.communication).toBe('unhealthy');
     });
   });
 });

@@ -4,13 +4,20 @@ import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { sql } from 'drizzle-orm';
 
+type ServiceHealth = 'healthy' | 'unhealthy' | 'unknown';
+
 interface HealthResponse {
-  status: 'healthy' | 'unhealthy';
+  status: 'healthy' | 'degraded' | 'unhealthy';
   timestamp: string;
   uptime: number;
+  version: string;
   checks: {
-    database: 'healthy' | 'unhealthy';
-    backend: 'healthy' | 'unhealthy';
+    database: ServiceHealth;
+    services: {
+      meeting: ServiceHealth;
+      task: ServiceHealth;
+      communication: ServiceHealth;
+    };
   };
 }
 
@@ -29,27 +36,48 @@ export class HealthController {
     return { status: 'ok' };
   }
 
+  @Get('/health')
+  @Public()
+  simpleHealthAlias(): { status: string } {
+    return { status: 'ok' };
+  }
+
   @Get('/gateway-health')
   @Public()
   async gatewayHealth(): Promise<HealthResponse> {
-    const checks = {
-      database: await this.checkDatabase(),
-      backend: await this.checkBackend(),
-    };
+    const [database, meeting, task, communication] = await Promise.all([
+      this.checkDatabase(),
+      this.checkService('MEETING_SERVICE_URL'),
+      this.checkService('TASK_SERVICE_URL'),
+      this.checkService('COMMUNICATION_SERVICE_URL'),
+    ]);
 
-    const status = checks.database === 'healthy' && checks.backend === 'healthy'
-      ? 'healthy'
-      : 'unhealthy';
+    const services = { meeting, task, communication };
+    const allServicesHealthy = Object.values(services).every((s) => s === 'healthy');
+    const anyServiceUnhealthy = Object.values(services).some((s) => s === 'unhealthy');
+
+    let status: 'healthy' | 'degraded' | 'unhealthy' = 'healthy';
+    if (database === 'unhealthy') {
+      status = 'unhealthy';
+    } else if (anyServiceUnhealthy) {
+      status = 'degraded';
+    } else if (!allServicesHealthy) {
+      status = 'degraded';
+    }
 
     return {
       status,
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
-      checks,
+      version: process.env.npm_package_version ?? '1.0.0',
+      checks: {
+        database,
+        services,
+      },
     };
   }
 
-  private async checkDatabase(): Promise<'healthy' | 'unhealthy'> {
+  private async checkDatabase(): Promise<ServiceHealth> {
     try {
       await this.drizzle.db.execute(sql`SELECT 1`);
       return 'healthy';
@@ -59,17 +87,22 @@ export class HealthController {
     }
   }
 
-  private async checkBackend(): Promise<'healthy' | 'unhealthy'> {
+  private async checkService(
+    urlConfigKey: 'MEETING_SERVICE_URL' | 'TASK_SERVICE_URL' | 'COMMUNICATION_SERVICE_URL',
+  ): Promise<ServiceHealth> {
     try {
-      const backendUrl = this.configService.get('BACKEND_URL');
-      const response = await fetch(`${backendUrl}/healthz`, {
+      const serviceUrl = this.configService.get(urlConfigKey);
+      if (!serviceUrl) {
+        return 'unknown';
+      }
+
+      const response = await fetch(`${serviceUrl}/healthz`, {
         method: 'GET',
         signal: AbortSignal.timeout(5000),
       });
 
       return response.ok ? 'healthy' : 'unhealthy';
-    } catch (error) {
-      this.logger.error('Backend health check failed:', error);
+    } catch {
       return 'unhealthy';
     }
   }

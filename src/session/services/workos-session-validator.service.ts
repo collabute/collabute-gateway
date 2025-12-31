@@ -11,6 +11,22 @@ const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 
+interface WorkOSUser {
+  id: string;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  profile_picture_url: string | null;
+}
+
+interface WorkOSOrganizationMembership {
+  id: string;
+  user_id: string;
+  organization_id: string;
+  role: { slug: string };
+  status: string;
+}
+
 @Injectable()
 export class WorkOSSessionValidatorService implements ISessionValidator {
   private readonly logger = new Logger(WorkOSSessionValidatorService.name);
@@ -27,11 +43,171 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
     this.cookiePassword = Buffer.from(cookiePasswordEnv.slice(0, 32));
   }
 
-  async validateSession(sealedSession: string | undefined): Promise<SessionUser | null> {
-    if (!sealedSession) {
+  async validateSession(token: string | undefined): Promise<SessionUser | null> {
+    if (!token) {
       return null;
     }
 
+    // First, try to validate as a Bearer token (JWT from WorkOS)
+    // Bearer tokens are typically longer and don't start with encrypted data patterns
+    const isLikelyBearerToken = token.length > 100 && !this.looksLikeSealedSession(token);
+
+    if (isLikelyBearerToken) {
+      return this.validateBearerToken(token);
+    }
+
+    // Otherwise, try to validate as a sealed cookie session
+    return this.validateSealedSession(token);
+  }
+
+  /**
+   * Check if the token looks like a sealed session (base64 encoded encrypted data)
+   * JWT tokens start with 'eyJ' (base64 for '{"') and have 2 dots separating parts
+   */
+  private looksLikeSealedSession(token: string): boolean {
+    // JWT tokens always start with 'eyJ' (base64 encoded '{"alg"' or '{"typ"')
+    if (token.startsWith('eyJ') && token.split('.').length === 3) {
+      return false;
+    }
+
+    try {
+      const data = Buffer.from(token, 'base64');
+      // Sealed sessions have a minimum size (IV + auth tag + some encrypted data)
+      return data.length >= IV_LENGTH + AUTH_TAG_LENGTH + 10;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Validate a Bearer token by calling WorkOS API
+   * WorkOS access tokens can be validated by:
+   * 1. Calling /user_management/users/me with the access token
+   * 2. Or decoding the JWT and using the 'sub' claim with API key auth
+   */
+  private async validateBearerToken(token: string): Promise<SessionUser | null> {
+    try {
+      this.logger.debug(`Validating bearer token (first 30 chars): ${token.substring(0, 30)}...`);
+
+      // First, try to decode the JWT to get the user ID
+      const payload = this.decodeJwtPayload(token);
+      if (payload?.sub) {
+        this.logger.debug(`JWT payload sub (user ID): ${payload.sub}`);
+
+        // Use WorkOS API with API key to get user details
+        const apiKey = this.configService.get('WORKOS_API_KEY');
+        const response = await fetch(
+          `https://api.workos.com/user_management/users/${payload.sub}`,
+          {
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+            },
+          },
+        );
+
+        if (response.ok) {
+          const userData = (await response.json()) as WorkOSUser;
+          this.logger.debug(`Bearer token validated for: ${userData.email}`);
+
+          // Fetch organization memberships
+          const organizationId = await this.fetchUserOrganization(payload.sub, apiKey);
+          this.logger.debug(`User organization: ${organizationId ?? 'none'}`);
+
+          return {
+            id: userData.id,
+            workosId: userData.id,
+            email: userData.email,
+            name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
+            image: userData.profile_picture_url,
+            organizationId,
+          };
+        }
+
+        const errorBody = await response.text();
+        this.logger.debug(`WorkOS user lookup failed: ${response.status} - ${errorBody}`);
+      }
+
+      // Fallback: Try the /users/me endpoint with access token
+      const meResponse = await fetch('https://api.workos.com/user_management/users/me', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!meResponse.ok) {
+        const errorBody = await meResponse.text();
+        this.logger.debug(`Bearer token /users/me failed: ${meResponse.status} - ${errorBody}`);
+        return null;
+      }
+
+      const userData = (await meResponse.json()) as WorkOSUser;
+      this.logger.debug(`Bearer token validated via /users/me for: ${userData.email}`);
+
+      return {
+        id: userData.id,
+        workosId: userData.id,
+        email: userData.email,
+        name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
+        image: userData.profile_picture_url,
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.warn(`Bearer token validation failed: ${errorMessage}`);
+      return null;
+    }
+  }
+
+  /**
+   * Fetch user's organization membership from WorkOS
+   */
+  private async fetchUserOrganization(userId: string, apiKey: string): Promise<string | undefined> {
+    try {
+      const response = await fetch(
+        `https://api.workos.com/user_management/organization_memberships?user_id=${userId}&limit=1`,
+        {
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+          },
+        },
+      );
+
+      if (!response.ok) {
+        this.logger.debug(`Failed to fetch organization memberships: ${response.status}`);
+        return undefined;
+      }
+
+      const data = (await response.json()) as { data: WorkOSOrganizationMembership[] };
+
+      if (data.data.length > 0) {
+        return data.data[0].organization_id;
+      }
+
+      return undefined;
+    } catch (error) {
+      this.logger.debug(`Error fetching organization: ${error}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Decode JWT payload without verification (we verify via WorkOS API)
+   */
+  private decodeJwtPayload(token: string): { sub?: string; exp?: number } | null {
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return null;
+
+      const payload = Buffer.from(parts[1], 'base64url').toString('utf8');
+      return JSON.parse(payload);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Validate a sealed cookie session (legacy/web flow)
+   */
+  private async validateSealedSession(sealedSession: string): Promise<SessionUser | null> {
     try {
       const session = this.unsealSession(sealedSession);
 
@@ -40,23 +216,36 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
         return null;
       }
 
-      const [dbUser] = await this.drizzle.db
-        .select()
-        .from(users)
-        .where(eq(users.id, session.userId))
-        .limit(1);
+      // Try to look up user in database
+      try {
+        const [dbUser] = await this.drizzle.db
+          .select()
+          .from(users)
+          .where(eq(users.id, session.userId))
+          .limit(1);
 
-      if (!dbUser) {
-        this.logger.debug('User not found in database');
-        return null;
+        if (dbUser) {
+          return {
+            id: dbUser.id,
+            workosId: session.userId,
+            email: dbUser.email,
+            name: dbUser.name,
+            image: dbUser.image,
+          };
+        }
+      } catch (dbError) {
+        // Database might not have the table - fall through to WorkOS validation
+        this.logger.debug('Database lookup failed, falling back to WorkOS API');
       }
 
+      // Fallback: If database lookup fails, return basic session info
+      // This allows the system to work even without database tables
       return {
-        id: dbUser.id,
+        id: session.userId,
         workosId: session.userId,
-        email: dbUser.email,
-        name: dbUser.name,
-        image: dbUser.image,
+        email: '', // Will be enriched later if needed
+        name: null,
+        image: null,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';

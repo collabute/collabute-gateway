@@ -19,7 +19,9 @@ export class HttpProxyService implements IBackendProxy {
     const { request, response, requestId, userId, organizationId } = context;
 
     const routeMatch = this.routeRegistry.getRouteMatch(request.path);
-    const targetUrl = `${routeMatch.backendUrl}${request.url}`;
+    // Strip /api prefix - backend services don't use it
+    const backendPath = request.url.replace(/^\/api/, '');
+    const targetUrl = `${routeMatch.backendUrl}${backendPath}`;
 
     const headers: Record<string, string> = {
       ...this.getForwardedHeaders(request),
@@ -36,6 +38,10 @@ export class HttpProxyService implements IBackendProxy {
 
     this.logger.debug(
       `Proxying ${request.method} ${request.url} to ${routeMatch.service} service at ${targetUrl}`,
+    );
+    this.logger.debug(`User context - userId: ${userId}, organizationId: ${organizationId}`);
+    this.logger.debug(
+      `Headers being sent: X-User-ID=${headers['X-User-ID']}, X-Organization-ID=${headers['X-Organization-ID']}`,
     );
 
     try {

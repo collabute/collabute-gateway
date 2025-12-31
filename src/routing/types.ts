@@ -1,3 +1,5 @@
+export type ServiceName = 'meeting' | 'task' | 'communication';
+
 export interface ServiceBackend {
   baseUrl: string;
   timeout: number;
