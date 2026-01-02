@@ -22,6 +22,9 @@ export const ConfigSchema = z.object({
   FRONTEND_URL: z.string().url().optional(),
   APP_URL: z.string().url().optional(),
 
+  // Internal service authentication (for service-to-service calls)
+  INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 

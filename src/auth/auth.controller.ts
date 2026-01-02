@@ -1,7 +1,39 @@
-import { Controller, Get, Req, Res, Logger, HttpStatus } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Req,
+  Res,
+  Headers,
+  Logger,
+  HttpStatus,
+  Inject,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { ConfigService } from '@nestjs/config';
+import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
+import {
+  SESSION_VALIDATOR,
+  type ISessionValidator,
+} from '@/session/interfaces/session-validator.interface';
+
+interface ValidateTokenRequest {
+  token: string;
+}
+
+interface ValidateTokenResponse {
+  userId: string;
+  organizationId: string | null;
+}
+
+interface WorkOSOrganizationMembership {
+  id: string;
+  user_id: string;
+  organization_id: string;
+  role: { slug: string };
+  status: string;
+}
 
 @Controller('api/auth')
 export class AuthController {
@@ -90,8 +122,8 @@ export class AuthController {
   @Get('desktop/login')
   @Public()
   async desktopLogin(@Res() response: Response) {
-    const workosClientId = this.configService.get<string>('WORKOS_CLIENT_ID');
-    const appUrl = this.configService.get<string>('APP_URL') ?? 'http://localhost:8080';
+    const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
+    const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
     const redirectUri = `${appUrl}/api/auth/desktop/callback`;
 
     if (!workosClientId) {
@@ -136,9 +168,9 @@ export class AuthController {
 
     try {
       // Exchange code for token using WorkOS
-      const workosClientId = this.configService.get<string>('WORKOS_CLIENT_ID');
-      const workosApiKey = this.configService.get<string>('WORKOS_API_KEY');
-      const appUrl = this.configService.get<string>('APP_URL') ?? 'http://localhost:8080';
+      const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
+      const workosApiKey = this.configService.get('WORKOS_API_KEY');
+      const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
       const redirectUri = `${appUrl}/api/auth/desktop/callback`;
 
       const tokenResponse = await fetch('https://api.workos.com/user_management/authenticate', {
