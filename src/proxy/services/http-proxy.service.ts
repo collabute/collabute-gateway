@@ -5,6 +5,9 @@ import { Inject } from '@nestjs/common';
 import type { IBackendProxy } from '../interfaces/backend-proxy.interface';
 import type { ProxyContext } from '../types';
 
+// SSE streaming timeout (5 minutes for long-running AI responses)
+const SSE_TIMEOUT = 5 * 60 * 1000;
+
 @Injectable()
 export class HttpProxyService implements IBackendProxy {
   private readonly logger = new Logger(HttpProxyService.name);
@@ -43,6 +46,11 @@ export class HttpProxyService implements IBackendProxy {
     this.logger.debug(
       `Headers being sent: X-User-ID=${headers['X-User-ID']}, X-Organization-ID=${headers['X-Organization-ID']}`,
     );
+
+    // Use SSE streaming for SSE handler type
+    if (routeMatch.handlerType === 'sse') {
+      return this.proxySSERequest(context, targetUrl, headers);
+    }
 
     try {
       const controller = new AbortController();
@@ -86,6 +94,116 @@ export class HttpProxyService implements IBackendProxy {
           error: {
             code: 'BAD_GATEWAY',
             message: 'Failed to connect to backend service',
+          },
+          timestamp: new Date().toISOString(),
+          path: request.url,
+        });
+      }
+    }
+  }
+
+  /**
+   * Proxy SSE (Server-Sent Events) requests with streaming support
+   */
+  private async proxySSERequest(
+    context: ProxyContext,
+    targetUrl: string,
+    headers: Record<string, string>,
+  ): Promise<void> {
+    const { request, response } = context;
+
+    this.logger.debug(`SSE proxy request to ${targetUrl}`);
+
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), SSE_TIMEOUT);
+
+      const proxyResponse = await fetch(targetUrl, {
+        method: request.method,
+        headers: {
+          ...headers,
+          Accept: 'text/event-stream',
+        },
+        body: this.shouldIncludeBody(request.method) ? JSON.stringify(request.body) : undefined,
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      // Set SSE headers
+      response.status(proxyResponse.status);
+      response.setHeader('Content-Type', 'text/event-stream');
+      response.setHeader('Cache-Control', 'no-cache');
+      response.setHeader('Connection', 'keep-alive');
+      response.setHeader('X-Accel-Buffering', 'no');
+
+      // Forward rate limit headers if present
+      const rateLimitHeader = proxyResponse.headers.get('X-RateLimit-Remaining');
+      if (rateLimitHeader) {
+        response.setHeader('X-RateLimit-Remaining', rateLimitHeader);
+      }
+
+      // Check if response body exists and is streamable
+      if (!proxyResponse.body) {
+        this.logger.error('SSE response has no body');
+        response.end();
+        return;
+      }
+
+      // Stream the response
+      const reader = proxyResponse.body.getReader();
+      const decoder = new TextDecoder();
+
+      // Handle client disconnect
+      request.on('close', () => {
+        this.logger.debug('SSE client disconnected');
+        reader.cancel();
+      });
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+
+          if (done) {
+            this.logger.debug('SSE stream completed');
+            break;
+          }
+
+          const chunk = decoder.decode(value, { stream: true });
+          response.write(chunk);
+
+          // Flush the response to ensure immediate delivery
+          const resWithFlush = response as typeof response & { flush?: () => void };
+          if (typeof resWithFlush.flush === 'function') {
+            resWithFlush.flush();
+          }
+        }
+      } catch (streamError) {
+        if (streamError instanceof Error && streamError.name !== 'AbortError') {
+          this.logger.error(`SSE stream error: ${streamError.message}`);
+        }
+      } finally {
+        response.end();
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        this.logger.error(`SSE request timeout for ${request.url}`);
+        response.status(504).json({
+          success: false,
+          error: {
+            code: 'GATEWAY_TIMEOUT',
+            message: 'SSE stream timeout',
+          },
+          timestamp: new Date().toISOString(),
+          path: request.url,
+        });
+      } else {
+        this.logger.error(`SSE proxy error for ${request.url}:`, error);
+        response.status(502).json({
+          success: false,
+          error: {
+            code: 'BAD_GATEWAY',
+            message: 'Failed to connect to backend SSE endpoint',
           },
           timestamp: new Date().toISOString(),
           path: request.url,

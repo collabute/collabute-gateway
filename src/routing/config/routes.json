@@ -75,6 +75,7 @@
   ],
   "specialHandlers": {
     "/api/inngest": "webhook",
-    "/api/audio/meetings/*/chunks": "file-upload"
+    "/api/audio/meetings/*/chunks": "file-upload",
+    "/api/meetings/*/qa/stream": "sse"
   }
 }

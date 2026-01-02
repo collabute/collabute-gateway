@@ -16,14 +16,14 @@ export interface RouteConfig {
   routes: Array<{
     pattern: string;
     service: 'meeting' | 'task' | 'communication';
-    handlerType?: 'websocket' | 'webhook' | 'file-upload';
+    handlerType?: 'websocket' | 'webhook' | 'file-upload' | 'sse';
   }>;
   specialHandlers: Record<string, string>;
 }
 
 export interface RouteMatch {
   isPublic: boolean;
-  handlerType: 'standard' | 'websocket' | 'webhook' | 'file-upload';
+  handlerType: 'standard' | 'websocket' | 'webhook' | 'file-upload' | 'sse';
   service: 'meeting' | 'task' | 'communication';
   backendUrl: string;
   timeout: number;

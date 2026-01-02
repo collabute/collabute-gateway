@@ -83,10 +83,12 @@ export class StaticRouteRegistryService implements IRouteRegistry {
     return this.config.services.meeting.timeout;
   }
 
-  private getHandlerType(path: string): 'standard' | 'websocket' | 'webhook' | 'file-upload' {
+  private getHandlerType(
+    path: string,
+  ): 'standard' | 'websocket' | 'webhook' | 'file-upload' | 'sse' {
     for (const [pattern, type] of Object.entries(this.config.specialHandlers)) {
       if (this.matchesPattern(path, pattern)) {
-        return type as 'websocket' | 'webhook' | 'file-upload';
+        return type as 'websocket' | 'webhook' | 'file-upload' | 'sse';
       }
     }
     return 'standard';
