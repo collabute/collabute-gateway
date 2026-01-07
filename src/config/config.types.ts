@@ -25,6 +25,13 @@ export const ConfigSchema = z.object({
   // Internal service authentication (for service-to-service calls)
   INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
 
+  // Google OAuth (for calendar integration)
+  GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+
+  // Redis (for integration codes, caching)
+  REDIS_URL: z.string().url().optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 

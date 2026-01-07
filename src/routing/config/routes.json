@@ -12,6 +12,8 @@
     "/api/auth/desktop/login",
     "/api/auth/desktop/callback",
     "/api/auth/google/desktop/callback",
+    "/api/integrations/google-calendar/connect",
+    "/api/integrations/google-calendar/callback",
     "/api/slack/oauth/callback",
     "/api/linear/oauth/callback",
     "/api/inngest"
@@ -44,6 +46,10 @@
     },
     {
       "pattern": "/api/transcriptions*",
+      "service": "meeting"
+    },
+    {
+      "pattern": "/api/calendar*",
       "service": "meeting"
     },
     {

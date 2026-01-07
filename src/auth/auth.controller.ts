@@ -17,6 +17,7 @@ import {
   SESSION_VALIDATOR,
   type ISessionValidator,
 } from '@/session/interfaces/session-validator.interface';
+import { GoogleCalendarService } from '@/integrations/google/google-calendar.service';
 
 interface ValidateTokenRequest {
   token: string;
@@ -39,7 +40,10 @@ interface WorkOSOrganizationMembership {
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly googleCalendarService: GoogleCalendarService,
+  ) {}
 
   /**
    * GET /api/auth/session
@@ -204,10 +208,56 @@ export class AuthController {
           first_name: string | null;
           last_name: string | null;
         };
+        authentication_method?: string;
+        // Google OAuth tokens (nested under oauth_tokens in WorkOS response)
+        oauth_tokens?: {
+          access_token: string;
+          refresh_token?: string;
+          expires_at?: string;
+          scopes?: string[];
+        };
       };
 
-      this.logger.debug(`WorkOS auth response keys: ${Object.keys(tokenData).join(', ')}`);
-      this.logger.debug(`Access token (first 30): ${tokenData.access_token?.substring(0, 30)}...`);
+      this.logger.log(`WorkOS auth response keys: ${Object.keys(tokenData).join(', ')}`);
+
+      // OAuth tokens are nested under oauth_tokens object
+      const oauthTokens = tokenData.oauth_tokens;
+      this.logger.log(
+        `OAuth tokens present: access=${!!oauthTokens?.access_token}, refresh=${!!oauthTokens?.refresh_token}`,
+      );
+
+      // Store Google OAuth tokens if present (user logged in with Google)
+      if (oauthTokens?.refresh_token) {
+        this.logger.log(`Google OAuth tokens received for user ${tokenData.user.id}`);
+
+        try {
+          const expiresAt = oauthTokens.expires_at
+            ? new Date(oauthTokens.expires_at)
+            : new Date(Date.now() + 3600 * 1000); // Default 1 hour
+
+          // Use scopes from WorkOS if available, otherwise use defaults
+          const scopes = oauthTokens.scopes ?? [
+            'https://www.googleapis.com/auth/userinfo.email',
+            'https://www.googleapis.com/auth/userinfo.profile',
+            'https://www.googleapis.com/auth/calendar.readonly',
+          ];
+
+          await this.googleCalendarService.storeConnection(
+            tokenData.user.id,
+            tokenData.user.email,
+            tokenData.user.id, // We don't have Google user ID, use WorkOS ID
+            oauthTokens.refresh_token,
+            scopes,
+            expiresAt,
+            'workos', // Token source: from Google SSO login via WorkOS
+          );
+
+          this.logger.log(`Stored Google connection for user ${tokenData.user.id}`);
+        } catch (error) {
+          this.logger.error('Failed to store Google OAuth tokens:', error);
+          // Don't fail the login, just log the error
+        }
+      }
 
       // Encode user info for desktop app
       const userInfo = {
@@ -220,9 +270,12 @@ export class AuthController {
 
       const encodedUser = Buffer.from(JSON.stringify(userInfo)).toString('base64url');
 
+      // Include flag if Google Calendar is connected (check nested oauth_tokens)
+      const googleConnected = !!oauthTokens?.refresh_token;
+
       // Redirect to desktop app with token
-      const successUrl = `collabute://auth/callback?token=${tokenData.access_token}&user=${encodedUser}`;
-      this.logger.log(`Desktop auth success for: ${userInfo.email}`);
+      const successUrl = `collabute://auth/callback?token=${tokenData.access_token}&user=${encodedUser}&google_connected=${googleConnected}`;
+      this.logger.log(`Desktop auth success for: ${userInfo.email} (Google: ${googleConnected})`);
       return response.redirect(successUrl);
     } catch (err) {
       this.logger.error('Desktop callback error:', err);

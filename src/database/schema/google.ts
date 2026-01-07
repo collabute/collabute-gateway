@@ -22,9 +22,10 @@ export const googleIdentities = pgTable(
     lastRefreshedAt: timestamp('last_refreshed_at', { withTimezone: true }),
     tokenError: text('token_error'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    // Token source: 'workos' = from Google SSO login, 'direct' = from separate OAuth flow
+    tokenSource: text('token_source').$type<'workos' | 'direct'>().default('direct'),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -38,12 +39,9 @@ export const googleIdentities = pgTable(
   }),
 );
 
-export const googleIdentitiesRelations = relations(
-  googleIdentities,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [googleIdentities.userId],
-      references: [users.id],
-    }),
+export const googleIdentitiesRelations = relations(googleIdentities, ({ one }) => ({
+  user: one(users, {
+    fields: [googleIdentities.userId],
+    references: [users.id],
   }),
-);
+}));
