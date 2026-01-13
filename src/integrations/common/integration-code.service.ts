@@ -2,13 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { RedisService } from '@/redis/redis.service';
 
-export type IntegrationProvider =
-  | 'google-calendar'
-  | 'slack'
-  | 'linear'
-  | 'zoom'
-  | 'outlook'
-  | 'notion';
+// Note: 'google-calendar' removed - now handled by WorkOS Pipes
+export type IntegrationProvider = 'slack' | 'linear' | 'zoom' | 'outlook' | 'notion';
 
 interface IntegrationCodeData {
   userId: string;

@@ -19,7 +19,7 @@ export class HttpProxyService implements IBackendProxy {
   ) {}
 
   async proxyRequest(context: ProxyContext): Promise<void> {
-    const { request, response, requestId, userId, organizationId } = context;
+    const { request, response, requestId, userId, organizationId, userEmail, userName, organizationName } = context;
 
     const routeMatch = this.routeRegistry.getRouteMatch(request.path);
     // Strip /api prefix - backend services don't use it
@@ -37,6 +37,18 @@ export class HttpProxyService implements IBackendProxy {
 
     if (organizationId) {
       headers['X-Organization-ID'] = organizationId;
+    }
+
+    if (userEmail) {
+      headers['X-User-Email'] = userEmail;
+    }
+
+    if (userName) {
+      headers['X-User-Name'] = userName;
+    }
+
+    if (organizationName) {
+      headers['X-Organization-Name'] = organizationName;
     }
 
     this.logger.debug(

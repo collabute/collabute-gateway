@@ -1,12 +1,5 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
-import {
-  pgTable,
-  text,
-  timestamp,
-  boolean,
-  index,
-  uniqueIndex,
-} from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { createId } from './utils';
 
 export const user = pgTable('user', {
@@ -154,7 +147,6 @@ export const userRelations = relations(user, ({ one, many }) => ({
   members: many(member),
   invitations: many(invitation),
   slackIdentity: one(slackIdentities),
-  googleIdentity: one(googleIdentities),
   linearIdentities: many(linearIdentities),
   assignedTasks: many(tasks, { relationName: 'taskAssignee' }),
   createdTasks: many(tasks, { relationName: 'taskCreator' }),
@@ -162,7 +154,6 @@ export const userRelations = relations(user, ({ one, many }) => ({
 }));
 
 import { slackIdentities } from './slack';
-import { googleIdentities } from './google';
 import { linearIdentities } from './linear';
 import { tasks } from './tasks';
 import { meetingParticipants } from './meetings';

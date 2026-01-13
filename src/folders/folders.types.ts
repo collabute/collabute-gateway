@@ -1,0 +1,101 @@
+import { z } from 'zod';
+
+// Create folder request
+export const createFolderSchema = z.object({
+  name: z.string().min(1).max(100),
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default('#3B82F6'),
+  icon: z.string().max(50).optional(),
+});
+
+export type CreateFolderDto = z.infer<typeof createFolderSchema>;
+
+// Update folder request
+export const updateFolderSchema = z.object({
+  name: z.string().min(1).max(100).optional(),
+  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+  icon: z.string().max(50).nullable().optional(),
+  sortOrder: z.number().int().min(0).optional(),
+});
+
+export type UpdateFolderDto = z.infer<typeof updateFolderSchema>;
+
+// Add items to folder request
+export const folderItemSchema = z.object({
+  type: z.enum(['meeting', 'task', 'event']),
+  id: z.string().min(1),
+});
+
+export const addItemsToFolderSchema = z.object({
+  items: z.array(folderItemSchema).min(1).max(50),
+});
+
+export type FolderItem = z.infer<typeof folderItemSchema>;
+export type AddItemsToFolderDto = z.infer<typeof addItemsToFolderSchema>;
+
+// Folder counts response
+export interface FolderCounts {
+  meetings: number;
+  tasks: number;
+  events: number;
+}
+
+// Folder response
+export interface FolderResponse {
+  id: string;
+  name: string;
+  color: string;
+  icon: string | null;
+  sortOrder: number;
+  counts: FolderCounts;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// List folders response
+export interface ListFoldersResponse {
+  folders: FolderResponse[];
+}
+
+// Folder content item types (what's inside a folder)
+export interface FolderMeetingContent {
+  type: 'meeting';
+  id: string;
+  title: string | null;
+  source: string;
+  status: string;
+  scheduledStart: string | null;
+  actualStart: string | null;
+  actualEnd: string | null;
+  createdAt: string;
+  participantCount: number;
+  taskCount: number;
+  hasTranscription: boolean;
+}
+
+export interface FolderTaskContent {
+  type: 'task';
+  id: string;
+  title: string;
+  status: string;
+  priority: string;
+  createdAt: string;
+  meetingId: string | null;
+}
+
+export interface FolderEventContent {
+  type: 'event';
+  id: string;
+  title: string;
+  startTime: string;
+  endTime: string;
+  meetingUrl: string | null;
+  attendees: string[];
+}
+
+export type FolderContentItem = FolderMeetingContent | FolderTaskContent | FolderEventContent;
+
+export interface GetFolderItemsResponse {
+  items: FolderContentItem[];
+  total: number;
+  folder: FolderResponse;
+}

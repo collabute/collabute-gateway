@@ -27,6 +27,8 @@ export class GatewayController {
       requestId,
       userId: user?.id,
       organizationId: user?.activeOrganizationId ?? undefined,
+      userEmail: user?.email,
+      userName: user?.name ?? undefined,
     });
   }
 }

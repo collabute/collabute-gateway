@@ -35,14 +35,8 @@ export class IntegrationCodeController {
       throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
     }
 
-    const validProviders: IntegrationProvider[] = [
-      'google-calendar',
-      'slack',
-      'linear',
-      'zoom',
-      'outlook',
-      'notion',
-    ];
+    // Note: 'google-calendar' removed - now handled by WorkOS Pipes
+    const validProviders: IntegrationProvider[] = ['slack', 'linear', 'zoom', 'outlook', 'notion'];
 
     if (!validProviders.includes(body.provider)) {
       throw new HttpException('Invalid provider', HttpStatus.BAD_REQUEST);

@@ -9,7 +9,8 @@ import { CommonModule } from './common/common.module';
 import { GatewayModule } from './gateway/gateway.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
-import { GoogleModule } from './integrations/google/google.module';
+import { WidgetsModule } from './widgets/widgets.module';
+import { FoldersModule } from './folders/folders.module';
 
 @Module({
   imports: [
@@ -22,7 +23,8 @@ import { GoogleModule } from './integrations/google/google.module';
     CommonModule,
     HealthModule,
     AuthModule, // Auth routes must be before GatewayModule (catch-all)
-    GoogleModule, // Google integration routes
+    WidgetsModule, // Widget token generation for Pipes
+    FoldersModule, // User folders/collections for organizing data
     GatewayModule,
   ],
 })

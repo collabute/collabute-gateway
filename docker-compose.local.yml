@@ -40,6 +40,18 @@ services:
         condition: service_started
     command: ['bun', 'run', 'start:dev']
 
+  inngest:
+    image: inngest/inngest:latest
+    container_name: collabute-inngest-local
+    restart: unless-stopped
+    ports:
+      - '8288:8288'
+    environment:
+      - INNGEST_DEV=1
+    networks:
+      - collabute-local
+    command: ['inngest', 'dev', '-u', 'http://meeting:3001/api/inngest']
+
   meeting:
     build:
       context: ../collabute-meeting-service
@@ -54,6 +66,9 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
       - API_GATEWAY_URL=http://gateway:8080
       - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - INNGEST_DEV=1
+      - INNGEST_BASE_URL=http://inngest:8288
+      - REDIS_URL=redis://redis:6379
     env_file:
       - ../collabute-meeting-service/.env
     networks:
@@ -61,6 +76,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      inngest:
+        condition: service_started
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:3001/healthz']
       interval: 30s
@@ -118,7 +137,7 @@ services:
       retries: 3
 
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     container_name: collabute-postgres-local
     restart: unless-stopped
     ports:
@@ -137,10 +156,28 @@ services:
       timeout: 3s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: collabute-redis-local
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis-local-data:/data
+    networks:
+      - collabute-local
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
 networks:
   collabute-local:
     driver: bridge
 
 volumes:
   postgres-local-data:
+    driver: local
+  redis-local-data:
     driver: local

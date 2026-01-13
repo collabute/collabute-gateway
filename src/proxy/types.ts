@@ -12,4 +12,7 @@ export interface ProxyContext {
   requestId: string;
   userId?: string;
   organizationId?: string;
+  userEmail?: string;
+  userName?: string;
+  organizationName?: string;
 }
