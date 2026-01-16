@@ -11,6 +11,7 @@ import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
 import { WidgetsModule } from './widgets/widgets.module';
 import { FoldersModule } from './folders/folders.module';
+import { GoogleOAuthModule } from './google-oauth/google-oauth.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { FoldersModule } from './folders/folders.module';
     HealthModule,
     AuthModule, // Auth routes must be before GatewayModule (catch-all)
     WidgetsModule, // Widget token generation for Pipes
+    GoogleOAuthModule, // Direct Google OAuth for calendar
     FoldersModule, // User folders/collections for organizing data
     GatewayModule,
   ],

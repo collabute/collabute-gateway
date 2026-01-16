@@ -1,0 +1,170 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Headers,
+  HttpStatus,
+  HttpException,
+  Logger,
+} from '@nestjs/common';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { Public } from '@/common/decorators/public.decorator';
+import { ConfigService } from '@/config/config.service';
+import type { RequestUser } from '@/session/types';
+import { GoogleOAuthService } from './google-oauth.service';
+
+interface AuthUrlRequest {
+  redirectUri: string;
+}
+
+interface CallbackRequest {
+  code: string;
+  redirectUri: string;
+  state?: string;
+}
+
+interface GetAccessTokenRequest {
+  userId: string;
+}
+
+@Controller('api/google-oauth')
+export class GoogleOAuthController {
+  private readonly logger = new Logger(GoogleOAuthController.name);
+
+  constructor(
+    private readonly googleOAuth: GoogleOAuthService,
+    private readonly config: ConfigService,
+  ) {}
+
+  /**
+   * POST /api/google-oauth/auth-url
+   * Generate OAuth authorization URL for the current user
+   * Desktop app sends the localhost redirect URI it will listen on
+   */
+  @Post('auth-url')
+  async getAuthUrl(@CurrentUser() user: RequestUser, @Body() body: AuthUrlRequest) {
+    if (!body.redirectUri) {
+      throw new HttpException('redirectUri is required', HttpStatus.BAD_REQUEST);
+    }
+
+    // Validate redirect URI is localhost
+    if (!body.redirectUri.startsWith('http://127.0.0.1:') && !body.redirectUri.startsWith('http://localhost:')) {
+      throw new HttpException('redirectUri must be localhost', HttpStatus.BAD_REQUEST);
+    }
+
+    const { url, state } = this.googleOAuth.getAuthUrl(user.id, body.redirectUri);
+
+    this.logger.log(`Generated auth URL for user ${user.id} with redirect ${body.redirectUri}`);
+
+    return { url, state };
+  }
+
+  /**
+   * POST /api/google-oauth/callback
+   * Exchange authorization code for tokens
+   */
+  @Post('callback')
+  async handleCallback(
+    @CurrentUser() user: RequestUser,
+    @Body() body: CallbackRequest,
+  ) {
+    if (!body.code) {
+      throw new HttpException('Authorization code is required', HttpStatus.BAD_REQUEST);
+    }
+    if (!body.redirectUri) {
+      throw new HttpException('redirectUri is required', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      // Exchange code for tokens (redirectUri must match the one used in auth request)
+      const tokens = await this.googleOAuth.exchangeCode(body.code, body.redirectUri);
+
+      // Get user info to store the email
+      const userInfo = await this.googleOAuth.getUserInfo(tokens.access_token);
+
+      // Save tokens
+      await this.googleOAuth.saveTokens(user.id, tokens, userInfo.email);
+
+      this.logger.log(`Successfully connected Google account for user ${user.id}`);
+
+      return {
+        success: true,
+        email: userInfo.email,
+      };
+    } catch (error) {
+      this.logger.error(`OAuth callback failed for user ${user.id}:`, error);
+      throw new HttpException(
+        'Failed to complete Google OAuth',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * GET /api/google-oauth/status
+   * Check if user has connected Google account
+   */
+  @Get('status')
+  async getStatus(@CurrentUser() user: RequestUser) {
+    const status = await this.googleOAuth.isConnected(user.id);
+
+    return {
+      connected: status.connected,
+      email: status.email,
+    };
+  }
+
+  /**
+   * POST /api/google-oauth/disconnect
+   * Remove stored tokens
+   */
+  @Post('disconnect')
+  async disconnect(@CurrentUser() user: RequestUser) {
+    await this.googleOAuth.disconnect(user.id);
+
+    this.logger.log(`Disconnected Google account for user ${user.id}`);
+
+    return { success: true };
+  }
+
+  /**
+   * POST /api/google-oauth/access-token
+   * Internal endpoint for microservices to get access tokens
+   */
+  @Post('access-token')
+  @Public()
+  async getAccessToken(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: GetAccessTokenRequest,
+  ) {
+    // Validate internal service key
+    const expectedKey = this.config.get('INTERNAL_SERVICE_KEY');
+    if (!expectedKey || internalKey !== expectedKey) {
+      throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
+    }
+
+    if (!body.userId) {
+      throw new HttpException('userId is required', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const accessToken = await this.googleOAuth.getAccessToken(body.userId);
+
+      if (!accessToken) {
+        return {
+          accessToken: null,
+          error: 'not_connected',
+        };
+      }
+
+      return { accessToken };
+    } catch (error) {
+      this.logger.error(`Failed to get access token for user ${body.userId}:`, error);
+      throw new HttpException(
+        'Failed to get access token',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+}

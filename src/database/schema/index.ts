@@ -3,6 +3,7 @@ export * from './auth';
 export * from './audio';
 export * from './calendar';
 export * from './folders';
+export * from './google-oauth';
 export * from './linear';
 export * from './meetings';
 export * from './notifications';

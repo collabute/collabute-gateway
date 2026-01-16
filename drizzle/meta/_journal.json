@@ -8,6 +8,41 @@
       "when": 1767169745424,
       "tag": "0000_narrow_gorilla_man",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1736459105000,
+      "tag": "0001_add_folders",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1736617800000,
+      "tag": "0002_add_meeting_summaries",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1737039060000,
+      "tag": "0003_add_meeting_created_by",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1737044880000,
+      "tag": "0004_add_meeting_conversations",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1737045420000,
+      "tag": "0005_add_calendar_sync_org_id",
+      "breakpoints": true
     }
   ]
 }

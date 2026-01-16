@@ -251,10 +251,7 @@ export class AuthController {
 
   @Post('token/refresh')
   @Public()
-  async refreshToken(
-    @Body() body: { refreshToken: string },
-    @Res() response: Response,
-  ) {
+  async refreshToken(@Body() body: { refreshToken: string }, @Res() response: Response) {
     const { refreshToken } = body;
 
     if (!refreshToken) {

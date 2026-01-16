@@ -1,4 +1,5 @@
-import { Controller, Post, Body, Headers, Logger, HttpStatus, HttpException } from '@nestjs/common';
+import { Controller, Post, Get, Body, Headers, Logger, HttpStatus, HttpException, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { WorkOS } from '@workos-inc/node';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
@@ -150,17 +151,40 @@ export class WidgetsController {
     }
 
     try {
-      // Get access token from WorkOS Pipes
-      const result = await this.workos.pipes.getAccessToken({
+      this.logger.debug(
+        `Requesting Pipes token: userId=${body.userId}, orgId=${body.organizationId ?? 'none'}, provider=${body.provider}`,
+      );
+
+      // Try with organizationId first if provided, then without
+      // WorkOS Pipes connections can be user-scoped or org-scoped
+      let result = await this.workos.pipes.getAccessToken({
         userId: body.userId,
         organizationId: body.organizationId,
         provider: body.provider,
       });
 
+      this.logger.debug(
+        `Pipes result (with org): active=${result.active}, error=${!result.active ? result.error : 'none'}`,
+      );
+
+      // If not active with org, try without org (user-level connection)
+      if (!result.active && body.organizationId) {
+        this.logger.debug('Trying without organizationId...');
+        result = await this.workos.pipes.getAccessToken({
+          userId: body.userId,
+          provider: body.provider,
+        });
+        this.logger.debug(
+          `Pipes result (no org): active=${result.active}, error=${!result.active ? result.error : 'none'}`,
+        );
+      }
+
       // Check if connection is active
       if (!result.active) {
         // Connection is not active - user needs to connect or reauthorize
-        this.logger.warn(`Pipes connection not active for user ${body.userId}: ${result.error}`);
+        this.logger.warn(
+          `Pipes connection not active for user ${body.userId}, org ${body.organizationId ?? 'none'}: ${result.error}`,
+        );
         return {
           accessToken: null,
           error: result.error,
@@ -195,6 +219,64 @@ export class WidgetsController {
 
       throw new HttpException('Failed to get access token', HttpStatus.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * GET /api/widgets/pipes-status
+   * Debug endpoint to check Pipes connection status for the current user
+   */
+  @Get('pipes-status')
+  async getPipesStatus(@Req() request: Request) {
+    const authHeader = request.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
+    }
+
+    const accessToken = authHeader.slice(7);
+    const user = await this.validateAccessToken(accessToken);
+
+    if (!user) {
+      throw new HttpException('Invalid token', HttpStatus.UNAUTHORIZED);
+    }
+
+    const providers = ['google_calendar'];
+    const results: Record<string, unknown> = {
+      userId: user.id,
+      organizationId: user.organizationId,
+    };
+
+    for (const provider of providers) {
+      try {
+        // Try with org
+        const resultWithOrg = await this.workos.pipes.getAccessToken({
+          userId: user.id,
+          organizationId: user.organizationId ?? undefined,
+          provider,
+        });
+
+        results[`${provider}_with_org`] = {
+          active: resultWithOrg.active,
+          error: !resultWithOrg.active ? resultWithOrg.error : null,
+        };
+
+        // Try without org
+        const resultNoOrg = await this.workos.pipes.getAccessToken({
+          userId: user.id,
+          provider,
+        });
+
+        results[`${provider}_no_org`] = {
+          active: resultNoOrg.active,
+          error: !resultNoOrg.active ? resultNoOrg.error : null,
+        };
+      } catch (error) {
+        results[provider] = {
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+
+    return results;
   }
 
   /**

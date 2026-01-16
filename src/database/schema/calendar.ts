@@ -96,6 +96,9 @@ export const calendarSyncState = pgTable(
 
     userId: text('user_id').notNull().unique(),
 
+    // Organization ID needed for WorkOS Pipes token retrieval
+    organizationId: text('organization_id'),
+
     // Google's sync token for incremental sync
     syncToken: text('sync_token'),
 
