@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import { json } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { AppModule } from './app.module';
@@ -12,10 +13,23 @@ async function bootstrap() {
 
   const app = await NestFactory.create(AppModule, {
     logger: ['error', 'warn', 'log', 'debug'],
+    rawBody: true, // Enable raw body access
   });
 
   const configService = app.get(ConfigService);
   const wsProxyService = app.get(WebSocketProxyService);
+
+  // JSON body parser with raw body preservation for webhooks
+  app.use(
+    json({
+      verify: (req: any, _res, buf) => {
+        // Store raw body for webhook signature verification
+        if (req.url?.startsWith('/api/webhooks/') || req.url?.startsWith('/api/inngest')) {
+          req.rawBody = buf;
+        }
+      },
+    }),
+  );
 
   app.use(cookieParser());
 

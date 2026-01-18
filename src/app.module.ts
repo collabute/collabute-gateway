@@ -12,6 +12,7 @@ import { AuthModule } from './auth/auth.module';
 import { WidgetsModule } from './widgets/widgets.module';
 import { FoldersModule } from './folders/folders.module';
 import { GoogleOAuthModule } from './google-oauth/google-oauth.module';
+import { InboxModule } from './inbox/inbox.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { GoogleOAuthModule } from './google-oauth/google-oauth.module';
     WidgetsModule, // Widget token generation for Pipes
     GoogleOAuthModule, // Direct Google OAuth for calendar
     FoldersModule, // User folders/collections for organizing data
+    InboxModule, // User inbox notifications
     GatewayModule,
   ],
 })

@@ -54,6 +54,70 @@ export const linearSyncStatusEnum = pgEnum('LinearSyncStatus', [
   'FAILED',
 ]);
 
+// Task Provider enums (for multi-provider support)
+export const taskProviderTypeEnum = pgEnum('TaskProviderType', [
+  'LINEAR',
+  'JIRA',
+  'ASANA',
+  'MONDAY',
+]);
+
+export const normalizedTaskStatusEnum = pgEnum('NormalizedTaskStatus', [
+  'BACKLOG',
+  'TODO',
+  'IN_PROGRESS',
+  'IN_REVIEW',
+  'DONE',
+  'CANCELLED',
+]);
+
+export const normalizedTaskPriorityEnum = pgEnum('NormalizedTaskPriority', [
+  'NONE',
+  'LOW',
+  'MEDIUM',
+  'HIGH',
+  'URGENT',
+]);
+
+export const suggestionTypeEnum = pgEnum('SuggestionType', [
+  'CREATE_TASK',
+  'UPDATE_TASK',
+  'CHANGE_STATUS',
+  'CHANGE_PRIORITY',
+  'UPDATE_DUE_DATE',
+  'ASSIGN_TASK',
+  'ADD_COMMENT',
+  'LINK_TASKS',
+]);
+
+export const suggestionStatusEnum = pgEnum('SuggestionStatus', [
+  'PENDING',
+  'APPROVED',
+  'REJECTED',
+  'EXPIRED',
+  'EXECUTED',
+  'FAILED',
+]);
+
+// User inbox notification types
+export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
+  'SUGGESTION_CREATED',
+  'TASK_APPROVED',
+  'TASK_UPDATED',
+  'TASK_CREATED',
+  'MEETING_COMPLETED',
+  'TRANSCRIPT_READY',
+  'SYNC_COMPLETED',
+]);
+
+// Source type for notifications
+export const notificationSourceTypeEnum = pgEnum('NotificationSourceType', [
+  'MEETING',
+  'SUGGESTION',
+  'EXTERNAL_TASK',
+  'SYSTEM',
+]);
+
 // TypeScript types from enums
 export type MeetingSource = (typeof meetingSourceEnum.enumValues)[number];
 export type MeetingStatus = (typeof meetingStatusEnum.enumValues)[number];
@@ -65,3 +129,14 @@ export type NotificationStatus =
   (typeof notificationStatusEnum.enumValues)[number];
 export type AudioChunkStatus = (typeof audioChunkStatusEnum.enumValues)[number];
 export type LinearSyncStatus = (typeof linearSyncStatusEnum.enumValues)[number];
+export type TaskProviderType = (typeof taskProviderTypeEnum.enumValues)[number];
+export type NormalizedTaskStatus =
+  (typeof normalizedTaskStatusEnum.enumValues)[number];
+export type NormalizedTaskPriority =
+  (typeof normalizedTaskPriorityEnum.enumValues)[number];
+export type SuggestionType = (typeof suggestionTypeEnum.enumValues)[number];
+export type SuggestionStatus = (typeof suggestionStatusEnum.enumValues)[number];
+export type UserNotificationType =
+  (typeof userNotificationTypeEnum.enumValues)[number];
+export type NotificationSourceType =
+  (typeof notificationSourceTypeEnum.enumValues)[number];

@@ -12,11 +12,8 @@ export const googleOAuthTokens = pgTable(
   {
     id: text('id').primaryKey().$defaultFn(createId),
 
-    // User this token belongs to
-    userId: text('user_id')
-      .notNull()
-      .unique()
-      .references(() => user.id, { onDelete: 'cascade' }),
+    // User this token belongs to (WorkOS user ID, not FK since users are external)
+    userId: text('user_id').notNull().unique(),
 
     // OAuth tokens
     accessToken: text('access_token').notNull(),

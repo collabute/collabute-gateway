@@ -16,7 +16,8 @@
     "/api/integrations/google-calendar/callback",
     "/api/slack/oauth/callback",
     "/api/linear/oauth/callback",
-    "/api/inngest"
+    "/api/inngest",
+    "/api/webhooks/linear"
   ],
   "services": {
     "meeting": {
@@ -66,7 +67,19 @@
       "service": "task"
     },
     {
+      "pattern": "/api/suggestions*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/external-tasks*",
+      "service": "task"
+    },
+    {
       "pattern": "/api/linear*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/webhooks/linear",
       "service": "task"
     },
     {
@@ -85,6 +98,7 @@
   ],
   "specialHandlers": {
     "/api/inngest": "webhook",
+    "/api/webhooks/linear": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse"

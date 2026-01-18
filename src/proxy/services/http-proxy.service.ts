@@ -68,10 +68,13 @@ export class HttpProxyService implements IBackendProxy {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), routeMatch.timeout);
 
+      // Use raw body for webhooks to preserve exact bytes for signature verification
+      const requestBody = this.getRequestBody(request, routeMatch.handlerType);
+
       const proxyResponse = await fetch(targetUrl, {
         method: request.method,
         headers,
-        body: this.shouldIncludeBody(request.method) ? JSON.stringify(request.body) : undefined,
+        body: this.shouldIncludeBody(request.method) ? requestBody : undefined,
         signal: controller.signal,
       });
 
@@ -257,5 +260,24 @@ export class HttpProxyService implements IBackendProxy {
 
   private shouldIncludeBody(method: string): boolean {
     return ['POST', 'PUT', 'PATCH'].includes(method.toUpperCase());
+  }
+
+  /**
+   * Get request body - use raw body for webhooks, JSON stringify for others
+   */
+  private getRequestBody(
+    request: ProxyContext['request'],
+    handlerType?: string,
+  ): string | undefined {
+    // For webhooks, use raw body to preserve exact bytes for signature verification
+    if (handlerType === 'webhook') {
+      const rawBody = (request as any).rawBody as Buffer | undefined;
+      if (rawBody) {
+        return rawBody.toString('utf-8');
+      }
+    }
+
+    // Default: JSON stringify the parsed body
+    return JSON.stringify(request.body);
   }
 }

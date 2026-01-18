@@ -98,6 +98,8 @@ services:
       - NODE_ENV=development
       - PORT=3004
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - APP_URL=http://localhost:8080
+      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
     env_file:
       - ../collabute-task-management-service/.env
     networks:
