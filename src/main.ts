@@ -27,7 +27,8 @@ async function bootstrap() {
         if (
           req.url?.startsWith('/api/webhooks/') ||
           req.url?.startsWith('/api/inngest') ||
-          req.url?.startsWith('/api/slack/')
+          req.url?.startsWith('/api/slack/') ||
+          req.url?.startsWith('/slack/')
         ) {
           req.rawBody = buf;
         }

@@ -18,6 +18,10 @@
     "/api/slack/events",
     "/api/slack/commands",
     "/api/slack/interactive",
+    "/slack/oauth/callback",
+    "/slack/events",
+    "/slack/commands",
+    "/slack/interactive",
     "/api/linear/oauth/callback",
     "/api/inngest",
     "/api/webhooks/linear"
@@ -90,6 +94,10 @@
       "service": "communication"
     },
     {
+      "pattern": "/slack*",
+      "service": "communication"
+    },
+    {
       "pattern": "/api/notifications*",
       "service": "communication"
     },
@@ -105,6 +113,9 @@
     "/api/slack/events": "webhook",
     "/api/slack/commands": "webhook",
     "/api/slack/interactive": "webhook",
+    "/slack/events": "webhook",
+    "/slack/commands": "webhook",
+    "/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse"
