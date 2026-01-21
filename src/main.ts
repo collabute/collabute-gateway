@@ -24,7 +24,11 @@ async function bootstrap() {
     json({
       verify: (req: any, _res, buf) => {
         // Store raw body for webhook signature verification
-        if (req.url?.startsWith('/api/webhooks/') || req.url?.startsWith('/api/inngest')) {
+        if (
+          req.url?.startsWith('/api/webhooks/') ||
+          req.url?.startsWith('/api/inngest') ||
+          req.url?.startsWith('/api/slack/')
+        ) {
           req.rawBody = buf;
         }
       },
