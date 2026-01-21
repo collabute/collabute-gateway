@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   UnauthorizedException,
   Inject,
+  Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
@@ -22,6 +23,8 @@ import { PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
+  private readonly logger = new Logger(AuthGuard.name);
+
   constructor(
     private readonly reflector: Reflector,
     private readonly sessionExtraction: SessionExtractionService,
@@ -40,8 +43,11 @@ export class AuthGuard implements CanActivate {
     ]);
 
     const request = context.switchToHttp().getRequest<Request>();
+    const isPublicRoute = this.routeRegistry.isPublicRoute(request.path);
 
-    if (isPublic || this.routeRegistry.isPublicRoute(request.path)) {
+    this.logger.debug(`AuthGuard check: path=${request.path}, isPublicDecorator=${isPublic}, isPublicRoute=${isPublicRoute}`);
+
+    if (isPublic || isPublicRoute) {
       return true;
     }
 
