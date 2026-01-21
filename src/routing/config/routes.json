@@ -15,6 +15,9 @@
     "/api/integrations/google-calendar/connect",
     "/api/integrations/google-calendar/callback",
     "/api/slack/oauth/callback",
+    "/api/slack/events",
+    "/api/slack/commands",
+    "/api/slack/interactive",
     "/api/linear/oauth/callback",
     "/api/inngest",
     "/api/webhooks/linear"
@@ -99,6 +102,9 @@
   "specialHandlers": {
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
+    "/api/slack/events": "webhook",
+    "/api/slack/commands": "webhook",
+    "/api/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse"
