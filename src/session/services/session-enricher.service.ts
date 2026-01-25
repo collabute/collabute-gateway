@@ -148,7 +148,13 @@ export class SessionEnricherService implements ISessionEnricher {
       email: string;
       name: string | null;
       organizationId: string | null;
-      membership: { id: string; organizationId: string; userId: string; role: string; createdAt: Date } | null;
+      membership: {
+        id: string;
+        organizationId: string;
+        userId: string;
+        role: string;
+        createdAt: Date;
+      } | null;
     },
   ): RequestUser {
     const now = new Date();

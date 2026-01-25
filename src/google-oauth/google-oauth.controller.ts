@@ -49,7 +49,10 @@ export class GoogleOAuthController {
     }
 
     // Validate redirect URI is localhost
-    if (!body.redirectUri.startsWith('http://127.0.0.1:') && !body.redirectUri.startsWith('http://localhost:')) {
+    if (
+      !body.redirectUri.startsWith('http://127.0.0.1:') &&
+      !body.redirectUri.startsWith('http://localhost:')
+    ) {
       throw new HttpException('redirectUri must be localhost', HttpStatus.BAD_REQUEST);
     }
 
@@ -65,10 +68,7 @@ export class GoogleOAuthController {
    * Exchange authorization code for tokens
    */
   @Post('callback')
-  async handleCallback(
-    @CurrentUser() user: RequestUser,
-    @Body() body: CallbackRequest,
-  ) {
+  async handleCallback(@CurrentUser() user: RequestUser, @Body() body: CallbackRequest) {
     if (!body.code) {
       throw new HttpException('Authorization code is required', HttpStatus.BAD_REQUEST);
     }
@@ -94,10 +94,7 @@ export class GoogleOAuthController {
       };
     } catch (error) {
       this.logger.error(`OAuth callback failed for user ${user.id}:`, error);
-      throw new HttpException(
-        'Failed to complete Google OAuth',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+      throw new HttpException('Failed to complete Google OAuth', HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 
@@ -161,10 +158,7 @@ export class GoogleOAuthController {
       return { accessToken };
     } catch (error) {
       this.logger.error(`Failed to get access token for user ${body.userId}:`, error);
-      throw new HttpException(
-        'Failed to get access token',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
+      throw new HttpException('Failed to get access token', HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 }

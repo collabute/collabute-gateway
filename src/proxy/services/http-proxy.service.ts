@@ -19,7 +19,16 @@ export class HttpProxyService implements IBackendProxy {
   ) {}
 
   async proxyRequest(context: ProxyContext): Promise<void> {
-    const { request, response, requestId, userId, organizationId, userEmail, userName, organizationName } = context;
+    const {
+      request,
+      response,
+      requestId,
+      userId,
+      organizationId,
+      userEmail,
+      userName,
+      organizationName,
+    } = context;
 
     const routeMatch = this.routeRegistry.getRouteMatch(request.path);
     // Strip /api prefix - backend services don't use it
@@ -271,7 +280,7 @@ export class HttpProxyService implements IBackendProxy {
   ): string | undefined {
     // For webhooks, use raw body to preserve exact bytes for signature verification
     if (handlerType === 'webhook') {
-      const rawBody = (request as any).rawBody as Buffer | undefined;
+      const rawBody = (request as Request & { rawBody?: Buffer }).rawBody;
       if (rawBody) {
         return rawBody.toString('utf-8');
       }

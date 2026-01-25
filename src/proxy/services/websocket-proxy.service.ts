@@ -39,9 +39,7 @@ export class WebSocketProxyService {
     const backendWsUrl = routeMatch.backendUrl.replace(/^http/, 'ws');
     const targetUrl = `${backendWsUrl}${path}`;
 
-    this.logger.log(
-      `WebSocket upgrade: ${path} -> ${routeMatch.service} service at ${targetUrl}`,
-    );
+    this.logger.log(`WebSocket upgrade: ${path} -> ${routeMatch.service} service at ${targetUrl}`);
 
     try {
       // Create WebSocket connection to backend

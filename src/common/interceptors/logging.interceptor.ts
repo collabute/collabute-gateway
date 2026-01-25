@@ -1,10 +1,4 @@
-import {
-  Injectable,
-  NestInterceptor,
-  ExecutionContext,
-  CallHandler,
-  Logger,
-} from '@nestjs/common';
+import { Injectable, NestInterceptor, ExecutionContext, CallHandler, Logger } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import type { Request, Response } from 'express';
@@ -19,7 +13,7 @@ export class LoggingInterceptor implements NestInterceptor {
     const request = ctx.getRequest<Request>();
     const response = ctx.getResponse<Response>();
 
-    const requestId = request.headers['x-request-id'] as string || uuidv4();
+    const requestId = (request.headers['x-request-id'] as string) || uuidv4();
     request.headers['x-request-id'] = requestId;
 
     const { method, url, ip } = request;
@@ -34,9 +28,7 @@ export class LoggingInterceptor implements NestInterceptor {
         next: () => {
           const { statusCode } = response;
           const duration = Date.now() - startTime;
-          this.logger.log(
-            `← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`,
-          );
+          this.logger.log(`← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`);
         },
         error: (error) => {
           const duration = Date.now() - startTime;

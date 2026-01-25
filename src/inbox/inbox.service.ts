@@ -66,12 +66,7 @@ export class InboxService {
     const [result] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(userNotifications)
-      .where(
-        and(
-          eq(userNotifications.userId, userId),
-          eq(userNotifications.read, false),
-        ),
-      );
+      .where(and(eq(userNotifications.userId, userId), eq(userNotifications.read, false)));
 
     return result?.count ?? 0;
   }
@@ -107,12 +102,7 @@ export class InboxService {
         read: true,
         readAt: new Date(),
       })
-      .where(
-        and(
-          eq(userNotifications.userId, userId),
-          eq(userNotifications.read, false),
-        ),
-      );
+      .where(and(eq(userNotifications.userId, userId), eq(userNotifications.read, false)));
 
     const count = result.rowCount ?? 0;
     this.logger.log(`Marked all ${count} notifications as read for user ${userId}`);
@@ -120,21 +110,13 @@ export class InboxService {
     return count;
   }
 
-  async getById(
-    notificationId: string,
-    userId: string,
-  ): Promise<InboxNotificationResponse | null> {
+  async getById(notificationId: string, userId: string): Promise<InboxNotificationResponse | null> {
     const db = this.drizzle.db;
 
     const [notification] = await db
       .select()
       .from(userNotifications)
-      .where(
-        and(
-          eq(userNotifications.id, notificationId),
-          eq(userNotifications.userId, userId),
-        ),
-      )
+      .where(and(eq(userNotifications.id, notificationId), eq(userNotifications.userId, userId)))
       .limit(1);
 
     if (!notification) return null;
@@ -147,12 +129,7 @@ export class InboxService {
 
     const result = await db
       .delete(userNotifications)
-      .where(
-        and(
-          eq(userNotifications.id, notificationId),
-          eq(userNotifications.userId, userId),
-        ),
-      )
+      .where(and(eq(userNotifications.id, notificationId), eq(userNotifications.userId, userId)))
       .returning({ id: userNotifications.id });
 
     return result.length > 0;

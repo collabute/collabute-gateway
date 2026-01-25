@@ -1,4 +1,14 @@
-import { Controller, Post, Get, Body, Headers, Logger, HttpStatus, HttpException, Req } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  Headers,
+  Logger,
+  HttpStatus,
+  HttpException,
+  Req,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { WorkOS } from '@workos-inc/node';
 import { ConfigService } from '@/config/config.service';

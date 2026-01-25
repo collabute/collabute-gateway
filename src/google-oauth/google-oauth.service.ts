@@ -25,8 +25,8 @@ export class GoogleOAuthService {
   private readonly clientId: string;
   private readonly clientSecret: string;
   private readonly scopes = [
-    'https://www.googleapis.com/auth/calendar',        // Full calendar access
-    'https://www.googleapis.com/auth/gmail.readonly',  // Read emails
+    'https://www.googleapis.com/auth/calendar', // Full calendar access
+    'https://www.googleapis.com/auth/gmail.readonly', // Read emails
     'https://www.googleapis.com/auth/userinfo.email',
   ];
 
@@ -44,7 +44,9 @@ export class GoogleOAuthService {
    * @param redirectUri Localhost redirect URI from desktop app (e.g., http://127.0.0.1:PORT/callback)
    */
   getAuthUrl(userId: string, redirectUri: string): { url: string; state: string } {
-    const state = Buffer.from(JSON.stringify({ userId, redirectUri, ts: Date.now() })).toString('base64url');
+    const state = Buffer.from(JSON.stringify({ userId, redirectUri, ts: Date.now() })).toString(
+      'base64url',
+    );
 
     const params = new URLSearchParams({
       client_id: this.clientId,
@@ -111,11 +113,7 @@ export class GoogleOAuthService {
   /**
    * Save tokens to database
    */
-  async saveTokens(
-    userId: string,
-    tokens: GoogleTokenResponse,
-    email?: string,
-  ): Promise<void> {
+  async saveTokens(userId: string, tokens: GoogleTokenResponse, email?: string): Promise<void> {
     const db = this.drizzle.db;
     const expiresAt = new Date(Date.now() + tokens.expires_in * 1000);
 

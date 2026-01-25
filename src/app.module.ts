@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from './config/config.module';
 import { DatabaseModule } from './database/database.module';
 import { RedisModule } from './redis/redis.module';
+import { ContextGraphModule } from './context-graph/context-graph.module';
 import { SessionModule } from './session/session.module';
 import { RoutingModule } from './routing/routing.module';
 import { ProxyModule } from './proxy/proxy.module';
@@ -19,6 +20,7 @@ import { InboxModule } from './inbox/inbox.module';
     ConfigModule,
     DatabaseModule,
     RedisModule,
+    ContextGraphModule, // Neo4j context graph for AI agents
     SessionModule,
     RoutingModule,
     ProxyModule,

@@ -15,10 +15,7 @@ import {
   type ISessionValidator,
   type ISessionEnricher,
 } from '@/session/interfaces/session-validator.interface';
-import {
-  ROUTE_REGISTRY,
-  type IRouteRegistry,
-} from '@/routing/interfaces/route-registry.interface';
+import { ROUTE_REGISTRY, type IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import { PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
@@ -45,7 +42,9 @@ export class AuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     const isPublicRoute = this.routeRegistry.isPublicRoute(request.path);
 
-    this.logger.debug(`AuthGuard check: path=${request.path}, isPublicDecorator=${isPublic}, isPublicRoute=${isPublicRoute}`);
+    this.logger.debug(
+      `AuthGuard check: path=${request.path}, isPublicDecorator=${isPublic}, isPublicRoute=${isPublicRoute}`,
+    );
 
     if (isPublic || isPublicRoute) {
       return true;

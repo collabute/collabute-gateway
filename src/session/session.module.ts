@@ -3,10 +3,7 @@ import { SessionExtractionService } from './services/session-extraction.service'
 import { WorkOSSessionValidatorService } from './services/workos-session-validator.service';
 import { SessionEnricherService } from './services/session-enricher.service';
 import { JITProvisioningService } from './services/jit-provisioning.service';
-import {
-  SESSION_VALIDATOR,
-  SESSION_ENRICHER,
-} from './interfaces/session-validator.interface';
+import { SESSION_VALIDATOR, SESSION_ENRICHER } from './interfaces/session-validator.interface';
 import { DatabaseModule } from '@/database/database.module';
 import { ConfigModule } from '@/config/config.module';
 

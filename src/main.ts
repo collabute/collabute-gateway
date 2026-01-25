@@ -22,7 +22,7 @@ async function bootstrap() {
   // JSON body parser with raw body preservation for webhooks
   app.use(
     json({
-      verify: (req: any, _res, buf) => {
+      verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
         // Store raw body for webhook signature verification
         if (
           req.url?.startsWith('/api/webhooks/') ||

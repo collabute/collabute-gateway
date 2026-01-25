@@ -32,6 +32,11 @@ export const ConfigSchema = z.object({
   // Redis (for integration codes, caching)
   REDIS_URL: z.string().url().optional(),
 
+  // Neo4j (for context graph)
+  NEO4J_URI: z.string().optional(),
+  NEO4J_USERNAME: z.string().optional(),
+  NEO4J_PASSWORD: z.string().optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 

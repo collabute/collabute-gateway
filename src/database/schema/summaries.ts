@@ -1,10 +1,4 @@
-import {
-  pgTable,
-  text,
-  timestamp,
-  index,
-  customType,
-} from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, index, customType } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createId } from './utils';
 import { transcriptions } from './transcriptions';
@@ -35,9 +29,7 @@ export const meetingSummaries = pgTable(
     embeddingModel: text('embedding_model'),
 
     processedAt: timestamp('processed_at', { withTimezone: true }).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -46,18 +38,13 @@ export const meetingSummaries = pgTable(
     transcriptionId: text('transcription_id').notNull().unique(),
   },
   (table) => ({
-    transcriptionIdIdx: index('meeting_summaries_transcription_id_idx').on(
-      table.transcriptionId,
-    ),
+    transcriptionIdIdx: index('meeting_summaries_transcription_id_idx').on(table.transcriptionId),
   }),
 );
 
-export const meetingSummariesRelations = relations(
-  meetingSummaries,
-  ({ one }) => ({
-    transcription: one(transcriptions, {
-      fields: [meetingSummaries.transcriptionId],
-      references: [transcriptions.id],
-    }),
+export const meetingSummariesRelations = relations(meetingSummaries, ({ one }) => ({
+  transcription: one(transcriptions, {
+    fields: [meetingSummaries.transcriptionId],
+    references: [transcriptions.id],
   }),
-);
+}));

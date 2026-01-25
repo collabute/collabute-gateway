@@ -1,0 +1,323 @@
+import { Controller, Post, Body, Headers, Logger, HttpStatus, HttpException } from '@nestjs/common';
+import { ConfigService } from '@/config/config.service';
+import { Public } from '@/common/decorators/public.decorator';
+import { GraphRAGService, type RetrievedContext } from './services/graph-rag.service';
+
+interface GetUserContextRequest {
+  userId: string;
+  organizationId: string;
+}
+
+interface GetUserContextResponse {
+  recentMeetings: Array<{
+    id: string;
+    title: string;
+    summary?: string;
+    startTime: string;
+  }>;
+  pendingTasks: Array<{
+    id: string;
+    title: string;
+    status: string;
+    priority: string;
+  }>;
+  recentDecisions: Array<{
+    id: string;
+    title: string;
+    description: string;
+    decisionType: string;
+  }>;
+  frequentTopics: Array<{
+    id: string;
+    name: string;
+  }>;
+}
+
+interface RetrieveContextRequest {
+  query: string;
+  embedding: number[];
+  userId: string;
+  organizationId: string;
+  maxResults?: number;
+}
+
+interface GetSuggestionContextRequest {
+  userId: string;
+  organizationId: string;
+  meetingId: string;
+  meetingTopic?: string;
+}
+
+interface SuggestionOutcome {
+  type: string;
+  title: string;
+  outcome: 'approved' | 'rejected' | 'modified';
+  modifications?: string[];
+}
+
+interface UserSuggestionPreferences {
+  priorityBias?: 'increase' | 'decrease';
+  prefersVerbStartTitles?: boolean;
+  averageModificationRate?: number;
+}
+
+interface GetSuggestionContextResponse {
+  recentDecisions: Array<{
+    id: string;
+    title: string;
+    description: string;
+    decisionType: string;
+    madeAt: string;
+  }>;
+  pastSuggestionOutcomes: SuggestionOutcome[];
+  userPreferences: UserSuggestionPreferences;
+}
+
+interface GetExistingDecisionsRequest {
+  organizationId: string;
+  timeWindowDays?: number;
+  limit?: number;
+}
+
+interface ExistingDecision {
+  id: string;
+  title: string;
+  description: string;
+  decisionType: string;
+  sourceType: string;
+  sourceId?: string;
+  madeAt: string;
+}
+
+interface GetExistingDecisionsResponse {
+  decisions: ExistingDecision[];
+}
+
+/**
+ * Internal context controller for service-to-service communication.
+ * These endpoints are protected by INTERNAL_SERVICE_KEY and should only be
+ * accessible from within the internal network.
+ */
+@Controller('internal/context')
+export class InternalContextController {
+  private readonly logger = new Logger(InternalContextController.name);
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly graphRAG: GraphRAGService,
+  ) {}
+
+  private validateInternalKey(internalKey: string | undefined): void {
+    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
+
+    if (!expectedKey) {
+      this.logger.error('INTERNAL_SERVICE_KEY not configured');
+      throw new HttpException(
+        'Internal authentication not configured',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    if (!internalKey || internalKey !== expectedKey) {
+      this.logger.warn('Invalid internal service key provided');
+      throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
+    }
+  }
+
+  /**
+   * POST /internal/context/user
+   * Get user's contextual information for AI chat enrichment.
+   * Returns recent meetings, pending tasks, recent decisions, and frequent topics.
+   */
+  @Post('user')
+  @Public()
+  async getUserContext(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: GetUserContextRequest,
+  ): Promise<GetUserContextResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.userId || !body.organizationId) {
+      throw new HttpException('userId and organizationId are required', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const context = await this.graphRAG.getUserContext(body.userId, body.organizationId);
+
+      this.logger.debug(
+        `Retrieved user context: ${context.recentMeetings.length} meetings, ` +
+          `${context.pendingTasks.length} tasks, ${context.recentDecisions.length} decisions`,
+      );
+
+      return {
+        recentMeetings: context.recentMeetings.map((m) => ({
+          id: m.id,
+          title: m.title,
+          summary: m.summary,
+          startTime: m.startTime,
+        })),
+        pendingTasks: context.pendingTasks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          priority: t.priority,
+        })),
+        recentDecisions: context.recentDecisions.map((d) => ({
+          id: d.id,
+          title: d.title,
+          description: d.description,
+          decisionType: d.decisionType,
+        })),
+        frequentTopics: context.frequentTopics.map((t) => ({
+          id: t.id,
+          name: t.name,
+        })),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to get user context: ${message}`);
+      throw new HttpException('Failed to retrieve context', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * POST /internal/context/retrieve
+   * Retrieve relevant context using semantic search + graph traversal.
+   * Requires an embedding vector for similarity search.
+   */
+  @Post('retrieve')
+  @Public()
+  async retrieveContext(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: RetrieveContextRequest,
+  ): Promise<RetrievedContext> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.query || !body.embedding || !body.userId || !body.organizationId) {
+      throw new HttpException(
+        'query, embedding, userId, and organizationId are required',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (!Array.isArray(body.embedding) || body.embedding.length !== 1536) {
+      throw new HttpException('embedding must be an array of 1536 numbers', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const context = await this.graphRAG.retrieveContext({
+        query: body.query,
+        embedding: body.embedding,
+        userId: body.userId,
+        organizationId: body.organizationId,
+        maxResults: body.maxResults ?? 5,
+      });
+
+      this.logger.debug(
+        `Retrieved context: ${context.meetings.length} meetings, ` +
+          `${context.decisions.length} decisions, score: ${context.totalScore.toFixed(2)}`,
+      );
+
+      return context;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to retrieve context: ${message}`);
+      throw new HttpException('Failed to retrieve context', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * POST /internal/context/suggestions
+   * Get context for task suggestion generation.
+   * Returns recent decisions, past suggestion outcomes, and user preferences.
+   */
+  @Post('suggestions')
+  @Public()
+  async getSuggestionContext(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: GetSuggestionContextRequest,
+  ): Promise<GetSuggestionContextResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.userId || !body.organizationId || !body.meetingId) {
+      throw new HttpException(
+        'userId, organizationId, and meetingId are required',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    try {
+      const context = await this.graphRAG.getSuggestionContext(
+        body.userId,
+        body.organizationId,
+        body.meetingId,
+      );
+
+      this.logger.debug(
+        `Retrieved suggestion context: ${context.recentDecisions.length} decisions, ` +
+          `${context.pastOutcomes.length} past outcomes`,
+      );
+
+      return {
+        recentDecisions: context.recentDecisions.map((d) => ({
+          id: d.id,
+          title: d.title,
+          description: d.description,
+          decisionType: d.decisionType,
+          madeAt: d.madeAt,
+        })),
+        pastSuggestionOutcomes: context.pastOutcomes.map((o) => ({
+          type: o.suggestionType,
+          title: o.suggestionTitle,
+          outcome: o.action,
+          modifications: o.modifications,
+        })),
+        userPreferences: context.userPreferences,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to get suggestion context: ${message}`);
+      throw new HttpException(
+        'Failed to retrieve suggestion context',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * POST /internal/context/existing-decisions
+   * Get existing decisions for deduplication during extraction.
+   * Used by decision extractors to avoid creating duplicate decisions.
+   */
+  @Post('existing-decisions')
+  @Public()
+  async getExistingDecisions(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: GetExistingDecisionsRequest,
+  ): Promise<GetExistingDecisionsResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.organizationId) {
+      throw new HttpException('organizationId is required', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const decisions = await this.graphRAG.getExistingDecisions(
+        body.organizationId,
+        body.timeWindowDays ?? 30,
+        body.limit ?? 20,
+      );
+
+      this.logger.debug(`Retrieved ${decisions.length} existing decisions for deduplication`);
+
+      return { decisions };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to get existing decisions: ${message}`);
+      throw new HttpException(
+        'Failed to retrieve existing decisions',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+}

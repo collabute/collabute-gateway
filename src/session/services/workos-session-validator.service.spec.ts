@@ -1,5 +1,4 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { UnauthorizedException } from '@nestjs/common';
 import { WorkOSSessionValidatorService } from './workos-session-validator.service';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -8,7 +7,6 @@ import { createCipheriv } from 'crypto';
 describe('WorkOSSessionValidatorService', () => {
   let service: WorkOSSessionValidatorService;
   let drizzleService: jest.Mocked<DrizzleService>;
-  let configService: jest.Mocked<ConfigService>;
   let mockLimit: jest.Mock;
 
   const mockCookiePassword = 'a'.repeat(32);
@@ -53,7 +51,6 @@ describe('WorkOSSessionValidatorService', () => {
 
     service = module.get<WorkOSSessionValidatorService>(WorkOSSessionValidatorService);
     drizzleService = module.get(DrizzleService);
-    configService = module.get(ConfigService);
   });
 
   it('should be defined', () => {

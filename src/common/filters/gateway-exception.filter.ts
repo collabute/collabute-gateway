@@ -29,9 +29,7 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
 
     const status =
-      exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+      exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
     const errorResponse: ErrorResponse = {
       success: false,
@@ -52,10 +50,7 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     response.status(status).json(errorResponse);
   }
 
-  private getErrorObject(
-    exception: unknown,
-    status: number,
-  ): ErrorResponse['error'] {
+  private getErrorObject(exception: unknown, status: number): ErrorResponse['error'] {
     if (exception instanceof HttpException) {
       const exceptionResponse = exception.getResponse();
 
@@ -64,10 +59,7 @@ export class GatewayExceptionFilter implements ExceptionFilter {
 
         return {
           code: this.getErrorCode(status),
-          message:
-            typeof response.message === 'string'
-              ? response.message
-              : exception.message,
+          message: typeof response.message === 'string' ? response.message : exception.message,
           details: response.details,
         };
       }

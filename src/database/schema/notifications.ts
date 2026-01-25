@@ -18,9 +18,7 @@ export const taskNotifications = pgTable(
     deliveredAt: timestamp('delivered_at', { withTimezone: true }),
     errorMessage: text('error_message'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 
     taskId: text('task_id').notNull(),
   },
@@ -30,12 +28,9 @@ export const taskNotifications = pgTable(
   }),
 );
 
-export const taskNotificationsRelations = relations(
-  taskNotifications,
-  ({ one }) => ({
-    task: one(tasks, {
-      fields: [taskNotifications.taskId],
-      references: [tasks.id],
-    }),
+export const taskNotificationsRelations = relations(taskNotifications, ({ one }) => ({
+  task: one(tasks, {
+    fields: [taskNotifications.taskId],
+    references: [tasks.id],
   }),
-);
+}));

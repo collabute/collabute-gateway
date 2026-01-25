@@ -14,10 +14,7 @@ export class GatewayController {
   ) {}
 
   @All('*')
-  async handleRequest(
-    @Req() request: Request,
-    @Res() response: Response,
-  ): Promise<void> {
+  async handleRequest(@Req() request: Request, @Res() response: Response): Promise<void> {
     const requestId = (request.headers['x-request-id'] as string) || uuidv4();
     const user = request.user as RequestUser | undefined;
 

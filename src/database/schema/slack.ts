@@ -1,12 +1,5 @@
 import { relations } from 'drizzle-orm';
-import {
-  boolean,
-  index,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-} from 'drizzle-orm/pg-core';
+import { boolean, index, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { organizations, users } from './auth';
 import { createId } from './utils';
 
@@ -21,9 +14,7 @@ export const slackWorkspaces = pgTable(
     botUserId: text('bot_user_id').notNull(),
     installerUserId: text('installer_user_id'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -36,17 +27,14 @@ export const slackWorkspaces = pgTable(
   }),
 );
 
-export const slackWorkspacesRelations = relations(
-  slackWorkspaces,
-  ({ one, many }) => ({
-    organization: one(organizations, {
-      fields: [slackWorkspaces.organizationId],
-      references: [organizations.id],
-    }),
-    identities: many(slackIdentities),
-    channels: many(slackChannels),
+export const slackWorkspacesRelations = relations(slackWorkspaces, ({ one, many }) => ({
+  organization: one(organizations, {
+    fields: [slackWorkspaces.organizationId],
+    references: [organizations.id],
   }),
-);
+  identities: many(slackIdentities),
+  channels: many(slackChannels),
+}));
 
 export const slackIdentities = pgTable(
   'slack_identities',
@@ -58,9 +46,7 @@ export const slackIdentities = pgTable(
     slackDisplayName: text('slack_display_name'),
     slackAvatar: text('slack_avatar'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -78,19 +64,16 @@ export const slackIdentities = pgTable(
   }),
 );
 
-export const slackIdentitiesRelations = relations(
-  slackIdentities,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [slackIdentities.userId],
-      references: [users.id],
-    }),
-    workspace: one(slackWorkspaces, {
-      fields: [slackIdentities.workspaceId],
-      references: [slackWorkspaces.id],
-    }),
+export const slackIdentitiesRelations = relations(slackIdentities, ({ one }) => ({
+  user: one(users, {
+    fields: [slackIdentities.userId],
+    references: [users.id],
   }),
-);
+  workspace: one(slackWorkspaces, {
+    fields: [slackIdentities.workspaceId],
+    references: [slackWorkspaces.id],
+  }),
+}));
 
 export const slackChannels = pgTable(
   'slack_channels',

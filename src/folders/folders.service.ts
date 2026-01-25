@@ -84,7 +84,9 @@ export class FoldersService {
         updatedAt: folders.updatedAt,
         meetingCount: sql<number>`COUNT(DISTINCT ${folderMeetings.meetingId})`.mapWith(Number),
         taskCount: sql<number>`COUNT(DISTINCT ${folderTasks.taskId})`.mapWith(Number),
-        eventCount: sql<number>`COUNT(DISTINCT ${folderCalendarEvents.calendarEventId})`.mapWith(Number),
+        eventCount: sql<number>`COUNT(DISTINCT ${folderCalendarEvents.calendarEventId})`.mapWith(
+          Number,
+        ),
       })
       .from(folders)
       .leftJoin(folderMeetings, eq(folderMeetings.folderId, folders.id))
@@ -361,7 +363,6 @@ export class FoldersService {
       throw new NotFoundException('Folder not found');
     }
 
-    const folderDetails = await this.getFolder(folderId, userId);
     const counts = await this.getFolderCounts(folderId);
 
     // Fetch meetings
@@ -447,15 +448,15 @@ export class FoldersService {
     }));
 
     // Combine and sort by addedAt descending
-    const allItems: FolderContentItem[] = [
-      ...meetingItems,
-      ...taskItems,
-      ...eventItems,
-    ].sort((a, b) => {
-      const aDate = 'addedAt' in a && a.addedAt ? new Date((a as any).addedAt).getTime() : 0;
-      const bDate = 'addedAt' in b && b.addedAt ? new Date((b as any).addedAt).getTime() : 0;
-      return bDate - aDate;
-    });
+    const allItems: FolderContentItem[] = [...meetingItems, ...taskItems, ...eventItems].sort(
+      (a, b) => {
+        const aDate =
+          'addedAt' in a && a.addedAt ? new Date(a.addedAt as string | Date).getTime() : 0;
+        const bDate =
+          'addedAt' in b && b.addedAt ? new Date(b.addedAt as string | Date).getTime() : 0;
+        return bDate - aDate;
+      },
+    );
 
     return {
       items: allItems,

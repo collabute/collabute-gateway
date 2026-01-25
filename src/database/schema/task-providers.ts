@@ -1,12 +1,5 @@
 import { relations } from 'drizzle-orm';
-import {
-  boolean,
-  index,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-} from 'drizzle-orm/pg-core';
+import { boolean, index, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { taskProviderTypeEnum } from './enums';
 import { organizations, users } from './auth';
 import { createId } from './utils';
@@ -43,9 +36,7 @@ export const taskProviderConnections = pgTable(
     // Who installed the integration
     installerUserId: text('installer_user_id'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -59,12 +50,8 @@ export const taskProviderConnections = pgTable(
       table.organizationId,
       table.providerType,
     ),
-    orgIdIdx: index('task_provider_connections_org_id_idx').on(
-      table.organizationId,
-    ),
-    providerTypeIdx: index('task_provider_connections_provider_type_idx').on(
-      table.providerType,
-    ),
+    orgIdIdx: index('task_provider_connections_org_id_idx').on(table.organizationId),
+    providerTypeIdx: index('task_provider_connections_provider_type_idx').on(table.providerType),
   }),
 );
 
@@ -97,9 +84,7 @@ export const providerUserMappings = pgTable(
     // Match confidence (0.0-1.0) from auto-matching
     matchConfidence: text('match_confidence'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -121,16 +106,13 @@ export const providerUserMappings = pgTable(
   }),
 );
 
-export const providerUserMappingsRelations = relations(
-  providerUserMappings,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [providerUserMappings.userId],
-      references: [users.id],
-    }),
-    connection: one(taskProviderConnections, {
-      fields: [providerUserMappings.connectionId],
-      references: [taskProviderConnections.id],
-    }),
+export const providerUserMappingsRelations = relations(providerUserMappings, ({ one }) => ({
+  user: one(users, {
+    fields: [providerUserMappings.userId],
+    references: [users.id],
   }),
-);
+  connection: one(taskProviderConnections, {
+    fields: [providerUserMappings.connectionId],
+    references: [taskProviderConnections.id],
+  }),
+}));

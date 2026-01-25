@@ -3,7 +3,10 @@ import { UnauthorizedException, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from './auth.guard';
 import { SessionExtractionService } from '@/session/services/session-extraction.service';
-import { SESSION_VALIDATOR, SESSION_ENRICHER } from '@/session/interfaces/session-validator.interface';
+import {
+  SESSION_VALIDATOR,
+  SESSION_ENRICHER,
+} from '@/session/interfaces/session-validator.interface';
 import { ROUTE_REGISTRY } from '@/routing/interfaces/route-registry.interface';
 
 describe('AuthGuard', () => {

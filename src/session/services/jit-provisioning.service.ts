@@ -150,7 +150,13 @@ export class JITProvisioningService {
   private async ensureMembershipExists(
     userId: string,
     organizationId: string,
-  ): Promise<{ id: string; organizationId: string; userId: string; role: string; createdAt: Date }> {
+  ): Promise<{
+    id: string;
+    organizationId: string;
+    userId: string;
+    role: string;
+    createdAt: Date;
+  }> {
     const [existingMembership] = await this.drizzle.db
       .select()
       .from(member)
@@ -180,7 +186,9 @@ export class JITProvisioningService {
   /**
    * Fetch organization details from WorkOS
    */
-  private async fetchOrganizationFromWorkOS(organizationId: string): Promise<WorkOSOrganization | null> {
+  private async fetchOrganizationFromWorkOS(
+    organizationId: string,
+  ): Promise<WorkOSOrganization | null> {
     try {
       const response = await fetch(`https://api.workos.com/organizations/${organizationId}`, {
         headers: {
@@ -203,7 +211,10 @@ export class JITProvisioningService {
   /**
    * Fetch membership role from WorkOS
    */
-  private async fetchMembershipRoleFromWorkOS(userId: string, organizationId: string): Promise<string | null> {
+  private async fetchMembershipRoleFromWorkOS(
+    userId: string,
+    organizationId: string,
+  ): Promise<string | null> {
     try {
       const response = await fetch(
         `https://api.workos.com/user_management/organization_memberships?user_id=${userId}&organization_id=${organizationId}&limit=1`,

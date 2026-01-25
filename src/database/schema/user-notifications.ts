@@ -1,16 +1,6 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
-import {
-  boolean,
-  index,
-  jsonb,
-  pgTable,
-  text,
-  timestamp,
-} from 'drizzle-orm/pg-core';
-import {
-  userNotificationTypeEnum,
-  notificationSourceTypeEnum,
-} from './enums';
+import { boolean, index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { userNotificationTypeEnum, notificationSourceTypeEnum } from './enums';
 import { organizations, users } from './auth';
 import { createId } from './utils';
 
@@ -47,40 +37,27 @@ export const userNotifications = pgTable(
     read: boolean('read').notNull().default(false),
     readAt: timestamp('read_at', { withTimezone: true }),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     userIdIdx: index('user_notifications_user_id_idx').on(table.userId),
-    userUnreadIdx: index('user_notifications_user_unread_idx').on(
-      table.userId,
-      table.read,
-    ),
+    userUnreadIdx: index('user_notifications_user_unread_idx').on(table.userId, table.read),
     orgIdIdx: index('user_notifications_org_id_idx').on(table.organizationId),
     typeIdx: index('user_notifications_type_idx').on(table.type),
-    sourceIdx: index('user_notifications_source_idx').on(
-      table.sourceType,
-      table.sourceId,
-    ),
-    createdAtIdx: index('user_notifications_created_at_idx').on(
-      table.createdAt,
-    ),
+    sourceIdx: index('user_notifications_source_idx').on(table.sourceType, table.sourceId),
+    createdAtIdx: index('user_notifications_created_at_idx').on(table.createdAt),
   }),
 );
 
-export const userNotificationsRelations = relations(
-  userNotifications,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [userNotifications.userId],
-      references: [users.id],
-    }),
-    organization: one(organizations, {
-      fields: [userNotifications.organizationId],
-      references: [organizations.id],
-    }),
+export const userNotificationsRelations = relations(userNotifications, ({ one }) => ({
+  user: one(users, {
+    fields: [userNotifications.userId],
+    references: [users.id],
   }),
-);
+  organization: one(organizations, {
+    fields: [userNotifications.organizationId],
+    references: [organizations.id],
+  }),
+}));
 
 export type UserNotification = InferSelectModel<typeof userNotifications>;

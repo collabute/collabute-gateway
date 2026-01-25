@@ -1,13 +1,5 @@
 import { relations } from 'drizzle-orm';
-import {
-  boolean,
-  index,
-  jsonb,
-  pgTable,
-  real,
-  text,
-  timestamp,
-} from 'drizzle-orm/pg-core';
+import { boolean, index, jsonb, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core';
 import {
   taskProviderTypeEnum,
   normalizedTaskPriorityEnum,
@@ -128,9 +120,7 @@ export const taskSuggestions = pgTable(
     // Expiration
     expiresAt: timestamp('expires_at', { withTimezone: true }),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -141,10 +131,7 @@ export const taskSuggestions = pgTable(
   },
   (table) => ({
     statusIdx: index('task_suggestions_status_idx').on(table.status),
-    orgStatusIdx: index('task_suggestions_org_status_idx').on(
-      table.organizationId,
-      table.status,
-    ),
+    orgStatusIdx: index('task_suggestions_org_status_idx').on(table.organizationId, table.status),
     userPendingIdx: index('task_suggestions_user_pending_idx').on(
       table.createdForUserId,
       table.status,
@@ -155,46 +142,43 @@ export const taskSuggestions = pgTable(
   }),
 );
 
-export const taskSuggestionsRelations = relations(
-  taskSuggestions,
-  ({ one }) => ({
-    organization: one(organizations, {
-      fields: [taskSuggestions.organizationId],
-      references: [organizations.id],
-    }),
-    createdForUser: one(users, {
-      fields: [taskSuggestions.createdForUserId],
-      references: [users.id],
-      relationName: 'suggestionRecipient',
-    }),
-    reviewedByUser: one(users, {
-      fields: [taskSuggestions.reviewedByUserId],
-      references: [users.id],
-      relationName: 'suggestionReviewer',
-    }),
-    suggestedAssignee: one(users, {
-      fields: [taskSuggestions.suggestedAssigneeId],
-      references: [users.id],
-      relationName: 'suggestedAssignee',
-    }),
-    sourceMeeting: one(meetings, {
-      fields: [taskSuggestions.sourceMeetingId],
-      references: [meetings.id],
-    }),
-    targetExternalTask: one(externalTasks, {
-      fields: [taskSuggestions.targetExternalTaskId],
-      references: [externalTasks.id],
-    }),
-    targetInternalTask: one(tasks, {
-      fields: [taskSuggestions.targetInternalTaskId],
-      references: [tasks.id],
-    }),
-    connection: one(taskProviderConnections, {
-      fields: [taskSuggestions.connectionId],
-      references: [taskProviderConnections.id],
-    }),
+export const taskSuggestionsRelations = relations(taskSuggestions, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [taskSuggestions.organizationId],
+    references: [organizations.id],
   }),
-);
+  createdForUser: one(users, {
+    fields: [taskSuggestions.createdForUserId],
+    references: [users.id],
+    relationName: 'suggestionRecipient',
+  }),
+  reviewedByUser: one(users, {
+    fields: [taskSuggestions.reviewedByUserId],
+    references: [users.id],
+    relationName: 'suggestionReviewer',
+  }),
+  suggestedAssignee: one(users, {
+    fields: [taskSuggestions.suggestedAssigneeId],
+    references: [users.id],
+    relationName: 'suggestedAssignee',
+  }),
+  sourceMeeting: one(meetings, {
+    fields: [taskSuggestions.sourceMeetingId],
+    references: [meetings.id],
+  }),
+  targetExternalTask: one(externalTasks, {
+    fields: [taskSuggestions.targetExternalTaskId],
+    references: [externalTasks.id],
+  }),
+  targetInternalTask: one(tasks, {
+    fields: [taskSuggestions.targetInternalTaskId],
+    references: [tasks.id],
+  }),
+  connection: one(taskProviderConnections, {
+    fields: [taskSuggestions.connectionId],
+    references: [taskProviderConnections.id],
+  }),
+}));
 
 // Audit log for suggestion actions
 export const suggestionAuditLog = pgTable(
@@ -215,32 +199,25 @@ export const suggestionAuditLog = pgTable(
 
     metadata: jsonb('metadata').$type<Record<string, unknown>>(),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    suggestionIdIdx: index('suggestion_audit_log_suggestion_id_idx').on(
-      table.suggestionId,
-    ),
+    suggestionIdIdx: index('suggestion_audit_log_suggestion_id_idx').on(table.suggestionId),
     actorIdx: index('suggestion_audit_log_actor_idx').on(table.actorUserId),
     actionIdx: index('suggestion_audit_log_action_idx').on(table.action),
   }),
 );
 
-export const suggestionAuditLogRelations = relations(
-  suggestionAuditLog,
-  ({ one }) => ({
-    suggestion: one(taskSuggestions, {
-      fields: [suggestionAuditLog.suggestionId],
-      references: [taskSuggestions.id],
-    }),
-    actor: one(users, {
-      fields: [suggestionAuditLog.actorUserId],
-      references: [users.id],
-    }),
+export const suggestionAuditLogRelations = relations(suggestionAuditLog, ({ one }) => ({
+  suggestion: one(taskSuggestions, {
+    fields: [suggestionAuditLog.suggestionId],
+    references: [taskSuggestions.id],
   }),
-);
+  actor: one(users, {
+    fields: [suggestionAuditLog.actorUserId],
+    references: [users.id],
+  }),
+}));
 
 // Feedback tracking for learning user preferences (Phase 3)
 export const suggestionFeedback = pgTable(
@@ -279,34 +256,27 @@ export const suggestionFeedback = pgTable(
     userId: text('user_id').notNull(),
     organizationId: text('organization_id').notNull(),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    suggestionIdIdx: index('suggestion_feedback_suggestion_id_idx').on(
-      table.suggestionId,
-    ),
+    suggestionIdIdx: index('suggestion_feedback_suggestion_id_idx').on(table.suggestionId),
     userIdIdx: index('suggestion_feedback_user_id_idx').on(table.userId),
     orgIdIdx: index('suggestion_feedback_org_id_idx').on(table.organizationId),
     actionIdx: index('suggestion_feedback_action_idx').on(table.action),
   }),
 );
 
-export const suggestionFeedbackRelations = relations(
-  suggestionFeedback,
-  ({ one }) => ({
-    suggestion: one(taskSuggestions, {
-      fields: [suggestionFeedback.suggestionId],
-      references: [taskSuggestions.id],
-    }),
-    user: one(users, {
-      fields: [suggestionFeedback.userId],
-      references: [users.id],
-    }),
-    organization: one(organizations, {
-      fields: [suggestionFeedback.organizationId],
-      references: [organizations.id],
-    }),
+export const suggestionFeedbackRelations = relations(suggestionFeedback, ({ one }) => ({
+  suggestion: one(taskSuggestions, {
+    fields: [suggestionFeedback.suggestionId],
+    references: [taskSuggestions.id],
   }),
-);
+  user: one(users, {
+    fields: [suggestionFeedback.userId],
+    references: [users.id],
+  }),
+  organization: one(organizations, {
+    fields: [suggestionFeedback.organizationId],
+    references: [organizations.id],
+  }),
+}));

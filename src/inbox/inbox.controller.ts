@@ -51,10 +51,7 @@ export class InboxController {
   }
 
   @Get(':id')
-  async getById(
-    @CurrentUser() user: RequestUser,
-    @Param('id') notificationId: string,
-  ) {
+  async getById(@CurrentUser() user: RequestUser, @Param('id') notificationId: string) {
     const notification = await this.inboxService.getById(notificationId, user.id);
 
     if (!notification) {
@@ -66,19 +63,13 @@ export class InboxController {
 
   @Post('mark-read')
   @HttpCode(HttpStatus.OK)
-  async markAsRead(
-    @CurrentUser() user: RequestUser,
-    @Body() body: unknown,
-  ) {
+  async markAsRead(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = markReadSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(parsed.error.errors);
     }
 
-    const updated = await this.inboxService.markAsRead(
-      user.id,
-      parsed.data.notificationIds,
-    );
+    const updated = await this.inboxService.markAsRead(user.id, parsed.data.notificationIds);
 
     return { updated };
   }
@@ -92,10 +83,7 @@ export class InboxController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async delete(
-    @CurrentUser() user: RequestUser,
-    @Param('id') notificationId: string,
-  ) {
+  async delete(@CurrentUser() user: RequestUser, @Param('id') notificationId: string) {
     const deleted = await this.inboxService.delete(notificationId, user.id);
 
     if (!deleted) {

@@ -38,7 +38,7 @@
       "wsEnabled": false
     },
     "communication": {
-      "baseUrl": "http://localhost:3002",
+      "baseUrl": "http://localhost:3003",
       "timeout": 30000,
       "wsEnabled": true
     }
