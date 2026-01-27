@@ -32,64 +32,80 @@ export class OAuthCallbackController {
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2e 100%);
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif;
+      background: #121212;
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      color: #fff;
+      color: #f5f5f5;
     }
     .container {
       text-align: center;
       padding: 3rem;
-      max-width: 420px;
+      max-width: 400px;
     }
     .icon {
-      width: 80px;
-      height: 80px;
+      width: 72px;
+      height: 72px;
       margin: 0 auto 1.5rem;
       border-radius: 50%;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 2.5rem;
+      font-size: 2rem;
+      font-weight: 300;
     }
-    .icon.success { background: rgba(34, 197, 94, 0.2); }
-    .icon.error { background: rgba(239, 68, 68, 0.2); }
+    .icon.success {
+      background: rgba(58, 157, 221, 0.15);
+      color: #3a9ddd;
+      border: 1px solid rgba(58, 157, 221, 0.3);
+    }
+    .icon.error {
+      background: rgba(239, 68, 68, 0.15);
+      color: #ef4444;
+      border: 1px solid rgba(239, 68, 68, 0.3);
+    }
     h1 {
-      font-size: 1.75rem;
-      font-weight: 600;
+      font-size: 1.5rem;
+      font-weight: 500;
       margin-bottom: 0.75rem;
-      color: #fff;
+      color: #f5f5f5;
+      letter-spacing: -0.02em;
     }
     p {
-      color: #a1a1aa;
-      font-size: 1rem;
-      line-height: 1.6;
-      margin-bottom: 2rem;
+      color: #a3a3a3;
+      font-size: 0.9375rem;
+      line-height: 1.5;
+      margin-bottom: 1.5rem;
     }
     .hint {
-      font-size: 0.875rem;
-      color: #71717a;
-      padding: 1rem;
-      background: rgba(255, 255, 255, 0.05);
-      border-radius: 8px;
+      font-size: 0.8125rem;
+      color: #737373;
+      padding: 0.875rem 1rem;
+      background: #1b1c1d;
+      border: 1px solid #2a2a2a;
+      border-radius: 6px;
     }
     .close-btn {
       display: inline-block;
-      margin-top: 1.5rem;
-      padding: 0.75rem 2rem;
-      background: #3b82f6;
-      color: #fff;
+      margin-top: 1.25rem;
+      padding: 0.625rem 1.5rem;
+      background: #3a9ddd;
+      color: #ffffff;
       border: none;
-      border-radius: 8px;
-      font-size: 0.9rem;
+      border-radius: 6px;
+      font-size: 0.875rem;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.2s;
+      transition: all 0.15s ease;
     }
-    .close-btn:hover { background: #2563eb; }
+    .close-btn:hover {
+      background: #2d8bc7;
+    }
+    .close-btn:active {
+      transform: scale(0.98);
+    }
   </style>
 </head>
 <body>
@@ -105,7 +121,6 @@ export class OAuthCallbackController {
     <button class="close-btn" onclick="window.close()">Close Window</button>
   </div>
   <script>
-    // Auto-close after 3 seconds if opened as popup
     if (window.opener) {
       setTimeout(() => window.close(), 3000);
     }

@@ -97,6 +97,7 @@ export interface SuggestionReviewedEvent {
     createdExternalTaskKey?: string;
     rejectionReason?: string;
     sourceMeetingId?: string;
+    assigneeUserId?: string;
   };
 }
 
@@ -148,6 +149,23 @@ export interface SlackAgentCompletedEvent {
   };
 }
 
+export interface TopicData {
+  id: string;
+  name: string;
+  description: string;
+  embedding: number[];
+}
+
+export interface TopicExtractedEvent {
+  type: 'topic.extracted';
+  timestamp: string;
+  data: {
+    topics: TopicData[];
+    meetingId: string;
+    organizationId: string;
+  };
+}
+
 export type ContextEvent =
   | MeetingCompletedEvent
   | DecisionExtractedEvent
@@ -155,7 +173,8 @@ export type ContextEvent =
   | SuggestionReviewedEvent
   | UserActionEvent
   | SlackConversationEvent
-  | SlackAgentCompletedEvent;
+  | SlackAgentCompletedEvent
+  | TopicExtractedEvent;
 
 export function isMeetingCompletedEvent(event: ContextEvent): event is MeetingCompletedEvent {
   return event.type === 'meeting.completed';
@@ -183,4 +202,8 @@ export function isSlackConversationEvent(event: ContextEvent): event is SlackCon
 
 export function isSlackAgentCompletedEvent(event: ContextEvent): event is SlackAgentCompletedEvent {
   return event.type === 'slack.agent.completed';
+}
+
+export function isTopicExtractedEvent(event: ContextEvent): event is TopicExtractedEvent {
+  return event.type === 'topic.extracted';
 }

@@ -10,6 +10,7 @@ import type {
   UserActionEvent,
   SlackConversationEvent,
   SlackAgentCompletedEvent,
+  TopicExtractedEvent,
   TranscriptSegmentData,
 } from '../interfaces';
 
@@ -74,6 +75,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           break;
         case 'slack.agent.completed':
           await this.handleSlackAgentCompleted(event as SlackAgentCompletedEvent);
+          break;
+        case 'topic.extracted':
+          await this.handleTopicExtracted(event as TopicExtractedEvent);
           break;
         default: {
           // Handle unknown event types gracefully
@@ -414,6 +418,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       createdExternalTaskKey,
       rejectionReason,
       sourceMeetingId,
+      assigneeUserId,
     } = event.data;
 
     // Create Outcome node to track suggestion review patterns
@@ -503,6 +508,21 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           userId,
         },
       );
+
+      // Create ASSIGNED_TO relationship if assignee provided
+      if (assigneeUserId) {
+        await this.neo4j.runWriteQuery(
+          `
+          MATCH (t:Task {externalId: $externalId})
+          MERGE (u:User {id: $assigneeId})
+          MERGE (u)-[:ASSIGNED_TO]->(t)
+          `,
+          {
+            externalId: createdExternalTaskId,
+            assigneeId: assigneeUserId,
+          },
+        );
+      }
     }
 
     this.logger.log(`Created Outcome node for suggestion ${suggestionId}: ${action}`);
@@ -717,5 +737,46 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     }
 
     this.logger.log(`Created Slack AITrace node: ${traceId}`);
+  }
+
+  private async handleTopicExtracted(event: TopicExtractedEvent): Promise<void> {
+    const { topics, meetingId, organizationId } = event.data;
+
+    for (const topic of topics) {
+      await this.neo4j.runWriteQuery(
+        `
+        // Create Topic node with embedding
+        MERGE (t:Topic {id: $topicId})
+        SET t.name = $name,
+            t.description = $description,
+            t.embedding = $embedding,
+            t.organizationId = $orgId,
+            t.createdAt = COALESCE(t.createdAt, datetime()),
+            t.updatedAt = datetime()
+
+        // Link to Meeting via DISCUSSED
+        WITH t
+        MATCH (m:Meeting {id: $meetingId})
+        MERGE (m)-[:DISCUSSED]->(t)
+
+        // Link to Organization
+        WITH t
+        MERGE (o:Organization {id: $orgId})
+        MERGE (t)-[:BELONGS_TO]->(o)
+
+        RETURN t.id
+        `,
+        {
+          topicId: topic.id,
+          name: topic.name,
+          description: topic.description,
+          embedding: topic.embedding.length > 0 ? topic.embedding : null,
+          meetingId,
+          orgId: organizationId,
+        },
+      );
+    }
+
+    this.logger.log(`Created ${topics.length} Topic nodes for meeting ${meetingId}`);
   }
 }

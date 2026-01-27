@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Record as Neo4jRecord, RecordShape } from 'neo4j-driver';
 import { Neo4jService } from '../neo4j.service';
 
 export interface ContextQuery {
@@ -192,7 +193,7 @@ export class GraphRAGService {
       },
     );
 
-    return result.records.map((r) => {
+    return result.records.map((r: Neo4jRecord<RecordShape>) => {
       const record = r.toObject();
       return {
         id: record.id as string,
@@ -643,7 +644,7 @@ export class GraphRAGService {
         },
       );
 
-      return result.records.map((r) => {
+      return result.records.map((r: Neo4jRecord<RecordShape>) => {
         const record = r.toObject();
         return {
           id: record.id as string,

@@ -8,6 +8,10 @@ import { AppModule } from './app.module';
 import { ConfigService } from './config/config.service';
 import { WebSocketProxyService } from './proxy/services/websocket-proxy.service';
 
+interface RawBodyRequest extends IncomingMessage {
+  rawBody?: Buffer;
+}
+
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
@@ -22,7 +26,7 @@ async function bootstrap() {
   // JSON body parser with raw body preservation for webhooks
   app.use(
     json({
-      verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
+      verify: (req: RawBodyRequest, _res, buf) => {
         // Store raw body for webhook signature verification
         if (
           req.url?.startsWith('/api/webhooks/') ||

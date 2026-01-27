@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
-import neo4j, { Driver, Session, QueryResult, RecordShape } from 'neo4j-driver';
+import neo4j, { Driver, Session, QueryResult, RecordShape, ManagedTransaction } from 'neo4j-driver';
 
 export type Neo4jQueryResult = QueryResult<RecordShape>;
 
@@ -70,7 +70,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   async runWriteQuery(cypher: string, params?: Record<string, unknown>): Promise<Neo4jQueryResult> {
     const session = this.session();
     try {
-      return await session.executeWrite((tx) => tx.run(cypher, params));
+      return await session.executeWrite((tx: ManagedTransaction) => tx.run(cypher, params));
     } finally {
       await session.close();
     }
@@ -109,6 +109,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       'CREATE INDEX action_type IF NOT EXISTS FOR (a:Action) ON (a.actionType)',
     ];
 
+    // Vector indexes for semantic search (1536 dims = text-embedding-3-large)
     const vectorIndexes = [
       `CREATE VECTOR INDEX meeting_embedding IF NOT EXISTS
        FOR (m:Meeting) ON m.embedding

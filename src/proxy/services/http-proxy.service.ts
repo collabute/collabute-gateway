@@ -280,7 +280,7 @@ export class HttpProxyService implements IBackendProxy {
   ): string | undefined {
     // For webhooks, use raw body to preserve exact bytes for signature verification
     if (handlerType === 'webhook') {
-      const rawBody = (request as Request & { rawBody?: Buffer }).rawBody;
+      const rawBody = (request as unknown as { rawBody?: Buffer }).rawBody;
       if (rawBody) {
         return rawBody.toString('utf-8');
       }
