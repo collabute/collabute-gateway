@@ -29,6 +29,11 @@ RUN bun install --frozen-lockfile --production --ignore-scripts
 # Copy bundled application from builder stage
 COPY --from=builder /app/dist ./dist
 
+# Copy migration files (needed for startup migrations)
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
+
 # Railway uses PORT env var, default to 8080
 ENV PORT=8080
 EXPOSE 8080
