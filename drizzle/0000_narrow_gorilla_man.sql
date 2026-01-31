@@ -293,6 +293,43 @@ CREATE TABLE "transcriptions" (
 	CONSTRAINT "transcriptions_meeting_id_unique" UNIQUE("meeting_id")
 );
 --> statement-breakpoint
+CREATE TABLE "calendar_events" (
+	"id" text PRIMARY KEY NOT NULL,
+	"google_event_id" text NOT NULL,
+	"google_calendar_id" text DEFAULT 'primary' NOT NULL,
+	"title" text NOT NULL,
+	"description" text,
+	"start_time" timestamp with time zone NOT NULL,
+	"end_time" timestamp with time zone NOT NULL,
+	"meeting_url" text,
+	"attendees" text[],
+	"location" text,
+	"reminder_10min_sent_at" timestamp with time zone,
+	"reminder_1min_sent_at" timestamp with time zone,
+	"is_dismissed" boolean DEFAULT false NOT NULL,
+	"sync_token" text,
+	"last_synced_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"user_id" text NOT NULL,
+	"organization_id" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "calendar_events_user_google_event_unique" UNIQUE("user_id","google_event_id")
+);
+--> statement-breakpoint
+CREATE TABLE "calendar_sync_state" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"organization_id" text,
+	"sync_token" text,
+	"last_sync_at" timestamp with time zone,
+	"next_sync_at" timestamp with time zone,
+	"last_error" text,
+	"consecutive_errors" text DEFAULT '0',
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "calendar_sync_state_user_id_unique" UNIQUE("user_id")
+);
+--> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "invitation" ADD CONSTRAINT "invitation_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_user_id_fk" FOREIGN KEY ("inviter_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -331,4 +368,8 @@ CREATE INDEX "tasks_meeting_id_idx" ON "tasks" USING btree ("meeting_id");--> st
 CREATE INDEX "tasks_assignee_id_idx" ON "tasks" USING btree ("assignee_id");--> statement-breakpoint
 CREATE INDEX "tasks_status_idx" ON "tasks" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "transcription_segments_transcription_id_idx" ON "transcription_segments" USING btree ("transcription_id");--> statement-breakpoint
-CREATE INDEX "transcriptions_meeting_id_idx" ON "transcriptions" USING btree ("meeting_id");
+CREATE INDEX "transcriptions_meeting_id_idx" ON "transcriptions" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX "calendar_events_user_start_time_idx" ON "calendar_events" USING btree ("user_id","start_time");--> statement-breakpoint
+CREATE INDEX "calendar_events_start_time_idx" ON "calendar_events" USING btree ("start_time");--> statement-breakpoint
+CREATE INDEX "calendar_events_organization_id_idx" ON "calendar_events" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "calendar_sync_state_next_sync_idx" ON "calendar_sync_state" USING btree ("next_sync_at");
