@@ -18,7 +18,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "local": "docker compose -f docker-compose.local.yml up --build gateway meeting task communication"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

@@ -8,6 +8,7 @@ export const user = pgTable('user', {
   email: text('email').notNull().unique(),
   emailVerified: boolean('email_verified').default(false).notNull(),
   image: text('image'),
+  jobTitle: text('job_title'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
     .defaultNow()
@@ -92,6 +93,7 @@ export const organization = pgTable(
     logo: text('logo'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     metadata: text('metadata'),
+    onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
   },
   (table) => ({
     slugUidx: uniqueIndex('organization_slug_uidx').on(table.slug),

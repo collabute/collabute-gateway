@@ -3,13 +3,19 @@ import type { Request, Response } from 'express';
 import { WorkOS } from '@workos-inc/node';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
+import { DrizzleService } from '@/database/drizzle.service';
+import { organization, member, user as userTable } from '@/database/schema';
+import { eq, count } from 'drizzle-orm';
 
 @Controller('api/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
   private readonly workos: WorkOS;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly drizzle: DrizzleService,
+  ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
 
@@ -70,6 +76,9 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
+      const { needsOnboarding, needsPersonalOnboarding } =
+        await this.checkOnboardingStatus(payload.sub, organizationId);
+
       return response.json({
         user: {
           id: user.id,
@@ -77,6 +86,8 @@ export class AuthController {
           name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null,
           organizationId,
           organizationName,
+          needsOnboarding,
+          needsPersonalOnboarding,
         },
       });
     } catch (error) {
@@ -216,6 +227,9 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
+      const { needsOnboarding, needsPersonalOnboarding } =
+        await this.checkOnboardingStatus(tokenData.user.id, organizationId);
+
       const userInfo = {
         id: tokenData.user.id,
         email: tokenData.user.email,
@@ -223,6 +237,8 @@ export class AuthController {
           [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null,
         organizationId,
         organizationName,
+        needsOnboarding,
+        needsPersonalOnboarding,
       };
 
       const encodedUser = Buffer.from(JSON.stringify(userInfo)).toString('base64url');
@@ -233,7 +249,7 @@ export class AuthController {
         successUrl += `&refresh_token=${tokenData.refresh_token}`;
       }
 
-      this.logger.log(`Auth success: ${userInfo.email}`);
+      this.logger.log(`Auth success: ${userInfo.email}, needsOnboarding: ${needsOnboarding}`);
       return response.redirect(successUrl);
     } catch (err) {
       this.logger.error('Desktop callback error:', err);
@@ -247,6 +263,55 @@ export class AuthController {
   @Public()
   async logout(@Res() response: Response) {
     return response.json({ success: true });
+  }
+
+  private async checkOnboardingStatus(
+    userId: string,
+    organizationId: string | null,
+  ): Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }> {
+    let needsOnboarding = false;
+    let needsPersonalOnboarding = false;
+
+    if (!organizationId) {
+      return { needsOnboarding: true, needsPersonalOnboarding: false };
+    }
+
+    try {
+      const [orgData] = await this.drizzle.db
+        .select({ onboardingCompleted: organization.onboardingCompleted })
+        .from(organization)
+        .where(eq(organization.id, organizationId))
+        .limit(1);
+
+      if (orgData && orgData.onboardingCompleted === false) {
+        const [memberCount] = await this.drizzle.db
+          .select({ count: count() })
+          .from(member)
+          .where(eq(member.organizationId, organizationId));
+
+        needsOnboarding = (memberCount?.count ?? 0) <= 1;
+      }
+    } catch {
+      // Default to no onboarding on error
+    }
+
+    if (!needsOnboarding) {
+      try {
+        const [localUser] = await this.drizzle.db
+          .select({ name: userTable.name, jobTitle: userTable.jobTitle })
+          .from(userTable)
+          .where(eq(userTable.id, userId))
+          .limit(1);
+
+        if (!localUser || !localUser.name || !localUser.jobTitle) {
+          needsPersonalOnboarding = true;
+        }
+      } catch {
+        // Default to no personal onboarding on error
+      }
+    }
+
+    return { needsOnboarding, needsPersonalOnboarding };
   }
 
   @Post('token/refresh')

@@ -1,8 +1,14 @@
-import { pgTable, text, timestamp, index, real, unique } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, index, real, unique, jsonb } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createId } from './utils';
-import { meetingSourceEnum, meetingStatusEnum } from './enums';
+import { meetingSourceEnum, meetingStatusEnum, meetingQualityScoreEnum } from './enums';
 import { organizations, users } from './auth';
+
+export interface QualitySignal {
+  type: string;
+  label: string;
+  score: number;
+}
 
 export const meetings = pgTable(
   'meetings',
@@ -29,6 +35,10 @@ export const meetings = pgTable(
 
     organizationId: text('organization_id').notNull(),
     createdBy: text('created_by'),
+
+    // Meeting quality signals (populated by post-meeting analysis)
+    qualityScore: meetingQualityScoreEnum('quality_score'),
+    qualitySignals: jsonb('quality_signals').$type<QualitySignal[]>(),
   },
   (table) => ({
     organizationIdIdx: index('meetings_organization_id_idx').on(table.organizationId),

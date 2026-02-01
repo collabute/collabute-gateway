@@ -14,6 +14,10 @@ import { WidgetsModule } from './widgets/widgets.module';
 import { FoldersModule } from './folders/folders.module';
 import { GoogleOAuthModule } from './google-oauth/google-oauth.module';
 import { InboxModule } from './inbox/inbox.module';
+import { OnboardingModule } from './onboarding/onboarding.module';
+import { TeamModule } from './team/team.module';
+import { AgentPreferencesModule } from './agent-preferences/agent-preferences.module';
+import { InsightEngineModule } from './insight-engine/insight-engine.module';
 
 @Module({
   imports: [
@@ -31,6 +35,10 @@ import { InboxModule } from './inbox/inbox.module';
     GoogleOAuthModule, // Direct Google OAuth for calendar
     FoldersModule, // User folders/collections for organizing data
     InboxModule, // User inbox notifications
+    OnboardingModule, // Organization onboarding flow
+    TeamModule, // Team member management and invitations
+    AgentPreferencesModule, // Agent autonomy preferences per user
+    InsightEngineModule, // Cross-meeting intelligence and insights
     GatewayModule,
   ],
 })

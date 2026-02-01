@@ -1,0 +1,23 @@
+import { Module } from '@nestjs/common';
+import { InsightEngineController } from './insight-engine.controller';
+import { DecisionTrackerService } from './services/decision-tracker.service';
+import { TopicIntelligenceService } from './services/topic-intelligence.service';
+import { DigestGeneratorService } from './services/digest-generator.service';
+import { TeamInsightsService } from './services/team-insights.service';
+
+@Module({
+  controllers: [InsightEngineController],
+  providers: [
+    DecisionTrackerService,
+    TopicIntelligenceService,
+    DigestGeneratorService,
+    TeamInsightsService,
+  ],
+  exports: [
+    DecisionTrackerService,
+    TopicIntelligenceService,
+    DigestGeneratorService,
+    TeamInsightsService,
+  ],
+})
+export class InsightEngineModule {}

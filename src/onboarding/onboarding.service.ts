@@ -1,0 +1,179 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { WorkOS } from '@workos-inc/node';
+import { DrizzleService } from '@/database/drizzle.service';
+import { ConfigService } from '@/config/config.service';
+import { UserActionService } from '@/context-graph/services/user-action.service';
+import { user, organization, member, createId } from '@/database/schema';
+import { eq } from 'drizzle-orm';
+import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
+import type { CompletePersonalOnboardingDto } from './dto/complete-personal-onboarding.dto';
+
+export interface OnboardingResult {
+  success: boolean;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+  };
+  organization: {
+    id: string;
+    name: string;
+    slug: string;
+  };
+}
+
+@Injectable()
+export class OnboardingService {
+  private readonly logger = new Logger(OnboardingService.name);
+  private readonly workos: WorkOS;
+
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly configService: ConfigService,
+    private readonly userActionService: UserActionService,
+  ) {
+    this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
+  }
+
+  async completeOnboarding(
+    userId: string,
+    organizationId: string | null,
+    dto: CompleteOnboardingDto,
+  ): Promise<OnboardingResult> {
+    const { name, companyName, role } = dto;
+
+    let orgId = organizationId;
+
+    if (!orgId) {
+      orgId = await this.createOrganizationForUser(userId, companyName);
+    } else {
+      await this.drizzle.db
+        .update(organization)
+        .set({ name: companyName, onboardingCompleted: true })
+        .where(eq(organization.id, orgId));
+    }
+
+    this.logger.log(`Completing onboarding for user ${userId} in org ${orgId}`);
+
+    // Update user record
+    const [updatedUser] = await this.drizzle.db
+      .update(user)
+      .set({ name, jobTitle: role })
+      .where(eq(user.id, userId))
+      .returning({ id: user.id, name: user.name, email: user.email });
+
+    if (!updatedUser) {
+      throw new NotFoundException(`User ${userId} not found`);
+    }
+
+    // Get org data for response
+    const [orgData] = await this.drizzle.db
+      .select({ id: organization.id, name: organization.name, slug: organization.slug })
+      .from(organization)
+      .where(eq(organization.id, orgId))
+      .limit(1);
+
+    if (!orgData) {
+      throw new NotFoundException(`Organization ${orgId} not found`);
+    }
+
+    // Create Neo4j nodes
+    await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
+    await this.userActionService.ensureUserNode(userId, updatedUser.email, updatedUser.name, orgId);
+
+    this.logger.log(`Onboarding completed for user ${userId}`);
+
+    return {
+      success: true,
+      user: {
+        id: updatedUser.id,
+        name: updatedUser.name ?? name,
+        email: updatedUser.email,
+      },
+      organization: {
+        id: orgData.id,
+        name: orgData.name,
+        slug: orgData.slug,
+      },
+    };
+  }
+
+  /** Complete personal profile for invited users (name + job title only) */
+  async completePersonalOnboarding(
+    userId: string,
+    organizationId: string,
+    dto: CompletePersonalOnboardingDto,
+  ): Promise<{ success: boolean }> {
+    const { name, role } = dto;
+
+    // Update user record
+    const [updatedUser] = await this.drizzle.db
+      .update(user)
+      .set({ name, jobTitle: role })
+      .where(eq(user.id, userId))
+      .returning({ id: user.id, email: user.email, name: user.name });
+
+    if (!updatedUser) {
+      throw new NotFoundException(`User ${userId} not found`);
+    }
+
+    // Ensure Neo4j user node with org relationship
+    const [orgData] = await this.drizzle.db
+      .select({ id: organization.id, name: organization.name, slug: organization.slug })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .limit(1);
+
+    if (orgData) {
+      await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
+    }
+    await this.userActionService.ensureUserNode(
+      userId,
+      updatedUser.email,
+      updatedUser.name,
+      organizationId,
+    );
+
+    this.logger.log(`Personal onboarding completed for user ${userId}`);
+
+    return { success: true };
+  }
+
+  /** Create org in WorkOS + local DB, add user as admin member */
+  private async createOrganizationForUser(userId: string, companyName: string): Promise<string> {
+    const baseSlug = companyName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .substring(0, 43);
+    const slug = `${baseSlug}-${createId().slice(0, 6)}`;
+
+    // Create org in WorkOS
+    const workosOrg = await this.workos.organizations.createOrganization({ name: companyName });
+    this.logger.log(`Created WorkOS org ${workosOrg.id} (${companyName})`);
+
+    // Create membership in WorkOS
+    await this.workos.userManagement.createOrganizationMembership({
+      userId,
+      organizationId: workosOrg.id,
+      roleSlug: 'admin',
+    });
+    this.logger.log(`Created WorkOS membership for user ${userId} in org ${workosOrg.id}`);
+
+    // Create local DB records
+    await this.drizzle.db.insert(organization).values({
+      id: workosOrg.id,
+      name: companyName,
+      slug,
+      onboardingCompleted: true,
+    });
+
+    await this.drizzle.db.insert(member).values({
+      userId,
+      organizationId: workosOrg.id,
+      role: 'admin',
+    });
+
+    return workosOrg.id;
+  }
+}

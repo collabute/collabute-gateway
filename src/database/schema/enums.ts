@@ -105,6 +105,14 @@ export const notificationSourceTypeEnum = pgEnum('NotificationSourceType', [
   'SYSTEM',
 ]);
 
+export const meetingQualityScoreEnum = pgEnum('MeetingQualityScore', [
+  'productive',
+  'moderate',
+  'needs-attention',
+]);
+
+export const triageTierEnum = pgEnum('TriageTier', ['critical', 'should-do', 'nice-to-have']);
+
 // TypeScript types from enums
 export type MeetingSource = (typeof meetingSourceEnum.enumValues)[number];
 export type MeetingStatus = (typeof meetingStatusEnum.enumValues)[number];
@@ -121,3 +129,5 @@ export type SuggestionType = (typeof suggestionTypeEnum.enumValues)[number];
 export type SuggestionStatus = (typeof suggestionStatusEnum.enumValues)[number];
 export type UserNotificationType = (typeof userNotificationTypeEnum.enumValues)[number];
 export type NotificationSourceType = (typeof notificationSourceTypeEnum.enumValues)[number];
+export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[number];
+export type TriageTier = (typeof triageTierEnum.enumValues)[number];
