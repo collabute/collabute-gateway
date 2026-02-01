@@ -26,22 +26,15 @@
     {
       "idx": 3,
       "version": "7",
-      "when": 1737039060000,
-      "tag": "0003_add_meeting_created_by",
+      "when": 1737044880000,
+      "tag": "0003_add_meeting_conversations",
       "breakpoints": true
     },
     {
       "idx": 4,
       "version": "7",
-      "when": 1737044880000,
-      "tag": "0004_add_meeting_conversations",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
       "when": 1737045420000,
-      "tag": "0005_google_oauth_tokens",
+      "tag": "0004_google_oauth_tokens",
       "breakpoints": true
     }
   ]

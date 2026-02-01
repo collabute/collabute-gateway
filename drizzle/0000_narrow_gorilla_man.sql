@@ -1,5 +1,6 @@
 CREATE TYPE "public"."AudioChunkStatus" AS ENUM('RECEIVED', 'PROCESSING', 'TRANSCRIBED', 'FAILED');--> statement-breakpoint
 CREATE TYPE "public"."LinearSyncStatus" AS ENUM('PENDING', 'SYNCED', 'FAILED');--> statement-breakpoint
+CREATE TYPE "public"."MeetingQualityScore" AS ENUM('productive', 'moderate', 'needs-attention');--> statement-breakpoint
 CREATE TYPE "public"."MeetingSource" AS ENUM('MANUAL', 'GOOGLE_MEET', 'ZOOM');--> statement-breakpoint
 CREATE TYPE "public"."MeetingStatus" AS ENUM('SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED');--> statement-breakpoint
 CREATE TYPE "public"."NotificationChannel" AS ENUM('SLACK_DM', 'SLACK_CHANNEL', 'EMAIL');--> statement-breakpoint
@@ -196,7 +197,10 @@ CREATE TABLE "meetings" (
 	"actual_end" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"organization_id" text NOT NULL
+	"organization_id" text NOT NULL,
+	"created_by" text,
+	"quality_score" "MeetingQualityScore",
+	"quality_signals" jsonb
 );
 --> statement-breakpoint
 CREATE TABLE "task_notifications" (
@@ -360,6 +364,7 @@ CREATE INDEX "meeting_participants_meeting_id_idx" ON "meeting_participants" USI
 CREATE INDEX "meetings_organization_id_idx" ON "meetings" USING btree ("organization_id");--> statement-breakpoint
 CREATE INDEX "meetings_external_id_idx" ON "meetings" USING btree ("external_id");--> statement-breakpoint
 CREATE INDEX "meetings_status_idx" ON "meetings" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "meetings_created_by_idx" ON "meetings" USING btree ("created_by");--> statement-breakpoint
 CREATE INDEX "task_notifications_task_id_idx" ON "task_notifications" USING btree ("task_id");--> statement-breakpoint
 CREATE INDEX "task_notifications_status_idx" ON "task_notifications" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "slack_identities_slack_user_id_idx" ON "slack_identities" USING btree ("slack_user_id");--> statement-breakpoint
