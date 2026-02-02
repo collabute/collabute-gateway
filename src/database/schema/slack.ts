@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { boolean, index, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { boolean, index, jsonb, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { organizations, users } from './auth';
 import { createId } from './utils';
 
@@ -96,6 +96,74 @@ export const slackChannels = pgTable(
 export const slackChannelsRelations = relations(slackChannels, ({ one }) => ({
   workspace: one(slackWorkspaces, {
     fields: [slackChannels.workspaceId],
+    references: [slackWorkspaces.id],
+  }),
+}));
+
+// Per-organization channel monitoring configuration
+export const slackChannelMonitors = pgTable(
+  'slack_channel_monitors',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id').notNull(),
+    channelId: text('channel_id').notNull(),
+    channelName: text('channel_name'),
+    isActive: boolean('is_active').notNull().default(true),
+    filterKeywords: text('filter_keywords').array(),
+    monitorThreads: boolean('monitor_threads').notNull().default(true),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({
+    orgIdx: index('slack_channel_monitors_org_idx').on(table.organizationId),
+    orgChannelUnique: unique('slack_channel_monitors_org_channel_unique').on(
+      table.organizationId,
+      table.channelId,
+    ),
+  }),
+);
+
+export const slackChannelMonitorsRelations = relations(slackChannelMonitors, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [slackChannelMonitors.organizationId],
+    references: [organizations.id],
+  }),
+}));
+
+// Message buffer for 15-minute batch AI evaluation
+export const slackMessageBuffer = pgTable(
+  'slack_message_buffer',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    workspaceId: text('workspace_id').notNull(),
+    channelId: text('channel_id').notNull(),
+    threadTs: text('thread_ts'),
+    messageTs: text('message_ts').notNull(),
+    slackUserId: text('slack_user_id').notNull(),
+    text: text('text').notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
+    processed: boolean('processed').notNull().default(false),
+    batchId: text('batch_id'),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    bufferProcessIdx: index('slack_message_buffer_process_idx').on(
+      table.workspaceId,
+      table.processed,
+      table.createdAt,
+    ),
+    batchIdx: index('slack_message_buffer_batch_idx').on(table.batchId),
+  }),
+);
+
+export const slackMessageBufferRelations = relations(slackMessageBuffer, ({ one }) => ({
+  workspace: one(slackWorkspaces, {
+    fields: [slackMessageBuffer.workspaceId],
     references: [slackWorkspaces.id],
   }),
 }));
