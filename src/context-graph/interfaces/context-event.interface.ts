@@ -166,6 +166,20 @@ export interface TopicExtractedEvent {
   };
 }
 
+export interface SuggestionFeedbackEvent {
+  type: 'suggestion.feedback';
+  timestamp: string;
+  data: {
+    suggestionId: string;
+    organizationId: string;
+    userId: string;
+    action: 'sent' | 'skipped';
+    ruleId: string;
+    suggestionType?: string;
+    channelId?: string;
+  };
+}
+
 export type ContextEvent =
   | MeetingCompletedEvent
   | DecisionExtractedEvent
@@ -174,7 +188,8 @@ export type ContextEvent =
   | UserActionEvent
   | SlackConversationEvent
   | SlackAgentCompletedEvent
-  | TopicExtractedEvent;
+  | TopicExtractedEvent
+  | SuggestionFeedbackEvent;
 
 export function isMeetingCompletedEvent(event: ContextEvent): event is MeetingCompletedEvent {
   return event.type === 'meeting.completed';
@@ -206,4 +221,8 @@ export function isSlackAgentCompletedEvent(event: ContextEvent): event is SlackA
 
 export function isTopicExtractedEvent(event: ContextEvent): event is TopicExtractedEvent {
   return event.type === 'topic.extracted';
+}
+
+export function isSuggestionFeedbackEvent(event: ContextEvent): event is SuggestionFeedbackEvent {
+  return event.type === 'suggestion.feedback';
 }

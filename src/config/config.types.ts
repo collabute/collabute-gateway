@@ -37,6 +37,9 @@ export const ConfigSchema = z.object({
   NEO4J_USERNAME: z.string().optional(),
   NEO4J_PASSWORD: z.string().optional(),
 
+  // OpenAI (for embeddings)
+  OPENAI_API_KEY: z.string().min(1).optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 

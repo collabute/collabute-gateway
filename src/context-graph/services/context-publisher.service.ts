@@ -7,6 +7,7 @@ import type {
   ChatCompletedEvent,
   SuggestionReviewedEvent,
   UserActionEvent,
+  SuggestionFeedbackEvent,
 } from '../interfaces';
 
 const CONTEXT_GRAPH_CHANNEL = 'context-graph-events';
@@ -74,6 +75,14 @@ export class ContextPublisherService {
   async publishUserAction(data: UserActionEvent['data']): Promise<void> {
     await this.publish({
       type: 'user.action',
+      timestamp: new Date().toISOString(),
+      data,
+    });
+  }
+
+  async publishSuggestionFeedback(data: SuggestionFeedbackEvent['data']): Promise<void> {
+    await this.publish({
+      type: 'suggestion.feedback',
       timestamp: new Date().toISOString(),
       data,
     });

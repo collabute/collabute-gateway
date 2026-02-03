@@ -92,6 +92,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       'CREATE CONSTRAINT tool_call_id IF NOT EXISTS FOR (tc:ToolCall) REQUIRE tc.id IS UNIQUE',
       'CREATE CONSTRAINT action_id IF NOT EXISTS FOR (a:Action) REQUIRE a.id IS UNIQUE',
       'CREATE CONSTRAINT outcome_id IF NOT EXISTS FOR (o:Outcome) REQUIRE o.id IS UNIQUE',
+      'CREATE CONSTRAINT org_context_id IF NOT EXISTS FOR (oc:OrganizationContext) REQUIRE oc.id IS UNIQUE',
     ];
 
     const indexes = [
@@ -107,6 +108,17 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       'CREATE INDEX trace_org IF NOT EXISTS FOR (t:AITrace) ON (t.organizationId)',
       'CREATE INDEX action_user IF NOT EXISTS FOR (a:Action) ON (a.userId)',
       'CREATE INDEX action_type IF NOT EXISTS FOR (a:Action) ON (a.actionType)',
+      'CREATE INDEX org_context_org IF NOT EXISTS FOR (oc:OrganizationContext) ON (oc.organizationId)',
+      // Memory lifecycle indexes for TTL cleanup
+      'CREATE INDEX meeting_expires IF NOT EXISTS FOR (m:Meeting) ON (m.expiresAt)',
+      'CREATE INDEX decision_expires IF NOT EXISTS FOR (d:Decision) ON (d.expiresAt)',
+      'CREATE INDEX topic_expires IF NOT EXISTS FOR (t:Topic) ON (t.expiresAt)',
+      'CREATE INDEX trace_expires IF NOT EXISTS FOR (t:AITrace) ON (t.expiresAt)',
+      'CREATE INDEX toolcall_expires IF NOT EXISTS FOR (tc:ToolCall) ON (tc.expiresAt)',
+      'CREATE INDEX action_expires IF NOT EXISTS FOR (a:Action) ON (a.expiresAt)',
+      'CREATE INDEX outcome_expires IF NOT EXISTS FOR (o:Outcome) ON (o.expiresAt)',
+      'CREATE INDEX segment_expires IF NOT EXISTS FOR (s:TranscriptSegment) ON (s.expiresAt)',
+      'CREATE INDEX message_expires IF NOT EXISTS FOR (m:Message) ON (m.expiresAt)',
     ];
 
     // Vector indexes for semantic search (1536 dims = text-embedding-3-large)

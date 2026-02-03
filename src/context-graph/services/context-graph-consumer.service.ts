@@ -1,12 +1,15 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { RedisService } from '@/redis/redis.service';
 import { Neo4jService } from '../neo4j.service';
+import { MemoryLifecycleService } from './memory-lifecycle.service';
+import { OrgContextService } from './org-context.service';
 import type {
   ContextEvent,
   MeetingCompletedEvent,
   DecisionExtractedEvent,
   ChatCompletedEvent,
   SuggestionReviewedEvent,
+  SuggestionFeedbackEvent,
   UserActionEvent,
   SlackConversationEvent,
   SlackAgentCompletedEvent,
@@ -16,6 +19,10 @@ import type {
 
 const CONTEXT_GRAPH_CHANNEL = 'context-graph-events';
 
+/** Duration strings for Neo4j */
+const LONG_TTL = 'P120D';
+const SHORT_TTL = 'P10D';
+
 @Injectable()
 export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ContextGraphConsumerService.name);
@@ -23,6 +30,8 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
   constructor(
     private readonly redis: RedisService,
     private readonly neo4j: Neo4jService,
+    private readonly memoryLifecycle: MemoryLifecycleService,
+    private readonly orgContext: OrgContextService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -79,8 +88,10 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         case 'topic.extracted':
           await this.handleTopicExtracted(event as TopicExtractedEvent);
           break;
+        case 'suggestion.feedback':
+          await this.handleSuggestionFeedback(event as SuggestionFeedbackEvent);
+          break;
         default: {
-          // Handle unknown event types gracefully
           const unknownEvent = event as { type: string };
           this.logger.debug(`Unhandled event type: ${unknownEvent.type}`);
         }
@@ -103,9 +114,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       transcriptSegments,
     } = event.data;
 
+    // Default weight 0.5 (moderate), will be updated by quality analysis
+    const { weight, tier, ttl } = this.meetingMemoryDefaults();
+
     await this.neo4j.runWriteQuery(
       `
-      // Create or update Meeting node
       MERGE (m:Meeting {id: $meetingId})
       SET m.title = $title,
           m.summary = $summary,
@@ -114,9 +127,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           m.endTime = $endTime,
           m.organizationId = $orgId,
           m.embedding = $embedding,
+          m.memoryWeight = $weight,
+          m.memoryTier = $tier,
+          m.expiresAt = datetime() + duration($ttl),
           m.updatedAt = datetime()
 
-      // Link to Organization
       WITH m
       MERGE (o:Organization {id: $orgId})
       MERGE (m)-[:BELONGS_TO]->(o)
@@ -131,6 +146,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         endTime,
         orgId: organizationId,
         embedding: embedding || null,
+        weight,
+        tier,
+        ttl,
       },
     );
 
@@ -143,15 +161,12 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           MERGE (u:User {id: $userId})
           MERGE (u)-[:ATTENDED]->(m)
           `,
-          {
-            meetingId,
-            userId: participantId,
-          },
+          { meetingId, userId: participantId },
         );
       }
     }
 
-    // Add transcript segments (batch for performance)
+    // Add transcript segments with memory weights
     if (transcriptSegments?.length) {
       const segmentBatch = transcriptSegments.slice(0, 50);
       await this.neo4j.runWriteQuery(
@@ -163,7 +178,10 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           text: seg.text,
           startTime: seg.startTime,
           endTime: seg.endTime,
-          speakerLabel: seg.speakerLabel
+          speakerLabel: seg.speakerLabel,
+          memoryWeight: 0.3,
+          memoryTier: 'short',
+          expiresAt: datetime() + duration('${SHORT_TTL}')
         })
         CREATE (m)-[:HAS_SEGMENT]->(s)
         `,
@@ -179,6 +197,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         },
       );
     }
+
+    // Trigger org context recalculation
+    void this.orgContext.onMeetingCompleted(organizationId);
 
     this.logger.log(`Created Meeting node: ${meetingId}`);
   }
@@ -199,9 +220,13 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       topicIds,
     } = event.data;
 
+    // Decision weight = confidence score
+    const weight = confidence;
+    const tier = weight >= 0.6 ? 'long' : 'short';
+    const ttl = tier === 'long' ? LONG_TTL : SHORT_TTL;
+
     await this.neo4j.runWriteQuery(
       `
-      // Create Decision node
       MERGE (d:Decision {id: $decisionId})
       SET d.title = $title,
           d.description = $description,
@@ -213,14 +238,15 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           d.embedding = $embedding,
           d.sourceType = $sourceType,
           d.sourceId = $sourceId,
+          d.memoryWeight = $weight,
+          d.memoryTier = $tier,
+          d.expiresAt = datetime() + duration($ttl),
           d.updatedAt = datetime()
 
-      // Link to Organization
       WITH d
       MERGE (o:Organization {id: $orgId})
       MERGE (d)-[:BELONGS_TO]->(o)
 
-      // Link to source (Meeting or Conversation)
       WITH d
       OPTIONAL MATCH (m:Meeting {id: $sourceId})
       FOREACH (_ IN CASE WHEN m IS NOT NULL THEN [1] ELSE [] END |
@@ -239,10 +265,12 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         embedding: embedding || null,
         sourceType,
         sourceId,
+        weight,
+        tier,
+        ttl,
       },
     );
 
-    // Link decision maker
     if (madeByUserId) {
       await this.neo4j.runWriteQuery(
         `
@@ -250,14 +278,10 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         MERGE (u:User {id: $madeBy})
         MERGE (u)-[:MADE]->(d)
         `,
-        {
-          decisionId: id,
-          madeBy: madeByUserId,
-        },
+        { decisionId: id, madeBy: madeByUserId },
       );
     }
 
-    // Link users who agreed
     if (agreedByUserIds?.length) {
       for (const userId of agreedByUserIds) {
         await this.neo4j.runWriteQuery(
@@ -266,15 +290,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           MERGE (u:User {id: $userId})
           MERGE (u)-[:AGREED_WITH]->(d)
           `,
-          {
-            decisionId: id,
-            userId,
-          },
+          { decisionId: id, userId },
         );
       }
     }
 
-    // Link to topics
     if (topicIds?.length) {
       for (const topicId of topicIds) {
         await this.neo4j.runWriteQuery(
@@ -283,13 +303,13 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           MERGE (t:Topic {id: $topicId})
           MERGE (d)-[:RELATES_TO]->(t)
           `,
-          {
-            decisionId: id,
-            topicId,
-          },
+          { decisionId: id, topicId },
         );
       }
     }
+
+    // Trigger org context recalculation
+    void this.orgContext.onDecisionExtracted(organizationId);
 
     this.logger.log(`Created Decision node: ${id}`);
   }
@@ -308,7 +328,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       contextSources,
     } = event.data;
 
-    // Create AITrace node
+    // AITrace: always short-term (operational data)
     await this.neo4j.runWriteQuery(
       `
       MERGE (t:AITrace {id: $traceId})
@@ -320,19 +340,19 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           t.organizationId = $orgId,
           t.userId = $userId,
           t.conversationId = $conversationId,
+          t.memoryWeight = 0.2,
+          t.memoryTier = 'short',
+          t.expiresAt = datetime() + duration('${SHORT_TTL}'),
           t.createdAt = datetime()
 
-      // Link to Organization
       WITH t
       MERGE (o:Organization {id: $orgId})
       MERGE (t)-[:BELONGS_TO]->(o)
 
-      // Link to User
       WITH t
       MERGE (u:User {id: $userId})
       MERGE (u)-[:INVOKED]->(t)
 
-      // Link to Conversation
       WITH t
       MERGE (c:Conversation {id: $conversationId})
       SET c.organizationId = $orgId
@@ -352,7 +372,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       },
     );
 
-    // Create ToolCall nodes
+    // ToolCall nodes: always short-term
     if (toolCalls?.length) {
       for (const tc of toolCalls) {
         await this.neo4j.runWriteQuery(
@@ -365,6 +385,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
             result: $result,
             duration: $duration,
             success: $success,
+            memoryWeight: 0.2,
+            memoryTier: 'short',
+            expiresAt: datetime() + duration('${SHORT_TTL}'),
             createdAt: datetime()
           })
           CREATE (t)-[:CALLED]->(tc)
@@ -382,7 +405,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       }
     }
 
-    // Link to context sources (meetings, decisions, etc.)
+    // Link to context sources + promote referenced nodes
     if (contextSources?.length) {
       for (const source of contextSources) {
         await this.neo4j.runWriteQuery(
@@ -399,6 +422,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
             sourceType: source.type,
           },
         );
+
+        // Promote referenced nodes from short→long term
+        void this.memoryLifecycle.promoteToLongTerm(source.id);
       }
     }
 
@@ -421,10 +447,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       assigneeUserId,
     } = event.data;
 
-    // Create Outcome node to track suggestion review patterns
+    // Outcome nodes: always long-term (feedback is valuable)
     await this.neo4j.runWriteQuery(
       `
-      // Create Outcome node
       CREATE (o:Outcome {
         id: $suggestionId + '_outcome',
         suggestionId: $suggestionId,
@@ -438,15 +463,16 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         assigneeModified: $assigneeModified,
         rejectionReason: $rejectionReason,
         organizationId: $orgId,
+        memoryWeight: 0.8,
+        memoryTier: 'long',
+        expiresAt: datetime() + duration('${LONG_TTL}'),
         createdAt: datetime()
       })
 
-      // Link to User who reviewed
       WITH o
       MERGE (u:User {id: $userId})
       MERGE (u)-[:REVIEWED]->(o)
 
-      // Link to Organization
       WITH o
       MERGE (org:Organization {id: $orgId})
       MERGE (o)-[:BELONGS_TO]->(org)
@@ -469,7 +495,6 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       },
     );
 
-    // Link to source Meeting if exists
     if (sourceMeetingId) {
       await this.neo4j.runWriteQuery(
         `
@@ -484,7 +509,6 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       );
     }
 
-    // Create Task node if a task was created
     if (createdExternalTaskId && action === 'approved') {
       await this.neo4j.runWriteQuery(
         `
@@ -492,10 +516,12 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         MERGE (t:Task {externalId: $externalId})
         SET t.externalKey = $externalKey,
             t.organizationId = $orgId,
+            t.memoryWeight = 0.6,
+            t.memoryTier = 'long',
+            t.expiresAt = datetime() + duration('${LONG_TTL}'),
             t.createdAt = datetime()
         MERGE (t)-[:CREATED_FROM]->(o)
 
-        // Also link task to user who created it
         WITH t
         MERGE (u:User {id: $userId})
         MERGE (u)-[:CREATED]->(t)
@@ -509,7 +535,6 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         },
       );
 
-      // Create ASSIGNED_TO relationship if assignee provided
       if (assigneeUserId) {
         await this.neo4j.runWriteQuery(
           `
@@ -525,15 +550,22 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       }
     }
 
+    // Trigger org context recalculation
+    void this.orgContext.onSuggestionReviewed(organizationId);
+
     this.logger.log(`Created Outcome node for suggestion ${suggestionId}: ${action}`);
   }
 
   private async handleUserAction(event: UserActionEvent): Promise<void> {
     const { id, userId, organizationId, actionType, metadata, targetType, targetId } = event.data;
 
+    // Action weight depends on target type
+    const weight = targetType === 'Decision' || targetType === 'Task' ? 0.7 : 0.3;
+    const tier = weight >= 0.6 ? 'long' : 'short';
+    const ttl = tier === 'long' ? LONG_TTL : SHORT_TTL;
+
     await this.neo4j.runWriteQuery(
       `
-      // Create Action node
       CREATE (a:Action {
         id: $actionId,
         actionType: $actionType,
@@ -542,20 +574,20 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         metadata: $metadata,
         organizationId: $orgId,
         userId: $userId,
+        memoryWeight: $weight,
+        memoryTier: $tier,
+        expiresAt: datetime() + duration($ttl),
         createdAt: datetime()
       })
 
-      // Link to User
       WITH a
       MERGE (u:User {id: $userId})
       MERGE (u)-[:PERFORMED]->(a)
 
-      // Link to Organization
       WITH a
       MERGE (o:Organization {id: $orgId})
       MERGE (a)-[:BELONGS_TO]->(o)
 
-      // Link to target entity if it exists
       WITH a
       OPTIONAL MATCH (e)
       WHERE e.id = $targetId
@@ -573,6 +605,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         metadata: metadata ? JSON.stringify(metadata) : null,
         orgId: organizationId,
         userId,
+        weight,
+        tier,
+        ttl,
       },
     );
 
@@ -584,22 +619,22 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
     await this.neo4j.runWriteQuery(
       `
-      // Create or update Conversation node with Slack metadata
       MERGE (c:Conversation {id: $conversationId})
       SET c.type = 'slack',
           c.channelId = $channelId,
           c.threadTs = $threadTs,
           c.channelType = $channelType,
           c.organizationId = $orgId,
+          c.memoryWeight = 0.4,
+          c.memoryTier = 'short',
+          c.expiresAt = datetime() + duration('${SHORT_TTL}'),
           c.createdAt = COALESCE(c.createdAt, datetime()),
           c.updatedAt = datetime()
 
-      // Link to Organization
       WITH c
       MERGE (o:Organization {id: $orgId})
       MERGE (c)-[:BELONGS_TO]->(o)
 
-      // Link to initiating User
       WITH c
       MERGE (u:User {id: $userId})
       MERGE (u)-[:STARTED]->(c)
@@ -635,7 +670,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       slackThreadTs,
     } = event.data;
 
-    // Create AITrace node with Slack metadata
+    // AITrace: always short-term
     await this.neo4j.runWriteQuery(
       `
       MERGE (t:AITrace {id: $traceId})
@@ -649,19 +684,19 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           t.conversationId = $conversationId,
           t.slackChannelId = $slackChannelId,
           t.slackThreadTs = $slackThreadTs,
+          t.memoryWeight = 0.2,
+          t.memoryTier = 'short',
+          t.expiresAt = datetime() + duration('${SHORT_TTL}'),
           t.createdAt = datetime()
 
-      // Link to Organization
       WITH t
       MERGE (o:Organization {id: $orgId})
       MERGE (t)-[:BELONGS_TO]->(o)
 
-      // Link to User
       WITH t
       MERGE (u:User {id: $userId})
       MERGE (u)-[:INVOKED]->(t)
 
-      // Link to Conversation
       WITH t
       MERGE (c:Conversation {id: $conversationId})
       SET c.type = 'slack',
@@ -686,7 +721,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       },
     );
 
-    // Create ToolCall nodes
+    // ToolCall nodes: always short-term
     if (toolCalls?.length) {
       for (const tc of toolCalls) {
         await this.neo4j.runWriteQuery(
@@ -699,6 +734,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
             result: $result,
             duration: $duration,
             success: $success,
+            memoryWeight: 0.2,
+            memoryTier: 'short',
+            expiresAt: datetime() + duration('${SHORT_TTL}'),
             createdAt: datetime()
           })
           CREATE (t)-[:CALLED]->(tc)
@@ -716,7 +754,6 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       }
     }
 
-    // Link to context sources
     if (contextSources?.length) {
       for (const source of contextSources) {
         await this.neo4j.runWriteQuery(
@@ -733,6 +770,8 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
             sourceType: source.type,
           },
         );
+
+        void this.memoryLifecycle.promoteToLongTerm(source.id);
       }
     }
 
@@ -743,23 +782,24 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     const { topics, meetingId, organizationId } = event.data;
 
     for (const topic of topics) {
+      // Topic weight starts at 0.5, recalculated by MemoryLifecycleService based on frequency
       await this.neo4j.runWriteQuery(
         `
-        // Create Topic node with embedding
         MERGE (t:Topic {id: $topicId})
         SET t.name = $name,
             t.description = $description,
             t.embedding = $embedding,
             t.organizationId = $orgId,
+            t.memoryWeight = COALESCE(t.memoryWeight, 0.5),
+            t.memoryTier = COALESCE(t.memoryTier, 'short'),
+            t.expiresAt = COALESCE(t.expiresAt, datetime() + duration('${SHORT_TTL}')),
             t.createdAt = COALESCE(t.createdAt, datetime()),
             t.updatedAt = datetime()
 
-        // Link to Meeting via DISCUSSED
         WITH t
         MATCH (m:Meeting {id: $meetingId})
         MERGE (m)-[:DISCUSSED]->(t)
 
-        // Link to Organization
         WITH t
         MERGE (o:Organization {id: $orgId})
         MERGE (t)-[:BELONGS_TO]->(o)
@@ -778,5 +818,54 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     }
 
     this.logger.log(`Created ${topics.length} Topic nodes for meeting ${meetingId}`);
+  }
+
+  private async handleSuggestionFeedback(event: SuggestionFeedbackEvent): Promise<void> {
+    const { suggestionId, organizationId, userId, action, ruleId, suggestionType } = event.data;
+
+    await this.neo4j.runWriteQuery(
+      `
+      CREATE (o:Outcome {
+        id: $suggestionId + '_feedback',
+        suggestionId: $suggestionId,
+        action: $action,
+        ruleId: $ruleId,
+        suggestionType: $suggestionType,
+        organizationId: $orgId,
+        memoryWeight: 0.8,
+        memoryTier: 'long',
+        expiresAt: datetime() + duration('${LONG_TTL}'),
+        createdAt: datetime()
+      })
+
+      WITH o
+      MERGE (u:User {id: $userId})
+      MERGE (u)-[:REVIEWED]->(o)
+
+      WITH o
+      MERGE (org:Organization {id: $orgId})
+      MERGE (o)-[:BELONGS_TO]->(org)
+
+      RETURN o.id
+      `,
+      {
+        suggestionId,
+        action,
+        ruleId,
+        suggestionType: suggestionType ?? null,
+        orgId: organizationId,
+        userId,
+      },
+    );
+
+    // Trigger org context recalculation
+    void this.orgContext.onSuggestionReviewed(organizationId);
+
+    this.logger.log(`Created feedback Outcome for suggestion ${suggestionId}: ${action} rule=${ruleId}`);
+  }
+
+  /** Default memory assignment for meetings (moderate weight, reassigned by quality analysis) */
+  private meetingMemoryDefaults() {
+    return { weight: 0.5, tier: 'short' as const, ttl: SHORT_TTL };
   }
 }

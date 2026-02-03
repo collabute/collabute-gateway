@@ -36,6 +36,13 @@
       "when": 1737045420000,
       "tag": "0004_google_oauth_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1770094043000,
+      "tag": "0005_update_meeting_summary_embedding_dim",
+      "breakpoints": true
     }
   ]
 }

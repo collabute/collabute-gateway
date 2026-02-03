@@ -67,6 +67,48 @@ export interface PersonalDigest {
   recommendations: string[];
 }
 
+// ─── Memory Analytics Types ──────────────────────────────────
+
+export interface OrgMemoryProfile {
+  terminology: string[];
+  commonTopics: string[];
+  decisionFramework: string;
+  communicationPreferences: Record<string, unknown>;
+  priorityBias: string;
+  lastUpdated: string;
+}
+
+export interface MemoryHealth {
+  totalNodes: number;
+  nodesByType: { type: string; count: number; avgWeight: number }[];
+  tierDistribution: { tier: string; count: number }[];
+  expiringIn7Days: number;
+  embeddingCoverage: { withEmbedding: number; withoutEmbedding: number };
+}
+
+export interface FeedbackStats {
+  totalOutcomes: number;
+  overallAcceptanceRate: number;
+  byRule: { ruleId: string; sent: number; skipped: number; rate: number }[];
+}
+
+export interface PreferenceDrift {
+  ruleId: string;
+  currentRate: number;
+  previousRate: number;
+  direction: 'improving' | 'declining' | 'stable';
+  volume: number;
+}
+
+export interface MemoryDashboard {
+  profile: OrgMemoryProfile;
+  health: MemoryHealth;
+  feedback: FeedbackStats;
+  drift: PreferenceDrift[];
+}
+
+// ─── Existing Types ─────────────────────────────────────────
+
 export interface TeamInsights {
   organizationId: string;
   periodStart: string;

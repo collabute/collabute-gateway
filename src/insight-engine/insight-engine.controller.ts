@@ -13,6 +13,7 @@ import { DecisionTrackerService } from './services/decision-tracker.service';
 import { TopicIntelligenceService } from './services/topic-intelligence.service';
 import { DigestGeneratorService } from './services/digest-generator.service';
 import { TeamInsightsService } from './services/team-insights.service';
+import { MemoryAnalyticsService } from './services/memory-analytics.service';
 import type { DecisionLifecycleStatus } from './insight-engine.types';
 
 const VALID_DECISION_STATUSES: DecisionLifecycleStatus[] = [
@@ -30,6 +31,7 @@ export class InsightEngineController {
     private readonly topicIntelligence: TopicIntelligenceService,
     private readonly digestGenerator: DigestGeneratorService,
     private readonly teamInsights: TeamInsightsService,
+    private readonly memoryAnalytics: MemoryAnalyticsService,
   ) {}
 
   // --- Decision Tracker ---
@@ -87,6 +89,41 @@ export class InsightEngineController {
     const organizationId = this.requireOrg(user);
     const daysBack = this.clampDays(days, 7);
     return this.teamInsights.getTeamInsights(organizationId, daysBack);
+  }
+
+  // --- Memory Analytics ---
+
+  @Get('memory')
+  async getMemoryDashboard(@CurrentUser() user: RequestUser, @Query('days') days?: string) {
+    const organizationId = this.requireOrg(user);
+    const daysBack = this.clampDays(days, 30);
+    return this.memoryAnalytics.getMemoryDashboard(organizationId, daysBack);
+  }
+
+  @Get('memory/profile')
+  async getMemoryProfile(@CurrentUser() user: RequestUser) {
+    const organizationId = this.requireOrg(user);
+    return this.memoryAnalytics.getOrgMemoryProfile(organizationId);
+  }
+
+  @Get('memory/health')
+  async getMemoryHealth(@CurrentUser() user: RequestUser) {
+    const organizationId = this.requireOrg(user);
+    return this.memoryAnalytics.getMemoryHealth(organizationId);
+  }
+
+  @Get('memory/feedback')
+  async getMemoryFeedback(@CurrentUser() user: RequestUser, @Query('days') days?: string) {
+    const organizationId = this.requireOrg(user);
+    const daysBack = this.clampDays(days, 30);
+    return this.memoryAnalytics.getFeedbackStats(organizationId, daysBack);
+  }
+
+  @Get('memory/drift')
+  async getMemoryDrift(@CurrentUser() user: RequestUser, @Query('days') days?: string) {
+    const organizationId = this.requireOrg(user);
+    const daysBack = this.clampDays(days, 30);
+    return this.memoryAnalytics.getPreferenceDrift(organizationId, daysBack);
   }
 
   private requireOrg(user: RequestUser): string {

@@ -1,3 +1,13 @@
+/** Memory tier determines TTL behavior */
+export type MemoryTier = 'long' | 'short';
+
+/** Properties shared by all memory-eligible nodes */
+export interface MemoryProperties {
+  memoryWeight?: number; // 0.0-1.0 (AI-determined importance)
+  memoryTier?: MemoryTier;
+  expiresAt?: string; // ISO datetime
+}
+
 export interface UserNode {
   id: string;
   email: string;
@@ -14,7 +24,19 @@ export interface OrganizationNode {
   createdAt: string;
 }
 
-export interface MeetingNode {
+export interface OrganizationContextNode {
+  id: string;
+  organizationId: string;
+  terminology: string[];
+  decisionFramework: string;
+  communicationPreferences: string; // JSON string
+  commonTopics: string[];
+  teamPatterns: string; // JSON string
+  priorityBias: string;
+  updatedAt: string;
+}
+
+export interface MeetingNode extends MemoryProperties {
   id: string;
   title: string;
   summary?: string;
@@ -27,7 +49,7 @@ export interface MeetingNode {
   createdAt: string;
 }
 
-export interface DecisionNode {
+export interface DecisionNode extends MemoryProperties {
   id: string;
   title: string;
   description: string;
@@ -40,7 +62,7 @@ export interface DecisionNode {
   organizationId: string;
 }
 
-export interface TaskNode {
+export interface TaskNode extends MemoryProperties {
   id: string;
   externalId?: string;
   externalKey?: string;
@@ -54,7 +76,7 @@ export interface TaskNode {
   completedAt?: string;
 }
 
-export interface ConversationNode {
+export interface ConversationNode extends MemoryProperties {
   id: string;
   type: 'desktop_chat' | 'slack_thread' | 'api';
   channelId?: string;
@@ -65,7 +87,7 @@ export interface ConversationNode {
   lastMessageAt?: string;
 }
 
-export interface MessageNode {
+export interface MessageNode extends MemoryProperties {
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -74,7 +96,7 @@ export interface MessageNode {
   conversationId: string;
 }
 
-export interface TopicNode {
+export interface TopicNode extends MemoryProperties {
   id: string;
   name: string;
   description?: string;
@@ -84,7 +106,7 @@ export interface TopicNode {
   lastMentionedAt?: string;
 }
 
-export interface AITraceNode {
+export interface AITraceNode extends MemoryProperties {
   id: string;
   traceType: 'chat' | 'suggestion_generation' | 'summary' | 'decision_extraction';
   model: string;
@@ -98,7 +120,7 @@ export interface AITraceNode {
   timestamp: string;
 }
 
-export interface ToolCallNode {
+export interface ToolCallNode extends MemoryProperties {
   id: string;
   toolName: string;
   arguments: Record<string, unknown>;
@@ -109,7 +131,7 @@ export interface ToolCallNode {
   timestamp: string;
 }
 
-export interface ActionNode {
+export interface ActionNode extends MemoryProperties {
   id: string;
   actionType: string;
   metadata: Record<string, unknown>;
@@ -120,7 +142,7 @@ export interface ActionNode {
   targetId?: string;
 }
 
-export interface OutcomeNode {
+export interface OutcomeNode extends MemoryProperties {
   id: string;
   description: string;
   outcomeType: 'positive' | 'negative' | 'neutral' | 'mixed';
@@ -129,7 +151,7 @@ export interface OutcomeNode {
   embedding?: number[];
 }
 
-export interface TranscriptSegmentNode {
+export interface TranscriptSegmentNode extends MemoryProperties {
   id: string;
   text: string;
   embedding?: number[];
@@ -142,6 +164,7 @@ export interface TranscriptSegmentNode {
 export type ContextNode =
   | UserNode
   | OrganizationNode
+  | OrganizationContextNode
   | MeetingNode
   | DecisionNode
   | TaskNode
