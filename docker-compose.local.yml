@@ -8,19 +8,22 @@ services:
     ports:
       - '8080:8080'
       - '9229:9229'
+    env_file:
+      - .env.development
     environment:
       - NODE_ENV=development
       - PORT=8080
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
-      - WORKOS_API_KEY=${WORKOS_API_KEY}
-      - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
-      - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - MEETING_SERVICE_URL=http://meeting:3001
       - TASK_SERVICE_URL=http://task:3004
       - COMMUNICATION_SERVICE_URL=http://communication:3002
-      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
       - APP_URL=http://localhost:8080
       - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      # Override with host env vars if needed (takes precedence over env_file)
+      - WORKOS_API_KEY=${WORKOS_API_KEY}
+      - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
+      - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
       - REDIS_URL=${REDIS_URL}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}

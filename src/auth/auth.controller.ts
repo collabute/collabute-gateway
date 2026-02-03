@@ -5,7 +5,7 @@ import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organization, member, user as userTable } from '@/database/schema';
-import { eq, count } from 'drizzle-orm';
+import { eq, count, and } from 'drizzle-orm';
 
 @Controller('api/auth')
 export class AuthController {
@@ -76,8 +76,10 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
-      const { needsOnboarding, needsPersonalOnboarding } =
-        await this.checkOnboardingStatus(payload.sub, organizationId);
+      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+        payload.sub,
+        organizationId,
+      );
 
       return response.json({
         user: {
@@ -227,8 +229,10 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
-      const { needsOnboarding, needsPersonalOnboarding } =
-        await this.checkOnboardingStatus(tokenData.user.id, organizationId);
+      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+        tokenData.user.id,
+        organizationId,
+      );
 
       const userInfo = {
         id: tokenData.user.id,
@@ -272,43 +276,82 @@ export class AuthController {
     let needsOnboarding = false;
     let needsPersonalOnboarding = false;
 
+    // First, check if user has completed their personal profile (name/jobTitle)
+    let userHasProfile = false;
+    try {
+      const [localUser] = await this.drizzle.db
+        .select({ name: userTable.name, jobTitle: userTable.jobTitle })
+        .from(userTable)
+        .where(eq(userTable.id, userId))
+        .limit(1);
+
+      userHasProfile = !!(localUser && localUser.name && localUser.jobTitle);
+    } catch {
+      // Default to no profile on error
+    }
+
+    // If user doesn't have profile, they need personal onboarding
+    if (!userHasProfile) {
+      needsPersonalOnboarding = true;
+    }
+
     if (!organizationId) {
-      return { needsOnboarding: true, needsPersonalOnboarding: false };
+      // No org means they need full onboarding (profile + org setup)
+      return { needsOnboarding: true, needsPersonalOnboarding };
+    }
+
+    // Check if user is a member of the organization
+    let isMember = false;
+    try {
+      const [memberRecord] = await this.drizzle.db
+        .select()
+        .from(member)
+        .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+        .limit(1);
+
+      isMember = !!memberRecord;
+    } catch {
+      // Default to not a member on error
+    }
+
+    // If user is not a member, they need onboarding to set up the org
+    if (!isMember) {
+      needsOnboarding = true;
+      return { needsOnboarding, needsPersonalOnboarding };
     }
 
     try {
       const [orgData] = await this.drizzle.db
-        .select({ onboardingCompleted: organization.onboardingCompleted })
+        .select({
+          onboardingCompleted: organization.onboardingCompleted,
+          name: organization.name,
+        })
         .from(organization)
         .where(eq(organization.id, organizationId))
         .limit(1);
 
-      if (orgData && orgData.onboardingCompleted === false) {
+      if (orgData) {
         const [memberCount] = await this.drizzle.db
           .select({ count: count() })
           .from(member)
           .where(eq(member.organizationId, organizationId));
 
-        needsOnboarding = (memberCount?.count ?? 0) <= 1;
+        const isFirstMember = (memberCount?.count ?? 0) <= 1;
+
+        // Require onboarding if:
+        // 1. Org onboarding is incomplete AND user is first member AND has profile
+        // 2. OR org was skipped (has default name "My Organization") AND user is first member AND has profile
+        if (userHasProfile && isFirstMember) {
+          const wasSkipped = orgData.name === 'My Organization';
+          const isIncomplete = orgData.onboardingCompleted === false;
+
+          if (isIncomplete || wasSkipped) {
+            needsOnboarding = true;
+          }
+        }
       }
     } catch {
       // Default to no onboarding on error
-    }
-
-    if (!needsOnboarding) {
-      try {
-        const [localUser] = await this.drizzle.db
-          .select({ name: userTable.name, jobTitle: userTable.jobTitle })
-          .from(userTable)
-          .where(eq(userTable.id, userId))
-          .limit(1);
-
-        if (!localUser || !localUser.name || !localUser.jobTitle) {
-          needsPersonalOnboarding = true;
-        }
-      } catch {
-        // Default to no personal onboarding on error
-      }
     }
 
     return { needsOnboarding, needsPersonalOnboarding };

@@ -37,7 +37,7 @@ export class MemoryInjectorService {
   ) {}
 
   async inject(request: MemoryInjectionRequest): Promise<MemoryInjectionResponse> {
-    const { userId, organizationId, intentType } = request;
+    const { organizationId, intentType } = request;
 
     try {
       // Fetch org context (cached)
@@ -129,9 +129,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Organizational Memory\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Organizational Memory\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, meetings, topics),
       sources: this.collectSources(decisions, meetings),
@@ -145,9 +144,7 @@ export class MemoryInjectorService {
       ctx.embedding
         ? this.getSemanticDecisions(ctx.organizationId, ctx.embedding, 5)
         : this.getRecentDecisions(ctx.organizationId, 30, 5),
-      ctx.embedding
-        ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 3, true)
-        : [],
+      ctx.embedding ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 3, true) : [],
       this.getTopTopics(ctx.organizationId, 5, true),
     ]);
 
@@ -170,9 +167,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Related Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Related Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, meetings, topics),
       sources: this.collectSources(decisions, meetings),
@@ -191,10 +187,14 @@ export class MemoryInjectorService {
 
     const sections: string[] = [];
     if (ctx.orgContext?.terminology.length) {
-      sections.push(`## Org Terminology\nUse these terms consistently: ${ctx.orgContext.terminology.join(', ')}`);
+      sections.push(
+        `## Org Terminology\nUse these terms consistently: ${ctx.orgContext.terminology.join(', ')}`,
+      );
     }
     if (meetings.length > 0) {
-      sections.push(`## Related Past Meetings\n${meetings.map((m) => `- "${m.title}": ${m.summary ?? 'no summary'}`).join('\n')}`);
+      sections.push(
+        `## Related Past Meetings\n${meetings.map((m) => `- "${m.title}": ${m.summary ?? 'no summary'}`).join('\n')}`,
+      );
     }
 
     const structuredContext = {
@@ -204,9 +204,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Summary Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Summary Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: meetings.length > 0 ? 0.7 : 0.3,
       sources: this.collectSources([], meetings),
@@ -223,7 +222,9 @@ export class MemoryInjectorService {
       sections.push(`Use org terminology: ${ctx.orgContext.terminology.join(', ')}`);
     }
     if (recentTitles.length > 0) {
-      sections.push(`Recent meeting titles for consistency:\n${recentTitles.map((t) => `- ${t}`).join('\n')}`);
+      sections.push(
+        `Recent meeting titles for consistency:\n${recentTitles.map((t) => `- ${t}`).join('\n')}`,
+      );
     }
 
     const structuredContext = { orgContext: ctx.orgContext ?? undefined };
@@ -243,7 +244,9 @@ export class MemoryInjectorService {
 
     const sections: string[] = [];
     if (topics.length > 0) {
-      sections.push(`## Existing Topics (reuse these names when applicable, avoid duplicates)\n${topics.map((t) => `- ${t.name}`).join('\n')}`);
+      sections.push(
+        `## Existing Topics (reuse these names when applicable, avoid duplicates)\n${topics.map((t) => `- ${t.name}`).join('\n')}`,
+      );
     }
     if (ctx.orgContext?.terminology.length) {
       sections.push(`## Org Terminology\n${ctx.orgContext.terminology.join(', ')}`);
@@ -275,7 +278,9 @@ export class MemoryInjectorService {
       sections.push(`## Org Terminology\n${ctx.orgContext.terminology.join(', ')}`);
     }
     if (decisions.length > 0) {
-      sections.push(`## Existing Decisions (avoid duplicates)\n${decisions.map((d) => `- [${d.decisionType}] ${d.title}: ${d.description}`).join('\n')}`);
+      sections.push(
+        `## Existing Decisions (avoid duplicates)\n${decisions.map((d) => `- [${d.decisionType}] ${d.title}: ${d.description}`).join('\n')}`,
+      );
     }
 
     const structuredContext = {
@@ -315,13 +320,19 @@ export class MemoryInjectorService {
       }
     }
     if (enrichedPatterns) {
-      sections.push(`## User Patterns\nPriority bias: ${enrichedPatterns.priorityBias ?? 'neutral'}, Avg modification rate: ${enrichedPatterns.averageModificationRate?.toFixed(2) ?? 'unknown'}`);
+      sections.push(
+        `## User Patterns\nPriority bias: ${enrichedPatterns.priorityBias ?? 'neutral'}, Avg modification rate: ${enrichedPatterns.averageModificationRate?.toFixed(2) ?? 'unknown'}`,
+      );
     }
     if (preferences?.suppressedRules.length) {
-      sections.push(`## Suppressed Rules (user rarely acts on these)\n${preferences.suppressedRules.join(', ')}`);
+      sections.push(
+        `## Suppressed Rules (user rarely acts on these)\n${preferences.suppressedRules.join(', ')}`,
+      );
     }
     if (preferences?.boostedRules.length) {
-      sections.push(`## Boosted Rules (user frequently acts on these)\n${preferences.boostedRules.join(', ')}`);
+      sections.push(
+        `## Boosted Rules (user frequently acts on these)\n${preferences.boostedRules.join(', ')}`,
+      );
     }
     if (decisions.length > 0) {
       sections.push(this.formatDecisions(decisions));
@@ -334,9 +345,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Suggestion Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Suggestion Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, [], []),
       sources: this.collectSources(decisions, []),
@@ -364,7 +374,9 @@ export class MemoryInjectorService {
       sections.push(this.formatOrgContext(ctx.orgContext));
     }
     if (enrichedPatterns) {
-      sections.push(`## User Preferences\nPriority bias: ${enrichedPatterns.priorityBias ?? 'neutral'}`);
+      sections.push(
+        `## User Preferences\nPriority bias: ${enrichedPatterns.priorityBias ?? 'neutral'}`,
+      );
     }
     if (preferences?.suppressedRules.length) {
       sections.push(`## Suppressed Rules\n${preferences.suppressedRules.join(', ')}`);
@@ -383,9 +395,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Generation Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Generation Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, [], []),
       sources: this.collectSources(decisions, []),
@@ -418,9 +429,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Triage Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Triage Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, [], []),
       sources: this.collectSources(decisions, []),
@@ -450,9 +460,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Message Evaluation Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Message Evaluation Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, [], topics),
       sources: this.collectSources(decisions, []),
@@ -471,10 +480,14 @@ export class MemoryInjectorService {
 
     const sections: string[] = [];
     if (decisions.length > 0) {
-      sections.push(`## Recent Decisions\n${decisions.map((d) => `- ${d.title} (${d.decisionType})`).join('\n')}`);
+      sections.push(
+        `## Recent Decisions\n${decisions.map((d) => `- ${d.title} (${d.decisionType})`).join('\n')}`,
+      );
     }
     if (tasks.length > 0) {
-      sections.push(`## Pending Tasks\n${tasks.map((t) => `- ${t.title} [${t.status}] ${t.priority}`).join('\n')}`);
+      sections.push(
+        `## Pending Tasks\n${tasks.map((t) => `- ${t.title} [${t.status}] ${t.priority}`).join('\n')}`,
+      );
     }
 
     const structuredContext = {
@@ -484,9 +497,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Meeting Prep Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Meeting Prep Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, [], []),
       sources: this.collectSources(decisions, []),
@@ -533,9 +545,8 @@ export class MemoryInjectorService {
     };
 
     return {
-      systemPromptAddendum: sections.length > 0
-        ? `# Cross-Domain Context\n\n${sections.join('\n\n')}`
-        : '',
+      systemPromptAddendum:
+        sections.length > 0 ? `# Cross-Domain Context\n\n${sections.join('\n\n')}` : '',
       structuredContext,
       confidence: this.calculateConfidence(decisions, meetings, topics),
       sources: this.collectSources(decisions, meetings),
@@ -764,11 +775,7 @@ export class MemoryInjectorService {
     }
   }
 
-  private async getUserTasks(
-    userId: string,
-    orgId: string,
-    limit: number,
-  ): Promise<TaskContext[]> {
+  private async getUserTasks(userId: string, orgId: string, limit: number): Promise<TaskContext[]> {
     if (!this.neo4j.isAvailable()) return [];
 
     try {
@@ -830,10 +837,7 @@ export class MemoryInjectorService {
     }
   }
 
-  private async getMeetingAttendeeTasks(
-    meetingId: string,
-    orgId: string,
-  ): Promise<TaskContext[]> {
+  private async getMeetingAttendeeTasks(meetingId: string, orgId: string): Promise<TaskContext[]> {
     if (!this.neo4j.isAvailable()) return [];
 
     try {
@@ -897,8 +901,10 @@ export class MemoryInjectorService {
       const total = (record.get('total') as { toNumber?: () => number })?.toNumber?.() ?? 0;
       if (total === 0) return undefined;
 
-      const priChanges = (record.get('priChanges') as { toNumber?: () => number })?.toNumber?.() ?? 0;
-      const titleChanges = (record.get('titleChanges') as { toNumber?: () => number })?.toNumber?.() ?? 0;
+      const priChanges =
+        (record.get('priChanges') as { toNumber?: () => number })?.toNumber?.() ?? 0;
+      const titleChanges =
+        (record.get('titleChanges') as { toNumber?: () => number })?.toNumber?.() ?? 0;
 
       const priRate = priChanges / total;
       const patterns: UserPatternData = {

@@ -861,7 +861,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // Trigger org context recalculation
     void this.orgContext.onSuggestionReviewed(organizationId);
 
-    this.logger.log(`Created feedback Outcome for suggestion ${suggestionId}: ${action} rule=${ruleId}`);
+    this.logger.log(
+      `Created feedback Outcome for suggestion ${suggestionId}: ${action} rule=${ruleId}`,
+    );
   }
 
   /** Default memory assignment for meetings (moderate weight, reassigned by quality analysis) */

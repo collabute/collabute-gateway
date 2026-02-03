@@ -372,10 +372,7 @@ export class InternalContextController {
     }
 
     if (!this.embeddingService.isAvailable()) {
-      throw new HttpException(
-        'Embedding service not configured',
-        HttpStatus.SERVICE_UNAVAILABLE,
-      );
+      throw new HttpException('Embedding service not configured', HttpStatus.SERVICE_UNAVAILABLE);
     }
 
     try {
@@ -412,10 +409,7 @@ export class InternalContextController {
     }
 
     if (!MEMORY_INTENTS.includes(body.intentType)) {
-      throw new HttpException(
-        `Unsupported intentType: ${body.intentType}`,
-        HttpStatus.BAD_REQUEST,
-      );
+      throw new HttpException(`Unsupported intentType: ${body.intentType}`, HttpStatus.BAD_REQUEST);
     }
 
     try {
@@ -446,7 +440,13 @@ export class InternalContextController {
   ): Promise<{ success: boolean }> {
     this.validateInternalKey(internalKey);
 
-    if (!body.suggestionId || !body.organizationId || !body.userId || !body.action || !body.ruleId) {
+    if (
+      !body.suggestionId ||
+      !body.organizationId ||
+      !body.userId ||
+      !body.action ||
+      !body.ruleId
+    ) {
       throw new HttpException(
         'suggestionId, organizationId, userId, action, and ruleId are required',
         HttpStatus.BAD_REQUEST,

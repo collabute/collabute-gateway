@@ -112,5 +112,4 @@ export class TeamInsightsService {
       return null;
     }
   }
-
 }

@@ -72,7 +72,13 @@ export class MemoryAnalyticsService {
 
   async getMemoryHealth(organizationId: string): Promise<MemoryHealth> {
     if (!this.neo4j.isAvailable()) {
-      return { totalNodes: 0, nodesByType: [], tierDistribution: [], expiringIn7Days: 0, embeddingCoverage: { withEmbedding: 0, withoutEmbedding: 0 } };
+      return {
+        totalNodes: 0,
+        nodesByType: [],
+        tierDistribution: [],
+        expiringIn7Days: 0,
+        embeddingCoverage: { withEmbedding: 0, withoutEmbedding: 0 },
+      };
     }
 
     try {
@@ -101,14 +107,18 @@ export class MemoryAnalyticsService {
         const nodeType = r.get('nodeType') as string;
         const tier = (r.get('tier') as string) ?? 'unknown';
         const count = toNumber(r.get('count'));
-        const avgWeight = typeof r.get('avgWeight') === 'number' ? r.get('avgWeight') as number : 0;
+        const avgWeight =
+          typeof r.get('avgWeight') === 'number' ? (r.get('avgWeight') as number) : 0;
 
         totalNodes += count;
         withEmbedding += toNumber(r.get('withEmbed'));
         withoutEmbedding += toNumber(r.get('withoutEmbed'));
 
         const existing = typeMap.get(nodeType) ?? { count: 0, totalWeight: 0 };
-        typeMap.set(nodeType, { count: existing.count + count, totalWeight: existing.totalWeight + avgWeight * count });
+        typeMap.set(nodeType, {
+          count: existing.count + count,
+          totalWeight: existing.totalWeight + avgWeight * count,
+        });
 
         tierMap.set(tier, (tierMap.get(tier) ?? 0) + count);
       }
@@ -119,7 +129,10 @@ export class MemoryAnalyticsService {
         avgWeight: data.count > 0 ? data.totalWeight / data.count : 0,
       }));
 
-      const tierDistribution = Array.from(tierMap.entries()).map(([tier, count]) => ({ tier, count }));
+      const tierDistribution = Array.from(tierMap.entries()).map(([tier, count]) => ({
+        tier,
+        count,
+      }));
 
       // Expiring in 7 days
       let expiringIn7Days = 0;
@@ -150,7 +163,13 @@ export class MemoryAnalyticsService {
       };
     } catch (error) {
       this.logger.error(`Failed to get memory health for ${organizationId}`, error);
-      return { totalNodes: 0, nodesByType: [], tierDistribution: [], expiringIn7Days: 0, embeddingCoverage: { withEmbedding: 0, withoutEmbedding: 0 } };
+      return {
+        totalNodes: 0,
+        nodesByType: [],
+        tierDistribution: [],
+        expiringIn7Days: 0,
+        embeddingCoverage: { withEmbedding: 0, withoutEmbedding: 0 },
+      };
     }
   }
 
@@ -229,7 +248,10 @@ export class MemoryAnalyticsService {
         { orgId: organizationId, days: days.toString() },
       );
 
-      const windowMap = new Map<string, { recent: { sent: number; total: number }; older: { sent: number; total: number } }>();
+      const windowMap = new Map<
+        string,
+        { recent: { sent: number; total: number }; older: { sent: number; total: number } }
+      >();
 
       for (const r of result.records) {
         const ruleId = r.get('ruleId') as string;

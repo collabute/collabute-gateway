@@ -46,4 +46,9 @@ export class OnboardingController {
 
     return this.onboardingService.completePersonalOnboarding(user.id, organizationId, parsed.data);
   }
+
+  @Post('skip')
+  async skipOnboarding(@CurrentUser() user: RequestUser) {
+    return this.onboardingService.skipOnboarding(user.id, user.activeOrganizationId);
+  }
 }

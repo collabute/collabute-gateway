@@ -180,7 +180,10 @@ export class OrgContextService {
         { orgId: organizationId },
       );
 
-      const ruleEffectiveness: Record<string, { sent: number; skipped: number; rate: number; volume: number }> = {};
+      const ruleEffectiveness: Record<
+        string,
+        { sent: number; skipped: number; rate: number; volume: number }
+      > = {};
       for (const r of ruleResult.records) {
         const ruleId = r.get('ruleId') as string;
         const action = r.get('action') as string;

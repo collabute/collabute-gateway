@@ -112,5 +112,4 @@ export class TopicIntelligenceService {
     const clusters = await this.getTopicClusters(organizationId, { userId });
     return clusters.filter((c) => c.status === 'stalled');
   }
-
 }

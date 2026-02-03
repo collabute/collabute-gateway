@@ -176,4 +176,32 @@ export class OnboardingService {
 
     return workosOrg.id;
   }
+
+  /** Skip onboarding - allows app access but marks onboarding as skipped */
+  async skipOnboarding(
+    userId: string,
+    organizationId: string | null,
+  ): Promise<{ success: boolean }> {
+    if (!organizationId) {
+      // If no org, create a default one
+      const defaultOrgId = await this.createOrganizationForUser(userId, 'My Organization');
+      // Mark as completed so they can access the app
+      await this.drizzle.db
+        .update(organization)
+        .set({ onboardingCompleted: true })
+        .where(eq(organization.id, defaultOrgId));
+
+      this.logger.log(`Onboarding skipped for user ${userId}, created default org`);
+      return { success: true };
+    }
+
+    // Mark org onboarding as completed so user can access the app
+    await this.drizzle.db
+      .update(organization)
+      .set({ onboardingCompleted: true })
+      .where(eq(organization.id, organizationId));
+
+    this.logger.log(`Onboarding skipped for user ${userId} in org ${organizationId}`);
+    return { success: true };
+  }
 }

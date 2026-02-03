@@ -1,10 +1,6 @@
 import { Injectable, Logger, BadRequestException, NotFoundException } from '@nestjs/common';
 import { DrizzleService } from '@/database/drizzle.service';
-import {
-  agentPreference,
-  AGENT_CATEGORIES,
-  type AgentCategory,
-} from '@/database/schema';
+import { agentPreference, AGENT_CATEGORIES, type AgentCategory } from '@/database/schema';
 import { eq, and } from 'drizzle-orm';
 
 export interface AgentPreferenceResponse {

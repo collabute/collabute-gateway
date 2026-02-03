@@ -81,10 +81,7 @@ export class UserPreferenceService {
     const suppressedRules: string[] = [];
     const boostedRules: string[] = [];
 
-    const allRuleIds = new Set([
-      ...Object.keys(sendCountByRule),
-      ...Object.keys(skipCountByRule),
-    ]);
+    const allRuleIds = new Set([...Object.keys(sendCountByRule), ...Object.keys(skipCountByRule)]);
 
     for (const ruleId of allRuleIds) {
       const sends = sendCountByRule[ruleId] ?? 0;
