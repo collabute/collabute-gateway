@@ -66,7 +66,7 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3001
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - API_GATEWAY_URL=http://gateway:8080
       - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
       - INNGEST_DEV=1
@@ -100,7 +100,7 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3004
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - APP_URL=http://localhost:8080
       - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
     env_file:
@@ -127,7 +127,7 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3002
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
     env_file:
       - ../collabute-communication-service/.env
     networks:
