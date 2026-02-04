@@ -40,6 +40,20 @@ export const ConfigSchema = z.object({
   // OpenAI (for embeddings)
   OPENAI_API_KEY: z.string().min(1).optional(),
 
+  // AI Gateway (for AI service calls)
+  AI_GATEWAY_API_KEY: z.string().optional(),
+
+  // S3 Storage (for file uploads)
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().optional(),
+  S3_ACCESS_KEY: z.string().optional(),
+  S3_SECRET_KEY: z.string().optional(),
+  S3_FEEDBACK_BUCKET: z.string().optional(),
+  S3_PUBLIC_URL: z.string().url().optional(),
+
+  // API URL (for external API calls)
+  API_URL: z.string().url().optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
 

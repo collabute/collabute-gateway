@@ -180,6 +180,40 @@ export interface SuggestionFeedbackEvent {
   };
 }
 
+export interface FeedbackProcessedEvent {
+  type: 'feedback.processed';
+  timestamp: string;
+  data: {
+    feedbackId: string;
+    organizationId: string;
+    sourceType: string;
+    title: string;
+    extractedInsights?: {
+      painPointCount?: number;
+      featureRequestCount?: number;
+      themes?: string[];
+      sentiment?: string;
+    };
+    submittedByEmail?: string;
+  };
+}
+
+export interface RecommendationGeneratedEvent {
+  type: 'recommendation.generated';
+  timestamp: string;
+  data: {
+    recommendationId: string;
+    organizationId: string;
+    title: string;
+    recommendationType: string;
+    priority: string;
+    overallScore: number;
+    supportingInsightIds: string[];
+    supportingFeedbackIds: string[];
+    generationBatchId?: string;
+  };
+}
+
 export type ContextEvent =
   | MeetingCompletedEvent
   | DecisionExtractedEvent
@@ -189,7 +223,9 @@ export type ContextEvent =
   | SlackConversationEvent
   | SlackAgentCompletedEvent
   | TopicExtractedEvent
-  | SuggestionFeedbackEvent;
+  | SuggestionFeedbackEvent
+  | FeedbackProcessedEvent
+  | RecommendationGeneratedEvent;
 
 export function isMeetingCompletedEvent(event: ContextEvent): event is MeetingCompletedEvent {
   return event.type === 'meeting.completed';

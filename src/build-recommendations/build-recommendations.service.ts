@@ -226,7 +226,7 @@ export class BuildRecommendationsService {
       insights,
       feedback,
       organizationId,
-      existingRecommendations: existing.map((r) => ({
+      existingRecommendations: existing.map((r: typeof buildRecommendations.$inferSelect) => ({
         title: r.title,
         status: r.status,
       })),

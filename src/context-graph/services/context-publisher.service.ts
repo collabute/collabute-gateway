@@ -8,6 +8,8 @@ import type {
   SuggestionReviewedEvent,
   UserActionEvent,
   SuggestionFeedbackEvent,
+  FeedbackProcessedEvent,
+  RecommendationGeneratedEvent,
 } from '../interfaces';
 
 const CONTEXT_GRAPH_CHANNEL = 'context-graph-events';
@@ -83,6 +85,22 @@ export class ContextPublisherService {
   async publishSuggestionFeedback(data: SuggestionFeedbackEvent['data']): Promise<void> {
     await this.publish({
       type: 'suggestion.feedback',
+      timestamp: new Date().toISOString(),
+      data,
+    });
+  }
+
+  async publishFeedbackProcessed(data: FeedbackProcessedEvent['data']): Promise<void> {
+    await this.publish({
+      type: 'feedback.processed',
+      timestamp: new Date().toISOString(),
+      data,
+    });
+  }
+
+  async publishRecommendationGenerated(data: RecommendationGeneratedEvent['data']): Promise<void> {
+    await this.publish({
+      type: 'recommendation.generated',
       timestamp: new Date().toISOString(),
       data,
     });

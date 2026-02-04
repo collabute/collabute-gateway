@@ -36,13 +36,13 @@ export class FileStorageService {
     this.bucket = this.configService.get('S3_FEEDBACK_BUCKET') || 'feedback-attachments';
     this.publicUrlBase = this.configService.get('S3_PUBLIC_URL') || null;
 
-    if (endpoint && typeof endpoint === 'string') {
+    if (endpoint) {
       this.s3Client = new S3Client({
         endpoint,
-        region: (this.configService.get('S3_REGION') as string | undefined) || 'auto',
+        region: this.configService.get('S3_REGION') || 'auto',
         credentials: {
-          accessKeyId: (this.configService.get('S3_ACCESS_KEY') as string | undefined) || '',
-          secretAccessKey: (this.configService.get('S3_SECRET_KEY') as string | undefined) || '',
+          accessKeyId: this.configService.get('S3_ACCESS_KEY') || '',
+          secretAccessKey: this.configService.get('S3_SECRET_KEY') || '',
         },
         forcePathStyle: true,
       });

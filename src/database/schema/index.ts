@@ -18,4 +18,8 @@ export * from './transcriptions';
 export * from './summaries';
 export * from './user-notifications';
 export * from './agent-preferences';
+export * from './feedback';
+export * from './feedback-integrations';
+export * from './product-insights';
+export * from './build-recommendations';
 export { createId } from './utils';
