@@ -1,0 +1,70 @@
+import type { FeedbackService } from '../feedback/feedback.service';
+import type { ProductInsightsService } from '../product-insights/product-insights.service';
+import type { BuildRecommendationsService } from '../build-recommendations/build-recommendations.service';
+import type { FeedbackIntegrationsService } from '../feedback-integrations/feedback-integrations.service';
+import type { ContextPublisherService } from '../context-graph/services/context-publisher.service';
+import type { CannyProvider } from '../feedback-integrations/providers/canny.provider';
+import type { IntercomProvider } from '../feedback-integrations/providers/intercom.provider';
+
+import {
+  createFeedbackProcessingWorkflow,
+  createFeedbackBatchProcessingWorkflow,
+} from './workflows/feedback-processing.workflow';
+import {
+  createRecommendationGenerationWorkflow,
+  createScheduledRecommendationWorkflow,
+} from './workflows/recommendation-generation.workflow';
+import {
+  createIntegrationSyncWorkflow,
+  createScheduledIntegrationSyncWorkflow,
+} from './workflows/integration-sync.workflow';
+
+export interface InngestProductDependencies {
+  feedbackService: FeedbackService;
+  insightsService: ProductInsightsService;
+  recommendationsService: BuildRecommendationsService;
+  integrationsService: FeedbackIntegrationsService;
+  contextPublisher: ContextPublisherService;
+  cannyProvider: CannyProvider;
+  intercomProvider: IntercomProvider;
+}
+
+export function createInngestFunctions(deps: InngestProductDependencies) {
+  return [
+    // Feedback processing workflows
+    createFeedbackProcessingWorkflow({
+      feedbackService: deps.feedbackService,
+      insightsService: deps.insightsService,
+      contextPublisher: deps.contextPublisher,
+    }),
+    createFeedbackBatchProcessingWorkflow({
+      feedbackService: deps.feedbackService,
+      insightsService: deps.insightsService,
+      contextPublisher: deps.contextPublisher,
+    }),
+
+    // Recommendation workflows
+    createRecommendationGenerationWorkflow({
+      recommendationsService: deps.recommendationsService,
+      contextPublisher: deps.contextPublisher,
+    }),
+    createScheduledRecommendationWorkflow({
+      recommendationsService: deps.recommendationsService,
+      contextPublisher: deps.contextPublisher,
+    }),
+
+    // Integration sync workflows
+    createIntegrationSyncWorkflow({
+      integrationsService: deps.integrationsService,
+      feedbackService: deps.feedbackService,
+      cannyProvider: deps.cannyProvider,
+      intercomProvider: deps.intercomProvider,
+    }),
+    createScheduledIntegrationSyncWorkflow({
+      integrationsService: deps.integrationsService,
+      feedbackService: deps.feedbackService,
+      cannyProvider: deps.cannyProvider,
+      intercomProvider: deps.intercomProvider,
+    }),
+  ];
+}
