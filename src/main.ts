@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
-import { json } from 'express';
+import { json, Request, Response, NextFunction } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { AppModule } from './app.module';
@@ -26,7 +26,7 @@ async function bootstrap() {
   // JSON body parser with route-specific limits
   // Default limit is conservative to prevent memory exhaustion attacks
   // Only chat routes get the larger limit for file uploads via data URLs
-  app.use((req, res, next) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     const isChatRoute = req.url?.startsWith('/api/chat');
     const limit = isChatRoute ? '50mb' : '100kb';
 
