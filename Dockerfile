@@ -7,7 +7,8 @@ WORKDIR /app
 COPY package.json bun.lock* ./
 
 # Install dependencies (need all deps for webpack build)
-RUN bun install --frozen-lockfile
+# Note: Not using --frozen-lockfile to handle lockfile version differences between local bun and Railway's bun
+RUN bun install
 
 # Copy source code and config files
 COPY . .
