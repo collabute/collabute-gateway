@@ -21,12 +21,11 @@ FROM oven/bun:1-slim AS production
 
 WORKDIR /app
 
-# Copy package files for runtime dependencies
-COPY package.json bun.lock* ./
+# Copy package files
+COPY package.json ./
 
-# Install production dependencies only (for native modules if any)
-# Note: Not using --frozen-lockfile to handle potential lockfile version mismatches with Railway's bun version
-RUN bun install --production --ignore-scripts
+# Copy node_modules from builder stage (avoids lockfile issues with --production)
+COPY --from=builder /app/node_modules ./node_modules
 
 # Copy bundled application from builder stage
 COPY --from=builder /app/dist ./dist
