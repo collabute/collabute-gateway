@@ -269,13 +269,15 @@ export class ProductInsightsService {
 
     // Process pain points
     for (const painPoint of insights.painPoints) {
+      // Ensure context is present - fallback to text if missing (defensive handling)
+      const context = painPoint.context?.trim() || painPoint.text;
       await this.upsertInsight({
         organizationId,
         insightType: 'pain_point',
         title: painPoint.text,
         feedbackId,
         sourceQuote: {
-          text: painPoint.context,
+          text: context,
           feedbackId,
           sourceType: feedback.sourceType,
         },
@@ -286,13 +288,15 @@ export class ProductInsightsService {
 
     // Process feature requests
     for (const featureRequest of insights.featureRequests) {
+      // Ensure context is present - fallback to text if missing (defensive handling)
+      const context = featureRequest.context?.trim() || featureRequest.text;
       await this.upsertInsight({
         organizationId,
         insightType: 'feature_request',
         title: featureRequest.text,
         feedbackId,
         sourceQuote: {
-          text: featureRequest.context,
+          text: context,
           feedbackId,
           sourceType: feedback.sourceType,
         },

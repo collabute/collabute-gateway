@@ -1,9 +1,51 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { generateText, Output } from 'ai';
+import { z } from 'zod';
 import { VercelAiService } from './vercel-ai.service';
 import { EmbeddingService } from '@/context-graph/services/embedding.service';
 import type { ExtractedInsights } from '@/database/schema/feedback';
 
-const FEEDBACK_EXTRACTION_MODEL = 'fireworks/kimi-k2.5';
+const FEEDBACK_EXTRACTION_MODEL = 'vertex/gemini-3-flash';
+
+// Zod schema for structured AI output
+const ExtractedInsightsSchema = z.object({
+  painPoints: z.array(
+    z.object({
+      text: z.string(),
+      severity: z.enum(['low', 'medium', 'high']),
+      confidence: z.number().min(0).max(1),
+      context: z.string(),
+    }),
+  ),
+  featureRequests: z.array(
+    z.object({
+      text: z.string(),
+      priority: z.enum(['low', 'medium', 'high']),
+      confidence: z.number().min(0).max(1),
+      context: z.string(),
+      userImpact: z.string().optional(),
+    }),
+  ),
+  userQuotes: z.array(
+    z.object({
+      text: z.string(),
+      sentiment: z.enum(['positive', 'neutral', 'negative']),
+      context: z.string(),
+      category: z.string().optional(),
+    }),
+  ),
+  themes: z.array(
+    z.object({
+      name: z.string(),
+      confidence: z.number().min(0).max(1),
+      relatedTopics: z.array(z.string()).optional(),
+    }),
+  ),
+  sentiment: z.object({
+    overall: z.enum(['positive', 'neutral', 'negative']),
+    score: z.number().min(-1).max(1),
+  }),
+});
 
 export interface ExtractInsightsDto {
   text: string;
@@ -25,7 +67,8 @@ export class FeedbackAiService {
   }
 
   async extractInsights(dto: ExtractInsightsDto): Promise<ExtractedInsights> {
-    if (!this.aiService.isAvailable()) {
+    const gateway = this.aiService.getGateway();
+    if (!gateway) {
       this.logger.warn('AI service not available, returning empty insights');
       return this.emptyInsights();
     }
@@ -34,22 +77,24 @@ export class FeedbackAiService {
     const userPrompt = this.buildExtractionUserPrompt(dto.text);
 
     try {
-      const response = await this.aiService.generateJson<ExtractedInsights>(
-        {
-          model: FEEDBACK_EXTRACTION_MODEL,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.3,
-        },
-        (text) => {
-          const parsed = JSON.parse(text);
-          return parsed;
-        },
-      );
+      const { output } = await generateText({
+        model: gateway.languageModel(FEEDBACK_EXTRACTION_MODEL),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        // @ts-expect-error - AI SDK has deep type instantiation issues with complex schemas
+        output: Output.object({ schema: ExtractedInsightsSchema }),
+        temperature: 0.3,
+      });
 
-      return this.normalizeInsights(response);
+      if (!output) {
+        this.logger.warn('AI did not return structured output');
+        return this.emptyInsights();
+      }
+
+      // Normalize insights to ensure context is always present
+      return this.normalizeInsights(output as unknown as ExtractedInsights);
     } catch (error) {
       this.logger.error('Failed to extract insights from feedback', error);
       return this.emptyInsights();
@@ -147,34 +192,23 @@ Return the structured JSON with all extracted insights.`;
 
   private normalizeInsights(insights: ExtractedInsights): ExtractedInsights {
     return {
-      painPoints: (insights.painPoints || []).map((p) => ({
-        ...p,
-        severity: ['low', 'medium', 'high'].includes(p.severity) ? p.severity : ('medium' as const),
-        confidence: Math.max(0, Math.min(1, p.confidence || 0.5)),
+      painPoints: insights.painPoints.map((pp) => ({
+        ...pp,
+        // Ensure context is present - fallback to text if missing
+        context: pp.context?.trim() || pp.text,
       })),
-      featureRequests: (insights.featureRequests || []).map((f) => ({
-        ...f,
-        priority: ['low', 'medium', 'high'].includes(f.priority) ? f.priority : ('medium' as const),
-        confidence: Math.max(0, Math.min(1, f.confidence || 0.5)),
+      featureRequests: insights.featureRequests.map((fr) => ({
+        ...fr,
+        // Ensure context is present - fallback to text if missing
+        context: fr.context?.trim() || fr.text,
       })),
-      userQuotes: (insights.userQuotes || []).map((q) => ({
-        ...q,
-        sentiment: ['positive', 'neutral', 'negative'].includes(q.sentiment)
-          ? q.sentiment
-          : ('neutral' as const),
+      userQuotes: insights.userQuotes.map((uq) => ({
+        ...uq,
+        // Ensure context is present - fallback to text if missing
+        context: uq.context?.trim() || uq.text,
       })),
-      themes: (insights.themes || []).map((t) => ({
-        ...t,
-        confidence: Math.max(0, Math.min(1, t.confidence || 0.5)),
-      })),
-      sentiment: {
-        overall: ['positive', 'neutral', 'negative'].includes(
-          insights.sentiment?.overall || 'neutral',
-        )
-          ? insights.sentiment.overall
-          : ('neutral' as const),
-        score: Math.max(-1, Math.min(1, insights.sentiment?.score || 0)),
-      },
+      themes: insights.themes ?? [],
+      sentiment: insights.sentiment ?? { overall: 'neutral', score: 0 },
     };
   }
 

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
-import { createGateway, generateText, generateObject } from 'ai';
+import { createGateway, generateText, Output } from 'ai';
 import type { ZodSchema } from 'zod';
 
 export interface GenerateTextRequest {
@@ -33,6 +33,10 @@ export class VercelAiService {
     return this.gateway !== null;
   }
 
+  getGateway(): ReturnType<typeof createGateway> | null {
+    return this.gateway;
+  }
+
   /**
    * Generate text response
    */
@@ -53,34 +57,10 @@ export class VercelAiService {
   }
 
   /**
-   * Generate JSON response and parse it
+   * Generate structured output using Zod schema (modern AI SDK pattern)
+   * Uses generateText with Output.object() instead of deprecated generateObject
    */
-  async generateJson<T>(request: GenerateTextRequest, parser?: (text: string) => T): Promise<T> {
-    const text = await this.generateText(request);
-
-    // Clean up the response - remove markdown code blocks if present
-    let cleanedText = text.trim();
-    if (cleanedText.startsWith('```json')) {
-      cleanedText = cleanedText.slice(7);
-    } else if (cleanedText.startsWith('```')) {
-      cleanedText = cleanedText.slice(3);
-    }
-    if (cleanedText.endsWith('```')) {
-      cleanedText = cleanedText.slice(0, -3);
-    }
-    cleanedText = cleanedText.trim();
-
-    if (parser) {
-      return parser(cleanedText);
-    }
-
-    return JSON.parse(cleanedText) as T;
-  }
-
-  /**
-   * Generate structured object response using Zod schema
-   */
-  async generateStructuredObject<T>(
+  async generateStructuredOutput<T>(
     request: GenerateTextRequest & { schema: ZodSchema<T> },
   ): Promise<T> {
     if (!this.gateway) {
@@ -89,15 +69,18 @@ export class VercelAiService {
 
     const model = this.gateway.languageModel(request.model);
 
-    // @ts-expect-error - AI SDK has deep type instantiation that TypeScript struggles with
-    // This is a known limitation and the code works correctly at runtime
-    const { object } = await generateObject({
+    const { output } = await generateText({
       model,
       messages: request.messages,
-      schema: request.schema,
+      // @ts-expect-error - AI SDK has deep type instantiation that TypeScript struggles with
+      output: Output.object({ schema: request.schema }),
       temperature: request.temperature,
     });
 
-    return object as T;
+    if (output === undefined) {
+      throw new Error('AI model did not return structured output');
+    }
+
+    return output;
   }
 }
