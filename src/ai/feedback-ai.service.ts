@@ -14,7 +14,7 @@ const ExtractedInsightsSchema = z.object({
       text: z.string(),
       severity: z.enum(['low', 'medium', 'high']),
       confidence: z.number().min(0).max(1),
-      context: z.string().optional(),
+      context: z.string(),
     }),
   ),
   featureRequests: z.array(
@@ -22,7 +22,7 @@ const ExtractedInsightsSchema = z.object({
       text: z.string(),
       priority: z.enum(['low', 'medium', 'high']),
       confidence: z.number().min(0).max(1),
-      context: z.string().optional(),
+      context: z.string(),
       userImpact: z.string().optional(),
     }),
   ),
@@ -30,7 +30,7 @@ const ExtractedInsightsSchema = z.object({
     z.object({
       text: z.string(),
       sentiment: z.enum(['positive', 'neutral', 'negative']),
-      context: z.string().optional(),
+      context: z.string(),
       category: z.string().optional(),
     }),
   ),
@@ -93,7 +93,8 @@ export class FeedbackAiService {
         return this.emptyInsights();
       }
 
-      return output as unknown as ExtractedInsights;
+      // Normalize insights to ensure context is always present
+      return this.normalizeInsights(output as unknown as ExtractedInsights);
     } catch (error) {
       this.logger.error('Failed to extract insights from feedback', error);
       return this.emptyInsights();
@@ -187,6 +188,28 @@ Return a JSON object with this exact structure:
 ${text}
 
 Return the structured JSON with all extracted insights.`;
+  }
+
+  private normalizeInsights(insights: ExtractedInsights): ExtractedInsights {
+    return {
+      painPoints: insights.painPoints.map((pp) => ({
+        ...pp,
+        // Ensure context is present - fallback to text if missing
+        context: pp.context?.trim() || pp.text,
+      })),
+      featureRequests: insights.featureRequests.map((fr) => ({
+        ...fr,
+        // Ensure context is present - fallback to text if missing
+        context: fr.context?.trim() || fr.text,
+      })),
+      userQuotes: insights.userQuotes.map((uq) => ({
+        ...uq,
+        // Ensure context is present - fallback to text if missing
+        context: uq.context?.trim() || uq.text,
+      })),
+      themes: insights.themes ?? [],
+      sentiment: insights.sentiment ?? { overall: 'neutral', score: 0 },
+    };
   }
 
   private emptyInsights(): ExtractedInsights {

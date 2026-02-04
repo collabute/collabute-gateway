@@ -23,24 +23,28 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const wsProxyService = app.get(WebSocketProxyService);
 
-  // JSON body parser with raw body preservation for webhooks
-  // Increased limit to 50mb to support file uploads via data URLs in chat messages
-  app.use(
+  // JSON body parser with route-specific limits
+  // Default limit is conservative to prevent memory exhaustion attacks
+  // Only chat routes get the larger limit for file uploads via data URLs
+  app.use((req, res, next) => {
+    const isChatRoute = req.url?.startsWith('/api/chat');
+    const limit = isChatRoute ? '50mb' : '100kb';
+
     json({
-      limit: '50mb',
-      verify: (req: RawBodyRequest, _res, buf) => {
+      limit,
+      verify: (reqWithRawBody: RawBodyRequest, _res, buf) => {
         // Store raw body for webhook signature verification
         if (
-          req.url?.startsWith('/api/webhooks/') ||
-          req.url?.startsWith('/api/inngest') ||
-          req.url?.startsWith('/api/slack/') ||
-          req.url?.startsWith('/slack/')
+          reqWithRawBody.url?.startsWith('/api/webhooks/') ||
+          reqWithRawBody.url?.startsWith('/api/inngest') ||
+          reqWithRawBody.url?.startsWith('/api/slack/') ||
+          reqWithRawBody.url?.startsWith('/slack/')
         ) {
-          req.rawBody = buf;
+          reqWithRawBody.rawBody = buf;
         }
       },
-    }),
-  );
+    })(req, res, next);
+  });
 
   app.use(cookieParser());
 
