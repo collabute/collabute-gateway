@@ -24,8 +24,10 @@ async function bootstrap() {
   const wsProxyService = app.get(WebSocketProxyService);
 
   // JSON body parser with raw body preservation for webhooks
+  // Increased limit to 50mb to support file uploads via data URLs in chat messages
   app.use(
     json({
+      limit: '50mb',
       verify: (req: RawBodyRequest, _res, buf) => {
         // Store raw body for webhook signature verification
         if (

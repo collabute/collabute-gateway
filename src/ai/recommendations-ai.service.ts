@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { generateText, Output } from 'ai';
+import { z } from 'zod';
 import { VercelAiService } from './vercel-ai.service';
 import type { ProductInsight, FeedbackItem } from '@/database/schema';
 import type {
@@ -8,7 +10,37 @@ import type {
   SupportingQuote,
 } from '@/database/schema/build-recommendations';
 
-const RECOMMENDATION_MODEL = 'fireworks/kimi-k2.5';
+const RECOMMENDATION_MODEL = 'vertex/gemini-3-flash';
+
+// Zod schema for structured AI output
+const RecommendationSchema = z.object({
+  title: z.string(),
+  description: z.string(),
+  rationale: z.string(),
+  recommendationType: z.enum(['feature', 'improvement', 'fix', 'integration']),
+  priority: z.enum(['critical', 'high', 'medium', 'low']),
+  demandScore: z.number().min(0).max(1),
+  impactScore: z.number().min(0).max(1),
+  effortEstimate: z.enum(['small', 'medium', 'large', 'xlarge']),
+  supportingFeedbackIds: z.array(z.string()),
+  supportingInsightIds: z.array(z.string()),
+  userQuotes: z.array(
+    z.object({
+      text: z.string(),
+      source: z.string(),
+    }),
+  ),
+  dependencies: z
+    .array(
+      z.object({
+        recommendationId: z.string(),
+        type: z.enum(['blocks', 'enables']),
+      }),
+    )
+    .optional(),
+});
+
+const RecommendationsArraySchema = z.array(RecommendationSchema);
 
 export interface GeneratedRecommendation {
   title: string;
@@ -46,7 +78,8 @@ export class RecommendationsAiService {
   async generateRecommendations(
     dto: GenerateRecommendationsDto,
   ): Promise<GeneratedRecommendation[]> {
-    if (!this.aiService.isAvailable()) {
+    const gateway = this.aiService.getGateway();
+    if (!gateway) {
       this.logger.warn('AI service not available');
       return [];
     }
@@ -55,26 +88,39 @@ export class RecommendationsAiService {
     const userPrompt = this.buildRecommendationUserPrompt(dto);
 
     try {
-      const response = await this.aiService.generateJson<GeneratedRecommendation[]>(
-        {
-          model: RECOMMENDATION_MODEL,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.4,
-        },
-        (text) => {
-          const parsed = JSON.parse(text);
-          return Array.isArray(parsed) ? parsed : parsed.recommendations || [];
-        },
-      );
+      const { output } = await generateText({
+        model: gateway.languageModel(RECOMMENDATION_MODEL),
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        // @ts-expect-error - AI SDK has deep type instantiation issues
+        output: Output.array({ element: RecommendationSchema }),
+        temperature: 0.4,
+      });
+
+      if (!output) {
+        this.logger.warn('AI did not return structured output');
+        return [];
+      }
+
+      // Validate output against schema
+      const validationResult = RecommendationsArraySchema.safeParse(output);
+      if (!validationResult.success) {
+        this.logger.error('AI output validation failed', validationResult.error);
+        return [];
+      }
 
       // Calculate overall scores
-      return response.map((rec) => ({
-        ...rec,
-        overallScore: this.calculateOverallScore(rec),
-      }));
+      return validationResult.data.map((rec) => {
+        // Type assertion: Zod-validated data matches GeneratedRecommendation structure
+        const baseRec = rec as Omit<GeneratedRecommendation, 'overallScore'>;
+        const recommendation: GeneratedRecommendation = {
+          ...baseRec,
+          overallScore: this.calculateOverallScore(baseRec as GeneratedRecommendation),
+        };
+        return recommendation;
+      });
     } catch (error) {
       this.logger.error('Failed to generate recommendations', error);
       return [];
