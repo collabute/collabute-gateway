@@ -24,7 +24,8 @@ WORKDIR /app
 COPY package.json bun.lock* ./
 
 # Install production dependencies only (for native modules if any)
-RUN bun install --frozen-lockfile --production --ignore-scripts
+# Note: Not using --frozen-lockfile to handle potential lockfile version mismatches with Railway's bun version
+RUN bun install --production --ignore-scripts
 
 # Copy bundled application from builder stage
 COPY --from=builder /app/dist ./dist
