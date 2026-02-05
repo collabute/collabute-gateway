@@ -1,17 +1,12 @@
-import { Controller, Get, Post, Param, Body, Query, UseGuards } from '@nestjs/common';
-import { AuthGuard } from '@/common/guards/auth.guard';
+import { Controller, Get, Post, Param, Body, Query, BadRequestException } from '@nestjs/common';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import type { RequestUser } from '@/session/types';
 import { BuildRecommendationsService } from './build-recommendations.service';
 import { TaskServiceClient } from '@/common/clients/task-service.client';
 import type {
   RecommendationPriority,
   RecommendationStatus,
 } from '@/database/schema/build-recommendations';
-
-interface UserContext {
-  userId: string;
-  organizationId: string;
-}
 
 class RecommendationsQueryDto {
   status?: RecommendationStatus;
@@ -29,7 +24,6 @@ class RejectRecommendationDto {
 }
 
 @Controller('api/build-recommendations')
-@UseGuards(AuthGuard)
 export class BuildRecommendationsController {
   constructor(
     private readonly recommendationsService: BuildRecommendationsService,
@@ -38,11 +32,15 @@ export class BuildRecommendationsController {
 
   @Get()
   async getRecommendations(
-    @CurrentUser() user: UserContext,
+    @CurrentUser() user: RequestUser,
     @Query() query: RecommendationsQueryDto,
   ) {
-    return this.recommendationsService.getRecommendations(user.organizationId, {
-      organizationId: user.organizationId,
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.recommendationsService.getRecommendations(organizationId, {
+      organizationId,
       status: query.status,
       priority: query.priority,
       limit: query.limit ? Number(query.limit) : undefined,
@@ -51,20 +49,28 @@ export class BuildRecommendationsController {
   }
 
   @Get(':id')
-  async getRecommendation(@CurrentUser() user: UserContext, @Param('id') id: string) {
-    return this.recommendationsService.getRecommendation(id, user.organizationId);
+  async getRecommendation(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.recommendationsService.getRecommendation(id, organizationId);
   }
 
   @Post(':id/approve')
   async approveRecommendation(
-    @CurrentUser() user: UserContext,
+    @CurrentUser() user: RequestUser,
     @Param('id') id: string,
     @Body() dto: ApproveRecommendationDto,
   ) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
     const recommendation = await this.recommendationsService.approve(
       id,
-      user.organizationId,
-      user.userId,
+      organizationId,
+      user.id,
     );
 
     // If dto.createTask is true, call task service to create task
@@ -72,8 +78,8 @@ export class BuildRecommendationsController {
       try {
         const result = await this.taskServiceClient.createTaskFromRecommendation({
           recommendationId: id,
-          organizationId: user.organizationId,
-          userId: user.userId,
+          organizationId,
+          userId: user.id,
         });
 
         // Link the recommendation to the created task suggestion
@@ -95,15 +101,23 @@ export class BuildRecommendationsController {
 
   @Post(':id/reject')
   async rejectRecommendation(
-    @CurrentUser() user: UserContext,
+    @CurrentUser() user: RequestUser,
     @Param('id') id: string,
     @Body() dto: RejectRecommendationDto,
   ) {
-    return this.recommendationsService.reject(id, user.organizationId, user.userId, dto.reason);
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.recommendationsService.reject(id, organizationId, user.id, dto.reason);
   }
 
   @Post('generate')
-  async generateRecommendations(@CurrentUser() user: UserContext) {
-    return this.recommendationsService.generateRecommendations(user.organizationId);
+  async generateRecommendations(@CurrentUser() user: RequestUser) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.recommendationsService.generateRecommendations(organizationId);
   }
 }

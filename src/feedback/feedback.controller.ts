@@ -5,13 +5,13 @@ import {
   Param,
   Body,
   Query,
-  UseGuards,
   UseInterceptors,
   UploadedFiles,
+  BadRequestException,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
-import { AuthGuard } from '@/common/guards/auth.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import type { RequestUser } from '@/session/types';
 
 // Type for uploaded files - using the type from NestJS platform-express
 interface MulterFile {
@@ -27,11 +27,6 @@ interface MulterFile {
 }
 import { FeedbackService } from './feedback.service';
 import type { FeedbackSourceType, FeedbackProcessingStatus } from '@/database/schema/feedback';
-
-interface UserContext {
-  userId: string;
-  organizationId: string;
-}
 
 class UploadFeedbackDto {
   sourceType!: FeedbackSourceType;
@@ -70,20 +65,23 @@ class SearchFeedbackQueryDto {
 }
 
 @Controller('api/feedback')
-@UseGuards(AuthGuard)
 export class FeedbackController {
   constructor(private readonly feedbackService: FeedbackService) {}
 
   @Post('upload')
   @UseInterceptors(FileFieldsInterceptor([{ name: 'files', maxCount: 10 }]))
   async uploadFeedback(
-    @CurrentUser() user: UserContext,
+    @CurrentUser() user: RequestUser,
     @Body() dto: UploadFeedbackDto,
     @UploadedFiles() files: { files?: MulterFile[] },
   ) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
     return this.feedbackService.uploadFeedback({
-      userId: user.userId,
-      organizationId: user.organizationId,
+      userId: user.id,
+      organizationId,
       sourceType: dto.sourceType,
       title: dto.title,
       content: dto.content,
@@ -102,9 +100,13 @@ export class FeedbackController {
   }
 
   @Post('sync')
-  async syncFeedback(@CurrentUser() user: UserContext, @Body() dto: SyncFeedbackDto) {
+  async syncFeedback(@CurrentUser() user: RequestUser, @Body() dto: SyncFeedbackDto) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
     return this.feedbackService.syncFeedback({
-      organizationId: user.organizationId,
+      organizationId,
       sourceType: dto.sourceType,
       sourceId: dto.sourceId,
       title: dto.title,
@@ -118,9 +120,13 @@ export class FeedbackController {
   }
 
   @Get()
-  async listFeedback(@CurrentUser() user: UserContext, @Query() query: ListFeedbackQueryDto) {
+  async listFeedback(@CurrentUser() user: RequestUser, @Query() query: ListFeedbackQueryDto) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
     return this.feedbackService.listFeedback({
-      organizationId: user.organizationId,
+      organizationId,
       sourceType: query.sourceType,
       status: query.status,
       limit: query.limit ? Number(query.limit) : undefined,
@@ -130,20 +136,32 @@ export class FeedbackController {
   }
 
   @Get('search')
-  async searchFeedback(@CurrentUser() user: UserContext, @Query() query: SearchFeedbackQueryDto) {
-    return this.feedbackService.searchFeedback(user.organizationId, query.query, {
+  async searchFeedback(@CurrentUser() user: RequestUser, @Query() query: SearchFeedbackQueryDto) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.feedbackService.searchFeedback(organizationId, query.query, {
       sourceType: query.sourceType,
       limit: query.limit ? Number(query.limit) : undefined,
     });
   }
 
   @Get(':id')
-  async getFeedback(@CurrentUser() user: UserContext, @Param('id') id: string) {
-    return this.feedbackService.getFeedback(id, user.organizationId);
+  async getFeedback(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.feedbackService.getFeedback(id, organizationId);
   }
 
   @Post(':id/process')
-  async reprocessFeedback(@CurrentUser() user: UserContext, @Param('id') id: string) {
-    return this.feedbackService.reprocessFeedback(id, user.organizationId);
+  async reprocessFeedback(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.feedbackService.reprocessFeedback(id, organizationId);
   }
 }

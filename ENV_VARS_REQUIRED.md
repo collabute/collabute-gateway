@@ -30,6 +30,10 @@ These must be set for the application to start successfully:
    - Password for encrypting session cookies
    - Must be at least 32 characters long
 
+5. **`WORKOS_WEBHOOK_SECRET`** (required)
+   - WorkOS webhook signing secret for verifying webhook requests
+   - Example: `whsec_...`
+
 ### Optional Environment Variables
 
 These have defaults or are only needed for specific features:
@@ -88,12 +92,13 @@ These have defaults or are only needed for specific features:
 
 ## Railway Deployment
 
-For Railway deployment, you only need to set the **4 required variables**:
+For Railway deployment, you only need to set the **5 required variables**:
 
 1. `DATABASE_URL` - Railway will auto-provision this if you add a PostgreSQL service
 2. `WORKOS_API_KEY` - Your WorkOS API key
 3. `WORKOS_CLIENT_ID` - Your WorkOS client ID
 4. `WORKOS_COOKIE_PASSWORD` - A secure 32+ character password
+5. `WORKOS_WEBHOOK_SECRET` - WorkOS webhook signing secret
 
 All other variables are optional and only needed if you're using those specific features.
 

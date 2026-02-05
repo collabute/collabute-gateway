@@ -24,7 +24,8 @@
     "/slack/interactive",
     "/api/linear/oauth/callback",
     "/api/inngest",
-    "/api/webhooks/linear"
+    "/api/webhooks/linear",
+    "/api/webhooks/workos"
   ],
   "services": {
     "meeting": {

@@ -6,6 +6,7 @@ import { Public } from '@/common/decorators/public.decorator';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organization, member, user as userTable } from '@/database/schema';
 import { eq, count, and } from 'drizzle-orm';
+import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 
 @Controller('api/auth')
 export class AuthController {
@@ -15,6 +16,7 @@ export class AuthController {
   constructor(
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
+    private readonly jitProvisioning: JITProvisioningService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -57,6 +59,12 @@ export class AuthController {
       }
 
       const user = await this.workos.userManagement.getUser(payload.sub);
+      const userName = [user.firstName, user.lastName].filter(Boolean).join(' ') || null;
+      const userInfo = {
+        email: user.email,
+        name: userName,
+        image: (user as { profilePictureUrl?: string | null }).profilePictureUrl ?? null,
+      };
 
       // Get organization info
       let organizationId: string | null = null;
@@ -76,16 +84,31 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
+      if (organizationId) {
+        try {
+          await this.jitProvisioning.provisionUser(
+            user.id,
+            userInfo.email,
+            userInfo.name,
+            userInfo.image,
+            organizationId,
+          );
+        } catch (jitError) {
+          this.logger.warn('JIT provisioning failed in session check:', jitError);
+        }
+      }
+
       const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
         payload.sub,
         organizationId,
+        userInfo,
       );
 
       return response.json({
         user: {
           id: user.id,
           email: user.email,
-          name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null,
+          name: userName,
           organizationId,
           organizationName,
           needsOnboarding,
@@ -229,23 +252,45 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
+      const userName =
+        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+      const userProfile = {
+        email: tokenData.user.email,
+        name: userName,
+        image: null,
+      };
+
+      if (organizationId) {
+        try {
+          await this.jitProvisioning.provisionUser(
+            tokenData.user.id,
+            userProfile.email,
+            userProfile.name,
+            userProfile.image,
+            organizationId,
+          );
+        } catch (jitError) {
+          this.logger.warn('JIT provisioning failed in desktop callback:', jitError);
+        }
+      }
+
       const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
         tokenData.user.id,
         organizationId,
+        userProfile,
       );
 
-      const userInfo = {
+      const sessionUserInfo = {
         id: tokenData.user.id,
         email: tokenData.user.email,
-        name:
-          [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null,
+        name: userName,
         organizationId,
         organizationName,
         needsOnboarding,
         needsPersonalOnboarding,
       };
 
-      const encodedUser = Buffer.from(JSON.stringify(userInfo)).toString('base64url');
+      const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
       let successUrl = `collabute://auth/callback?token=${tokenData.access_token}&user=${encodedUser}`;
 
@@ -253,7 +298,7 @@ export class AuthController {
         successUrl += `&refresh_token=${tokenData.refresh_token}`;
       }
 
-      this.logger.log(`Auth success: ${userInfo.email}, needsOnboarding: ${needsOnboarding}`);
+      this.logger.log(`Auth success: ${sessionUserInfo.email}, needsOnboarding: ${needsOnboarding}`);
       return response.redirect(successUrl);
     } catch (err) {
       this.logger.error('Desktop callback error:', err);
@@ -272,6 +317,7 @@ export class AuthController {
   private async checkOnboardingStatus(
     userId: string,
     organizationId: string | null,
+    userInfo?: { email: string; name: string | null; image: string | null },
   ): Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }> {
     let needsOnboarding = false;
     let needsPersonalOnboarding = false;
@@ -312,6 +358,29 @@ export class AuthController {
       isMember = !!memberRecord;
     } catch {
       // Default to not a member on error
+    }
+
+    // If user is not a member, try JIT provisioning then re-check
+    if (!isMember && organizationId && userInfo) {
+      try {
+        await this.jitProvisioning.provisionUser(
+          userId,
+          userInfo.email,
+          userInfo.name,
+          userInfo.image,
+          organizationId,
+        );
+
+        const [memberRecord] = await this.drizzle.db
+          .select()
+          .from(member)
+          .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+          .limit(1);
+
+        isMember = !!memberRecord;
+      } catch (jitError) {
+        this.logger.warn('JIT provisioning failed during onboarding check:', jitError);
+      }
     }
 
     // If user is not a member, they need onboarding to set up the org

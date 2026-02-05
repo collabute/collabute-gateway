@@ -43,6 +43,13 @@
       "when": 1770094043000,
       "tag": "0005_update_meeting_summary_embedding_dim",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1769990400000,
+      "tag": "0006_add_meeting_summary_topics",
+      "breakpoints": true
     }
   ]
 }

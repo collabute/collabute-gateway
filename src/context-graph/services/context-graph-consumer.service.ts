@@ -800,6 +800,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         MATCH (m:Meeting {id: $meetingId})
         MERGE (m)-[:DISCUSSED]->(t)
 
+        WITH t, m
+        MATCH (m)<-[:ATTENDED]-(u:User)
+        MERGE (u)-[r:DISCUSSED {meetingId: $meetingId}]->(t)
+        ON CREATE SET r.createdAt = datetime()
+
         WITH t
         MERGE (o:Organization {id: $orgId})
         MERGE (t)-[:BELONGS_TO]->(o)

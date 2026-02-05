@@ -28,6 +28,7 @@ DATABASE_URL=postgresql://user:pass@localhost:5432/collabute
 WORKOS_API_KEY=sk_test_your_key
 WORKOS_CLIENT_ID=client_your_id
 WORKOS_COOKIE_PASSWORD=your_32_character_password_here
+WORKOS_WEBHOOK_SECRET=whsec_your_webhook_secret
 
 # Backend
 BACKEND_URL=http://localhost:3000

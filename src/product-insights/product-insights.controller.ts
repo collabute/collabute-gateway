@@ -1,13 +1,8 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { AuthGuard } from '@/common/guards/auth.guard';
+import { Controller, Get, Param, Query, BadRequestException } from '@nestjs/common';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import type { RequestUser } from '@/session/types';
 import { ProductInsightsService } from './product-insights.service';
 import type { ProductInsightType } from '@/database/schema/product-insights';
-
-interface UserContext {
-  userId: string;
-  organizationId: string;
-}
 
 class InsightsQueryDto {
   type?: ProductInsightType;
@@ -22,19 +17,26 @@ class TrendsQueryDto {
 }
 
 @Controller('api/product-insights')
-@UseGuards(AuthGuard)
 export class ProductInsightsController {
   constructor(private readonly insightsService: ProductInsightsService) {}
 
   @Get('dashboard')
-  async getDashboard(@CurrentUser() user: UserContext) {
-    return this.insightsService.getDashboard(user.organizationId);
+  async getDashboard(@CurrentUser() user: RequestUser) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.insightsService.getDashboard(organizationId);
   }
 
   @Get('pain-points')
-  async getPainPoints(@CurrentUser() user: UserContext, @Query() query: InsightsQueryDto) {
-    return this.insightsService.getPainPoints(user.organizationId, {
-      organizationId: user.organizationId,
+  async getPainPoints(@CurrentUser() user: RequestUser, @Query() query: InsightsQueryDto) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.insightsService.getPainPoints(organizationId, {
+      organizationId,
       category: query.category,
       timeRange: query.timeRange,
       limit: query.limit ? Number(query.limit) : undefined,
@@ -43,9 +45,13 @@ export class ProductInsightsController {
   }
 
   @Get('feature-requests')
-  async getFeatureRequests(@CurrentUser() user: UserContext, @Query() query: InsightsQueryDto) {
-    return this.insightsService.getFeatureRequests(user.organizationId, {
-      organizationId: user.organizationId,
+  async getFeatureRequests(@CurrentUser() user: RequestUser, @Query() query: InsightsQueryDto) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.insightsService.getFeatureRequests(organizationId, {
+      organizationId,
       category: query.category,
       timeRange: query.timeRange,
       limit: query.limit ? Number(query.limit) : undefined,
@@ -54,14 +60,22 @@ export class ProductInsightsController {
   }
 
   @Get('trends')
-  async getTrends(@CurrentUser() user: UserContext, @Query() query: TrendsQueryDto) {
-    return this.insightsService.getTrends(user.organizationId, {
+  async getTrends(@CurrentUser() user: RequestUser, @Query() query: TrendsQueryDto) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.insightsService.getTrends(organizationId, {
       days: query.days ? Number(query.days) : undefined,
     });
   }
 
   @Get(':id')
-  async getInsight(@CurrentUser() user: UserContext, @Param('id') id: string) {
-    return this.insightsService.getInsight(id, user.organizationId);
+  async getInsight(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('Organization required');
+    }
+    return this.insightsService.getInsight(id, organizationId);
   }
 }

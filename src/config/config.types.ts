@@ -9,6 +9,7 @@ export const ConfigSchema = z.object({
   WORKOS_API_KEY: z.string().min(1),
   WORKOS_CLIENT_ID: z.string().min(1),
   WORKOS_COOKIE_PASSWORD: z.string().min(32),
+  WORKOS_WEBHOOK_SECRET: z.string().min(1),
 
   // Legacy support - will be overridden by routes.json
   BACKEND_URL: z.string().url().default('http://localhost:3000'),

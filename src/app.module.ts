@@ -18,6 +18,10 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { TeamModule } from './team/team.module';
 import { AgentPreferencesModule } from './agent-preferences/agent-preferences.module';
 import { InsightEngineModule } from './insight-engine/insight-engine.module';
+import { WorkosWebhookModule } from './workos-webhook/workos-webhook.module';
+import { FeedbackModule } from './feedback/feedback.module';
+import { ProductInsightsModule } from './product-insights/product-insights.module';
+import { BuildRecommendationsModule } from './build-recommendations/build-recommendations.module';
 
 @Module({
   imports: [
@@ -39,7 +43,11 @@ import { InsightEngineModule } from './insight-engine/insight-engine.module';
     TeamModule, // Team member management and invitations
     AgentPreferencesModule, // Agent autonomy preferences per user
     InsightEngineModule, // Cross-meeting intelligence and insights
-    GatewayModule,
+    WorkosWebhookModule, // WorkOS webhook sync for invitations/memberships
+    FeedbackModule, // Feedback upload and retrieval
+    ProductInsightsModule, // Product insights dashboard, pain points, feature requests, trends
+    BuildRecommendationsModule, // Build recommendations generation and management
+    GatewayModule, // Must stay last -- catch-all proxy
   ],
 })
 export class AppModule {}
