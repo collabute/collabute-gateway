@@ -18,6 +18,7 @@ import {
 import { ROUTE_REGISTRY, type IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import { PUBLIC_KEY } from '../decorators/public.decorator';
 import { ConfigService } from '@/config/config.service';
+import type { RequestUser } from '@/session/types';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -64,13 +65,15 @@ export class AuthGuard implements CanActivate {
       if (userId && organizationId) {
         this.logger.debug(`Internal service auth for user ${userId}, org ${organizationId}`);
 
-        // Build user context from headers (trusted internal service call)
+        // Build minimal user context from headers (trusted internal service call)
+        const email = (request.headers['x-user-email'] as string | undefined) ?? '';
+        const name = (request.headers['x-user-name'] as string | undefined) ?? null;
         request.user = {
           id: userId,
           activeOrganizationId: organizationId,
-          email: request.headers['x-user-email'] as string | undefined,
-          name: request.headers['x-user-name'] as string | undefined,
-        };
+          email,
+          name,
+        } as RequestUser;
         return true;
       }
     }

@@ -3,6 +3,7 @@ dist
 coverage
 *.log
 .DS_Store
+.agents
 
 # Environment
 .env
