@@ -17,6 +17,7 @@ import {
 } from '@/session/interfaces/session-validator.interface';
 import { ROUTE_REGISTRY, type IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import { PUBLIC_KEY } from '../decorators/public.decorator';
+import { ConfigService } from '@/config/config.service';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -25,6 +26,7 @@ export class AuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly sessionExtraction: SessionExtractionService,
+    private readonly configService: ConfigService,
     @Inject(SESSION_VALIDATOR)
     private readonly sessionValidator: ISessionValidator,
     @Inject(SESSION_ENRICHER)
@@ -48,6 +50,29 @@ export class AuthGuard implements CanActivate {
 
     if (isPublic || isPublicRoute) {
       return true;
+    }
+
+    // Check for internal service-to-service authentication
+    // This allows other microservices to call gateway endpoints without a session token
+    const internalKey = request.headers['x-internal-key'] as string | undefined;
+    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
+
+    if (internalKey && expectedKey && internalKey === expectedKey) {
+      const userId = request.headers['x-user-id'] as string | undefined;
+      const organizationId = request.headers['x-organization-id'] as string | undefined;
+
+      if (userId && organizationId) {
+        this.logger.debug(`Internal service auth for user ${userId}, org ${organizationId}`);
+
+        // Build user context from headers (trusted internal service call)
+        request.user = {
+          id: userId,
+          activeOrganizationId: organizationId,
+          email: request.headers['x-user-email'] as string | undefined,
+          name: request.headers['x-user-name'] as string | undefined,
+        };
+        return true;
+      }
     }
 
     const sessionToken = this.sessionExtraction.extractSessionToken(request);

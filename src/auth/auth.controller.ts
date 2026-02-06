@@ -298,7 +298,9 @@ export class AuthController {
         successUrl += `&refresh_token=${tokenData.refresh_token}`;
       }
 
-      this.logger.log(`Auth success: ${sessionUserInfo.email}, needsOnboarding: ${needsOnboarding}`);
+      this.logger.log(
+        `Auth success: ${sessionUserInfo.email}, needsOnboarding: ${needsOnboarding}`,
+      );
       return response.redirect(successUrl);
     } catch (err) {
       this.logger.error('Desktop callback error:', err);

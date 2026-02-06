@@ -10,7 +10,7 @@ import type {
   SupportingQuote,
 } from '@/database/schema/build-recommendations';
 
-const RECOMMENDATION_MODEL = 'vertex/gemini-3-flash';
+const RECOMMENDATION_MODEL = 'anthropic/claude-haiku-4.5';
 
 // Zod schema for structured AI output
 const RecommendationSchema = z.object({

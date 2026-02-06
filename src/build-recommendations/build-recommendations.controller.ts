@@ -67,11 +67,7 @@ export class BuildRecommendationsController {
     if (!organizationId) {
       throw new BadRequestException('Organization required');
     }
-    const recommendation = await this.recommendationsService.approve(
-      id,
-      organizationId,
-      user.id,
-    );
+    const recommendation = await this.recommendationsService.approve(id, organizationId, user.id);
 
     // If dto.createTask is true, call task service to create task
     if (dto.createTask) {

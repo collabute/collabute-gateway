@@ -153,10 +153,7 @@ export class WorkosWebhookService {
     invitationId: string,
     status: 'accepted' | 'revoked' | 'expired',
   ): Promise<void> {
-    await this.drizzle.db
-      .update(invitation)
-      .set({ status })
-      .where(eq(invitation.id, invitationId));
+    await this.drizzle.db.update(invitation).set({ status }).where(eq(invitation.id, invitationId));
   }
 
   private async updateInvitationStatusByEmail(
@@ -208,9 +205,7 @@ export class WorkosWebhookService {
     }
 
     const signedPayload = `${timestamp}.${payload}`;
-    const expected = createHmac('sha256', this.webhookSecret)
-      .update(signedPayload)
-      .digest('hex');
+    const expected = createHmac('sha256', this.webhookSecret).update(signedPayload).digest('hex');
 
     const expectedBuffer = Buffer.from(expected);
     const signatureBuffer = Buffer.from(signature);
@@ -222,7 +217,10 @@ export class WorkosWebhookService {
     return timingSafeEqual(expectedBuffer, signatureBuffer);
   }
 
-  private parseSignatureHeader(header: string): { timestamp: string | null; signature: string | null } {
+  private parseSignatureHeader(header: string): {
+    timestamp: string | null;
+    signature: string | null;
+  } {
     const parts = header.split(',').map((part) => part.trim());
     const values = new Map<string, string>();
 

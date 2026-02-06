@@ -5,7 +5,7 @@ import { VercelAiService } from './vercel-ai.service';
 import { EmbeddingService } from '@/context-graph/services/embedding.service';
 import type { ExtractedInsights } from '@/database/schema/feedback';
 
-const FEEDBACK_EXTRACTION_MODEL = 'vertex/gemini-3-flash';
+const FEEDBACK_EXTRACTION_MODEL = 'anthropic/claude-haiku-4.5';
 
 // Zod schema for structured AI output
 const ExtractedInsightsSchema = z.object({
