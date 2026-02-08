@@ -38,7 +38,8 @@ async function bootstrap() {
           reqWithRawBody.url?.startsWith('/api/webhooks/') ||
           reqWithRawBody.url?.startsWith('/api/inngest') ||
           reqWithRawBody.url?.startsWith('/api/slack/') ||
-          reqWithRawBody.url?.startsWith('/slack/')
+          reqWithRawBody.url?.startsWith('/slack/') ||
+          reqWithRawBody.url?.startsWith('/api/linear/agent/webhook')
         ) {
           reqWithRawBody.rawBody = buf;
         }

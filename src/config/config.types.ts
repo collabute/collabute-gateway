@@ -12,7 +12,6 @@ export const ConfigSchema = z.object({
   WORKOS_WEBHOOK_SECRET: z.string().min(1),
 
   // Legacy support - will be overridden by routes.json
-  BACKEND_URL: z.string().url().default('http://localhost:3000'),
   BACKEND_TIMEOUT: z.string().default('30000').transform(Number),
 
   // Service URLs (optional - defaults are in routes.json)
@@ -54,6 +53,10 @@ export const ConfigSchema = z.object({
 
   // API URL (for external API calls)
   API_URL: z.string().url().optional(),
+
+  // Linear OAuth (shared between user integration and agent)
+  LINEAR_CLIENT_ID: z.string().optional(),
+  LINEAR_CLIENT_SECRET: z.string().optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });

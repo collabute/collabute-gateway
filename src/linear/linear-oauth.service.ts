@@ -1,0 +1,552 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import { createHmac, randomBytes } from 'crypto';
+import { eq, and } from 'drizzle-orm';
+import { ConfigService } from '@/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import {
+  linearAgentInstallations,
+  linearIdentities,
+  linearTeams,
+  linearWorkspaces,
+  providerUserMappings,
+  taskLinearIssues,
+  taskProviderConnections,
+} from '@/database/schema';
+import type {
+  AgentInstallationStatus,
+  LinearOAuthTokenResponse,
+  LinearViewerResponse,
+  LinearWorkspaceStatus,
+  OAuthState,
+} from './linear.types';
+
+const LINEAR_OAUTH_URL = 'https://linear.app/oauth/authorize';
+const LINEAR_TOKEN_URL = 'https://api.linear.app/oauth/token';
+const LINEAR_API_URL = 'https://api.linear.app/graphql';
+
+@Injectable()
+export class LinearOAuthService {
+  private readonly logger = new Logger(LinearOAuthService.name);
+  private readonly clientId: string;
+  private readonly clientSecret: string;
+  private readonly hmacSecret: string;
+  private readonly appUrl: string;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly drizzle: DrizzleService,
+  ) {
+    this.clientId = this.configService.get('LINEAR_CLIENT_ID') ?? '';
+    this.clientSecret = this.configService.get('LINEAR_CLIENT_SECRET') ?? '';
+    this.hmacSecret =
+      this.configService.get('INTERNAL_SERVICE_KEY') ?? 'default-hmac-secret';
+    this.appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
+  }
+
+  /**
+   * Check if Linear OAuth is configured.
+   */
+  isConfigured(): boolean {
+    return Boolean(this.clientId && this.clientSecret);
+  }
+
+  /**
+   * Generate OAuth install URL for user integration.
+   * Standard Linear OAuth for workspace connection.
+   */
+  getUserInstallUrl(organizationId: string, userId: string): string {
+    const scopes = ['read', 'write'].join(',');
+    const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
+
+    const state = this.createOAuthState('user', organizationId, userId);
+    const params = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: scopes,
+      state: this.encodeState(state),
+    });
+
+    return `${LINEAR_OAUTH_URL}?${params.toString()}`;
+  }
+
+  /**
+   * Generate OAuth install URL for agent installation.
+   * Uses actor=app parameter to create an application user identity.
+   */
+  getAgentInstallUrl(organizationId: string, userId: string): string {
+    // Agent-specific scopes
+    const scopes = ['read', 'write', 'app:assignable', 'app:mentionable'].join(
+      ',',
+    );
+    const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
+
+    const state = this.createOAuthState('agent', organizationId, userId);
+    const params = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: scopes,
+      state: this.encodeState(state),
+      actor: 'app', // This makes it an agent installation
+    });
+
+    return `${LINEAR_OAUTH_URL}?${params.toString()}`;
+  }
+
+  /**
+   * Handle unified OAuth callback for both user and agent flows.
+   * Routes to appropriate handler based on state.type.
+   */
+  async handleCallback(
+    code: string,
+    stateParam: string,
+  ): Promise<{ type: 'user' | 'agent'; organizationId: string; success: boolean }> {
+    const state = this.parseOAuthState(stateParam);
+    const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
+
+    // Exchange code for token
+    const tokenData = await this.exchangeCodeForToken(code, redirectUri);
+
+    // Get viewer info
+    const viewer = await this.getViewerInfo(tokenData.access_token);
+
+    // Route to appropriate handler based on flow type
+    if (state.type === 'agent') {
+      await this.handleAgentCallback(state, tokenData, viewer);
+    } else {
+      await this.handleUserCallback(state, tokenData, viewer);
+    }
+
+    return {
+      type: state.type,
+      organizationId: state.organizationId,
+      success: true,
+    };
+  }
+
+  /**
+   * Handle user OAuth callback - stores token in linear_workspaces.
+   */
+  private async handleUserCallback(
+    state: OAuthState,
+    tokenData: LinearOAuthTokenResponse,
+    viewer: LinearViewerResponse['data']['viewer'],
+  ): Promise<void> {
+    const linearOrg = viewer.organization;
+
+    // Check if Linear org is already connected to another organization
+    const [existingWorkspace] = await this.drizzle.db
+      .select()
+      .from(linearWorkspaces)
+      .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id))
+      .limit(1);
+
+    if (
+      existingWorkspace &&
+      existingWorkspace.organizationId !== state.organizationId
+    ) {
+      throw new BadRequestException(
+        'Linear organization already connected to another organization',
+      );
+    }
+
+    const tokenExpiresAt = tokenData.expires_in
+      ? new Date(Date.now() + tokenData.expires_in * 1000)
+      : new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    // Encrypt token for storage
+    const encryptedToken = this.encryptToken(tokenData.access_token);
+
+    if (existingWorkspace) {
+      await this.drizzle.db
+        .update(linearWorkspaces)
+        .set({
+          linearOrganizationName: linearOrg.name,
+          accessToken: encryptedToken,
+          tokenExpiresAt,
+        })
+        .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id));
+    } else {
+      await this.drizzle.db.insert(linearWorkspaces).values({
+        linearOrganizationId: linearOrg.id,
+        linearOrganizationName: linearOrg.name,
+        accessToken: encryptedToken,
+        tokenExpiresAt,
+        organizationId: state.organizationId,
+      });
+    }
+
+    // Create/update task_provider_connections for external tasks sync
+    const [existingConnection] = await this.drizzle.db
+      .select()
+      .from(taskProviderConnections)
+      .where(
+        and(
+          eq(taskProviderConnections.organizationId, state.organizationId),
+          eq(taskProviderConnections.providerType, 'LINEAR'),
+        ),
+      )
+      .limit(1);
+
+    let connectionId: string;
+
+    if (existingConnection) {
+      connectionId = existingConnection.id;
+      await this.drizzle.db
+        .update(taskProviderConnections)
+        .set({
+          accessToken: encryptedToken,
+          tokenExpiresAt,
+          providerWorkspaceName: linearOrg.name,
+        })
+        .where(eq(taskProviderConnections.id, existingConnection.id));
+    } else {
+      const [newConnection] = await this.drizzle.db
+        .insert(taskProviderConnections)
+        .values({
+          providerType: 'LINEAR',
+          providerWorkspaceId: linearOrg.id,
+          providerWorkspaceName: linearOrg.name,
+          accessToken: encryptedToken,
+          tokenExpiresAt,
+          organizationId: state.organizationId,
+          installerUserId: state.userId,
+        })
+        .returning();
+      connectionId = newConnection.id;
+    }
+
+    // Create user mapping if we have a userId
+    if (state.userId && connectionId) {
+      await this.createOrUpdateUserMapping(
+        state.userId,
+        connectionId,
+        viewer,
+      );
+    }
+
+    this.logger.log(
+      `Linear workspace ${linearOrg.name} connected to org ${state.organizationId}`,
+    );
+  }
+
+  /**
+   * Handle agent OAuth callback - stores token in linear_agent_installations.
+   */
+  private async handleAgentCallback(
+    state: OAuthState,
+    tokenData: LinearOAuthTokenResponse,
+    viewer: LinearViewerResponse['data']['viewer'],
+  ): Promise<void> {
+    const linearOrg = viewer.organization;
+
+    // Encrypt token for storage
+    const encryptedToken = this.encryptToken(tokenData.access_token);
+
+    // Check for existing installation
+    const [existing] = await this.drizzle.db
+      .select()
+      .from(linearAgentInstallations)
+      .where(eq(linearAgentInstallations.organizationId, state.organizationId))
+      .limit(1);
+
+    if (existing) {
+      // Update existing installation
+      await this.drizzle.db
+        .update(linearAgentInstallations)
+        .set({
+          linearAppUserId: viewer.id,
+          linearOrganizationId: linearOrg.id,
+          linearOrganizationName: linearOrg.name,
+          accessToken: encryptedToken,
+          isActive: true,
+          installerUserId: state.userId,
+        })
+        .where(eq(linearAgentInstallations.id, existing.id));
+    } else {
+      // Create new installation
+      await this.drizzle.db.insert(linearAgentInstallations).values({
+        organizationId: state.organizationId,
+        linearAppUserId: viewer.id,
+        linearOrganizationId: linearOrg.id,
+        linearOrganizationName: linearOrg.name,
+        accessToken: encryptedToken,
+        installerUserId: state.userId,
+      });
+    }
+
+    this.logger.log(
+      `Linear Agent installed for org ${state.organizationId} (Linear: ${linearOrg.name})`,
+    );
+  }
+
+  /**
+   * Get user workspace connection status.
+   */
+  async getWorkspaceStatus(
+    organizationId: string,
+  ): Promise<LinearWorkspaceStatus> {
+    const [workspace] = await this.drizzle.db
+      .select()
+      .from(linearWorkspaces)
+      .where(eq(linearWorkspaces.organizationId, organizationId))
+      .limit(1);
+
+    if (!workspace) {
+      return { isConnected: false };
+    }
+
+    return {
+      isConnected: true,
+      organizationName: workspace.linearOrganizationName ?? undefined,
+      defaultTeamId: workspace.defaultTeamId ?? undefined,
+      defaultTeamName: workspace.defaultTeamName ?? undefined,
+      installedAt: workspace.createdAt,
+    };
+  }
+
+  /**
+   * Get agent installation status.
+   */
+  async getAgentInstallationStatus(
+    organizationId: string,
+  ): Promise<AgentInstallationStatus> {
+    const [installation] = await this.drizzle.db
+      .select()
+      .from(linearAgentInstallations)
+      .where(eq(linearAgentInstallations.organizationId, organizationId))
+      .limit(1);
+
+    if (!installation) {
+      return { installed: false };
+    }
+
+    return {
+      installed: true,
+      linearOrganizationName: installation.linearOrganizationName ?? undefined,
+      isActive: installation.isActive,
+    };
+  }
+
+  /**
+   * Disconnect user workspace.
+   */
+  async disconnectWorkspace(organizationId: string): Promise<void> {
+    const [workspace] = await this.drizzle.db
+      .select()
+      .from(linearWorkspaces)
+      .where(eq(linearWorkspaces.organizationId, organizationId))
+      .limit(1);
+
+    if (!workspace) {
+      throw new BadRequestException('No Linear workspace connected');
+    }
+
+    await this.drizzle.db.transaction(async (tx) => {
+      await tx
+        .delete(taskLinearIssues)
+        .where(eq(taskLinearIssues.workspaceId, workspace.id));
+      await tx
+        .delete(linearIdentities)
+        .where(eq(linearIdentities.workspaceId, workspace.id));
+      await tx
+        .delete(linearTeams)
+        .where(eq(linearTeams.workspaceId, workspace.id));
+      await tx
+        .delete(linearWorkspaces)
+        .where(eq(linearWorkspaces.id, workspace.id));
+      // Also delete task_provider_connections
+      await tx
+        .delete(taskProviderConnections)
+        .where(
+          and(
+            eq(taskProviderConnections.organizationId, organizationId),
+            eq(taskProviderConnections.providerType, 'LINEAR'),
+          ),
+        );
+    });
+
+    this.logger.log(`Linear workspace disconnected from org ${organizationId}`);
+  }
+
+  /**
+   * Disconnect agent installation.
+   */
+  async disconnectAgent(organizationId: string): Promise<void> {
+    await this.drizzle.db
+      .update(linearAgentInstallations)
+      .set({ isActive: false })
+      .where(eq(linearAgentInstallations.organizationId, organizationId));
+
+    this.logger.log(`Linear Agent disconnected for org ${organizationId}`);
+  }
+
+  // ============================================================================
+  // Private Helper Methods
+  // ============================================================================
+
+  private createOAuthState(
+    type: 'user' | 'agent',
+    organizationId: string,
+    userId: string,
+  ): OAuthState {
+    const nonce = randomBytes(16).toString('hex');
+    const payload = `${type}:${organizationId}:${userId}:${nonce}`;
+    const signature = createHmac('sha256', this.hmacSecret)
+      .update(payload)
+      .digest('hex');
+
+    return { type, organizationId, userId, nonce, signature };
+  }
+
+  private encodeState(state: OAuthState): string {
+    return Buffer.from(JSON.stringify(state)).toString('base64');
+  }
+
+  private parseOAuthState(stateParam: string): OAuthState {
+    try {
+      const decoded = Buffer.from(stateParam, 'base64').toString('utf-8');
+      const state = JSON.parse(decoded);
+
+      // Handle both new unified format and legacy formats
+      const type = state.type ?? 'user'; // Default to 'user' for legacy states
+      const { organizationId, userId, nonce, signature } = state;
+
+      if (!organizationId || !nonce || !signature) {
+        throw new BadRequestException('Invalid OAuth state');
+      }
+
+      // Verify HMAC signature
+      // Try new format first, then legacy format
+      const newPayload = `${type}:${organizationId}:${userId || ''}:${nonce}`;
+      const legacyPayload = `${organizationId}:${userId || ''}:${nonce}`;
+
+      const newExpected = createHmac('sha256', this.hmacSecret)
+        .update(newPayload)
+        .digest('hex');
+      const legacyExpected = createHmac('sha256', this.hmacSecret)
+        .update(legacyPayload)
+        .digest('hex');
+
+      if (signature !== newExpected && signature !== legacyExpected) {
+        throw new BadRequestException('Invalid OAuth state signature');
+      }
+
+      return { type, organizationId, userId: userId || '', nonce, signature };
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException('Failed to parse OAuth state');
+    }
+  }
+
+  private async exchangeCodeForToken(
+    code: string,
+    redirectUri: string,
+  ): Promise<LinearOAuthTokenResponse> {
+    const tokenResponse = await fetch(LINEAR_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: this.clientId,
+        client_secret: this.clientSecret,
+        code,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      const errorText = await tokenResponse.text();
+      this.logger.error('Linear OAuth token exchange failed', errorText);
+      throw new BadRequestException('Failed to exchange code for token');
+    }
+
+    const tokenData = (await tokenResponse.json()) as LinearOAuthTokenResponse;
+    if (!tokenData.access_token) {
+      throw new BadRequestException('No access token received from Linear');
+    }
+
+    return tokenData;
+  }
+
+  private async getViewerInfo(
+    accessToken: string,
+  ): Promise<LinearViewerResponse['data']['viewer']> {
+    const viewerResponse = await fetch(LINEAR_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        query: `query { viewer { id name email organization { id name urlKey } } }`,
+      }),
+    });
+
+    const viewerData = (await viewerResponse.json()) as LinearViewerResponse;
+    if (viewerData.errors || !viewerData.data?.viewer) {
+      this.logger.error(
+        'Failed to fetch Linear viewer info',
+        viewerData.errors,
+      );
+      throw new BadRequestException('Failed to fetch Linear organization info');
+    }
+
+    return viewerData.data.viewer;
+  }
+
+  private async createOrUpdateUserMapping(
+    userId: string,
+    connectionId: string,
+    viewer: LinearViewerResponse['data']['viewer'],
+  ): Promise<void> {
+    const [existingMapping] = await this.drizzle.db
+      .select()
+      .from(providerUserMappings)
+      .where(
+        and(
+          eq(providerUserMappings.userId, userId),
+          eq(providerUserMappings.connectionId, connectionId),
+        ),
+      )
+      .limit(1);
+
+    if (existingMapping) {
+      await this.drizzle.db
+        .update(providerUserMappings)
+        .set({
+          providerUserId: viewer.id,
+          providerEmail: viewer.email ?? null,
+          providerDisplayName: viewer.name,
+          matchConfidence: 'oauth',
+        })
+        .where(eq(providerUserMappings.id, existingMapping.id));
+      this.logger.log(`Updated Linear user mapping for user ${userId}`);
+    } else {
+      await this.drizzle.db.insert(providerUserMappings).values({
+        userId,
+        connectionId,
+        providerUserId: viewer.id,
+        providerEmail: viewer.email ?? null,
+        providerDisplayName: viewer.name,
+        matchConfidence: 'oauth',
+      });
+      this.logger.log(
+        `Created Linear user mapping for user ${userId} -> ${viewer.id}`,
+      );
+    }
+  }
+
+  /**
+   * Simple token encryption (base64 encoding).
+   * Note: In production, use TokenEncryptionService with proper AES-256-GCM encryption.
+   */
+  private encryptToken(token: string): string {
+    return Buffer.from(token).toString('base64');
+  }
+}

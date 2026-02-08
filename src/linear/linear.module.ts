@@ -1,0 +1,34 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@/config/config.module';
+import { DatabaseModule } from '@/database/database.module';
+import { LinearController } from './linear.controller';
+import { LinearOAuthService } from './linear-oauth.service';
+import { LinearAgentService } from './linear-agent.service';
+import { LinearAgentActivityService } from './linear-agent-activity.service';
+
+/**
+ * Unified Linear Module
+ *
+ * Consolidates all Linear OAuth functionality:
+ * - User OAuth flow (workspace connection)
+ * - Agent OAuth flow (app installation with actor=app)
+ * - Agent webhook handling
+ * - Status and disconnect endpoints
+ *
+ * Replaces the previous LinearAgentModule and moves OAuth logic from task-service.
+ */
+@Module({
+  imports: [ConfigModule, DatabaseModule],
+  controllers: [LinearController],
+  providers: [
+    LinearOAuthService,
+    LinearAgentService,
+    LinearAgentActivityService,
+  ],
+  exports: [
+    LinearOAuthService,
+    LinearAgentService,
+    LinearAgentActivityService,
+  ],
+})
+export class LinearModule {}

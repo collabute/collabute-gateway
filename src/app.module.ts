@@ -22,6 +22,7 @@ import { WorkosWebhookModule } from './workos-webhook/workos-webhook.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { ProductInsightsModule } from './product-insights/product-insights.module';
 import { BuildRecommendationsModule } from './build-recommendations/build-recommendations.module';
+import { LinearModule } from './linear/linear.module';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { BuildRecommendationsModule } from './build-recommendations/build-recomm
     FeedbackModule, // Feedback upload and retrieval
     ProductInsightsModule, // Product insights dashboard, pain points, feature requests, trends
     BuildRecommendationsModule, // Build recommendations generation and management
+    LinearModule, // Unified Linear OAuth (user + agent) and webhook handler
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

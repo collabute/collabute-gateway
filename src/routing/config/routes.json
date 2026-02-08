@@ -23,6 +23,8 @@
     "/slack/commands",
     "/slack/interactive",
     "/api/linear/oauth/callback",
+    "/api/linear/agent/oauth/callback",
+    "/api/linear/agent/webhook",
     "/api/inngest",
     "/api/webhooks/linear",
     "/api/webhooks/workos"
@@ -83,11 +85,11 @@
       "service": "task"
     },
     {
-      "pattern": "/api/linear*",
+      "pattern": "/api/webhooks/linear",
       "service": "task"
     },
     {
-      "pattern": "/api/webhooks/linear",
+      "pattern": "/internal/linear*",
       "service": "task"
     },
     {
@@ -111,6 +113,7 @@
   "specialHandlers": {
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
+    "/api/linear/agent/webhook": "webhook",
     "/api/slack/events": "webhook",
     "/api/slack/commands": "webhook",
     "/api/slack/interactive": "webhook",
@@ -119,6 +122,7 @@
     "/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
-    "/api/chat/stream": "sse"
+    "/api/chat/stream": "sse",
+    "/api/chat/agent-stream": "sse"
   }
 }

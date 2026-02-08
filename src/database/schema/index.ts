@@ -8,6 +8,7 @@ export * from './external-task-comments';
 export * from './folders';
 export * from './google-oauth';
 export * from './linear';
+export * from './linear-agent';
 export * from './meetings';
 export * from './notifications';
 export * from './slack';
