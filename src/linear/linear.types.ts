@@ -57,6 +57,9 @@ export interface LinearViewerResponse {
   errors?: Array<{ message: string }>;
 }
 
+// Helper type for non-null viewer data
+export type LinearViewerData = NonNullable<LinearViewerResponse['data']>['viewer'];
+
 // ============================================================================
 // Workspace Status Types
 // ============================================================================

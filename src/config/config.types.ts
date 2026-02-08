@@ -13,6 +13,7 @@ export const ConfigSchema = z.object({
 
   // Legacy support - will be overridden by routes.json
   BACKEND_TIMEOUT: z.string().default('30000').transform(Number),
+  BACKEND_URL: z.string().url().default('http://localhost:3000'),
 
   // Service URLs (optional - defaults are in routes.json)
   MEETING_SERVICE_URL: z.string().url().optional(),

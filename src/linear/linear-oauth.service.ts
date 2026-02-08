@@ -19,6 +19,7 @@ import {
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
+  LinearViewerData,
   LinearViewerResponse,
   LinearWorkspaceStatus,
   OAuthState,
@@ -135,7 +136,7 @@ export class LinearOAuthService {
   private async handleUserCallback(
     state: OAuthState,
     tokenData: LinearOAuthTokenResponse,
-    viewer: LinearViewerResponse['data']['viewer'],
+    viewer: LinearViewerData,
   ): Promise<void> {
     const linearOrg = viewer.organization;
 
@@ -241,7 +242,7 @@ export class LinearOAuthService {
   private async handleAgentCallback(
     state: OAuthState,
     tokenData: LinearOAuthTokenResponse,
-    viewer: LinearViewerResponse['data']['viewer'],
+    viewer: LinearViewerData,
   ): Promise<void> {
     const linearOrg = viewer.organization;
 
@@ -476,7 +477,7 @@ export class LinearOAuthService {
 
   private async getViewerInfo(
     accessToken: string,
-  ): Promise<LinearViewerResponse['data']['viewer']> {
+  ): Promise<LinearViewerData> {
     const viewerResponse = await fetch(LINEAR_API_URL, {
       method: 'POST',
       headers: {
@@ -497,13 +498,13 @@ export class LinearOAuthService {
       throw new BadRequestException('Failed to fetch Linear organization info');
     }
 
-    return viewerData.data.viewer;
+    return viewerData.data!.viewer;
   }
 
   private async createOrUpdateUserMapping(
     userId: string,
     connectionId: string,
-    viewer: LinearViewerResponse['data']['viewer'],
+    viewer: LinearViewerData,
   ): Promise<void> {
     const [existingMapping] = await this.drizzle.db
       .select()
