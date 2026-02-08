@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@/config/config.module';
 import { DatabaseModule } from '@/database/database.module';
+import { SessionModule } from '@/session/session.module';
+import { RoutingModule } from '@/routing/routing.module';
 import { LinearController } from './linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
 import { LinearAgentService } from './linear-agent.service';
@@ -18,7 +20,7 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
  * Replaces the previous LinearAgentModule and moves OAuth logic from task-service.
  */
 @Module({
-  imports: [ConfigModule, DatabaseModule],
+  imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule],
   controllers: [LinearController],
   providers: [LinearOAuthService, LinearAgentService, LinearAgentActivityService],
   exports: [LinearOAuthService, LinearAgentService, LinearAgentActivityService],
