@@ -1,8 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type {
-  AgentActivityContent,
-  LinearActivityCreateResponse,
-} from './linear.types';
+import type { AgentActivityContent, LinearActivityCreateResponse } from './linear.types';
 
 const LINEAR_API_URL = 'https://api.linear.app/graphql';
 
@@ -97,12 +94,7 @@ export class LinearAgentActivityService {
     body: string,
     ephemeral = false,
   ): Promise<{ success: boolean }> {
-    return this.emitActivity(
-      accessToken,
-      sessionId,
-      { type: 'thought', body },
-      { ephemeral },
-    );
+    return this.emitActivity(accessToken, sessionId, { type: 'thought', body }, { ephemeral });
   }
 
   /**

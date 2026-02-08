@@ -60,10 +60,7 @@ export class LinearController {
    */
   @Get('oauth/install')
   @RequireAdmin()
-  initiateUserOAuth(
-    @CurrentUser() user: RequestUser,
-    @Res() res: Response,
-  ): void {
+  initiateUserOAuth(@CurrentUser() user: RequestUser, @Res() res: Response): void {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear integration is not configured');
     }
@@ -72,10 +69,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getUserInstallUrl(
-      user.organizationId,
-      user.id,
-    );
+    const url = this.oauthService.getUserInstallUrl(user.organizationId, user.id);
     res.redirect(url);
   }
 
@@ -94,10 +88,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getUserInstallUrl(
-      user.organizationId,
-      user.id,
-    );
+    const url = this.oauthService.getUserInstallUrl(user.organizationId, user.id);
     return { url };
   }
 
@@ -111,10 +102,7 @@ export class LinearController {
    */
   @Get('agent/oauth/install')
   @RequireAdmin()
-  initiateAgentOAuth(
-    @CurrentUser() user: RequestUser,
-    @Res() res: Response,
-  ): void {
+  initiateAgentOAuth(@CurrentUser() user: RequestUser, @Res() res: Response): void {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear Agent is not configured');
     }
@@ -123,10 +111,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getAgentInstallUrl(
-      user.organizationId,
-      user.id,
-    );
+    const url = this.oauthService.getAgentInstallUrl(user.organizationId, user.id);
     res.redirect(url);
   }
 
@@ -145,10 +130,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getAgentInstallUrl(
-      user.organizationId,
-      user.id,
-    );
+    const url = this.oauthService.getAgentInstallUrl(user.organizationId, user.id);
     return { url };
   }
 
@@ -188,16 +170,11 @@ export class LinearController {
     }
 
     try {
-      const result = await this.oauthService.handleCallback(
-        query.code,
-        query.state,
-      );
+      const result = await this.oauthService.handleCallback(query.code, query.state);
 
       // Use different provider names for user vs agent flows
       const provider = result.type === 'agent' ? 'linear-agent' : 'linear';
-      res.redirect(
-        `${frontendUrl}/auth/oauth/complete?provider=${provider}&status=success`,
-      );
+      res.redirect(`${frontendUrl}/auth/oauth/complete?provider=${provider}&status=success`);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       res.redirect(
@@ -246,9 +223,7 @@ export class LinearController {
    */
   @Post('disconnect')
   @RequireAdmin()
-  async disconnectWorkspace(
-    @CurrentUser() user: RequestUser,
-  ): Promise<{ success: true }> {
+  async disconnectWorkspace(@CurrentUser() user: RequestUser): Promise<{ success: true }> {
     if (!user.organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
@@ -263,9 +238,7 @@ export class LinearController {
    */
   @Post('agent/disconnect')
   @RequireAdmin()
-  async disconnectAgent(
-    @CurrentUser() user: RequestUser,
-  ): Promise<{ success: true }> {
+  async disconnectAgent(@CurrentUser() user: RequestUser): Promise<{ success: true }> {
     if (!user.organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }

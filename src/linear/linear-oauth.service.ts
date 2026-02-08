@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHmac, randomBytes } from 'crypto';
 import { eq, and } from 'drizzle-orm';
 import { ConfigService } from '@/config/config.service';
@@ -43,8 +39,7 @@ export class LinearOAuthService {
   ) {
     this.clientId = this.configService.get('LINEAR_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('LINEAR_CLIENT_SECRET') ?? '';
-    this.hmacSecret =
-      this.configService.get('INTERNAL_SERVICE_KEY') ?? 'default-hmac-secret';
+    this.hmacSecret = this.configService.get('INTERNAL_SERVICE_KEY') ?? 'default-hmac-secret';
     this.appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
   }
 
@@ -81,9 +76,7 @@ export class LinearOAuthService {
    */
   getAgentInstallUrl(organizationId: string, userId: string): string {
     // Agent-specific scopes
-    const scopes = ['read', 'write', 'app:assignable', 'app:mentionable'].join(
-      ',',
-    );
+    const scopes = ['read', 'write', 'app:assignable', 'app:mentionable'].join(',');
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
 
     const state = this.createOAuthState('agent', organizationId, userId);
@@ -147,10 +140,7 @@ export class LinearOAuthService {
       .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id))
       .limit(1);
 
-    if (
-      existingWorkspace &&
-      existingWorkspace.organizationId !== state.organizationId
-    ) {
+    if (existingWorkspace && existingWorkspace.organizationId !== state.organizationId) {
       throw new BadRequestException(
         'Linear organization already connected to another organization',
       );
@@ -224,16 +214,10 @@ export class LinearOAuthService {
 
     // Create user mapping if we have a userId
     if (state.userId && connectionId) {
-      await this.createOrUpdateUserMapping(
-        state.userId,
-        connectionId,
-        viewer,
-      );
+      await this.createOrUpdateUserMapping(state.userId, connectionId, viewer);
     }
 
-    this.logger.log(
-      `Linear workspace ${linearOrg.name} connected to org ${state.organizationId}`,
-    );
+    this.logger.log(`Linear workspace ${linearOrg.name} connected to org ${state.organizationId}`);
   }
 
   /**
@@ -289,9 +273,7 @@ export class LinearOAuthService {
   /**
    * Get user workspace connection status.
    */
-  async getWorkspaceStatus(
-    organizationId: string,
-  ): Promise<LinearWorkspaceStatus> {
+  async getWorkspaceStatus(organizationId: string): Promise<LinearWorkspaceStatus> {
     const [workspace] = await this.drizzle.db
       .select()
       .from(linearWorkspaces)
@@ -314,9 +296,7 @@ export class LinearOAuthService {
   /**
    * Get agent installation status.
    */
-  async getAgentInstallationStatus(
-    organizationId: string,
-  ): Promise<AgentInstallationStatus> {
+  async getAgentInstallationStatus(organizationId: string): Promise<AgentInstallationStatus> {
     const [installation] = await this.drizzle.db
       .select()
       .from(linearAgentInstallations)
@@ -349,18 +329,10 @@ export class LinearOAuthService {
     }
 
     await this.drizzle.db.transaction(async (tx) => {
-      await tx
-        .delete(taskLinearIssues)
-        .where(eq(taskLinearIssues.workspaceId, workspace.id));
-      await tx
-        .delete(linearIdentities)
-        .where(eq(linearIdentities.workspaceId, workspace.id));
-      await tx
-        .delete(linearTeams)
-        .where(eq(linearTeams.workspaceId, workspace.id));
-      await tx
-        .delete(linearWorkspaces)
-        .where(eq(linearWorkspaces.id, workspace.id));
+      await tx.delete(taskLinearIssues).where(eq(taskLinearIssues.workspaceId, workspace.id));
+      await tx.delete(linearIdentities).where(eq(linearIdentities.workspaceId, workspace.id));
+      await tx.delete(linearTeams).where(eq(linearTeams.workspaceId, workspace.id));
+      await tx.delete(linearWorkspaces).where(eq(linearWorkspaces.id, workspace.id));
       // Also delete task_provider_connections
       await tx
         .delete(taskProviderConnections)
@@ -398,9 +370,7 @@ export class LinearOAuthService {
   ): OAuthState {
     const nonce = randomBytes(16).toString('hex');
     const payload = `${type}:${organizationId}:${userId}:${nonce}`;
-    const signature = createHmac('sha256', this.hmacSecret)
-      .update(payload)
-      .digest('hex');
+    const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
 
     return { type, organizationId, userId, nonce, signature };
   }
@@ -427,9 +397,7 @@ export class LinearOAuthService {
       const newPayload = `${type}:${organizationId}:${userId || ''}:${nonce}`;
       const legacyPayload = `${organizationId}:${userId || ''}:${nonce}`;
 
-      const newExpected = createHmac('sha256', this.hmacSecret)
-        .update(newPayload)
-        .digest('hex');
+      const newExpected = createHmac('sha256', this.hmacSecret).update(newPayload).digest('hex');
       const legacyExpected = createHmac('sha256', this.hmacSecret)
         .update(legacyPayload)
         .digest('hex');
@@ -475,9 +443,7 @@ export class LinearOAuthService {
     return tokenData;
   }
 
-  private async getViewerInfo(
-    accessToken: string,
-  ): Promise<LinearViewerData> {
+  private async getViewerInfo(accessToken: string): Promise<LinearViewerData> {
     const viewerResponse = await fetch(LINEAR_API_URL, {
       method: 'POST',
       headers: {
@@ -491,10 +457,7 @@ export class LinearOAuthService {
 
     const viewerData = (await viewerResponse.json()) as LinearViewerResponse;
     if (viewerData.errors || !viewerData.data?.viewer) {
-      this.logger.error(
-        'Failed to fetch Linear viewer info',
-        viewerData.errors,
-      );
+      this.logger.error('Failed to fetch Linear viewer info', viewerData.errors);
       throw new BadRequestException('Failed to fetch Linear organization info');
     }
 
@@ -537,9 +500,7 @@ export class LinearOAuthService {
         providerDisplayName: viewer.name,
         matchConfidence: 'oauth',
       });
-      this.logger.log(
-        `Created Linear user mapping for user ${userId} -> ${viewer.id}`,
-      );
+      this.logger.log(`Created Linear user mapping for user ${userId} -> ${viewer.id}`);
     }
   }
 

@@ -1,17 +1,9 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { eq } from 'drizzle-orm';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import {
-  linearAgentInstallations,
-  linearAgentSessions,
-} from '@/database/schema';
+import { linearAgentInstallations, linearAgentSessions } from '@/database/schema';
 import { LinearAgentActivityService } from './linear-agent-activity.service';
 import type {
   AgentChatRequest,
@@ -34,17 +26,13 @@ export class LinearAgentService {
   ) {
     this.meetingServiceUrl =
       this.configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
-    this.internalServiceKey =
-      this.configService.get('INTERNAL_SERVICE_KEY') ?? '';
+    this.internalServiceKey = this.configService.get('INTERNAL_SERVICE_KEY') ?? '';
   }
 
   /**
    * Handle incoming webhook from Linear.
    */
-  async handleWebhook(
-    payload: string,
-    signatureHeader?: string,
-  ): Promise<void> {
+  async handleWebhook(payload: string, signatureHeader?: string): Promise<void> {
     // Parse payload
     let webhookData: AgentSessionWebhook;
     try {
@@ -56,21 +44,15 @@ export class LinearAgentService {
     }
 
     // Find installation by app user ID
-    const installation = await this.findInstallationByAppUserId(
-      webhookData.appUserId,
-    );
+    const installation = await this.findInstallationByAppUserId(webhookData.appUserId);
     if (!installation) {
-      this.logger.warn(
-        `No installation found for app user ${webhookData.appUserId}`,
-      );
+      this.logger.warn(`No installation found for app user ${webhookData.appUserId}`);
       throw new UnauthorizedException('Unknown agent installation');
     }
 
     // Validate signature if webhook secret is configured
     if (installation.webhookSecret && signatureHeader) {
-      if (
-        !this.isValidSignature(payload, signatureHeader, installation.webhookSecret)
-      ) {
+      if (!this.isValidSignature(payload, signatureHeader, installation.webhookSecret)) {
         throw new BadRequestException('Invalid webhook signature');
       }
     }
@@ -141,9 +123,7 @@ export class LinearAgentService {
     const { agentSession, agentActivity } = webhook;
     const userMessage = agentActivity?.body ?? '';
 
-    this.logger.log(
-      `Session prompted ${agentSession.id}: "${userMessage.substring(0, 50)}..."`,
-    );
+    this.logger.log(`Session prompted ${agentSession.id}: "${userMessage.substring(0, 50)}..."`);
 
     // Acknowledge receipt
     await this.activityService.emitThought(
@@ -160,8 +140,7 @@ export class LinearAgentService {
       .where(eq(linearAgentSessions.linearSessionId, agentSession.id))
       .limit(1);
 
-    const conversationId =
-      session?.conversationId ?? `linear-agent-${agentSession.id}`;
+    const conversationId = session?.conversationId ?? `linear-agent-${agentSession.id}`;
 
     // Process with AI (include user message in context)
     const context = `${agentSession.promptContext ?? ''}\n\nUser follow-up: ${userMessage}`;
@@ -185,9 +164,7 @@ export class LinearAgentService {
     conversationId: string,
     promptContext: string,
     guidance: string | undefined,
-    issue:
-      | { id: string; identifier: string; title: string; description?: string }
-      | undefined,
+    issue: { id: string; identifier: string; title: string; description?: string } | undefined,
     installation: AgentInstallation,
   ): Promise<void> {
     try {
@@ -208,24 +185,19 @@ export class LinearAgentService {
           : undefined,
       };
 
-      const response = await fetch(
-        `${this.meetingServiceUrl}/api/chat/agent-stream`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-internal-service-key': this.internalServiceKey,
-            'x-organization-id': installation.organizationId,
-          },
-          body: JSON.stringify(chatRequest),
+      const response = await fetch(`${this.meetingServiceUrl}/api/chat/agent-stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-internal-service-key': this.internalServiceKey,
+          'x-organization-id': installation.organizationId,
         },
-      );
+        body: JSON.stringify(chatRequest),
+      });
 
       if (!response.ok) {
         const errorText = await response.text();
-        this.logger.error(
-          `Meeting service error: ${response.status} - ${errorText}`,
-        );
+        this.logger.error(`Meeting service error: ${response.status} - ${errorText}`);
         await this.activityService.emitError(
           accessToken,
           sessionId,
@@ -294,13 +266,7 @@ export class LinearAgentService {
 
           try {
             const event = JSON.parse(data) as ChatStreamEvent;
-            await this.handleStreamEvent(
-              accessToken,
-              sessionId,
-              event,
-              fullResponse,
-              toolCalls,
-            );
+            await this.handleStreamEvent(accessToken, sessionId, event, fullResponse, toolCalls);
 
             if (event.type === 'chunk' && event.content) {
               fullResponse += event.content;
@@ -319,11 +285,7 @@ export class LinearAgentService {
 
       // Emit final response
       if (fullResponse) {
-        await this.activityService.emitResponse(
-          accessToken,
-          sessionId,
-          fullResponse,
-        );
+        await this.activityService.emitResponse(accessToken, sessionId, fullResponse);
       }
 
       // Update session as completed
@@ -409,9 +371,7 @@ ${promptContext}`;
   /**
    * Find installation by Linear app user ID.
    */
-  private async findInstallationByAppUserId(
-    appUserId: string,
-  ): Promise<AgentInstallation | null> {
+  private async findInstallationByAppUserId(appUserId: string): Promise<AgentInstallation | null> {
     const [installation] = await this.drizzle.db
       .select()
       .from(linearAgentInstallations)
@@ -438,11 +398,7 @@ ${promptContext}`;
   /**
    * Validate webhook signature.
    */
-  private isValidSignature(
-    payload: string,
-    signatureHeader: string,
-    secret: string,
-  ): boolean {
+  private isValidSignature(payload: string, signatureHeader: string, secret: string): boolean {
     const expected = createHmac('sha256', secret).update(payload).digest('hex');
     const expectedBuffer = Buffer.from(expected);
     const signatureBuffer = Buffer.from(signatureHeader);

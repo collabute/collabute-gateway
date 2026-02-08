@@ -20,15 +20,7 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
 @Module({
   imports: [ConfigModule, DatabaseModule],
   controllers: [LinearController],
-  providers: [
-    LinearOAuthService,
-    LinearAgentService,
-    LinearAgentActivityService,
-  ],
-  exports: [
-    LinearOAuthService,
-    LinearAgentService,
-    LinearAgentActivityService,
-  ],
+  providers: [LinearOAuthService, LinearAgentService, LinearAgentActivityService],
+  exports: [LinearOAuthService, LinearAgentService, LinearAgentActivityService],
 })
 export class LinearModule {}

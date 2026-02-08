@@ -39,5 +39,6 @@ COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
 ENV PORT=8080
 EXPOSE 8080
 
-# Start the bundled application
-CMD ["bun", "dist/main.js"]
+# Start the bundled application with migrations
+# Railway's startCommand in railway.json will override this if specified
+CMD ["bun", "run", "start:prod"]

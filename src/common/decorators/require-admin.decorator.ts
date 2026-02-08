@@ -52,20 +52,18 @@ export function RequireAdmin() {
  *   // user is guaranteed to be admin
  * }
  */
-export const CurrentAdmin = createParamDecorator(
-  (_data: unknown, ctx: ExecutionContext) => {
-    const request = ctx.switchToHttp().getRequest();
-    const user = request.user;
+export const CurrentAdmin = createParamDecorator((_data: unknown, ctx: ExecutionContext) => {
+  const request = ctx.switchToHttp().getRequest();
+  const user = request.user;
 
-    if (!user) {
-      throw new ForbiddenException('User not authenticated');
-    }
+  if (!user) {
+    throw new ForbiddenException('User not authenticated');
+  }
 
-    const role = user.membership?.role;
-    if (role !== 'admin' && role !== 'owner') {
-      throw new ForbiddenException('Admin or owner role required');
-    }
+  const role = user.membership?.role;
+  if (role !== 'admin' && role !== 'owner') {
+    throw new ForbiddenException('Admin or owner role required');
+  }
 
-    return user;
-  },
-);
+  return user;
+});

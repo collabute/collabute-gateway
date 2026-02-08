@@ -18,7 +18,10 @@ async function runMigrations() {
 
   console.log('🔄 Attempting to run database migrations...');
 
-  const migrationClient = postgres(databaseUrl, { max: 1 });
+  const migrationClient = postgres(databaseUrl, {
+    max: 1,
+    connect_timeout: 10, // 10 second connection timeout
+  });
 
   try {
     // PostgreSQL advisory lock to prevent concurrent migrations
@@ -27,8 +30,14 @@ async function runMigrations() {
 
     if (!lockResult[0]?.acquired) {
       console.log('⏳ Another instance is running migrations, waiting...');
-      // Wait for lock (blocks until other instance releases)
-      await migrationClient`SELECT pg_advisory_lock(123456789)`;
+      // Wait for lock with timeout (blocks until other instance releases or timeout)
+      // Use a promise race to add a timeout
+      const lockPromise = migrationClient`SELECT pg_advisory_lock(123456789)`;
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Migration lock timeout after 30s')), 30000),
+      );
+
+      await Promise.race([lockPromise, timeoutPromise]);
       await migrationClient`SELECT pg_advisory_unlock(123456789)`;
       console.log('✅ Migrations completed by another instance');
       await migrationClient.end();
@@ -46,7 +55,6 @@ async function runMigrations() {
     // Release the lock
     await migrationClient`SELECT pg_advisory_unlock(123456789)`;
     console.log('🔓 Released migration lock');
-
   } catch (error) {
     console.error('❌ Migration failed:', error);
     // Release lock on error

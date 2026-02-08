@@ -8,7 +8,7 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
-    "start:prod": "bun run scripts/migrate.ts && node dist/main.js",
+    "start:prod": "bun run scripts/migrate.ts && bun dist/main.js",
     "local:dev": "ENV_FILE=.env.development NODE_ENV=development bun run start:dev",
     "local:dev:alt": "PORT=8081 ENV_FILE=.env.development NODE_ENV=development bun run start:dev",
     "local:staging": "ENV_FILE=.env.staging NODE_ENV=production bun run start:dev",
