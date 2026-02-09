@@ -7,6 +7,7 @@ import { SessionModule } from './session/session.module';
 import { RoutingModule } from './routing/routing.module';
 import { ProxyModule } from './proxy/proxy.module';
 import { CommonModule } from './common/common.module';
+import { PermissionsModule } from './permissions/permissions.module';
 import { GatewayModule } from './gateway/gateway.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
@@ -34,6 +35,7 @@ import { LinearModule } from './linear/linear.module';
     RoutingModule,
     ProxyModule,
     CommonModule,
+    PermissionsModule, // Permission evaluation and guards
     HealthModule,
     AuthModule, // Auth routes must be before GatewayModule (catch-all)
     WidgetsModule, // Widget token generation for Pipes

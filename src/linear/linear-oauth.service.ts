@@ -12,6 +12,7 @@ import {
   taskLinearIssues,
   taskProviderConnections,
 } from '@/database/schema';
+import { TokenEncryptionService } from '@/common/services/token-encryption.service';
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
@@ -36,6 +37,7 @@ export class LinearOAuthService {
   constructor(
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
+    private readonly tokenEncryption: TokenEncryptionService,
   ) {
     this.clientId = this.configService.get('LINEAR_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('LINEAR_CLIENT_SECRET') ?? '';
@@ -151,7 +153,7 @@ export class LinearOAuthService {
       : new Date(Date.now() + 24 * 60 * 60 * 1000);
 
     // Encrypt token for storage
-    const encryptedToken = this.encryptToken(tokenData.access_token);
+    const encryptedToken = this.tokenEncryption.encrypt(tokenData.access_token);
 
     if (existingWorkspace) {
       await this.drizzle.db
@@ -231,7 +233,7 @@ export class LinearOAuthService {
     const linearOrg = viewer.organization;
 
     // Encrypt token for storage
-    const encryptedToken = this.encryptToken(tokenData.access_token);
+    const encryptedToken = this.tokenEncryption.encrypt(tokenData.access_token);
 
     // Check for existing installation
     const [existing] = await this.drizzle.db
@@ -327,6 +329,9 @@ export class LinearOAuthService {
     if (!workspace) {
       throw new BadRequestException('No Linear workspace connected');
     }
+
+    // Clean up cached data in task-service before deleting connections
+    await this.cleanupTaskServiceData(organizationId);
 
     await this.drizzle.db.transaction(async (tx) => {
       await tx.delete(taskLinearIssues).where(eq(taskLinearIssues.workspaceId, workspace.id));
@@ -505,10 +510,32 @@ export class LinearOAuthService {
   }
 
   /**
-   * Simple token encryption (base64 encoding).
-   * Note: In production, use TokenEncryptionService with proper AES-256-GCM encryption.
+   * Notify task-service to remove cached Linear data (external tasks, comments)
    */
-  private encryptToken(token: string): string {
-    return Buffer.from(token).toString('base64');
+  private async cleanupTaskServiceData(organizationId: string): Promise<void> {
+    const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
+    const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-organization-id': organizationId,
+      };
+      if (internalKey) {
+        headers['x-internal-service-key'] = internalKey;
+      }
+
+      const response = await fetch(`${taskServiceUrl}/internal/linear/cleanup`, {
+        method: 'POST',
+        headers,
+      });
+
+      if (!response.ok) {
+        this.logger.warn(`Task-service Linear cleanup failed: ${response.status}`);
+      }
+    } catch (error) {
+      // Non-critical: log but don't fail the disconnect
+      this.logger.warn(`Failed to clean up task-service data for org ${organizationId}:`, error);
+    }
   }
 }

@@ -26,6 +26,8 @@ export class GatewayController {
       organizationId: user?.activeOrganizationId ?? undefined,
       userEmail: user?.email,
       userName: user?.name ?? undefined,
+      userRole: user?.membership?.role,
+      userPermissions: user?.permissions ? [...user.permissions].join(',') : undefined,
     });
   }
 }

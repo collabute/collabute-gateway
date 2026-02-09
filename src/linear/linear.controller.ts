@@ -13,23 +13,17 @@ import {
 import type { Request, Response } from 'express';
 import { Public } from '@/common/decorators/public.decorator';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { RequireAdmin } from '@/common/decorators/require-admin.decorator';
+import { RequirePermissions } from '@/permissions/permissions.guard';
+import { Permission } from '@/permissions/permissions.constants';
 import { ConfigService } from '@/config/config.service';
 import { LinearOAuthService } from './linear-oauth.service';
 import { LinearAgentService } from './linear-agent.service';
+import { PermissionsService } from '@/permissions/permissions.service';
 import type { LinearOAuthCallbackInput } from './linear.types';
+import type { RequestUser } from '@/session/types';
 
 interface RawBodyRequest extends Request {
   rawBody?: Buffer;
-}
-
-interface RequestUser {
-  id: string;
-  email: string;
-  organizationId?: string;
-  membership?: {
-    role: string;
-  };
 }
 
 /**
@@ -48,6 +42,7 @@ export class LinearController {
     private readonly oauthService: LinearOAuthService,
     private readonly agentService: LinearAgentService,
     private readonly configService: ConfigService,
+    private readonly permissionsService: PermissionsService,
   ) {}
 
   // ============================================================================
@@ -56,39 +51,41 @@ export class LinearController {
 
   /**
    * Initiate user OAuth flow - redirects to Linear.
-   * Admin-only: Only admins/owners can install integrations.
+   * Requires integration:connect permission.
    */
   @Get('oauth/install')
-  @RequireAdmin()
+  @RequirePermissions(Permission.INTEGRATION_CONNECT)
   initiateUserOAuth(@CurrentUser() user: RequestUser, @Res() res: Response): void {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear integration is not configured');
     }
 
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getUserInstallUrl(user.organizationId, user.id);
+    const url = this.oauthService.getUserInstallUrl(organizationId, user.id);
     res.redirect(url);
   }
 
   /**
    * Get user OAuth URL as JSON (for desktop app).
-   * Admin-only.
+   * Requires integration:connect permission.
    */
   @Get('oauth/url')
-  @RequireAdmin()
+  @RequirePermissions(Permission.INTEGRATION_CONNECT)
   getUserOAuthUrl(@CurrentUser() user: RequestUser): { url: string } {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear integration is not configured');
     }
 
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getUserInstallUrl(user.organizationId, user.id);
+    const url = this.oauthService.getUserInstallUrl(organizationId, user.id);
     return { url };
   }
 
@@ -98,39 +95,41 @@ export class LinearController {
 
   /**
    * Initiate agent OAuth flow - redirects to Linear with actor=app.
-   * Admin-only.
+   * Requires integration:connect permission.
    */
   @Get('agent/oauth/install')
-  @RequireAdmin()
+  @RequirePermissions(Permission.INTEGRATION_CONNECT)
   initiateAgentOAuth(@CurrentUser() user: RequestUser, @Res() res: Response): void {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear Agent is not configured');
     }
 
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getAgentInstallUrl(user.organizationId, user.id);
+    const url = this.oauthService.getAgentInstallUrl(organizationId, user.id);
     res.redirect(url);
   }
 
   /**
    * Get agent OAuth URL as JSON (for programmatic access).
-   * Admin-only.
+   * Requires integration:connect permission.
    */
   @Get('agent/oauth/url')
-  @RequireAdmin()
+  @RequirePermissions(Permission.INTEGRATION_CONNECT)
   getAgentOAuthUrl(@CurrentUser() user: RequestUser): { url: string } {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear Agent is not configured');
     }
 
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getAgentInstallUrl(user.organizationId, user.id);
+    const url = this.oauthService.getAgentInstallUrl(organizationId, user.id);
     return { url };
   }
 
@@ -149,22 +148,21 @@ export class LinearController {
     @Query() query: LinearOAuthCallbackInput,
     @Res() res: Response,
   ): Promise<void> {
-    const frontendUrl =
-      this.configService.get('FRONTEND_URL') ??
-      this.configService.get('APP_URL') ??
-      'http://localhost:3000';
+    // OAuth completion page is served by the gateway itself (OAuthCallbackController)
+    const gatewayUrl =
+      this.configService.get('APP_URL') ?? 'http://localhost:8080';
 
     // Handle OAuth errors from Linear
     if (query.error) {
       res.redirect(
-        `${frontendUrl}/auth/oauth/complete?provider=linear&status=error&error=${encodeURIComponent(query.error)}`,
+        `${gatewayUrl}/auth/oauth/complete?provider=linear&status=error&error=${encodeURIComponent(query.error)}`,
       );
       return;
     }
 
     if (!query.code || !query.state) {
       res.redirect(
-        `${frontendUrl}/auth/oauth/complete?provider=linear&status=error&error=missing_params`,
+        `${gatewayUrl}/auth/oauth/complete?provider=linear&status=error&error=missing_params`,
       );
       return;
     }
@@ -174,11 +172,11 @@ export class LinearController {
 
       // Use different provider names for user vs agent flows
       const provider = result.type === 'agent' ? 'linear-agent' : 'linear';
-      res.redirect(`${frontendUrl}/auth/oauth/complete?provider=${provider}&status=success`);
+      res.redirect(`${gatewayUrl}/auth/oauth/complete?provider=${provider}&status=success`);
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       res.redirect(
-        `${frontendUrl}/auth/oauth/complete?provider=linear&status=error&error=${encodeURIComponent(errorMessage)}`,
+        `${gatewayUrl}/auth/oauth/complete?provider=linear&status=error&error=${encodeURIComponent(errorMessage)}`,
       );
     }
   }
@@ -189,28 +187,32 @@ export class LinearController {
 
   /**
    * Get user workspace connection status.
-   * Authenticated but not admin-only.
+   * Requires integration:view permission.
    */
   @Get('status')
+  @RequirePermissions(Permission.INTEGRATION_VIEW)
   async getUserStatus(@CurrentUser() user: RequestUser) {
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    return this.oauthService.getWorkspaceStatus(user.organizationId);
+    return this.oauthService.getWorkspaceStatus(organizationId);
   }
 
   /**
    * Get agent installation status.
-   * Authenticated but not admin-only.
+   * Requires integration:view permission.
    */
   @Get('agent/status')
+  @RequirePermissions(Permission.INTEGRATION_VIEW)
   async getAgentStatus(@CurrentUser() user: RequestUser) {
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    return this.oauthService.getAgentInstallationStatus(user.organizationId);
+    return this.oauthService.getAgentInstallationStatus(organizationId);
   }
 
   // ============================================================================
@@ -219,31 +221,63 @@ export class LinearController {
 
   /**
    * Disconnect user workspace.
-   * Admin-only.
+   * Requires integration:disconnect permission.
    */
   @Post('disconnect')
-  @RequireAdmin()
+  @RequirePermissions(Permission.INTEGRATION_DISCONNECT)
   async disconnectWorkspace(@CurrentUser() user: RequestUser): Promise<{ success: true }> {
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    await this.oauthService.disconnectWorkspace(user.organizationId);
+    await this.oauthService.disconnectWorkspace(organizationId);
+
+    // Log activity
+    await this.permissionsService.logActivity(
+      {
+        userId: user.id,
+        organizationId,
+        role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+      },
+      {
+        action: 'integration:disconnected',
+        resourceType: 'integration',
+        metadata: { integrationType: 'linear' },
+      },
+    );
+
     return { success: true };
   }
 
   /**
    * Disconnect agent installation.
-   * Admin-only.
+   * Requires integration:disconnect permission.
    */
   @Post('agent/disconnect')
-  @RequireAdmin()
+  @RequirePermissions(Permission.INTEGRATION_DISCONNECT)
   async disconnectAgent(@CurrentUser() user: RequestUser): Promise<{ success: true }> {
-    if (!user.organizationId) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    await this.oauthService.disconnectAgent(user.organizationId);
+    await this.oauthService.disconnectAgent(organizationId);
+
+    // Log activity
+    await this.permissionsService.logActivity(
+      {
+        userId: user.id,
+        organizationId,
+        role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+      },
+      {
+        action: 'integration:agent_disconnected',
+        resourceType: 'integration',
+        metadata: { integrationType: 'linear_agent' },
+      },
+    );
+
     return { success: true };
   }
 

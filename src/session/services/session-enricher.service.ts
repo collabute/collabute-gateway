@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { ISessionEnricher } from '../interfaces/session-validator.interface';
 import type { SessionUser, RequestUser } from '../types';
 import { JITProvisioningService } from './jit-provisioning.service';
+import { getPermissionsForRole, RoleValue } from '@/permissions/permissions.constants';
 
 @Injectable()
 export class SessionEnricherService implements ISessionEnricher {
@@ -73,6 +74,10 @@ export class SessionEnricherService implements ISessionEnricher {
         .where(eq(member.userId, sessionUser.id))
         .limit(1);
 
+      // Get effective permissions based on role
+      const role = (membership?.role ?? 'member') as RoleValue;
+      const permissions = getPermissionsForRole(role);
+
       return {
         ...userWithRelations.user,
         session: {
@@ -88,6 +93,7 @@ export class SessionEnricherService implements ISessionEnricher {
         },
         activeOrganizationId: membership?.organizationId ?? null,
         membership: membership ?? null,
+        permissions,
         slackIdentity: userWithRelations.slackIdentity ?? null,
       };
     } catch (error) {
@@ -104,6 +110,8 @@ export class SessionEnricherService implements ISessionEnricher {
   private createFallbackUser(sessionUser: SessionUser): RequestUser {
     const now = new Date();
     const organizationId = sessionUser.organizationId ?? null;
+    const role: RoleValue = 'member';
+    const permissions = getPermissionsForRole(role);
 
     return {
       id: sessionUser.id,
@@ -130,10 +138,11 @@ export class SessionEnricherService implements ISessionEnricher {
             id: sessionUser.id,
             organizationId,
             userId: sessionUser.id,
-            role: 'member',
+            role,
             createdAt: now,
           }
         : null,
+      permissions,
       slackIdentity: null,
     };
   }
@@ -158,6 +167,8 @@ export class SessionEnricherService implements ISessionEnricher {
     },
   ): RequestUser {
     const now = new Date();
+    const role = (provisioned.membership?.role ?? 'member') as RoleValue;
+    const permissions = getPermissionsForRole(role);
 
     return {
       id: provisioned.id,
@@ -180,6 +191,7 @@ export class SessionEnricherService implements ISessionEnricher {
       },
       activeOrganizationId: provisioned.organizationId,
       membership: provisioned.membership,
+      permissions,
       slackIdentity: null,
     };
   }

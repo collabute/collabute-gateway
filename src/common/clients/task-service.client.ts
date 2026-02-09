@@ -45,4 +45,37 @@ export class TaskServiceClient {
       throw error;
     }
   }
+
+  /**
+   * Clean up cached Linear data (external tasks, comments) when disconnecting
+   */
+  async cleanupLinearData(organizationId: string): Promise<void> {
+    const url = `${this.baseUrl}/internal/linear/cleanup`;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-organization-id': organizationId,
+    };
+
+    if (this.serviceKey) {
+      headers['x-internal-service-key'] = this.serviceKey;
+    }
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers,
+      });
+
+      if (!response.ok) {
+        this.logger.warn(`Task service Linear cleanup failed: ${response.status}`);
+      }
+    } catch (error) {
+      // Non-critical: log but don't fail the disconnect
+      this.logger.warn(
+        `Failed to clean up task-service Linear data for org ${organizationId}:`,
+        error,
+      );
+    }
+  }
 }

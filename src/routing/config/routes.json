@@ -89,6 +89,18 @@
       "service": "task"
     },
     {
+      "pattern": "/api/linear/teams*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/linear/team-members",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/linear/sync-users",
+      "service": "task"
+    },
+    {
       "pattern": "/internal/linear*",
       "service": "task"
     },

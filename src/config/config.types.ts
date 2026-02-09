@@ -55,6 +55,9 @@ export const ConfigSchema = z.object({
   // API URL (for external API calls)
   API_URL: z.string().url().optional(),
 
+  // Token encryption (shared with task-service — must use same key)
+  ENCRYPTION_KEY: z.string().min(32),
+
   // Linear OAuth (shared between user integration and agent)
   LINEAR_CLIENT_ID: z.string().optional(),
   LINEAR_CLIENT_SECRET: z.string().optional(),

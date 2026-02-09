@@ -4,13 +4,29 @@ import {
   BadRequestException,
   NotFoundException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
 import { user, member, invitation } from '@/database/schema';
-import { eq, and } from 'drizzle-orm';
-import type { SendInvitationDto, TeamMemberResponse, TeamInvitationResponse } from './team.types';
+import {
+  organizationSettings,
+  organizationIntegrationSettings,
+  organizationActivityLog,
+} from '@/database/schema/organization-settings';
+import { eq, and, desc } from 'drizzle-orm';
+import type {
+  SendInvitationDto,
+  TeamMemberResponse,
+  TeamInvitationResponse,
+  OrgSettingsResponse,
+  IntegrationSettingsResponse,
+  ActivityLogResponse,
+  UpdateOrgSettingsDto,
+  UpdateIntegrationSettingsDto,
+} from './team.types';
+import { RoleValue, isRoleAtLeast } from '@/permissions/permissions.constants';
 
 @Injectable()
 export class TeamService {
@@ -29,6 +45,7 @@ export class TeamService {
     inviterEmail: string,
     organizationId: string,
     dto: SendInvitationDto,
+    inviterRole?: string,
   ): Promise<TeamInvitationResponse> {
     const { email } = dto;
 
@@ -49,24 +66,76 @@ export class TeamService {
       throw new ConflictException('User is already a member of this organization');
     }
 
-    // Check for pending invitation
+    // Check for pending/pending_approval invitation
     const existingInvitation = await this.drizzle.db
-      .select({ id: invitation.id })
+      .select({ id: invitation.id, status: invitation.status })
       .from(invitation)
-      .where(
-        and(
-          eq(invitation.organizationId, organizationId),
-          eq(invitation.email, email),
-          eq(invitation.status, 'pending'),
-        ),
-      )
-      .limit(1);
+      .where(and(eq(invitation.organizationId, organizationId), eq(invitation.email, email)));
 
-    if (existingInvitation.length > 0) {
+    const hasPending = existingInvitation.some(
+      (inv) => inv.status === 'pending' || inv.status === 'pending_approval',
+    );
+    if (hasPending) {
       throw new ConflictException('Invitation already pending for this email');
     }
 
-    // Send via WorkOS
+    // Load org settings to determine approval flow
+    const settings = await this.getOrgSettings(organizationId);
+    const isAdminOrOwner = inviterRole === 'admin' || inviterRole === 'owner';
+
+    // If member invites disabled and inviter is not admin/owner, reject
+    if (!settings.allowMemberInvites && !isAdminOrOwner) {
+      throw new ForbiddenException('Member invites are disabled. Ask an admin to invite.');
+    }
+
+    // Determine if approval is required
+    const needsApproval = settings.requireAdminApproval && !isAdminOrOwner;
+
+    // Get inviter name
+    const [inviter] = await this.drizzle.db
+      .select({ name: user.name })
+      .from(user)
+      .where(eq(user.id, inviterId))
+      .limit(1);
+
+    if (needsApproval) {
+      // Store locally with pending_approval status — do NOT call WorkOS yet
+      const id = `inv_req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+      await this.drizzle.db.insert(invitation).values({
+        id,
+        organizationId,
+        email,
+        role: 'member',
+        status: 'pending_approval',
+        expiresAt,
+        inviterId,
+      });
+
+      await this.logActivity(
+        inviterId,
+        organizationId,
+        'member:invite_requested',
+        'invitation',
+        id,
+        { email },
+      );
+
+      this.logger.log(`Invite request created for ${email} (pending admin approval)`);
+
+      return {
+        id,
+        email,
+        role: 'member',
+        status: 'pending_approval',
+        expiresAt,
+        createdAt: new Date(),
+        inviterName: inviter?.name ?? null,
+      };
+    }
+
+    // Direct send via WorkOS (admin/owner or no approval required)
     const workosInvitation = await this.workos.userManagement.sendInvitation({
       email,
       organizationId,
@@ -77,7 +146,6 @@ export class TeamService {
 
     this.logger.log(`Invitation sent to ${email} for org ${organizationId}`);
 
-    // Store locally
     const expiresAt = workosInvitation.expiresAt
       ? new Date(workosInvitation.expiresAt)
       : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -92,12 +160,14 @@ export class TeamService {
       inviterId,
     });
 
-    // Get inviter name
-    const [inviter] = await this.drizzle.db
-      .select({ name: user.name })
-      .from(user)
-      .where(eq(user.id, inviterId))
-      .limit(1);
+    await this.logActivity(
+      inviterId,
+      organizationId,
+      'member:invited',
+      'invitation',
+      workosInvitation.id,
+      { email },
+    );
 
     return {
       id: workosInvitation.id,
@@ -164,10 +234,18 @@ export class TeamService {
     }));
   }
 
-  async revokeInvitation(invitationId: string, organizationId: string): Promise<void> {
+  async revokeInvitation(
+    actorId: string,
+    invitationId: string,
+    organizationId: string,
+  ): Promise<void> {
     // Verify invitation belongs to org
     const [inv] = await this.drizzle.db
-      .select({ id: invitation.id, organizationId: invitation.organizationId })
+      .select({
+        id: invitation.id,
+        organizationId: invitation.organizationId,
+        email: invitation.email,
+      })
       .from(invitation)
       .where(and(eq(invitation.id, invitationId), eq(invitation.organizationId, organizationId)))
       .limit(1);
@@ -185,6 +263,460 @@ export class TeamService {
       .set({ status: 'revoked' })
       .where(eq(invitation.id, invitationId));
 
+    // Log activity
+    await this.logActivity(
+      actorId,
+      organizationId,
+      'member:invitation_revoked',
+      'invitation',
+      invitationId,
+      {
+        email: inv.email,
+      },
+    );
+
     this.logger.log(`Invitation ${invitationId} revoked`);
+  }
+
+  async approveInvitation(
+    approverId: string,
+    invitationId: string,
+    organizationId: string,
+  ): Promise<TeamInvitationResponse> {
+    const [inv] = await this.drizzle.db
+      .select()
+      .from(invitation)
+      .where(
+        and(
+          eq(invitation.id, invitationId),
+          eq(invitation.organizationId, organizationId),
+          eq(invitation.status, 'pending_approval'),
+        ),
+      )
+      .limit(1);
+
+    if (!inv) {
+      throw new NotFoundException('Pending approval request not found');
+    }
+
+    // Send via WorkOS now
+    const workosInvitation = await this.workos.userManagement.sendInvitation({
+      email: inv.email,
+      organizationId,
+      inviterUserId: inv.inviterId,
+      roleSlug: inv.role ?? 'member',
+      expiresInDays: 7,
+    });
+
+    const expiresAt = workosInvitation.expiresAt
+      ? new Date(workosInvitation.expiresAt)
+      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    // Update local record: swap status to pending, store approval metadata and new WorkOS ID
+    await this.drizzle.db
+      .update(invitation)
+      .set({
+        id: workosInvitation.id,
+        status: 'pending',
+        expiresAt,
+        approvedBy: approverId,
+        approvedAt: new Date(),
+      })
+      .where(eq(invitation.id, invitationId));
+
+    const [inviter] = await this.drizzle.db
+      .select({ name: user.name })
+      .from(user)
+      .where(eq(user.id, inv.inviterId))
+      .limit(1);
+
+    await this.logActivity(
+      approverId,
+      organizationId,
+      'member:invite_approved',
+      'invitation',
+      workosInvitation.id,
+      {
+        email: inv.email,
+        originalRequestId: invitationId,
+      },
+    );
+
+    this.logger.log(`Invitation ${invitationId} approved by ${approverId}, WorkOS invite sent`);
+
+    return {
+      id: workosInvitation.id,
+      email: inv.email,
+      role: inv.role,
+      status: 'pending',
+      expiresAt,
+      createdAt: inv.createdAt,
+      inviterName: inviter?.name ?? null,
+    };
+  }
+
+  async rejectInvitation(
+    actorId: string,
+    invitationId: string,
+    organizationId: string,
+  ): Promise<void> {
+    const [inv] = await this.drizzle.db
+      .select({ id: invitation.id, email: invitation.email })
+      .from(invitation)
+      .where(
+        and(
+          eq(invitation.id, invitationId),
+          eq(invitation.organizationId, organizationId),
+          eq(invitation.status, 'pending_approval'),
+        ),
+      )
+      .limit(1);
+
+    if (!inv) {
+      throw new NotFoundException('Pending approval request not found');
+    }
+
+    await this.drizzle.db
+      .update(invitation)
+      .set({ status: 'rejected' })
+      .where(eq(invitation.id, invitationId));
+
+    await this.logActivity(
+      actorId,
+      organizationId,
+      'member:invite_rejected',
+      'invitation',
+      invitationId,
+      {
+        email: inv.email,
+      },
+    );
+
+    this.logger.log(`Invitation request ${invitationId} rejected by ${actorId}`);
+  }
+
+  // ─── Organization Settings ─────────────────────────────────────────────
+
+  async getOrgSettings(organizationId: string): Promise<OrgSettingsResponse> {
+    let [settings] = await this.drizzle.db
+      .select()
+      .from(organizationSettings)
+      .where(eq(organizationSettings.organizationId, organizationId))
+      .limit(1);
+
+    // Create default settings if none exist
+    if (!settings) {
+      [settings] = await this.drizzle.db
+        .insert(organizationSettings)
+        .values({ organizationId })
+        .returning();
+    }
+
+    return settings;
+  }
+
+  async updateOrgSettings(
+    actorId: string,
+    organizationId: string,
+    updates: UpdateOrgSettingsDto,
+  ): Promise<OrgSettingsResponse> {
+    // Ensure settings exist
+    await this.getOrgSettings(organizationId);
+
+    const [updated] = await this.drizzle.db
+      .update(organizationSettings)
+      .set(updates)
+      .where(eq(organizationSettings.organizationId, organizationId))
+      .returning();
+
+    // Log activity
+    await this.logActivity(
+      actorId,
+      organizationId,
+      'org:settings_updated',
+      'settings',
+      updated.id,
+      {
+        changes: updates,
+      },
+    );
+
+    return updated;
+  }
+
+  // ─── Member Role Management ────────────────────────────────────────────
+
+  async updateMemberRole(
+    actorId: string,
+    organizationId: string,
+    memberId: string,
+    newRole: RoleValue,
+  ): Promise<TeamMemberResponse> {
+    // Get target member
+    const [targetMember] = await this.drizzle.db
+      .select({
+        id: member.id,
+        userId: member.userId,
+        role: member.role,
+        organizationId: member.organizationId,
+      })
+      .from(member)
+      .where(and(eq(member.id, memberId), eq(member.organizationId, organizationId)))
+      .limit(1);
+
+    if (!targetMember) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Prevent changing own role
+    if (targetMember.userId === actorId) {
+      throw new ForbiddenException('Cannot change your own role');
+    }
+
+    // Get actor's role
+    const [actor] = await this.drizzle.db
+      .select({ role: member.role })
+      .from(member)
+      .where(and(eq(member.userId, actorId), eq(member.organizationId, organizationId)))
+      .limit(1);
+
+    const actorRole = (actor?.role ?? 'member') as RoleValue;
+    const targetCurrentRole = targetMember.role as RoleValue;
+
+    // Cannot demote/promote to a role higher than your own
+    if (!isRoleAtLeast(actorRole, newRole)) {
+      throw new ForbiddenException('Cannot assign a role higher than your own');
+    }
+
+    // Cannot change role of someone with equal or higher role (except owner can change admin)
+    if (isRoleAtLeast(targetCurrentRole, actorRole) && actorRole !== 'owner') {
+      throw new ForbiddenException('Cannot change role of a user with equal or higher role');
+    }
+
+    // Owner role can only be transferred, not assigned
+    if (newRole === 'owner') {
+      throw new ForbiddenException('Owner role can only be transferred, use transfer ownership');
+    }
+
+    const oldRole = targetMember.role;
+
+    // Update in WorkOS
+    try {
+      await this.workos.userManagement.updateOrganizationMembership(memberId, {
+        roleSlug: newRole,
+      });
+    } catch {
+      this.logger.warn(`Failed to update role in WorkOS for member ${memberId}`);
+    }
+
+    // Update locally
+    await this.drizzle.db.update(member).set({ role: newRole }).where(eq(member.id, memberId));
+
+    // Log activity
+    await this.logActivity(actorId, organizationId, 'member:role_updated', 'member', memberId, {
+      oldRole,
+      newRole,
+      targetUserId: targetMember.userId,
+    });
+
+    // Return updated member
+    const members = await this.listMembers(organizationId);
+    return members.find((m) => m.id === memberId)!;
+  }
+
+  async removeMember(actorId: string, organizationId: string, memberId: string): Promise<void> {
+    // Get target member
+    const [targetMember] = await this.drizzle.db
+      .select({
+        id: member.id,
+        userId: member.userId,
+        role: member.role,
+      })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(and(eq(member.id, memberId), eq(member.organizationId, organizationId)))
+      .limit(1);
+
+    if (!targetMember) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Cannot remove self
+    if (targetMember.userId === actorId) {
+      throw new ForbiddenException('Cannot remove yourself');
+    }
+
+    // Cannot remove owner
+    if (targetMember.role === 'owner') {
+      throw new ForbiddenException('Cannot remove the owner');
+    }
+
+    // Get actor's role
+    const [actor] = await this.drizzle.db
+      .select({ role: member.role })
+      .from(member)
+      .where(and(eq(member.userId, actorId), eq(member.organizationId, organizationId)))
+      .limit(1);
+
+    const actorRole = (actor?.role ?? 'member') as RoleValue;
+    const targetRole = targetMember.role as RoleValue;
+
+    // Cannot remove someone with equal or higher role
+    if (isRoleAtLeast(targetRole, actorRole) && actorRole !== 'owner') {
+      throw new ForbiddenException('Cannot remove a user with equal or higher role');
+    }
+
+    // Remove from WorkOS
+    try {
+      await this.workos.userManagement.deleteOrganizationMembership(memberId);
+    } catch {
+      this.logger.warn(`Failed to remove member ${memberId} from WorkOS`);
+    }
+
+    // Remove locally
+    await this.drizzle.db.delete(member).where(eq(member.id, memberId));
+
+    // Log activity
+    await this.logActivity(actorId, organizationId, 'member:removed', 'member', memberId, {
+      targetUserId: targetMember.userId,
+      targetRole: targetMember.role,
+    });
+
+    this.logger.log(`Member ${memberId} removed from org ${organizationId}`);
+  }
+
+  // ─── Integration Settings ──────────────────────────────────────────────
+
+  async listIntegrationSettings(organizationId: string): Promise<IntegrationSettingsResponse[]> {
+    const settings = await this.drizzle.db
+      .select()
+      .from(organizationIntegrationSettings)
+      .where(eq(organizationIntegrationSettings.organizationId, organizationId));
+
+    return settings;
+  }
+
+  async getIntegrationSettings(
+    organizationId: string,
+    integrationType: string,
+  ): Promise<IntegrationSettingsResponse | null> {
+    const [settings] = await this.drizzle.db
+      .select()
+      .from(organizationIntegrationSettings)
+      .where(
+        and(
+          eq(organizationIntegrationSettings.organizationId, organizationId),
+          eq(organizationIntegrationSettings.integrationType, integrationType),
+        ),
+      )
+      .limit(1);
+
+    return settings ?? null;
+  }
+
+  async updateIntegrationSettings(
+    actorId: string,
+    organizationId: string,
+    integrationType: string,
+    updates: UpdateIntegrationSettingsDto,
+  ): Promise<IntegrationSettingsResponse> {
+    const existing = await this.getIntegrationSettings(organizationId, integrationType);
+
+    let result: IntegrationSettingsResponse;
+
+    if (existing) {
+      const [updated] = await this.drizzle.db
+        .update(organizationIntegrationSettings)
+        .set(updates)
+        .where(
+          and(
+            eq(organizationIntegrationSettings.organizationId, organizationId),
+            eq(organizationIntegrationSettings.integrationType, integrationType),
+          ),
+        )
+        .returning();
+      result = updated;
+    } else {
+      const [created] = await this.drizzle.db
+        .insert(organizationIntegrationSettings)
+        .values({
+          organizationId,
+          integrationType,
+          ...updates,
+          installedBy: actorId,
+          installedAt: new Date(),
+        })
+        .returning();
+      result = created;
+    }
+
+    // Log activity
+    await this.logActivity(
+      actorId,
+      organizationId,
+      existing ? 'integration:settings_updated' : 'integration:settings_created',
+      'integration',
+      result.id,
+      { integrationType, changes: updates },
+    );
+
+    return result;
+  }
+
+  // ─── Activity Log ──────────────────────────────────────────────────────
+
+  async getActivityLog(
+    organizationId: string,
+    options?: { limit?: number; offset?: number; resourceType?: string },
+  ): Promise<ActivityLogResponse[]> {
+    const limit = options?.limit ?? 50;
+    const offset = options?.offset ?? 0;
+
+    const whereCondition = options?.resourceType
+      ? and(
+          eq(organizationActivityLog.organizationId, organizationId),
+          eq(organizationActivityLog.resourceType, options.resourceType),
+        )
+      : eq(organizationActivityLog.organizationId, organizationId);
+
+    return this.drizzle.db
+      .select({
+        id: organizationActivityLog.id,
+        organizationId: organizationActivityLog.organizationId,
+        actorId: organizationActivityLog.actorId,
+        actorName: user.name,
+        actorEmail: user.email,
+        action: organizationActivityLog.action,
+        resourceType: organizationActivityLog.resourceType,
+        resourceId: organizationActivityLog.resourceId,
+        metadata: organizationActivityLog.metadata,
+        createdAt: organizationActivityLog.createdAt,
+      })
+      .from(organizationActivityLog)
+      .leftJoin(user, eq(user.id, organizationActivityLog.actorId))
+      .where(whereCondition)
+      .orderBy(desc(organizationActivityLog.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  // ─── Private Helpers ───────────────────────────────────────────────────
+
+  private async logActivity(
+    actorId: string,
+    organizationId: string,
+    action: string,
+    resourceType: string,
+    resourceId?: string,
+    metadata?: Record<string, unknown>,
+  ): Promise<void> {
+    await this.drizzle.db.insert(organizationActivityLog).values({
+      organizationId,
+      actorId,
+      action,
+      resourceType,
+      resourceId,
+      metadata: metadata ?? {},
+    });
   }
 }

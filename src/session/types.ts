@@ -41,6 +41,8 @@ export interface RequestUser {
     role: string;
     createdAt: Date;
   } | null;
+  /** Effective permissions for the user based on their role */
+  permissions: readonly string[];
   slackIdentity: {
     id: string;
     userId: string;

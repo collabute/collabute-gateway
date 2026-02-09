@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { linearAgentInstallations, linearAgentSessions } from '@/database/schema';
+import { TokenEncryptionService } from '@/common/services/token-encryption.service';
 import { LinearAgentActivityService } from './linear-agent-activity.service';
 import type {
   AgentChatRequest,
@@ -23,6 +24,7 @@ export class LinearAgentService {
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
     private readonly activityService: LinearAgentActivityService,
+    private readonly tokenEncryption: TokenEncryptionService,
   ) {
     this.meetingServiceUrl =
       this.configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
@@ -58,7 +60,7 @@ export class LinearAgentService {
     }
 
     // Decrypt access token
-    const accessToken = this.decryptToken(installation.accessToken);
+    const accessToken = this.tokenEncryption.decrypt(installation.accessToken);
 
     // Handle based on action type
     if (webhookData.action === 'created') {
@@ -410,10 +412,4 @@ ${promptContext}`;
     return timingSafeEqual(expectedBuffer, signatureBuffer);
   }
 
-  /**
-   * Simple token decryption.
-   */
-  private decryptToken(encryptedToken: string): string {
-    return Buffer.from(encryptedToken, 'base64').toString('utf-8');
-  }
 }

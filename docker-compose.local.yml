@@ -18,6 +18,7 @@ services:
       - TASK_SERVICE_URL=http://task:3004
       - COMMUNICATION_SERVICE_URL=http://communication:3002
       - APP_URL=http://localhost:8080
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-ku5UgPXUzn8PLVJ2zYogClsHEaQnKDwZBckDG/KTqJo=}
       - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
       # Override with host env vars if needed (takes precedence over env_file)
       - WORKOS_API_KEY=${WORKOS_API_KEY}

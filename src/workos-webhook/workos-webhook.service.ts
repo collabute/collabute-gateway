@@ -161,6 +161,8 @@ export class WorkosWebhookService {
     email: string,
     status: 'accepted' | 'revoked' | 'expired',
   ): Promise<void> {
+    // Only update invitations that were actually sent via WorkOS (status='pending').
+    // Never touch 'pending_approval' entries — those are local requests awaiting admin review.
     await this.drizzle.db
       .update(invitation)
       .set({ status })
