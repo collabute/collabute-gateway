@@ -33,6 +33,7 @@ COPY --from=builder /app/dist ./dist
 # Copy migration files (needed for startup migrations)
 COPY --from=builder /app/drizzle ./drizzle
 COPY --from=builder /app/scripts ./scripts
+RUN chmod +x /app/scripts/start.sh
 COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
 
 # Railway uses PORT env var, default to 8080
