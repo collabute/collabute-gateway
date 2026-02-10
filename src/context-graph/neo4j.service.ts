@@ -93,6 +93,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       'CREATE CONSTRAINT action_id IF NOT EXISTS FOR (a:Action) REQUIRE a.id IS UNIQUE',
       'CREATE CONSTRAINT outcome_id IF NOT EXISTS FOR (o:Outcome) REQUIRE o.id IS UNIQUE',
       'CREATE CONSTRAINT org_context_id IF NOT EXISTS FOR (oc:OrganizationContext) REQUIRE oc.id IS UNIQUE',
+      'CREATE CONSTRAINT feedback_id IF NOT EXISTS FOR (f:Feedback) REQUIRE f.id IS UNIQUE',
     ];
 
     const indexes = [
@@ -119,6 +120,8 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       'CREATE INDEX outcome_expires IF NOT EXISTS FOR (o:Outcome) ON (o.expiresAt)',
       'CREATE INDEX segment_expires IF NOT EXISTS FOR (s:TranscriptSegment) ON (s.expiresAt)',
       'CREATE INDEX message_expires IF NOT EXISTS FOR (m:Message) ON (m.expiresAt)',
+      'CREATE INDEX feedback_org IF NOT EXISTS FOR (f:Feedback) ON (f.organizationId)',
+      'CREATE INDEX feedback_source_type IF NOT EXISTS FOR (f:Feedback) ON (f.sourceType)',
     ];
 
     // Vector indexes for semantic search (1536 dims = text-embedding-3-large)
@@ -143,6 +146,12 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
        }}`,
       `CREATE VECTOR INDEX message_embedding IF NOT EXISTS
        FOR (m:Message) ON m.embedding
+       OPTIONS {indexConfig: {
+         \`vector.dimensions\`: 1536,
+         \`vector.similarity_function\`: 'cosine'
+       }}`,
+      `CREATE VECTOR INDEX feedback_embedding IF NOT EXISTS
+       FOR (f:Feedback) ON f.embedding
        OPTIONS {indexConfig: {
          \`vector.dimensions\`: 1536,
          \`vector.similarity_function\`: 'cosine'

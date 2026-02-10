@@ -10,6 +10,7 @@ import type {
   ChatCompletedEvent,
   SuggestionReviewedEvent,
   SuggestionFeedbackEvent,
+  FeedbackProcessedEvent,
   UserActionEvent,
   SlackConversationEvent,
   SlackAgentCompletedEvent,
@@ -90,6 +91,9 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           break;
         case 'suggestion.feedback':
           await this.handleSuggestionFeedback(event as SuggestionFeedbackEvent);
+          break;
+        case 'feedback.processed':
+          await this.handleFeedbackProcessed(event as FeedbackProcessedEvent);
           break;
         default: {
           const unknownEvent = event as { type: string };
@@ -869,6 +873,45 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     this.logger.log(
       `Created feedback Outcome for suggestion ${suggestionId}: ${action} rule=${ruleId}`,
     );
+  }
+
+  private async handleFeedbackProcessed(event: FeedbackProcessedEvent): Promise<void> {
+    const { feedbackId, organizationId, sourceType, title, submittedByEmail, embedding } =
+      event.data;
+
+    // Skip if no embedding (semantic search requires it; backfill will add later)
+    if (!embedding || embedding.length === 0) {
+      this.logger.debug(`Feedback ${feedbackId} has no embedding, skipping Neo4j upsert`);
+      return;
+    }
+
+    await this.neo4j.runWriteQuery(
+      `
+      MERGE (f:Feedback {id: $feedbackId})
+      SET f.organizationId = $orgId,
+          f.sourceType = $sourceType,
+          f.title = $title,
+          f.submittedByEmail = $submittedByEmail,
+          f.embedding = $embedding,
+          f.updatedAt = datetime()
+
+      WITH f
+      MERGE (o:Organization {id: $orgId})
+      MERGE (f)-[:BELONGS_TO]->(o)
+
+      RETURN f.id
+      `,
+      {
+        feedbackId,
+        orgId: organizationId,
+        sourceType,
+        title,
+        submittedByEmail: submittedByEmail ?? null,
+        embedding,
+      },
+    );
+
+    this.logger.log(`Upserted Feedback node ${feedbackId} for org ${organizationId}`);
   }
 
   /** Default memory assignment for meetings (moderate weight, reassigned by quality analysis) */

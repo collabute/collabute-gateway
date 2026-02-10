@@ -195,6 +195,7 @@ export interface FeedbackProcessedEvent {
       sentiment?: string;
     };
     submittedByEmail?: string;
+    embedding?: number[];
   };
 }
 

@@ -1,11 +1,12 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { eq, and, desc, sql, ilike, or } from 'drizzle-orm';
+import { eq, and, desc, sql, ilike, or, inArray } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { feedbackItems } from '@/database/schema';
 import { FeedbackAiService } from '@/ai/feedback-ai.service';
 import { FileStorageService } from '@/storage/file-storage.service';
 import { InngestService } from '@/inngest/inngest.service';
 import { ContextPublisherService } from '@/context-graph/services/context-publisher.service';
+import { Neo4jService } from '@/context-graph/neo4j.service';
 import type {
   UploadFeedbackInput,
   SyncFeedbackInput,
@@ -25,6 +26,7 @@ export class FeedbackService {
     private readonly fileStorage: FileStorageService,
     private readonly inngest: InngestService,
     private readonly contextPublisher: ContextPublisherService,
+    private readonly neo4j: Neo4jService,
   ) {}
 
   /**
@@ -336,7 +338,7 @@ export class FeedbackService {
 
       this.logger.log(`Processed feedback ${feedbackId}`);
 
-      // Publish to context graph
+      // Publish to context graph (embedding for Neo4j vector search)
       try {
         await this.contextPublisher.publishFeedbackProcessed({
           feedbackId: feedback.id,
@@ -350,6 +352,7 @@ export class FeedbackService {
             sentiment: insights.sentiment?.overall || 'neutral',
           },
           submittedByEmail: feedback.submittedByEmail ?? undefined,
+          embedding: embedding ?? undefined,
         });
       } catch (error) {
         this.logger.warn(`Failed to publish to context graph: ${error}`);
@@ -432,7 +435,7 @@ export class FeedbackService {
   }
 
   /**
-   * Search feedback semantically (using embeddings)
+   * Search feedback semantically (using Neo4j vector index)
    */
   async searchFeedback(
     organizationId: string,
@@ -442,7 +445,6 @@ export class FeedbackService {
       limit?: number;
     } = {},
   ): Promise<FeedbackListResponse> {
-    // Generate query embedding
     let queryEmbedding: number[];
     try {
       queryEmbedding = await this.feedbackAiService.generateEmbedding(query);
@@ -458,56 +460,79 @@ export class FeedbackService {
       });
     }
 
-    const db = this.drizzle.db;
     const limit = options.limit ?? 20;
 
-    // Vector similarity search
-    const embeddingStr = `[${queryEmbedding.join(',')}]`;
-
-    const conditions = [
-      eq(feedbackItems.organizationId, organizationId),
-      sql`${feedbackItems.embedding} IS NOT NULL`,
-    ];
-
-    if (options.sourceType) {
-      conditions.push(
-        eq(
-          feedbackItems.sourceType,
-          options.sourceType as import('@/database/schema/feedback').FeedbackSourceType,
-        ),
-      );
+    if (!this.neo4j.isAvailable()) {
+      this.logger.warn('Neo4j not available, falling back to text search');
+      return this.listFeedback({
+        organizationId,
+        sourceType: options.sourceType as
+          | import('@/database/schema/feedback').FeedbackSourceType
+          | undefined,
+        search: query,
+        limit,
+      });
     }
 
-    const results = await db
-      .select({
-        id: feedbackItems.id,
-        sourceType: feedbackItems.sourceType,
-        sourceId: feedbackItems.sourceId,
-        sourceUrl: feedbackItems.sourceUrl,
-        title: feedbackItems.title,
-        content: feedbackItems.content,
-        fileUrls: feedbackItems.fileUrls,
-        submittedAt: feedbackItems.submittedAt,
-        submittedByEmail: feedbackItems.submittedByEmail,
-        submittedByName: feedbackItems.submittedByName,
-        voteCount: feedbackItems.voteCount,
-        processingStatus: feedbackItems.processingStatus,
-        processedAt: feedbackItems.processedAt,
-        extractedInsights: feedbackItems.extractedInsights,
-        createdAt: feedbackItems.createdAt,
-        updatedAt: feedbackItems.updatedAt,
-        similarity: sql<number>`1 - (${feedbackItems.embedding} <=> ${embeddingStr}::vector)`,
-      })
-      .from(feedbackItems)
-      .where(and(...conditions))
-      .orderBy(sql`${feedbackItems.embedding} <=> ${embeddingStr}::vector`)
-      .limit(limit);
+    try {
+      const k = Math.min(limit * 2, 40);
+      const sourceTypeFilter =
+        options.sourceType != null
+          ? ' AND f.sourceType = $sourceType'
+          : '';
+      const result = await this.neo4j.runQuery(
+        `
+        CALL db.index.vector.queryNodes('feedback_embedding', $k, $embedding)
+        YIELD node AS f, score
+        WHERE f.organizationId = $orgId${sourceTypeFilter}
+        RETURN f.id AS id
+        ORDER BY score DESC
+        LIMIT $limit
+        `,
+        {
+          embedding: queryEmbedding,
+          orgId: organizationId,
+          k,
+          limit,
+          ...(options.sourceType != null && { sourceType: options.sourceType }),
+        },
+      );
 
-    return {
-      feedback: results.map(formatFeedbackResponse),
-      total: results.length,
-      limit,
-      offset: 0,
-    };
+      const ids = result.records.map((r) => r.get('id') as string);
+      if (ids.length === 0) {
+        return { feedback: [], total: 0, limit, offset: 0 };
+      }
+
+      const db = this.drizzle.db;
+      const feedbackList = await db
+        .select()
+        .from(feedbackItems)
+        .where(
+          and(
+            eq(feedbackItems.organizationId, organizationId),
+            inArray(feedbackItems.id, ids),
+          ),
+        );
+
+      const orderMap = new Map(ids.map((id, i) => [id, i]));
+      feedbackList.sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99));
+
+      return {
+        feedback: feedbackList.map(formatFeedbackResponse),
+        total: feedbackList.length,
+        limit,
+        offset: 0,
+      };
+    } catch (error) {
+      this.logger.warn('Neo4j vector search failed, falling back to text search', error);
+      return this.listFeedback({
+        organizationId,
+        sourceType: options.sourceType as
+          | import('@/database/schema/feedback').FeedbackSourceType
+          | undefined,
+        search: query,
+        limit,
+      });
+    }
   }
 }
