@@ -31,7 +31,9 @@ export class CorsInterceptor implements NestInterceptor {
       );
     }
 
-    origins.push('file://', 'collabute://');
+    // Desktop app runs renderer on custom scheme in packaged builds.
+    // Keep legacy schemes for backward compatibility.
+    origins.push('file://', 'collabute://', 'collabute-app://', 'null');
 
     this.allowedOrigins = origins;
   }
