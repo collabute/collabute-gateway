@@ -1,7 +1,11 @@
 import { Controller, Post, Body, Headers, Logger, HttpStatus, HttpException } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
-import { GraphRAGService, type RetrievedContext } from './services/graph-rag.service';
+import {
+  GraphRAGService,
+  type RetrievedContext,
+  type TeamMemberAssignmentContext,
+} from './services/graph-rag.service';
 import { EmbeddingService } from './services/embedding.service';
 import { MemoryInjectorService } from './services/memory-injector.service';
 import { ContextPublisherService } from './services/context-publisher.service';
@@ -107,6 +111,16 @@ interface EmbedRequest {
 
 interface EmbedResponse {
   embeddings: number[][];
+}
+
+interface AutoAssignContextRequest {
+  organizationId: string;
+  taskTitle: string;
+  taskDescription?: string;
+}
+
+interface AutoAssignContextResponse {
+  memberContexts: TeamMemberAssignmentContext[];
 }
 
 interface SuggestionFeedbackRequest {
@@ -424,6 +438,60 @@ export class InternalContextController {
       const message = error instanceof Error ? error.message : 'Unknown error';
       this.logger.error(`Failed to inject memory: ${message}`);
       throw new HttpException('Failed to inject memory', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * POST /internal/context/auto-assign
+   * Get team member assignment context for AI auto-assign.
+   * Returns workload, task history, meeting participation, and decision counts per user.
+   */
+  @Post('auto-assign')
+  @Public()
+  async getAutoAssignContext(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: AutoAssignContextRequest,
+  ): Promise<AutoAssignContextResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.organizationId || !body.taskTitle) {
+      throw new HttpException(
+        'organizationId and taskTitle are required',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    try {
+      // Generate embedding for task content (for future topic expertise scoring)
+      const taskText = [body.taskTitle, body.taskDescription].filter(Boolean).join(' ');
+      let taskEmbedding: number[] | null = null;
+
+      if (this.embeddingService.isAvailable()) {
+        try {
+          const embeddings = await this.embeddingService.embedBatch([taskText]);
+          taskEmbedding = embeddings[0] ?? null;
+        } catch {
+          this.logger.warn('Failed to generate task embedding for auto-assign');
+        }
+      }
+
+      const memberContexts = await this.graphRAG.getAutoAssignContext(
+        body.organizationId,
+        taskEmbedding,
+      );
+
+      this.logger.debug(
+        `Retrieved auto-assign context: ${memberContexts.length} members for org=${body.organizationId}`,
+      );
+
+      return { memberContexts };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to get auto-assign context: ${message}`);
+      throw new HttpException(
+        'Failed to retrieve auto-assign context',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
     }
   }
 

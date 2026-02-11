@@ -148,9 +148,11 @@ export class LinearOAuthService {
       );
     }
 
+    // Linear OAuth tokens are long-lived (no expires_in in response).
+    // Default to 10 years if no expiry is provided.
     const tokenExpiresAt = tokenData.expires_in
       ? new Date(Date.now() + tokenData.expires_in * 1000)
-      : new Date(Date.now() + 24 * 60 * 60 * 1000);
+      : new Date(Date.now() + 10 * 365 * 24 * 60 * 60 * 1000);
 
     // Encrypt token for storage
     const encryptedToken = this.tokenEncryption.encrypt(tokenData.access_token);

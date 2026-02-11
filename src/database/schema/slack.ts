@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { boolean, index, jsonb, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import { boolean, index, jsonb, pgTable, real, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { organizations, users } from './auth';
 import { createId } from './utils';
 
@@ -167,3 +167,113 @@ export const slackMessageBufferRelations = relations(slackMessageBuffer, ({ one 
     references: [slackWorkspaces.id],
   }),
 }));
+
+// Track Slack message threads for bidirectional sync
+export const slackMessageThreads = pgTable(
+  'slack_message_threads',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    channelId: text('channel_id').notNull(),
+    messageTs: text('message_ts').notNull(),
+    threadTs: text('thread_ts'),
+    lastReplyTs: text('last_reply_ts'),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+
+    workspaceId: text('workspace_id').notNull(),
+    taskId: text('task_id'),
+    meetingId: text('meeting_id'),
+  },
+  (table) => ({
+    workspaceChannelIdx: index('slack_message_threads_workspace_channel_idx').on(
+      table.workspaceId,
+      table.channelId,
+    ),
+    messageTsIdx: index('slack_message_threads_message_ts_idx').on(table.messageTs),
+    channelMessageUnique: unique('slack_message_threads_channel_message_unique').on(
+      table.channelId,
+      table.messageTs,
+      table.workspaceId,
+    ),
+  }),
+);
+
+export const slackMessageThreadsRelations = relations(slackMessageThreads, ({ one }) => ({
+  workspace: one(slackWorkspaces, {
+    fields: [slackMessageThreads.workspaceId],
+    references: [slackWorkspaces.id],
+  }),
+}));
+
+// Slack suggestions for proactive sharing
+export const slackSuggestions = pgTable(
+  'slack_suggestions',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id').notNull(),
+    userId: text('user_id').notNull(),
+
+    trigger: text('trigger').notNull(),
+    contextType: text('context_type').notNull(),
+    contextId: text('context_id').notNull(),
+
+    suggestionType: text('suggestion_type').notNull(),
+    recipientId: text('recipient_id').notNull(),
+    recipientName: text('recipient_name').notNull(),
+    recipientType: text('recipient_type').notNull(),
+
+    message: text('message').notNull(),
+    messageBlocks: jsonb('message_blocks'),
+
+    status: text('status').notNull().default('pending'),
+    relevanceScore: real('relevance_score').notNull().default(0.5),
+    aiReasoning: text('ai_reasoning'),
+
+    metadata: jsonb('metadata').notNull().default({}),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    actedAt: timestamp('acted_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    userStatusIdx: index('slack_suggestions_user_status_idx').on(table.userId, table.status),
+    contextIdx: index('slack_suggestions_context_idx').on(table.contextType, table.contextId),
+    orgIdx: index('slack_suggestions_org_idx').on(table.organizationId),
+    expiresIdx: index('slack_suggestions_expires_idx').on(table.expiresAt),
+  }),
+);
+
+export const slackSuggestionsRelations = relations(slackSuggestions, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [slackSuggestions.organizationId],
+    references: [organizations.id],
+  }),
+  user: one(users, {
+    fields: [slackSuggestions.userId],
+    references: [users.id],
+  }),
+}));
+
+// Dead letter table for failed suggestion processing
+export const suggestionFailures = pgTable(
+  'suggestion_failures',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    eventName: text('event_name').notNull(),
+    eventData: jsonb('event_data').notNull(),
+    errorMessage: text('error_message').notNull(),
+    errorStack: text('error_stack'),
+    retryCount: real('retry_count').notNull().default(0),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    eventNameIdx: index('suggestion_failures_event_name_idx').on(table.eventName),
+    resolvedIdx: index('suggestion_failures_resolved_idx').on(table.resolvedAt),
+  }),
+);

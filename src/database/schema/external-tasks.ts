@@ -76,6 +76,12 @@ export const externalTasks = pgTable(
     assigneeIdx: index('external_tasks_assignee_idx').on(table.assigneeUserId),
     internalTaskIdx: index('external_tasks_internal_task_idx').on(table.internalTaskId),
     externalKeyIdx: index('external_tasks_external_key_idx').on(table.externalKey),
+    // Composite index for the primary filtered query pattern
+    orgStatusUpdatedIdx: index('external_tasks_org_status_updated_idx').on(
+      table.organizationId,
+      table.status,
+      table.externalUpdatedAt,
+    ),
   }),
 );
 
