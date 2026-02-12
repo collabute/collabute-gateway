@@ -324,13 +324,21 @@ export class AuthController {
     let needsOnboarding = false;
     let needsPersonalOnboarding = false;
 
+    let resolvedUserId = userId;
+    try {
+      const resolved = await this.jitProvisioning.resolveUserId(userId);
+      if (resolved) resolvedUserId = resolved;
+    } catch {
+      // Continue with original userId
+    }
+
     // First, check if user has completed their personal profile (name/jobTitle)
     let userHasProfile = false;
     try {
       const [localUser] = await this.drizzle.db
         .select({ name: userTable.name, jobTitle: userTable.jobTitle })
         .from(userTable)
-        .where(eq(userTable.id, userId))
+        .where(eq(userTable.id, resolvedUserId))
         .limit(1);
 
       userHasProfile = !!(localUser && localUser.name && localUser.jobTitle);
@@ -354,7 +362,12 @@ export class AuthController {
       const [memberRecord] = await this.drizzle.db
         .select()
         .from(member)
-        .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+        .where(
+          and(
+            eq(member.organizationId, organizationId),
+            eq(member.userId, resolvedUserId),
+          ),
+        )
         .limit(1);
 
       isMember = !!memberRecord;
@@ -365,7 +378,7 @@ export class AuthController {
     // If user is not a member, try JIT provisioning then re-check
     if (!isMember && organizationId && userInfo) {
       try {
-        await this.jitProvisioning.provisionUser(
+        const provisioned = await this.jitProvisioning.provisionUser(
           userId,
           userInfo.email,
           userInfo.name,
@@ -376,7 +389,12 @@ export class AuthController {
         const [memberRecord] = await this.drizzle.db
           .select()
           .from(member)
-          .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+          .where(
+            and(
+              eq(member.organizationId, organizationId),
+              eq(member.userId, provisioned.id),
+            ),
+          )
           .limit(1);
 
         isMember = !!memberRecord;

@@ -53,6 +53,10 @@ export class SessionEnricherService implements ISessionEnricher {
 
   private async enrichFromDatabase(sessionUser: SessionUser): Promise<RequestUser | null> {
     try {
+      let resolvedUserId = sessionUser.id;
+      const resolved = await this.jitProvisioning.resolveUserId(sessionUser.id);
+      if (resolved) resolvedUserId = resolved;
+
       const [userWithRelations] = await this.drizzle.db
         .select({
           user: users,
@@ -60,7 +64,7 @@ export class SessionEnricherService implements ISessionEnricher {
         })
         .from(users)
         .leftJoin(slackIdentities, eq(users.id, slackIdentities.userId))
-        .where(eq(users.id, sessionUser.id))
+        .where(eq(users.id, resolvedUserId))
         .limit(1);
 
       if (!userWithRelations?.user) {
@@ -71,7 +75,7 @@ export class SessionEnricherService implements ISessionEnricher {
       const [membership] = await this.drizzle.db
         .select()
         .from(member)
-        .where(eq(member.userId, sessionUser.id))
+        .where(eq(member.userId, resolvedUserId))
         .limit(1);
 
       // Get effective permissions based on role

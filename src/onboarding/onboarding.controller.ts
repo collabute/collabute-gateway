@@ -26,6 +26,7 @@ export class OnboardingController {
       user.id,
       user.activeOrganizationId,
       parsed.data,
+      { email: user.email, name: user.name, image: user.image },
     );
   }
 
@@ -49,6 +50,10 @@ export class OnboardingController {
 
   @Post('skip')
   async skipOnboarding(@CurrentUser() user: RequestUser) {
-    return this.onboardingService.skipOnboarding(user.id, user.activeOrganizationId);
+    return this.onboardingService.skipOnboarding(
+      user.id,
+      user.activeOrganizationId,
+      { email: user.email, name: user.name, image: user.image },
+    );
   }
 }
