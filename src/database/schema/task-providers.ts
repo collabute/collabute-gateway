@@ -32,6 +32,8 @@ export const taskProviderConnections = pgTable(
     // Sync settings
     syncEnabled: boolean('sync_enabled').notNull().default(true),
     lastFullSyncAt: timestamp('last_full_sync_at', { withTimezone: true }),
+    syncInProgress: boolean('sync_in_progress').notNull().default(false),
+    syncStartedAt: timestamp('sync_started_at', { withTimezone: true }),
 
     // Who installed the integration
     installerUserId: text('installer_user_id'),

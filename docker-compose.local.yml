@@ -55,7 +55,15 @@ services:
       - INNGEST_DEV=1
     networks:
       - collabute-local
-    command: ['inngest', 'dev', '-u', 'http://meeting:3001/api/inngest']
+    command:
+      [
+        'inngest',
+        'dev',
+        '-u',
+        'http://meeting:3001/api/inngest',
+        '-u',
+        'http://task:3004/inngest',
+      ]
 
   meeting:
     build:
@@ -105,6 +113,8 @@ services:
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - APP_URL=http://localhost:8080
       - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - INNGEST_DEV=1
+      - INNGEST_BASE_URL=http://inngest:8288
     env_file:
       - ../collabute-task-management-service/.env
     networks:
@@ -112,6 +122,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      inngest:
+        condition: service_started
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:3004/healthz']
       interval: 30s
