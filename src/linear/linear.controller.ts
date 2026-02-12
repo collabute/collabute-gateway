@@ -149,8 +149,7 @@ export class LinearController {
     @Res() res: Response,
   ): Promise<void> {
     // OAuth completion page is served by the gateway itself (OAuthCallbackController)
-    const gatewayUrl =
-      this.configService.get('APP_URL') ?? 'http://localhost:8080';
+    const gatewayUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
 
     // Handle OAuth errors from Linear
     if (query.error) {

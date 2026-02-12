@@ -411,5 +411,4 @@ ${promptContext}`;
 
     return timingSafeEqual(expectedBuffer, signatureBuffer);
   }
-
 }

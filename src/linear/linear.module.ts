@@ -23,7 +23,12 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
 @Module({
   imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule],
   controllers: [LinearController],
-  providers: [TokenEncryptionService, LinearOAuthService, LinearAgentService, LinearAgentActivityService],
+  providers: [
+    TokenEncryptionService,
+    LinearOAuthService,
+    LinearAgentService,
+    LinearAgentActivityService,
+  ],
   exports: [LinearOAuthService, LinearAgentService, LinearAgentActivityService],
 })
 export class LinearModule {}

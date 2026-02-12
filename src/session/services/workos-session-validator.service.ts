@@ -143,12 +143,17 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       const userData = (await meResponse.json()) as WorkOSUser;
       this.logger.debug(`Bearer token validated via /users/me for: ${userData.email}`);
 
+      // Fetch organization so downstream services receive X-Organization-ID
+      const apiKey = this.configService.get('WORKOS_API_KEY');
+      const organizationId = await this.fetchUserOrganization(userData.id, apiKey);
+
       return {
         id: userData.id,
         workosId: userData.id,
         email: userData.email,
         name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
         image: userData.profile_picture_url,
+        organizationId,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';

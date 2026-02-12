@@ -455,10 +455,7 @@ export class InternalContextController {
     this.validateInternalKey(internalKey);
 
     if (!body.organizationId || !body.taskTitle) {
-      throw new HttpException(
-        'organizationId and taskTitle are required',
-        HttpStatus.BAD_REQUEST,
-      );
+      throw new HttpException('organizationId and taskTitle are required', HttpStatus.BAD_REQUEST);
     }
 
     try {

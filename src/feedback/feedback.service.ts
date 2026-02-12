@@ -476,10 +476,7 @@ export class FeedbackService {
 
     try {
       const k = Math.min(limit * 2, 40);
-      const sourceTypeFilter =
-        options.sourceType != null
-          ? ' AND f.sourceType = $sourceType'
-          : '';
+      const sourceTypeFilter = options.sourceType != null ? ' AND f.sourceType = $sourceType' : '';
       const result = await this.neo4j.runQuery(
         `
         CALL db.index.vector.queryNodes('feedback_embedding', $k, $embedding)
@@ -508,10 +505,7 @@ export class FeedbackService {
         .select()
         .from(feedbackItems)
         .where(
-          and(
-            eq(feedbackItems.organizationId, organizationId),
-            inArray(feedbackItems.id, ids),
-          ),
+          and(eq(feedbackItems.organizationId, organizationId), inArray(feedbackItems.id, ids)),
         );
 
       const orderMap = new Map(ids.map((id, i) => [id, i]));

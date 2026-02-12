@@ -35,6 +35,8 @@ export const externalTasks = pgTable(
     // User mappings
     assigneeUserId: text('assignee_user_id'), // Platform user (if mapped)
     assigneeExternalId: text('assignee_external_id'), // Provider user ID
+    assigneeName: text('assignee_name'), // Display name from provider
+    assigneeAvatarUrl: text('assignee_avatar_url'), // Avatar URL from provider
     reporterExternalId: text('reporter_external_id'),
 
     dueDate: timestamp('due_date', { withTimezone: true }),
