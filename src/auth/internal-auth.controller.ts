@@ -12,7 +12,9 @@ import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
 import {
   SESSION_VALIDATOR,
+  SESSION_ENRICHER,
   type ISessionValidator,
+  type ISessionEnricher,
 } from '@/session/interfaces/session-validator.interface';
 
 interface ValidateTokenRequest {
@@ -37,6 +39,8 @@ export class InternalAuthController {
     private readonly configService: ConfigService,
     @Inject(SESSION_VALIDATOR)
     private readonly sessionValidator: ISessionValidator,
+    @Inject(SESSION_ENRICHER)
+    private readonly sessionEnricher: ISessionEnricher,
   ) {}
 
   /**
@@ -88,11 +92,24 @@ export class InternalAuthController {
         throw new HttpException('Invalid or expired token', HttpStatus.UNAUTHORIZED);
       }
 
-      this.logger.debug(`Token validated for user: ${sessionUser.id}`);
+      // Enrich to get activeOrganizationId from DB (not just WorkOS token)
+      const enrichedUser = await this.sessionEnricher.enrichUser(sessionUser);
+      if (!enrichedUser) {
+        this.logger.debug('Token validation failed - user enrichment failed');
+        throw new HttpException('User not found', HttpStatus.UNAUTHORIZED);
+      }
+
+      this.logger.debug(
+        `Token validated for user: ${enrichedUser.id} (activeOrg=${enrichedUser.activeOrganizationId ?? 'none'})`,
+      );
 
       return {
-        userId: sessionUser.id,
-        organizationId: sessionUser.organizationId ?? null,
+        userId: enrichedUser.id,
+        organizationId:
+          enrichedUser.activeOrganizationId ??
+          enrichedUser.membership?.organizationId ??
+          sessionUser.organizationId ??
+          null,
       };
     } catch (error) {
       if (error instanceof HttpException) {

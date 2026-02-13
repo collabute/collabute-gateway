@@ -78,11 +78,14 @@ export class AuthGuard implements CanActivate {
       }
     }
 
-    const sessionToken = this.sessionExtraction.extractSessionToken(request);
+    const extraction = this.sessionExtraction.extractSessionTokenWithSource(request);
 
-    if (!sessionToken) {
+    if (!extraction) {
       throw new UnauthorizedException('No session provided');
     }
+
+    const sessionToken = extraction.token;
+    this.logger.debug(`Session token source: ${extraction.source} for path=${request.path}`);
 
     const sessionUser = await this.sessionValidator.validateSession(sessionToken);
 

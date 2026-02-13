@@ -143,6 +143,24 @@ docker-compose -f docker-compose.dev.yml logs -f gateway-dev
 docker-compose -f docker-compose.dev.yml down
 ```
 
+#### Full Stack Local (`bun local`)
+
+Runs gateway, meeting, task, communication, and Inngest services via Docker:
+
+```bash
+bun run local
+```
+
+**Clean restart** (use when you hit `EADDRINUSE` or port conflicts):
+
+```bash
+bun run local:clean
+```
+
+This runs `docker compose down` first to release ports, then starts fresh.
+
+**Workflow tip:** When editing gateway code while the stack is under load, Nest watch mode can trigger restarts that race with the old process. If you see `EADDRINUSE` or `ForkTsCheckerWebpackPlugin` OOM errors, stop `bun local` (Ctrl+C), wait a few seconds, then run `bun run local:clean` for a clean start.
+
 #### Build Docker Image Only
 
 ```bash

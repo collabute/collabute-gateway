@@ -179,6 +179,11 @@ export class HttpProxyService implements IBackendProxy {
         response.setHeader('X-RateLimit-Remaining', rateLimitHeader);
       }
 
+      // Flush headers immediately so client knows connection is streaming
+      if (typeof (response as { flushHeaders?: () => void }).flushHeaders === 'function') {
+        (response as { flushHeaders: () => void }).flushHeaders();
+      }
+
       // Check if response body exists and is streamable
       if (!proxyResponse.body) {
         this.logger.error('SSE response has no body');

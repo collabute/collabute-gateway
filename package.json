@@ -2,7 +2,7 @@
   "name": "collabute-gateway",
   "version": "2026.01.1",
   "description": "API Gateway for Collabute AI",
-  "main": "dist/src/main.js",
+  "main": "dist/main.js",
   "scripts": {
     "build": "nest build",
     "start": "nest start",
@@ -25,7 +25,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "local": "docker compose -f docker-compose.local.yml up --build gateway meeting task communication inngest"
+    "local": "docker compose -f docker-compose.local.yml up --build gateway meeting task communication inngest",
+    "local:clean": "docker compose -f docker-compose.local.yml down && docker compose -f docker-compose.local.yml up --build gateway meeting task communication inngest"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

@@ -6,8 +6,8 @@ services:
     container_name: collabute-gateway-local
     restart: unless-stopped
     ports:
-      - '8080:8080'
-      - '9229:9229'
+      - "8080:8080"
+      - "9229:9229"
     env_file:
       - .env.development
     environment:
@@ -43,26 +43,26 @@ services:
         condition: service_started
       communication:
         condition: service_started
-    command: ['bun', 'run', 'start:dev']
+    command: ["bun", "run", "start:dev"]
 
   inngest:
     image: inngest/inngest:latest
     container_name: collabute-inngest-local
     restart: unless-stopped
     ports:
-      - '8288:8288'
+      - "8288:8288"
     environment:
       - INNGEST_DEV=1
     networks:
       - collabute-local
     command:
       [
-        'inngest',
-        'dev',
-        '-u',
-        'http://meeting:3001/api/inngest',
-        '-u',
-        'http://task:3004/inngest',
+        "inngest",
+        "dev",
+        "-u",
+        "http://meeting:3001/api/inngest",
+        "-u",
+        "http://task:3004/inngest",
       ]
 
   meeting:
@@ -72,7 +72,7 @@ services:
     container_name: collabute-meeting-local
     restart: unless-stopped
     ports:
-      - '3001:3001'
+      - "3001:3001"
     environment:
       - NODE_ENV=development
       - PORT=3001
@@ -94,7 +94,7 @@ services:
       inngest:
         condition: service_started
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3001/healthz']
+      test: ["CMD", "curl", "-f", "http://localhost:3001/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -106,7 +106,7 @@ services:
     container_name: collabute-task-local
     restart: unless-stopped
     ports:
-      - '3004:3004'
+      - "3004:3004"
     environment:
       - NODE_ENV=development
       - PORT=3004
@@ -125,7 +125,7 @@ services:
       inngest:
         condition: service_started
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3004/healthz']
+      test: ["CMD", "curl", "-f", "http://localhost:3004/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -137,7 +137,7 @@ services:
     container_name: collabute-communication-local
     restart: unless-stopped
     ports:
-      - '3002:3002'
+      - "3002:3002"
     environment:
       - NODE_ENV=development
       - PORT=3002
@@ -150,7 +150,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3002/healthz']
+      test: ["CMD", "curl", "-f", "http://localhost:3002/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -160,7 +160,7 @@ services:
     container_name: collabute-postgres-local
     restart: unless-stopped
     ports:
-      - '5432:5432'
+      - "5432:5432"
     environment:
       - POSTGRES_DB=collabute
       - POSTGRES_USER=postgres
@@ -170,7 +170,7 @@ services:
     networks:
       - collabute-local
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -180,13 +180,13 @@ services:
     container_name: collabute-redis-local
     restart: unless-stopped
     ports:
-      - '6379:6379'
+      - "6379:6379"
     volumes:
       - redis-local-data:/data
     networks:
       - collabute-local
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5

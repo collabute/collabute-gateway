@@ -628,7 +628,7 @@ export class GraphRAGService {
    */
   async getAutoAssignContext(
     organizationId: string,
-    taskEmbedding: number[] | null,
+    _taskEmbedding: number[] | null,
   ): Promise<TeamMemberAssignmentContext[]> {
     if (!this.neo4j.isAvailable()) {
       this.logger.warn('Neo4j not available - returning empty auto-assign context');

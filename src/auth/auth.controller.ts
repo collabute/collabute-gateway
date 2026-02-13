@@ -362,12 +362,7 @@ export class AuthController {
       const [memberRecord] = await this.drizzle.db
         .select()
         .from(member)
-        .where(
-          and(
-            eq(member.organizationId, organizationId),
-            eq(member.userId, resolvedUserId),
-          ),
-        )
+        .where(and(eq(member.organizationId, organizationId), eq(member.userId, resolvedUserId)))
         .limit(1);
 
       isMember = !!memberRecord;
@@ -389,12 +384,7 @@ export class AuthController {
         const [memberRecord] = await this.drizzle.db
           .select()
           .from(member)
-          .where(
-            and(
-              eq(member.organizationId, organizationId),
-              eq(member.userId, provisioned.id),
-            ),
-          )
+          .where(and(eq(member.organizationId, organizationId), eq(member.userId, provisioned.id)))
           .limit(1);
 
         isMember = !!memberRecord;

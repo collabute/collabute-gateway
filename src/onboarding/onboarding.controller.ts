@@ -50,10 +50,10 @@ export class OnboardingController {
 
   @Post('skip')
   async skipOnboarding(@CurrentUser() user: RequestUser) {
-    return this.onboardingService.skipOnboarding(
-      user.id,
-      user.activeOrganizationId,
-      { email: user.email, name: user.name, image: user.image },
-    );
+    return this.onboardingService.skipOnboarding(user.id, user.activeOrganizationId, {
+      email: user.email,
+      name: user.name,
+      image: user.image,
+    });
   }
 }
