@@ -4,7 +4,7 @@
   "description": "API Gateway for Collabute AI",
   "main": "dist/main.js",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && tsc-alias -p tsconfig.json",
     "start": "nest start",
     "start:dev": "nest start",
     "start:debug": "nest start --debug --watch",
@@ -82,6 +82,7 @@
     "ts-jest": "^29.1.2",
     "ts-loader": "^9.5.1",
     "ts-node": "^10.9.2",
+    "tsc-alias": "^1.8.16",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.3.3"
   },
