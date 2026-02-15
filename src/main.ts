@@ -36,6 +36,7 @@ async function bootstrap() {
         // Store raw body for webhook signature verification
         if (
           reqWithRawBody.url?.startsWith('/api/webhooks/') ||
+          reqWithRawBody.url?.startsWith('/api/auth/actions') ||
           reqWithRawBody.url?.startsWith('/api/inngest') ||
           reqWithRawBody.url?.startsWith('/api/slack/') ||
           reqWithRawBody.url?.startsWith('/slack/') ||

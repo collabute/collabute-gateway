@@ -10,6 +10,12 @@ export const ConfigSchema = z.object({
   WORKOS_CLIENT_ID: z.string().min(1),
   WORKOS_COOKIE_PASSWORD: z.string().min(32),
   WORKOS_WEBHOOK_SECRET: z.string().min(1),
+  WORKOS_ACTIONS_SECRET: z.string().min(1),
+  BLOCKED_EMAIL_DOMAINS: z
+    .string()
+    .default(
+      'gmail.com,googlemail.com,outlook.com,hotmail.com,live.com,yahoo.com,icloud.com,me.com,mac.com,protonmail.com,aol.com,mail.com,zoho.com,yandex.com,gmx.com',
+    ),
 
   // Legacy support - will be overridden by routes.json
   BACKEND_TIMEOUT: z.string().default('30000').transform(Number),

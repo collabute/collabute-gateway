@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
@@ -186,7 +187,7 @@ export class LinearController {
 
   /**
    * Get user workspace connection status.
-   * Requires integration:view permission.
+   * Requires integration:view and role in allowedRoles (when org settings exist).
    */
   @Get('status')
   @RequirePermissions(Permission.INTEGRATION_VIEW)
@@ -194,6 +195,18 @@ export class LinearController {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');
+    }
+
+    const canUse = await this.permissionsService.canUseIntegration(
+      {
+        userId: user.id,
+        organizationId,
+        role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+      },
+      'linear',
+    );
+    if (!canUse) {
+      throw new ForbiddenException('You do not have access to the Linear integration');
     }
 
     return this.oauthService.getWorkspaceStatus(organizationId);

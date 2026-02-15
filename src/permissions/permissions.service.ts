@@ -49,6 +49,42 @@ export class PermissionsService {
   }
 
   /**
+   * Check if user can use (view, list, create tasks) a specific integration.
+   * For org-level integrations: user's role must be in allowedRoles.
+   * When no org settings exist, allow all org members (backward compat).
+   */
+  async canUseIntegration(
+    context: PermissionContext,
+    integrationType: IntegrationTypeValue,
+  ): Promise<boolean> {
+    if (!this.hasPermission(context, Permission.INTEGRATION_VIEW)) {
+      return false;
+    }
+
+    const [integrationSettings] = await this.drizzle.db
+      .select()
+      .from(organizationIntegrationSettings)
+      .where(
+        and(
+          eq(organizationIntegrationSettings.organizationId, context.organizationId),
+          eq(organizationIntegrationSettings.integrationType, integrationType),
+        ),
+      )
+      .limit(1);
+
+    // No settings: allow all org members (backward compat)
+    if (!integrationSettings) return true;
+
+    // Integration disabled: deny use
+    if (!integrationSettings.enabled) return false;
+
+    // Check allowedRoles: user's role must be in the list
+    const allowedRoles = integrationSettings.allowedRoles ?? [];
+    if (allowedRoles.length === 0) return true;
+    return allowedRoles.includes(context.role);
+  }
+
+  /**
    * Check if user can manage a specific integration type.
    */
   async canManageIntegration(
@@ -72,7 +108,6 @@ export class PermissionsService {
       return false;
     }
 
-    // Check org-level integration settings for additional restrictions
     const [integrationSettings] = await this.drizzle.db
       .select()
       .from(organizationIntegrationSettings)
@@ -84,13 +119,19 @@ export class PermissionsService {
       )
       .limit(1);
 
-    // If no settings exist or integration is enabled, allow based on role
-    if (!integrationSettings || integrationSettings.enabled) {
-      return true;
+    // Integration disabled: deny all except view
+    if (integrationSettings && !integrationSettings.enabled) {
+      return action === 'view';
     }
 
-    // Integration is disabled, deny all actions except view
-    return action === 'view';
+    // Check allowedRoles for manage actions: user's role must be in the list
+    if (integrationSettings?.allowedRoles?.length && action !== 'view') {
+      if (!integrationSettings.allowedRoles.includes(context.role)) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   /**
