@@ -6,7 +6,7 @@ import { UserActionService } from '@/context-graph/services/user-action.service'
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 import { ReferralService } from '@/referral/referral.service';
 import { user, organization, member, createId } from '@/database/schema';
-import { eq } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
 import type { CompletePersonalOnboardingDto } from './dto/complete-personal-onboarding.dto';
 
@@ -65,7 +65,18 @@ export class OnboardingService {
         undefined,
       );
       resolvedUserId = provisioned.id;
-      orgId = await this.createOrganizationForUser(userId, resolvedUserId, companyName);
+      const domain = this.extractEmailDomain(userInfo.email);
+      const existingOrgId = domain ? await this.findOrganizationByDomain(domain) : null;
+      if (existingOrgId) {
+        orgId = await this.addUserToExistingOrganization(userId, resolvedUserId, existingOrgId);
+      } else {
+        orgId = await this.createOrganizationForUser(
+          userId,
+          resolvedUserId,
+          companyName,
+          userInfo.email,
+        );
+      }
     } else {
       const resolved = await this.jitProvisioning.resolveUserId(userId);
       resolvedUserId = resolved ?? userId;
@@ -174,6 +185,88 @@ export class OnboardingService {
   }
 
   /**
+   * When user has no org memberships, try to add them to an org matching their email domain.
+   * Returns orgId if found and added, null otherwise.
+   */
+  async tryAddUserToOrgByDomain(
+    workosUserId: string,
+    userInfo: OnboardingUserInfo,
+  ): Promise<{ organizationId: string; organizationName: string } | null> {
+    const domain = this.extractEmailDomain(userInfo.email);
+    if (!domain) return null;
+
+    const organizationId = await this.findOrganizationByDomain(domain);
+    if (!organizationId) return null;
+
+    const provisioned = await this.jitProvisioning.provisionUser(
+      workosUserId,
+      userInfo.email,
+      userInfo.name,
+      userInfo.image,
+      undefined,
+    );
+
+    await this.addUserToExistingOrganization(workosUserId, provisioned.id, organizationId);
+
+    const [org] = await this.drizzle.db
+      .select({ name: organization.name })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .limit(1);
+
+    return {
+      organizationId,
+      organizationName: org?.name ?? 'Organization',
+    };
+  }
+
+  private extractEmailDomain(email: string): string | null {
+    const normalized = email.trim().toLowerCase();
+    const atIndex = normalized.lastIndexOf('@');
+    if (atIndex <= 0 || atIndex === normalized.length - 1) return null;
+    return normalized.slice(atIndex + 1);
+  }
+
+  private async findOrganizationByDomain(domain: string): Promise<string | null> {
+    const normalized = domain.toLowerCase();
+    const [row] = await this.drizzle.db
+      .select({ id: organization.id })
+      .from(organization)
+      .where(
+        and(
+          sql`${organization.primaryDomain} IS NOT NULL`,
+          sql`LOWER(${organization.primaryDomain}) = ${normalized}`,
+        ),
+      )
+      .limit(1);
+    return row?.id ?? null;
+  }
+
+  /**
+   * Add user to existing org (WorkOS + local). Used when user's email domain matches org.
+   */
+  private async addUserToExistingOrganization(
+    workosUserId: string,
+    resolvedUserId: string,
+    organizationId: string,
+  ): Promise<string> {
+    await this.workos.userManagement.createOrganizationMembership({
+      userId: workosUserId,
+      organizationId,
+      roleSlug: 'member',
+    });
+    this.logger.log(`Added user ${workosUserId} to existing org ${organizationId} (domain match)`);
+
+    await this.drizzle.db.insert(member).values({
+      userId: resolvedUserId,
+      organizationId,
+      role: 'member',
+    });
+
+    return organizationId;
+  }
+
+  /**
    * Create org in WorkOS + local DB, add user as admin member.
    * workosUserId: for WorkOS API; resolvedUserId: for local member (FK to user table).
    */
@@ -181,6 +274,7 @@ export class OnboardingService {
     workosUserId: string,
     resolvedUserId: string,
     companyName: string,
+    creatorEmail: string,
   ): Promise<string> {
     const baseSlug = companyName
       .toLowerCase()
@@ -188,6 +282,7 @@ export class OnboardingService {
       .replace(/^-|-$/g, '')
       .substring(0, 43);
     const slug = `${baseSlug}-${createId().slice(0, 6)}`;
+    const primaryDomain = this.extractEmailDomain(creatorEmail);
 
     const workosOrg = await this.workos.organizations.createOrganization({ name: companyName });
     this.logger.log(`Created WorkOS org ${workosOrg.id} (${companyName})`);
@@ -204,6 +299,7 @@ export class OnboardingService {
       name: companyName,
       slug,
       onboardingCompleted: true,
+      primaryDomain: primaryDomain ?? undefined,
     });
 
     await this.drizzle.db.insert(member).values({
@@ -233,6 +329,7 @@ export class OnboardingService {
         userId,
         provisioned.id,
         'My Organization',
+        userInfo.email,
       );
       // Mark as completed so they can access the app
       await this.drizzle.db

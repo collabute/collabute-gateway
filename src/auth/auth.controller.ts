@@ -7,6 +7,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { organization, member, user as userTable } from '@/database/schema';
 import { eq, count, and } from 'drizzle-orm';
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
+import { OnboardingService } from '@/onboarding/onboarding.service';
 
 @Controller('api/auth')
 export class AuthController {
@@ -17,6 +18,7 @@ export class AuthController {
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
     private readonly jitProvisioning: JITProvisioningService,
+    private readonly onboardingService: OnboardingService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -79,6 +81,17 @@ export class AuthController {
         if (allMemberships.length >= 1) {
           organizationId = allMemberships[0].organizationId;
           organizationName = allMemberships[0].organizationName;
+        } else {
+          // No memberships: try to auto-add user to org matching their email domain
+          const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
+            user.id,
+            userInfo,
+          );
+          if (domainMatch) {
+            organizationId = domainMatch.organizationId;
+            organizationName = domainMatch.organizationName;
+            this.logger.log(`Auto-added user ${user.id} to org ${organizationId} (domain match)`);
+          }
         }
       } catch (membershipError) {
         this.logger.warn('Could not fetch organization memberships:', membershipError);

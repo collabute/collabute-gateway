@@ -6,9 +6,10 @@ import { OAuthCallbackController } from './oauth-callback.controller';
 import { EmailDomainService } from './email-domain.service';
 import { ConfigModule } from '@/config/config.module';
 import { SessionModule } from '@/session/session.module';
+import { OnboardingModule } from '@/onboarding/onboarding.module';
 
 @Module({
-  imports: [ConfigModule, SessionModule],
+  imports: [ConfigModule, SessionModule, OnboardingModule],
   controllers: [
     AuthController,
     AuthActionsController,

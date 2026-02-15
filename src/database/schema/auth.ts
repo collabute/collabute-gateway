@@ -96,9 +96,12 @@ export const organization = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
     metadata: text('metadata'),
     onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
+    /** Email domain for auto-joining (e.g. collabute.com). Users with matching domain are added to this org. */
+    primaryDomain: text('primary_domain'),
   },
   (table) => ({
     slugUidx: uniqueIndex('organization_slug_uidx').on(table.slug),
+    primaryDomainIdx: index('organization_primary_domain_idx').on(table.primaryDomain),
   }),
 );
 
