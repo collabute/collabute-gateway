@@ -1,3 +1,5 @@
+# Run from collabute-gateway: docker compose -f docker-compose.local.yml up --build
+# Requires INTERNAL_SERVICE_KEY in .env (min 32 chars) for service-to-service auth
 services:
   gateway:
     build:
@@ -6,27 +8,31 @@ services:
     container_name: collabute-gateway-local
     restart: unless-stopped
     ports:
-      - '8080:8080'
-      - '9229:9229'
+      - "8080:8080"
+      - "9229:9229"
+    env_file:
+      - .env.development
     environment:
       - NODE_ENV=development
       - PORT=8080
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
-      - WORKOS_API_KEY=${WORKOS_API_KEY}
-      - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
-      - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - MEETING_SERVICE_URL=http://meeting:3001
       - TASK_SERVICE_URL=http://task:3004
       - COMMUNICATION_SERVICE_URL=http://communication:3002
-      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
       - APP_URL=http://localhost:8080
-      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-ku5UgPXUzn8PLVJ2zYogClsHEaQnKDwZBckDG/KTqJo=}
+      # Set in .env or .env.development (min 32 chars)
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      # Override with host env vars if needed (takes precedence over env_file)
+      - WORKOS_API_KEY=${WORKOS_API_KEY}
+      - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
+      - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
+      - WORKOS_WEBHOOK_SECRET=${WORKOS_WEBHOOK_SECRET}
+      - WORKOS_ACTIONS_SECRET=${WORKOS_ACTIONS_SECRET}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
       - REDIS_URL=${REDIS_URL}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
-    volumes:
-      - .:/app
-      - /app/node_modules
     networks:
       - collabute-local
     depends_on:
@@ -38,19 +44,27 @@ services:
         condition: service_started
       communication:
         condition: service_started
-    command: ['bun', 'run', 'start:dev']
+    command: ["bun", "src/main.ts"]
 
   inngest:
     image: inngest/inngest:latest
     container_name: collabute-inngest-local
     restart: unless-stopped
     ports:
-      - '8288:8288'
+      - "8288:8288"
     environment:
       - INNGEST_DEV=1
     networks:
       - collabute-local
-    command: ['inngest', 'dev', '-u', 'http://meeting:3001/api/inngest']
+    command:
+      [
+        "inngest",
+        "dev",
+        "-u",
+        "http://meeting:3001/api/inngest",
+        "-u",
+        "http://task:3004/inngest",
+      ]
 
   meeting:
     build:
@@ -59,13 +73,13 @@ services:
     container_name: collabute-meeting-local
     restart: unless-stopped
     ports:
-      - '3001:3001'
+      - "3001:3001"
     environment:
       - NODE_ENV=development
       - PORT=3001
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - API_GATEWAY_URL=http://gateway:8080
-      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
       - REDIS_URL=redis://redis:6379
@@ -81,7 +95,7 @@ services:
       inngest:
         condition: service_started
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3001/healthz']
+      test: ["CMD", "curl", "-f", "http://localhost:3001/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -93,13 +107,15 @@ services:
     container_name: collabute-task-local
     restart: unless-stopped
     ports:
-      - '3004:3004'
+      - "3004:3004"
     environment:
       - NODE_ENV=development
       - PORT=3004
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - APP_URL=http://localhost:8080
-      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - INNGEST_DEV=1
+      - INNGEST_BASE_URL=http://inngest:8288
     env_file:
       - ../collabute-task-management-service/.env
     networks:
@@ -107,8 +123,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      inngest:
+        condition: service_started
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3004/healthz']
+      test: ["CMD", "curl", "-f", "http://localhost:3004/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -120,11 +138,12 @@ services:
     container_name: collabute-communication-local
     restart: unless-stopped
     ports:
-      - '3002:3002'
+      - "3002:3002"
     environment:
       - NODE_ENV=development
       - PORT=3002
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/collabute
+      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
     env_file:
       - ../collabute-communication-service/.env
     networks:
@@ -133,7 +152,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ['CMD', 'curl', '-f', 'http://localhost:3002/healthz']
+      test: ["CMD", "curl", "-f", "http://localhost:3002/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -143,7 +162,7 @@ services:
     container_name: collabute-postgres-local
     restart: unless-stopped
     ports:
-      - '5432:5432'
+      - "5432:5432"
     environment:
       - POSTGRES_DB=collabute
       - POSTGRES_USER=postgres
@@ -153,7 +172,7 @@ services:
     networks:
       - collabute-local
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -163,13 +182,13 @@ services:
     container_name: collabute-redis-local
     restart: unless-stopped
     ports:
-      - '6379:6379'
+      - "6379:6379"
     volumes:
       - redis-local-data:/data
     networks:
       - collabute-local
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5

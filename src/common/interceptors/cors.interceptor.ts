@@ -1,9 +1,4 @@
-import {
-  Injectable,
-  NestInterceptor,
-  ExecutionContext,
-  CallHandler,
-} from '@nestjs/common';
+import { Injectable, NestInterceptor, ExecutionContext, CallHandler } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import type { Request, Response } from 'express';
 import { ConfigService } from '@/config/config.service';
@@ -27,10 +22,18 @@ export class CorsInterceptor implements NestInterceptor {
     }
 
     if (this.configService.isDevelopment) {
-      origins.push('http://localhost:3000', 'http://localhost:3001', 'http://127.0.0.1:3000');
+      origins.push(
+        'http://localhost:3000',
+        'http://localhost:3001',
+        'http://localhost:5173',
+        'http://127.0.0.1:3000',
+        'http://127.0.0.1:5173',
+      );
     }
 
-    origins.push('file://', 'collabute://');
+    // Desktop app runs renderer on custom scheme in packaged builds.
+    // Keep legacy schemes for backward compatibility.
+    origins.push('file://', 'collabute://', 'collabute-app://', 'null');
 
     this.allowedOrigins = origins;
   }
@@ -47,10 +50,7 @@ export class CorsInterceptor implements NestInterceptor {
     }
 
     response.setHeader('Access-Control-Allow-Credentials', 'true');
-    response.setHeader(
-      'Access-Control-Allow-Methods',
-      'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    );
+    response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     response.setHeader(
       'Access-Control-Allow-Headers',
       'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Request-ID',

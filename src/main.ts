@@ -1,12 +1,16 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
-import { json } from 'express';
+import { json, Request, Response, NextFunction } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { AppModule } from './app.module';
 import { ConfigService } from './config/config.service';
 import { WebSocketProxyService } from './proxy/services/websocket-proxy.service';
+
+interface RawBodyRequest extends IncomingMessage {
+  rawBody?: Buffer;
+}
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -19,22 +23,30 @@ async function bootstrap() {
   const configService = app.get(ConfigService);
   const wsProxyService = app.get(WebSocketProxyService);
 
-  // JSON body parser with raw body preservation for webhooks
-  app.use(
+  // JSON body parser with route-specific limits
+  // Default limit is conservative to prevent memory exhaustion attacks
+  // Only chat routes get the larger limit for file uploads via data URLs
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const isChatRoute = req.url?.startsWith('/api/chat');
+    const limit = isChatRoute ? '50mb' : '100kb';
+
     json({
-      verify: (req: any, _res, buf) => {
+      limit,
+      verify: (reqWithRawBody: RawBodyRequest, _res, buf) => {
         // Store raw body for webhook signature verification
         if (
-          req.url?.startsWith('/api/webhooks/') ||
-          req.url?.startsWith('/api/inngest') ||
-          req.url?.startsWith('/api/slack/') ||
-          req.url?.startsWith('/slack/')
+          reqWithRawBody.url?.startsWith('/api/webhooks/') ||
+          reqWithRawBody.url?.startsWith('/api/auth/actions') ||
+          reqWithRawBody.url?.startsWith('/api/inngest') ||
+          reqWithRawBody.url?.startsWith('/api/slack/') ||
+          reqWithRawBody.url?.startsWith('/slack/') ||
+          reqWithRawBody.url?.startsWith('/api/linear/agent/webhook')
         ) {
-          req.rawBody = buf;
+          reqWithRawBody.rawBody = buf;
         }
       },
-    }),
-  );
+    })(req, res, next);
+  });
 
   app.use(cookieParser());
 
@@ -80,4 +92,8 @@ async function bootstrap() {
   logger.log(`  - Communication: ${communicationUrl}`);
 }
 
-bootstrap();
+bootstrap().catch((error) => {
+  const logger = new Logger('Bootstrap');
+  logger.error('Failed to start application', error);
+  process.exit(1);
+});

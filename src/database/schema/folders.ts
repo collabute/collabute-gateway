@@ -1,11 +1,4 @@
-import {
-  pgTable,
-  text,
-  timestamp,
-  index,
-  unique,
-  integer,
-} from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, index, unique, integer } from 'drizzle-orm/pg-core';
 import { relations, type InferSelectModel } from 'drizzle-orm';
 import { createId } from './utils';
 import { user, organization } from './auth';
@@ -29,9 +22,7 @@ export const folders = pgTable(
     userId: text('user_id').notNull(),
     organizationId: text('organization_id').notNull(),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -143,7 +134,10 @@ export const folderCalendarEvents = pgTable(
   (table) => ({
     folderIdIdx: index('folder_calendar_events_folder_id_idx').on(table.folderId),
     calendarEventIdIdx: index('folder_calendar_events_event_id_idx').on(table.calendarEventId),
-    folderEventUnique: unique('folder_calendar_events_unique').on(table.folderId, table.calendarEventId),
+    folderEventUnique: unique('folder_calendar_events_unique').on(
+      table.folderId,
+      table.calendarEventId,
+    ),
   }),
 );
 

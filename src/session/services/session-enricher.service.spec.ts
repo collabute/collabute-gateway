@@ -5,13 +5,12 @@ import type { SessionUser } from '../types';
 
 describe('SessionEnricherService', () => {
   let service: SessionEnricherService;
-  let drizzleService: jest.Mocked<DrizzleService>;
 
   let mockLimit: jest.Mock;
 
   beforeEach(async () => {
     mockLimit = jest.fn();
-    
+
     const mockDb = {
       select: jest.fn().mockReturnValue({
         from: jest.fn().mockReturnValue({
@@ -39,7 +38,6 @@ describe('SessionEnricherService', () => {
     }).compile();
 
     service = module.get<SessionEnricherService>(SessionEnricherService);
-    drizzleService = module.get(DrizzleService);
   });
 
   it('should be defined', () => {

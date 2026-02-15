@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import type { ISessionEnricher } from '../interfaces/session-validator.interface';
 import type { SessionUser, RequestUser } from '../types';
 import { JITProvisioningService } from './jit-provisioning.service';
+import { getPermissionsForRole, RoleValue } from '@/permissions/permissions.constants';
 
 @Injectable()
 export class SessionEnricherService implements ISessionEnricher {
@@ -52,6 +53,10 @@ export class SessionEnricherService implements ISessionEnricher {
 
   private async enrichFromDatabase(sessionUser: SessionUser): Promise<RequestUser | null> {
     try {
+      let resolvedUserId = sessionUser.id;
+      const resolved = await this.jitProvisioning.resolveUserId(sessionUser.id);
+      if (resolved) resolvedUserId = resolved;
+
       const [userWithRelations] = await this.drizzle.db
         .select({
           user: users,
@@ -59,7 +64,7 @@ export class SessionEnricherService implements ISessionEnricher {
         })
         .from(users)
         .leftJoin(slackIdentities, eq(users.id, slackIdentities.userId))
-        .where(eq(users.id, sessionUser.id))
+        .where(eq(users.id, resolvedUserId))
         .limit(1);
 
       if (!userWithRelations?.user) {
@@ -70,8 +75,12 @@ export class SessionEnricherService implements ISessionEnricher {
       const [membership] = await this.drizzle.db
         .select()
         .from(member)
-        .where(eq(member.userId, sessionUser.id))
+        .where(eq(member.userId, resolvedUserId))
         .limit(1);
+
+      // Get effective permissions based on role
+      const role = (membership?.role ?? 'member') as RoleValue;
+      const permissions = getPermissionsForRole(role);
 
       return {
         ...userWithRelations.user,
@@ -88,6 +97,7 @@ export class SessionEnricherService implements ISessionEnricher {
         },
         activeOrganizationId: membership?.organizationId ?? null,
         membership: membership ?? null,
+        permissions,
         slackIdentity: userWithRelations.slackIdentity ?? null,
       };
     } catch (error) {
@@ -104,6 +114,8 @@ export class SessionEnricherService implements ISessionEnricher {
   private createFallbackUser(sessionUser: SessionUser): RequestUser {
     const now = new Date();
     const organizationId = sessionUser.organizationId ?? null;
+    const role: RoleValue = 'member';
+    const permissions = getPermissionsForRole(role);
 
     return {
       id: sessionUser.id,
@@ -130,10 +142,11 @@ export class SessionEnricherService implements ISessionEnricher {
             id: sessionUser.id,
             organizationId,
             userId: sessionUser.id,
-            role: 'member',
+            role,
             createdAt: now,
           }
         : null,
+      permissions,
       slackIdentity: null,
     };
   }
@@ -148,10 +161,18 @@ export class SessionEnricherService implements ISessionEnricher {
       email: string;
       name: string | null;
       organizationId: string | null;
-      membership: { id: string; organizationId: string; userId: string; role: string; createdAt: Date } | null;
+      membership: {
+        id: string;
+        organizationId: string;
+        userId: string;
+        role: string;
+        createdAt: Date;
+      } | null;
     },
   ): RequestUser {
     const now = new Date();
+    const role = (provisioned.membership?.role ?? 'member') as RoleValue;
+    const permissions = getPermissionsForRole(role);
 
     return {
       id: provisioned.id,
@@ -174,6 +195,7 @@ export class SessionEnricherService implements ISessionEnricher {
       },
       activeOrganizationId: provisioned.organizationId,
       membership: provisioned.membership,
+      permissions,
       slackIdentity: null,
     };
   }

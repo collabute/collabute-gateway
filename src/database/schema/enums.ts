@@ -1,10 +1,6 @@
 import { pgEnum } from 'drizzle-orm/pg-core';
 
-export const meetingSourceEnum = pgEnum('MeetingSource', [
-  'MANUAL',
-  'GOOGLE_MEET',
-  'ZOOM',
-]);
+export const meetingSourceEnum = pgEnum('MeetingSource', ['MANUAL', 'GOOGLE_MEET', 'ZOOM']);
 
 export const meetingStatusEnum = pgEnum('MeetingStatus', [
   'SCHEDULED',
@@ -21,12 +17,7 @@ export const taskStatusEnum = pgEnum('TaskStatus', [
   'CANCELLED',
 ]);
 
-export const taskPriorityEnum = pgEnum('TaskPriority', [
-  'LOW',
-  'MEDIUM',
-  'HIGH',
-  'URGENT',
-]);
+export const taskPriorityEnum = pgEnum('TaskPriority', ['LOW', 'MEDIUM', 'HIGH', 'URGENT']);
 
 export const notificationChannelEnum = pgEnum('NotificationChannel', [
   'SLACK_DM',
@@ -48,11 +39,7 @@ export const audioChunkStatusEnum = pgEnum('AudioChunkStatus', [
   'FAILED',
 ]);
 
-export const linearSyncStatusEnum = pgEnum('LinearSyncStatus', [
-  'PENDING',
-  'SYNCED',
-  'FAILED',
-]);
+export const linearSyncStatusEnum = pgEnum('LinearSyncStatus', ['PENDING', 'SYNCED', 'FAILED']);
 
 // Task Provider enums (for multi-provider support)
 export const taskProviderTypeEnum = pgEnum('TaskProviderType', [
@@ -118,25 +105,47 @@ export const notificationSourceTypeEnum = pgEnum('NotificationSourceType', [
   'SYSTEM',
 ]);
 
+export const meetingQualityScoreEnum = pgEnum('MeetingQualityScore', [
+  'productive',
+  'moderate',
+  'needs-attention',
+]);
+
+export const triageTierEnum = pgEnum('TriageTier', ['critical', 'should-do', 'nice-to-have']);
+
+export const referralStatusEnum = pgEnum('ReferralStatus', [
+  'PENDING',
+  'ONBOARDED',
+  'CONVERTED',
+  'EXPIRED',
+]);
+
+export const creditTransactionTypeEnum = pgEnum('CreditTransactionType', [
+  'REFERRAL_SIGNUP',
+  'REFERRAL_CONVERSION',
+  'INVITEE_BONUS',
+  'MANUAL_ADJUSTMENT',
+  'CREDIT_USED',
+  'CREDIT_EXPIRED',
+]);
+
 // TypeScript types from enums
 export type MeetingSource = (typeof meetingSourceEnum.enumValues)[number];
 export type MeetingStatus = (typeof meetingStatusEnum.enumValues)[number];
 export type TaskStatus = (typeof taskStatusEnum.enumValues)[number];
 export type TaskPriority = (typeof taskPriorityEnum.enumValues)[number];
-export type NotificationChannel =
-  (typeof notificationChannelEnum.enumValues)[number];
-export type NotificationStatus =
-  (typeof notificationStatusEnum.enumValues)[number];
+export type NotificationChannel = (typeof notificationChannelEnum.enumValues)[number];
+export type NotificationStatus = (typeof notificationStatusEnum.enumValues)[number];
 export type AudioChunkStatus = (typeof audioChunkStatusEnum.enumValues)[number];
 export type LinearSyncStatus = (typeof linearSyncStatusEnum.enumValues)[number];
 export type TaskProviderType = (typeof taskProviderTypeEnum.enumValues)[number];
-export type NormalizedTaskStatus =
-  (typeof normalizedTaskStatusEnum.enumValues)[number];
-export type NormalizedTaskPriority =
-  (typeof normalizedTaskPriorityEnum.enumValues)[number];
+export type NormalizedTaskStatus = (typeof normalizedTaskStatusEnum.enumValues)[number];
+export type NormalizedTaskPriority = (typeof normalizedTaskPriorityEnum.enumValues)[number];
 export type SuggestionType = (typeof suggestionTypeEnum.enumValues)[number];
 export type SuggestionStatus = (typeof suggestionStatusEnum.enumValues)[number];
-export type UserNotificationType =
-  (typeof userNotificationTypeEnum.enumValues)[number];
-export type NotificationSourceType =
-  (typeof notificationSourceTypeEnum.enumValues)[number];
+export type UserNotificationType = (typeof userNotificationTypeEnum.enumValues)[number];
+export type NotificationSourceType = (typeof notificationSourceTypeEnum.enumValues)[number];
+export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[number];
+export type TriageTier = (typeof triageTierEnum.enumValues)[number];
+export type ReferralStatus = (typeof referralStatusEnum.enumValues)[number];
+export type CreditTransactionType = (typeof creditTransactionTypeEnum.enumValues)[number];

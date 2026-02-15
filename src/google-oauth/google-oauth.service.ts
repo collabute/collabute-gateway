@@ -25,8 +25,8 @@ export class GoogleOAuthService {
   private readonly clientId: string;
   private readonly clientSecret: string;
   private readonly scopes = [
-    'https://www.googleapis.com/auth/calendar',        // Full calendar access
-    'https://www.googleapis.com/auth/gmail.readonly',  // Read emails
+    'https://www.googleapis.com/auth/calendar', // Full calendar access
+    'https://www.googleapis.com/auth/gmail.readonly', // Read emails
     'https://www.googleapis.com/auth/userinfo.email',
   ];
 
@@ -44,7 +44,9 @@ export class GoogleOAuthService {
    * @param redirectUri Localhost redirect URI from desktop app (e.g., http://127.0.0.1:PORT/callback)
    */
   getAuthUrl(userId: string, redirectUri: string): { url: string; state: string } {
-    const state = Buffer.from(JSON.stringify({ userId, redirectUri, ts: Date.now() })).toString('base64url');
+    const state = Buffer.from(JSON.stringify({ userId, redirectUri, ts: Date.now() })).toString(
+      'base64url',
+    );
 
     const params = new URLSearchParams({
       client_id: this.clientId,
@@ -111,11 +113,7 @@ export class GoogleOAuthService {
   /**
    * Save tokens to database
    */
-  async saveTokens(
-    userId: string,
-    tokens: GoogleTokenResponse,
-    email?: string,
-  ): Promise<void> {
+  async saveTokens(userId: string, tokens: GoogleTokenResponse, email?: string): Promise<void> {
     const db = this.drizzle.db;
     const expiresAt = new Date(Date.now() + tokens.expires_in * 1000);
 
@@ -252,14 +250,50 @@ export class GoogleOAuthService {
   }
 
   /**
-   * Disconnect (remove tokens)
+   * Disconnect (remove tokens) and clean up calendar data in meeting-service
    */
   async disconnect(userId: string): Promise<void> {
     const db = this.drizzle.db;
 
     await db.delete(googleOAuthTokens).where(eq(googleOAuthTokens.userId, userId));
 
+    // Clean up calendar data in meeting-service
+    await this.cleanupMeetingServiceData(userId);
+
     this.logger.log(`Disconnected Google account for user ${userId}`);
+  }
+
+  /**
+   * Notify meeting-service to remove calendar data for this user
+   */
+  private async cleanupMeetingServiceData(userId: string): Promise<void> {
+    const meetingServiceUrl = this.config.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-user-id': userId,
+      };
+      if (internalKey) {
+        headers['x-internal-service-key'] = internalKey;
+      }
+
+      const response = await fetch(`${meetingServiceUrl}/calendar/internal/cleanup`, {
+        method: 'POST',
+        headers,
+      });
+
+      if (!response.ok) {
+        this.logger.warn(`Meeting-service calendar cleanup failed: ${response.status}`);
+      }
+    } catch (error) {
+      // Non-critical: log but don't fail the disconnect
+      this.logger.warn(
+        `Failed to clean up meeting-service calendar data for user ${userId}:`,
+        error,
+      );
+    }
   }
 
   /**

@@ -1,12 +1,5 @@
 import { relations } from 'drizzle-orm';
-import {
-  index,
-  integer,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-} from 'drizzle-orm/pg-core';
+import { index, integer, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import { linearSyncStatusEnum } from './enums';
 import { organizations, users } from './auth';
 import { tasks } from './tasks';
@@ -34,9 +27,7 @@ export const linearWorkspaces = pgTable(
     // Who installed the integration
     installerUserId: text('installer_user_id'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -51,22 +42,19 @@ export const linearWorkspaces = pgTable(
   }),
 );
 
-export const linearWorkspacesRelations = relations(
-  linearWorkspaces,
-  ({ one, many }) => ({
-    organization: one(organizations, {
-      fields: [linearWorkspaces.organizationId],
-      references: [organizations.id],
-    }),
-    installer: one(users, {
-      fields: [linearWorkspaces.installerUserId],
-      references: [users.id],
-    }),
-    identities: many(linearIdentities),
-    teams: many(linearTeams),
-    issues: many(taskLinearIssues),
+export const linearWorkspacesRelations = relations(linearWorkspaces, ({ one, many }) => ({
+  organization: one(organizations, {
+    fields: [linearWorkspaces.organizationId],
+    references: [organizations.id],
   }),
-);
+  installer: one(users, {
+    fields: [linearWorkspaces.installerUserId],
+    references: [users.id],
+  }),
+  identities: many(linearIdentities),
+  teams: many(linearTeams),
+  issues: many(taskLinearIssues),
+}));
 
 // Map platform users to Linear users
 export const linearIdentities = pgTable(
@@ -79,9 +67,7 @@ export const linearIdentities = pgTable(
     linearEmail: text('linear_email'),
     linearDisplayName: text('linear_display_name'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -101,19 +87,16 @@ export const linearIdentities = pgTable(
   }),
 );
 
-export const linearIdentitiesRelations = relations(
-  linearIdentities,
-  ({ one }) => ({
-    user: one(users, {
-      fields: [linearIdentities.userId],
-      references: [users.id],
-    }),
-    workspace: one(linearWorkspaces, {
-      fields: [linearIdentities.workspaceId],
-      references: [linearWorkspaces.id],
-    }),
+export const linearIdentitiesRelations = relations(linearIdentities, ({ one }) => ({
+  user: one(users, {
+    fields: [linearIdentities.userId],
+    references: [users.id],
   }),
-);
+  workspace: one(linearWorkspaces, {
+    fields: [linearIdentities.workspaceId],
+    references: [linearWorkspaces.id],
+  }),
+}));
 
 // Cache of Linear teams for the workspace
 export const linearTeams = pgTable(
@@ -126,9 +109,7 @@ export const linearTeams = pgTable(
     linearTeamName: text('linear_team_name').notNull(),
     linearTeamKey: text('linear_team_key').notNull(), // e.g., "ENG"
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -165,16 +146,12 @@ export const taskLinearIssues = pgTable(
     linearIssueUrl: text('linear_issue_url'),
 
     // Sync status tracking
-    syncStatus: linearSyncStatusEnum('sync_status')
-      .notNull()
-      .default('PENDING'),
+    syncStatus: linearSyncStatusEnum('sync_status').notNull().default('PENDING'),
     syncAttempts: integer('sync_attempts').notNull().default(0),
     lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
     syncError: text('sync_error'),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -191,16 +168,13 @@ export const taskLinearIssues = pgTable(
   }),
 );
 
-export const taskLinearIssuesRelations = relations(
-  taskLinearIssues,
-  ({ one }) => ({
-    task: one(tasks, {
-      fields: [taskLinearIssues.taskId],
-      references: [tasks.id],
-    }),
-    workspace: one(linearWorkspaces, {
-      fields: [taskLinearIssues.workspaceId],
-      references: [linearWorkspaces.id],
-    }),
+export const taskLinearIssuesRelations = relations(taskLinearIssues, ({ one }) => ({
+  task: one(tasks, {
+    fields: [taskLinearIssues.taskId],
+    references: [tasks.id],
   }),
-);
+  workspace: one(linearWorkspaces, {
+    fields: [taskLinearIssues.workspaceId],
+    references: [linearWorkspaces.id],
+  }),
+}));

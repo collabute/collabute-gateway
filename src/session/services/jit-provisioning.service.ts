@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import { user, organization, member } from '@/database/schema';
+import { user, organization, member, account, createId } from '@/database/schema';
 import { eq, and } from 'drizzle-orm';
 
 interface WorkOSOrganization {
@@ -50,6 +50,32 @@ export class JITProvisioningService {
     this.apiKey = this.configService.get('WORKOS_API_KEY');
   }
 
+  private readonly WORKOS_PROVIDER_ID = 'workos';
+
+  /**
+   * Resolve WorkOS user id to our internal user id. When user exists by email with different id,
+   * we create an account link and return the existing user's id.
+   */
+  async resolveUserId(workosUserId: string): Promise<string | null> {
+    const [byId] = await this.drizzle.db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.id, workosUserId))
+      .limit(1);
+    if (byId) return byId.id;
+
+    const [byAccount] = await this.drizzle.db
+      .select({ userId: account.userId })
+      .from(account)
+      .where(
+        and(eq(account.providerId, this.WORKOS_PROVIDER_ID), eq(account.accountId, workosUserId)),
+      )
+      .limit(1);
+    if (byAccount) return byAccount.userId;
+
+    return null;
+  }
+
   /**
    * Provision a user and their organization membership if they don't exist locally
    */
@@ -62,18 +88,16 @@ export class JITProvisioningService {
   ): Promise<ProvisionedUser> {
     this.logger.debug(`JIT provisioning check for user ${userId}`);
 
-    // Provision user if needed
-    await this.ensureUserExists(userId, email, name, image);
+    const resolvedUserId = await this.ensureUserExists(userId, email, name, image);
 
-    // Provision organization and membership if we have an org ID
     let membershipRecord = null;
     if (organizationId) {
       await this.ensureOrganizationExists(organizationId);
-      membershipRecord = await this.ensureMembershipExists(userId, organizationId);
+      membershipRecord = await this.ensureMembershipExists(resolvedUserId, organizationId, userId);
     }
 
     return {
-      id: userId,
+      id: resolvedUserId,
       email,
       name,
       organizationId: organizationId ?? null,
@@ -82,21 +106,36 @@ export class JITProvisioningService {
   }
 
   /**
-   * Ensure user exists in local database
+   * Ensure user exists in local database. Returns resolved user id (our internal id).
+   * Handles duplicate email: when user exists by email with different id, creates account link.
    */
   private async ensureUserExists(
     userId: string,
     email: string,
     name: string | null,
     image: string | null,
-  ): Promise<void> {
-    const [existingUser] = await this.drizzle.db
+  ): Promise<string> {
+    const [existingById] = await this.drizzle.db
       .select({ id: user.id })
       .from(user)
       .where(eq(user.id, userId))
       .limit(1);
 
-    if (!existingUser) {
+    if (existingById) return existingById.id;
+
+    const [existingByEmail] = await this.drizzle.db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.email, email))
+      .limit(1);
+
+    if (existingByEmail) {
+      this.logger.log(`JIT: User exists by email (${email}), linking WorkOS id ${userId}`);
+      await this.linkWorkosAccount(userId, existingByEmail.id);
+      return existingByEmail.id;
+    }
+
+    try {
       this.logger.log(`JIT: Creating user ${userId} (${email})`);
       await this.drizzle.db.insert(user).values({
         id: userId,
@@ -104,6 +143,49 @@ export class JITProvisioningService {
         name,
         image,
         emailVerified: true,
+      });
+      return userId;
+    } catch (error) {
+      const err = error as {
+        code?: string;
+        constraint?: string;
+        cause?: { code?: string; constraint?: string };
+      };
+      const code = err?.code ?? err?.cause?.code;
+      const constraint = err?.constraint ?? err?.cause?.constraint;
+      const isDuplicateEmail = code === '23505' && constraint === 'user_email_unique';
+
+      if (isDuplicateEmail) {
+        const [existing] = await this.drizzle.db
+          .select({ id: user.id })
+          .from(user)
+          .where(eq(user.email, email))
+          .limit(1);
+        if (existing) {
+          this.logger.log(`JIT: Duplicate email on insert, linking WorkOS id ${userId}`);
+          await this.linkWorkosAccount(userId, existing.id);
+          return existing.id;
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async linkWorkosAccount(workosUserId: string, ourUserId: string): Promise<void> {
+    const [existing] = await this.drizzle.db
+      .select({ id: account.id })
+      .from(account)
+      .where(
+        and(eq(account.providerId, this.WORKOS_PROVIDER_ID), eq(account.accountId, workosUserId)),
+      )
+      .limit(1);
+
+    if (!existing) {
+      await this.drizzle.db.insert(account).values({
+        id: createId(),
+        accountId: workosUserId,
+        providerId: this.WORKOS_PROVIDER_ID,
+        userId: ourUserId,
       });
     }
   }
@@ -145,30 +227,35 @@ export class JITProvisioningService {
   }
 
   /**
-   * Ensure membership exists between user and organization
+   * Ensure membership exists between user and organization.
+   * Uses resolvedUserId for local DB; workosUserId for WorkOS API (role fetch).
    */
   private async ensureMembershipExists(
-    userId: string,
+    resolvedUserId: string,
     organizationId: string,
-  ): Promise<{ id: string; organizationId: string; userId: string; role: string; createdAt: Date }> {
+    workosUserId: string,
+  ): Promise<{
+    id: string;
+    organizationId: string;
+    userId: string;
+    role: string;
+    createdAt: Date;
+  }> {
     const [existingMembership] = await this.drizzle.db
       .select()
       .from(member)
-      .where(and(eq(member.userId, userId), eq(member.organizationId, organizationId)))
+      .where(and(eq(member.userId, resolvedUserId), eq(member.organizationId, organizationId)))
       .limit(1);
 
-    if (existingMembership) {
-      return existingMembership;
-    }
+    if (existingMembership) return existingMembership;
 
-    // Fetch role from WorkOS
-    const role = await this.fetchMembershipRoleFromWorkOS(userId, organizationId);
+    const role = await this.fetchMembershipRoleFromWorkOS(workosUserId, organizationId);
 
-    this.logger.log(`JIT: Creating membership for user ${userId} in org ${organizationId}`);
+    this.logger.log(`JIT: Creating membership for user ${resolvedUserId} in org ${organizationId}`);
     const [newMembership] = await this.drizzle.db
       .insert(member)
       .values({
-        userId,
+        userId: resolvedUserId,
         organizationId,
         role: role ?? 'member',
       })
@@ -180,7 +267,9 @@ export class JITProvisioningService {
   /**
    * Fetch organization details from WorkOS
    */
-  private async fetchOrganizationFromWorkOS(organizationId: string): Promise<WorkOSOrganization | null> {
+  private async fetchOrganizationFromWorkOS(
+    organizationId: string,
+  ): Promise<WorkOSOrganization | null> {
     try {
       const response = await fetch(`https://api.workos.com/organizations/${organizationId}`, {
         headers: {
@@ -203,7 +292,10 @@ export class JITProvisioningService {
   /**
    * Fetch membership role from WorkOS
    */
-  private async fetchMembershipRoleFromWorkOS(userId: string, organizationId: string): Promise<string | null> {
+  private async fetchMembershipRoleFromWorkOS(
+    userId: string,
+    organizationId: string,
+  ): Promise<string | null> {
     try {
       const response = await fetch(
         `https://api.workos.com/user_management/organization_memberships?user_id=${userId}&organization_id=${organizationId}&limit=1`,

@@ -28,10 +28,7 @@ export class FoldersController {
   constructor(private readonly foldersService: FoldersService) {}
 
   @Post()
-  async createFolder(
-    @CurrentUser() user: RequestUser,
-    @Body() body: CreateFolderDto,
-  ) {
+  async createFolder(@CurrentUser() user: RequestUser, @Body() body: CreateFolderDto) {
     const parsed = createFolderSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(parsed.error.errors);
@@ -52,18 +49,12 @@ export class FoldersController {
   }
 
   @Get(':id')
-  async getFolder(
-    @CurrentUser() user: RequestUser,
-    @Param('id') folderId: string,
-  ) {
+  async getFolder(@CurrentUser() user: RequestUser, @Param('id') folderId: string) {
     return this.foldersService.getFolder(folderId, user.id);
   }
 
   @Get(':id/items')
-  async getFolderItems(
-    @CurrentUser() user: RequestUser,
-    @Param('id') folderId: string,
-  ) {
+  async getFolderItems(@CurrentUser() user: RequestUser, @Param('id') folderId: string) {
     return this.foldersService.getFolderItems(folderId, user.id);
   }
 
@@ -83,10 +74,7 @@ export class FoldersController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async deleteFolder(
-    @CurrentUser() user: RequestUser,
-    @Param('id') folderId: string,
-  ) {
+  async deleteFolder(@CurrentUser() user: RequestUser, @Param('id') folderId: string) {
     await this.foldersService.deleteFolder(folderId, user.id);
   }
 

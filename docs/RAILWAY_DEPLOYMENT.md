@@ -104,6 +104,7 @@ DATABASE_URL=${{Postgres.DATABASE_URL}}
 WORKOS_API_KEY=sk_live_your_api_key
 WORKOS_CLIENT_ID=client_your_client_id
 WORKOS_COOKIE_PASSWORD=your_32_character_minimum_password
+WORKOS_WEBHOOK_SECRET=whsec_your_workos_webhook_secret
 
 # Backend Services (Railway Private Network)
 MEETING_SERVICE_URL=http://collabute-meeting-service.railway.internal:3001

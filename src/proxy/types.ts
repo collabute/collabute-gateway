@@ -15,4 +15,8 @@ export interface ProxyContext {
   userEmail?: string;
   userName?: string;
   organizationName?: string;
+  /** User role in the organization */
+  userRole?: string;
+  /** User permissions (comma-separated for header transport) */
+  userPermissions?: string;
 }

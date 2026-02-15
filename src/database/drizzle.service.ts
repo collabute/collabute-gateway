@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
-import { initializeDatabase, getDatabase, getPool, type Database } from './pool';
+import { initializeDatabase, getPool, type Database } from './pool';
 
 @Injectable()
 export class DrizzleService implements OnModuleInit, OnModuleDestroy {

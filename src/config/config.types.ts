@@ -9,10 +9,17 @@ export const ConfigSchema = z.object({
   WORKOS_API_KEY: z.string().min(1),
   WORKOS_CLIENT_ID: z.string().min(1),
   WORKOS_COOKIE_PASSWORD: z.string().min(32),
+  WORKOS_WEBHOOK_SECRET: z.string().min(1),
+  WORKOS_ACTIONS_SECRET: z.string().min(1),
+  BLOCKED_EMAIL_DOMAINS: z
+    .string()
+    .default(
+      'gmail.com,googlemail.com,outlook.com,hotmail.com,live.com,yahoo.com,icloud.com,me.com,mac.com,protonmail.com,aol.com,mail.com,zoho.com,yandex.com,gmx.com',
+    ),
 
   // Legacy support - will be overridden by routes.json
-  BACKEND_URL: z.string().url().default('http://localhost:3000'),
   BACKEND_TIMEOUT: z.string().default('30000').transform(Number),
+  BACKEND_URL: z.string().url().default('http://localhost:3000'),
 
   // Service URLs (optional - defaults are in routes.json)
   MEETING_SERVICE_URL: z.string().url().optional(),
@@ -21,6 +28,7 @@ export const ConfigSchema = z.object({
 
   FRONTEND_URL: z.string().url().optional(),
   APP_URL: z.string().url().optional(),
+  LANDING_URL: z.string().url().default('https://collabute.ai'),
 
   // Internal service authentication (for service-to-service calls)
   INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
@@ -31,6 +39,35 @@ export const ConfigSchema = z.object({
 
   // Redis (for integration codes, caching)
   REDIS_URL: z.string().url().optional(),
+
+  // Neo4j (for context graph)
+  NEO4J_URI: z.string().optional(),
+  NEO4J_USERNAME: z.string().optional(),
+  NEO4J_PASSWORD: z.string().optional(),
+
+  // OpenAI (for embeddings)
+  OPENAI_API_KEY: z.string().min(1).optional(),
+
+  // AI Gateway (for AI service calls)
+  AI_GATEWAY_API_KEY: z.string().optional(),
+
+  // S3 Storage (for file uploads)
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().optional(),
+  S3_ACCESS_KEY: z.string().optional(),
+  S3_SECRET_KEY: z.string().optional(),
+  S3_FEEDBACK_BUCKET: z.string().optional(),
+  S3_PUBLIC_URL: z.string().url().optional(),
+
+  // API URL (for external API calls)
+  API_URL: z.string().url().optional(),
+
+  // Token encryption (shared with task-service — must use same key)
+  ENCRYPTION_KEY: z.string().min(32),
+
+  // Linear OAuth (shared between user integration and agent)
+  LINEAR_CLIENT_ID: z.string().optional(),
+  LINEAR_CLIENT_SECRET: z.string().optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });

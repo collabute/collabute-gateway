@@ -3,7 +3,10 @@ import { UnauthorizedException, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from './auth.guard';
 import { SessionExtractionService } from '@/session/services/session-extraction.service';
-import { SESSION_VALIDATOR, SESSION_ENRICHER } from '@/session/interfaces/session-validator.interface';
+import {
+  SESSION_VALIDATOR,
+  SESSION_ENRICHER,
+} from '@/session/interfaces/session-validator.interface';
 import { ROUTE_REGISTRY } from '@/routing/interfaces/route-registry.interface';
 
 describe('AuthGuard', () => {
@@ -28,6 +31,7 @@ describe('AuthGuard', () => {
           provide: SessionExtractionService,
           useValue: {
             extractSessionToken: jest.fn(),
+            extractSessionTokenWithSource: jest.fn(),
           },
         },
         {
@@ -84,7 +88,7 @@ describe('AuthGuard', () => {
     const mockContext = createMockContext('/api/protected');
     (reflector.getAllAndOverride as jest.Mock).mockReturnValue(false);
     routeRegistry.isPublicRoute.mockReturnValue(false);
-    sessionExtraction.extractSessionToken.mockReturnValue(undefined);
+    sessionExtraction.extractSessionTokenWithSource.mockReturnValue(undefined);
 
     await expect(guard.canActivate(mockContext)).rejects.toThrow(UnauthorizedException);
     await expect(guard.canActivate(mockContext)).rejects.toThrow('No session provided');
@@ -94,7 +98,10 @@ describe('AuthGuard', () => {
     const mockContext = createMockContext('/api/protected');
     (reflector.getAllAndOverride as jest.Mock).mockReturnValue(false);
     routeRegistry.isPublicRoute.mockReturnValue(false);
-    sessionExtraction.extractSessionToken.mockReturnValue('invalid-token');
+    sessionExtraction.extractSessionTokenWithSource.mockReturnValue({
+      token: 'invalid-token',
+      source: 'bearer',
+    });
     sessionValidator.validateSession.mockResolvedValue(null);
 
     await expect(guard.canActivate(mockContext)).rejects.toThrow(UnauthorizedException);
@@ -105,7 +112,10 @@ describe('AuthGuard', () => {
     const mockContext = createMockContext('/api/protected');
     (reflector.getAllAndOverride as jest.Mock).mockReturnValue(false);
     routeRegistry.isPublicRoute.mockReturnValue(false);
-    sessionExtraction.extractSessionToken.mockReturnValue('valid-token');
+    sessionExtraction.extractSessionTokenWithSource.mockReturnValue({
+      token: 'valid-token',
+      source: 'bearer',
+    });
     sessionValidator.validateSession.mockResolvedValue({
       id: 'user-123',
       workosId: 'workos-123',
@@ -155,7 +165,10 @@ describe('AuthGuard', () => {
 
     (reflector.getAllAndOverride as jest.Mock).mockReturnValue(false);
     routeRegistry.isPublicRoute.mockReturnValue(false);
-    sessionExtraction.extractSessionToken.mockReturnValue('valid-token');
+    sessionExtraction.extractSessionTokenWithSource.mockReturnValue({
+      token: 'valid-token',
+      source: 'bearer',
+    });
     sessionValidator.validateSession.mockResolvedValue({
       id: 'user-123',
       workosId: 'workos-123',

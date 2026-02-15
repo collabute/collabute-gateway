@@ -1,0 +1,107 @@
+# Gateway Environment Variables
+
+## Build-Time Requirements
+
+**No environment variables are required during build.**
+
+The build process (`bun run build`) only compiles TypeScript and doesn't access environment variables. The Dockerfile doesn't require any env vars during the build stage.
+
+## Runtime Requirements
+
+Environment variables are validated when the application starts (via `ConfigService`), not during build.
+
+### Required Environment Variables
+
+These must be set for the application to start successfully:
+
+1. **`DATABASE_URL`** (required)
+   - PostgreSQL connection string
+   - Example: `postgresql://user:password@host:5432/database`
+
+2. **`WORKOS_API_KEY`** (required)
+   - WorkOS API key for authentication
+   - Example: `sk_test_...` or `sk_live_...`
+
+3. **`WORKOS_CLIENT_ID`** (required)
+   - WorkOS client ID
+   - Example: `client_...`
+
+4. **`WORKOS_COOKIE_PASSWORD`** (required, minimum 32 characters)
+   - Password for encrypting session cookies
+   - Must be at least 32 characters long
+
+5. **`WORKOS_WEBHOOK_SECRET`** (required)
+   - WorkOS webhook signing secret for verifying webhook requests
+   - Example: `whsec_...`
+
+### Optional Environment Variables
+
+These have defaults or are only needed for specific features:
+
+#### Service URLs (optional - defaults in routes.json)
+- `MEETING_SERVICE_URL` - URL for meeting service
+- `TASK_SERVICE_URL` - URL for task service
+- `COMMUNICATION_SERVICE_URL` - URL for communication service
+
+#### Application URLs (optional)
+- `FRONTEND_URL` - Frontend URL for CORS (defaults if not set)
+- `APP_URL` - Gateway's own URL for OAuth callbacks (defaults if not set)
+
+#### Legacy Configuration (optional, has defaults)
+- `BACKEND_URL` - Legacy backend URL (default: `http://localhost:3000`)
+- `BACKEND_TIMEOUT` - Request timeout in ms (default: `30000`)
+
+#### Internal Service Authentication (optional)
+- `INTERNAL_SERVICE_KEY` - Shared secret for service-to-service auth (min 32 chars)
+
+#### Google OAuth (optional - only if using calendar integration)
+- `GOOGLE_CLIENT_ID` - Google OAuth client ID
+- `GOOGLE_CLIENT_SECRET` - Google OAuth client secret
+
+#### Redis (optional - only if using Redis features)
+- `REDIS_URL` - Redis connection URL
+
+#### Neo4j (optional - only if using context graph)
+- `NEO4J_URI` - Neo4j connection URI
+- `NEO4J_USERNAME` - Neo4j username
+- `NEO4J_PASSWORD` - Neo4j password
+
+#### OpenAI (optional - only if using embeddings)
+- `OPENAI_API_KEY` - OpenAI API key for embeddings
+
+#### AI Gateway (optional - only if using AI Gateway)
+- `AI_GATEWAY_API_KEY` - AI Gateway API key
+
+#### S3 Storage (optional - only if using file uploads)
+- `S3_ENDPOINT` - S3 endpoint URL
+- `S3_REGION` - S3 region (default: `auto`)
+- `S3_ACCESS_KEY` - S3 access key ID
+- `S3_SECRET_KEY` - S3 secret access key
+- `S3_FEEDBACK_BUCKET` - S3 bucket name (default: `feedback-attachments`)
+- `S3_PUBLIC_URL` - Public URL base for S3 files
+
+#### API URL (optional)
+- `API_URL` - External API URL for API calls
+
+#### Logging (optional, has default)
+- `LOG_LEVEL` - Log level: `fatal`, `error`, `warn`, `info`, `debug`, `trace` (default: `info`)
+
+#### Environment (optional, has default)
+- `NODE_ENV` - Environment: `development`, `production`, `test` (default: `development`)
+- `PORT` - Port to listen on (default: `8080`)
+
+## Railway Deployment
+
+For Railway deployment, you only need to set the **5 required variables**:
+
+1. `DATABASE_URL` - Railway will auto-provision this if you add a PostgreSQL service
+2. `WORKOS_API_KEY` - Your WorkOS API key
+3. `WORKOS_CLIENT_ID` - Your WorkOS client ID
+4. `WORKOS_COOKIE_PASSWORD` - A secure 32+ character password
+5. `WORKOS_WEBHOOK_SECRET` - WorkOS webhook signing secret
+
+All other variables are optional and only needed if you're using those specific features.
+
+## Validation
+
+The application validates all environment variables at startup using Zod schema validation. If any required variable is missing or invalid, the application will fail to start with a clear error message listing the validation issues.

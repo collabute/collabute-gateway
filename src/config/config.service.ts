@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { loadEnv } from './env';
 import { ConfigSchema, type Config } from './config.types';
 
 @Injectable()
@@ -6,12 +7,11 @@ export class ConfigService {
   private readonly config: Config;
 
   constructor() {
+    loadEnv();
     const result = ConfigSchema.safeParse(process.env);
 
     if (!result.success) {
-      const errors = result.error.errors.map(
-        (err) => `${err.path.join('.')}: ${err.message}`,
-      );
+      const errors = result.error.errors.map((err) => `${err.path.join('.')}: ${err.message}`);
       throw new Error(`Configuration validation failed:\n${errors.join('\n')}`);
     }
 

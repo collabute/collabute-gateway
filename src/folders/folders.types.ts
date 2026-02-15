@@ -3,7 +3,10 @@ import { z } from 'zod';
 // Create folder request
 export const createFolderSchema = z.object({
   name: z.string().min(1).max(100),
-  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default('#3B82F6'),
+  color: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/)
+    .default('#3B82F6'),
   icon: z.string().max(50).optional(),
 });
 
@@ -12,7 +15,10 @@ export type CreateFolderDto = z.infer<typeof createFolderSchema>;
 // Update folder request
 export const updateFolderSchema = z.object({
   name: z.string().min(1).max(100).optional(),
-  color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9A-Fa-f]{6}$/)
+    .optional(),
   icon: z.string().max(50).nullable().optional(),
   sortOrder: z.number().int().min(0).optional(),
 });

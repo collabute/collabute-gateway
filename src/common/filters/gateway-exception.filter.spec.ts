@@ -25,12 +25,13 @@ describe('GatewayExceptionFilter', () => {
     };
   });
 
-  const createMockHost = (): ArgumentsHost => ({
-    switchToHttp: () => ({
-      getResponse: () => mockResponse,
-      getRequest: () => mockRequest,
-    }),
-  }) as never;
+  const createMockHost = (): ArgumentsHost =>
+    ({
+      switchToHttp: () => ({
+        getResponse: () => mockResponse,
+        getRequest: () => mockRequest,
+      }),
+    }) as never;
 
   it('should be defined', () => {
     expect(filter).toBeDefined();

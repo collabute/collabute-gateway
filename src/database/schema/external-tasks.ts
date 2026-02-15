@@ -1,13 +1,5 @@
 import { relations } from 'drizzle-orm';
-import {
-  index,
-  integer,
-  jsonb,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-} from 'drizzle-orm/pg-core';
+import { index, integer, jsonb, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
 import {
   taskProviderTypeEnum,
   normalizedTaskStatusEnum,
@@ -43,14 +35,14 @@ export const externalTasks = pgTable(
     // User mappings
     assigneeUserId: text('assignee_user_id'), // Platform user (if mapped)
     assigneeExternalId: text('assignee_external_id'), // Provider user ID
+    assigneeName: text('assignee_name'), // Display name from provider
+    assigneeAvatarUrl: text('assignee_avatar_url'), // Avatar URL from provider
     reporterExternalId: text('reporter_external_id'),
 
     dueDate: timestamp('due_date', { withTimezone: true }),
 
     // Provider-specific data (labels, custom fields, comments, etc.)
-    providerMetadata: jsonb('provider_metadata').$type<
-      Record<string, unknown>
-    >(),
+    providerMetadata: jsonb('provider_metadata').$type<Record<string, unknown>>(),
 
     // Sync tracking
     syncDirection: text('sync_direction')
@@ -67,9 +59,7 @@ export const externalTasks = pgTable(
     externalCreatedAt: timestamp('external_created_at', { withTimezone: true }),
     externalUpdatedAt: timestamp('external_updated_at', { withTimezone: true }),
 
-    createdAt: timestamp('created_at', { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -83,16 +73,16 @@ export const externalTasks = pgTable(
       table.externalId,
     ),
     orgIdIdx: index('external_tasks_org_id_idx').on(table.organizationId),
-    connectionIdIdx: index('external_tasks_connection_id_idx').on(
-      table.connectionId,
-    ),
+    connectionIdIdx: index('external_tasks_connection_id_idx').on(table.connectionId),
     statusIdx: index('external_tasks_status_idx').on(table.status),
     assigneeIdx: index('external_tasks_assignee_idx').on(table.assigneeUserId),
-    internalTaskIdx: index('external_tasks_internal_task_idx').on(
-      table.internalTaskId,
-    ),
-    externalKeyIdx: index('external_tasks_external_key_idx').on(
-      table.externalKey,
+    internalTaskIdx: index('external_tasks_internal_task_idx').on(table.internalTaskId),
+    externalKeyIdx: index('external_tasks_external_key_idx').on(table.externalKey),
+    // Composite index for the primary filtered query pattern
+    orgStatusUpdatedIdx: index('external_tasks_org_status_updated_idx').on(
+      table.organizationId,
+      table.status,
+      table.externalUpdatedAt,
     ),
   }),
 );
