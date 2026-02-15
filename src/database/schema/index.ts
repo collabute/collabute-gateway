@@ -24,4 +24,5 @@ export * from './feedback';
 export * from './feedback-integrations';
 export * from './product-insights';
 export * from './build-recommendations';
+export * from './referrals';
 export { createId } from './utils';

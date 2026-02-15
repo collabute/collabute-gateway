@@ -1,3 +1,5 @@
+# Run from collabute-gateway: docker compose -f docker-compose.local.yml up --build
+# Requires INTERNAL_SERVICE_KEY in .env (min 32 chars) for service-to-service auth
 services:
   gateway:
     build:
@@ -19,7 +21,8 @@ services:
       - COMMUNICATION_SERVICE_URL=http://communication:3002
       - APP_URL=http://localhost:8080
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-ku5UgPXUzn8PLVJ2zYogClsHEaQnKDwZBckDG/KTqJo=}
-      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      # Set in .env or .env.development (min 32 chars)
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       # Override with host env vars if needed (takes precedence over env_file)
       - WORKOS_API_KEY=${WORKOS_API_KEY}
       - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
@@ -29,9 +32,6 @@ services:
       - REDIS_URL=${REDIS_URL}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
-    volumes:
-      - .:/app
-      - /app/node_modules
     networks:
       - collabute-local
     depends_on:
@@ -43,7 +43,7 @@ services:
         condition: service_started
       communication:
         condition: service_started
-    command: ["bun", "run", "start:dev"]
+    command: ["bun", "src/main.ts"]
 
   inngest:
     image: inngest/inngest:latest
@@ -78,7 +78,7 @@ services:
       - PORT=3001
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - API_GATEWAY_URL=http://gateway:8080
-      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
       - REDIS_URL=redis://redis:6379
@@ -112,7 +112,7 @@ services:
       - PORT=3004
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - APP_URL=http://localhost:8080
-      - INTERNAL_SERVICE_KEY=Collabute2026SecureInternalKey!!
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
     env_file:
@@ -142,6 +142,7 @@ services:
       - NODE_ENV=development
       - PORT=3002
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
+      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
     env_file:
       - ../collabute-communication-service/.env
     networks:

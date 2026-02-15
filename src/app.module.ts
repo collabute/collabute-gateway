@@ -24,6 +24,7 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { ProductInsightsModule } from './product-insights/product-insights.module';
 import { BuildRecommendationsModule } from './build-recommendations/build-recommendations.module';
 import { LinearModule } from './linear/linear.module';
+import { ReferralModule } from './referral/referral.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { LinearModule } from './linear/linear.module';
     ProductInsightsModule, // Product insights dashboard, pain points, feature requests, trends
     BuildRecommendationsModule, // Build recommendations generation and management
     LinearModule, // Unified Linear OAuth (user + agent) and webhook handler
+    ReferralModule, // Referral program and credits
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

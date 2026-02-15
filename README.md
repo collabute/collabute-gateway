@@ -74,33 +74,28 @@ BACKEND_TIMEOUT=30000
 ## Gateway Service Workflow
 
 Request
-  ↓
+↓
 LoggingInterceptor (logs incoming request)
-  ↓
+↓
 CorsInterceptor (sets CORS headers)
-  ↓
+↓
 AuthGuard
-  ├→ StaticRouteRegistryService (checks if route is public)
-  ├→ SessionExtractionService (extracts token from cookie/header)
-  ├→ WorkOSSessionValidatorService
-  │   └→ DrizzleService (queries users table)
-  └→ SessionEnricherService
-      └→ DrizzleService (queries users, slackIdentities, member tables)
-  ↓
+├→ StaticRouteRegistryService (checks if route is public)
+├→ SessionExtractionService (extracts token from cookie/header)
+├→ WorkOSSessionValidatorService
+│ └→ DrizzleService (queries users table)
+└→ SessionEnricherService
+└→ DrizzleService (queries users, slackIdentities, member tables)
+↓
 GatewayController
-  ↓
+↓
 HttpProxyService
-  ├→ StaticRouteRegistryService (gets backend URL & timeout)
-  └→ fetch() to backend service
-  ↓
+├→ StaticRouteRegistryService (gets backend URL & timeout)
+└→ fetch() to backend service
+↓
 Response
-  ↓
+↓
 LoggingInterceptor (logs response with duration)
-
-
-
-
-
 
 ## Running the Gateway
 
@@ -208,6 +203,7 @@ bun run test:e2e
 ### Public Routes
 
 Configured in `src/routing/config/routes.json`:
+
 - `/health`, `/healthz`, `/gateway-health`
 - `/api/auth/*` (all auth endpoints)
 - OAuth callbacks

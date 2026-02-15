@@ -27,7 +27,8 @@
     "/api/linear/agent/webhook",
     "/api/inngest",
     "/api/webhooks/linear",
-    "/api/webhooks/workos"
+    "/api/webhooks/workos",
+    "/api/share/*"
   ],
   "services": {
     "meeting": {
@@ -47,6 +48,10 @@
     }
   },
   "routes": [
+    {
+      "pattern": "/api/share*",
+      "service": "meeting"
+    },
     {
       "pattern": "/api/meetings*",
       "service": "meeting"

@@ -22,7 +22,7 @@ FROM oven/bun:1-slim AS production
 WORKDIR /app
 
 # Copy package files
-COPY package.json ./
+COPY package.json bun.lock* ./
 
 # Copy node_modules from builder stage (avoids lockfile issues with --production)
 COPY --from=builder /app/node_modules ./node_modules

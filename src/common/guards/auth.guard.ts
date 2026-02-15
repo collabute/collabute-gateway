@@ -50,6 +50,9 @@ export class AuthGuard implements CanActivate {
     );
 
     if (isPublic || isPublicRoute) {
+      // Best-effort session extraction for public routes (e.g. private share links)
+      // If a valid session exists, attach user context; otherwise continue anonymously
+      await this.tryAttachUserContext(request);
       return true;
     }
 
@@ -102,5 +105,26 @@ export class AuthGuard implements CanActivate {
     request.user = enrichedUser;
 
     return true;
+  }
+
+  /** Attempt to extract and attach user context without throwing on failure */
+  private async tryAttachUserContext(request: Request): Promise<void> {
+    try {
+      const extraction = this.sessionExtraction.extractSessionTokenWithSource(request);
+      if (!extraction) return;
+
+      const sessionUser = await this.sessionValidator.validateSession(extraction.token);
+      if (!sessionUser) return;
+
+      const enrichedUser = await this.sessionEnricher.enrichUser(sessionUser);
+      if (!enrichedUser) return;
+
+      request.user = enrichedUser;
+      this.logger.debug(
+        `Optional auth: attached user ${enrichedUser.id} on public route ${request.path}`,
+      );
+    } catch {
+      // Silently continue — public route does not require auth
+    }
   }
 }

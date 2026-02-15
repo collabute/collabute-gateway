@@ -1,6 +1,7 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
 import { pgTable, text, timestamp, boolean, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { createId } from './utils';
+import { referral } from './referrals';
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -9,6 +10,7 @@ export const user = pgTable('user', {
   emailVerified: boolean('email_verified').default(false).notNull(),
   image: text('image'),
   jobTitle: text('job_title'),
+  referralCode: text('referral_code').unique(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
     .defaultNow()
@@ -156,6 +158,8 @@ export const userRelations = relations(user, ({ one, many }) => ({
   assignedTasks: many(tasks, { relationName: 'taskAssignee' }),
   createdTasks: many(tasks, { relationName: 'taskCreator' }),
   meetingParticipants: many(meetingParticipants),
+  referralsMade: many(referral, { relationName: 'referrer' }),
+  referredBy: many(referral, { relationName: 'referred' }),
 }));
 
 import { slackIdentities } from './slack';

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "nest build",
     "start": "nest start",
-    "start:dev": "nest start --watch",
+    "start:dev": "nest start",
     "start:debug": "nest start --debug --watch",
     "start:prod": "sh scripts/start.sh",
     "local:dev": "ENV_FILE=.env.development NODE_ENV=development bun run start:dev",

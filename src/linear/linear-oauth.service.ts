@@ -154,8 +154,11 @@ export class LinearOAuthService {
       ? new Date(Date.now() + tokenData.expires_in * 1000)
       : new Date(Date.now() + 10 * 365 * 24 * 60 * 60 * 1000);
 
-    // Encrypt token for storage
+    // Encrypt tokens for storage
     const encryptedToken = this.tokenEncryption.encrypt(tokenData.access_token);
+    const encryptedRefreshToken = tokenData.refresh_token
+      ? this.tokenEncryption.encrypt(tokenData.refresh_token)
+      : null;
 
     if (existingWorkspace) {
       await this.drizzle.db
@@ -163,6 +166,7 @@ export class LinearOAuthService {
         .set({
           linearOrganizationName: linearOrg.name,
           accessToken: encryptedToken,
+          ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
           tokenExpiresAt,
         })
         .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id));
@@ -171,6 +175,7 @@ export class LinearOAuthService {
         linearOrganizationId: linearOrg.id,
         linearOrganizationName: linearOrg.name,
         accessToken: encryptedToken,
+        refreshToken: encryptedRefreshToken,
         tokenExpiresAt,
         organizationId: state.organizationId,
       });
@@ -196,6 +201,7 @@ export class LinearOAuthService {
         .update(taskProviderConnections)
         .set({
           accessToken: encryptedToken,
+          ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
           tokenExpiresAt,
           providerWorkspaceName: linearOrg.name,
         })
@@ -208,6 +214,7 @@ export class LinearOAuthService {
           providerWorkspaceId: linearOrg.id,
           providerWorkspaceName: linearOrg.name,
           accessToken: encryptedToken,
+          refreshToken: encryptedRefreshToken,
           tokenExpiresAt,
           organizationId: state.organizationId,
           installerUserId: state.userId,

@@ -4,6 +4,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
 import { UserActionService } from '@/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
+import { ReferralService } from '@/referral/referral.service';
 import { user, organization, member, createId } from '@/database/schema';
 import { eq } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
@@ -39,6 +40,7 @@ export class OnboardingService {
     private readonly configService: ConfigService,
     private readonly userActionService: UserActionService,
     private readonly jitProvisioning: JITProvisioningService,
+    private readonly referralService: ReferralService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -99,6 +101,17 @@ export class OnboardingService {
     // Create Neo4j nodes
     await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
     await this.userActionService.ensureUserNode(userId, updatedUser.email, updatedUser.name, orgId);
+
+    // Process referral reward if referred via code
+    if (dto.referralCode) {
+      try {
+        await this.referralService.trackReferralSignup(dto.referralCode, resolvedUserId);
+        await this.referralService.completeOnboardingReward(resolvedUserId, orgId);
+        this.logger.log(`Referral reward processed for code ${dto.referralCode}`);
+      } catch (error) {
+        this.logger.warn(`Referral processing failed for code ${dto.referralCode}: ${error}`);
+      }
+    }
 
     this.logger.log(`Onboarding completed for user ${userId}`);
 

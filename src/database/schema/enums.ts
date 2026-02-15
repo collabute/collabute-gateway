@@ -113,6 +113,22 @@ export const meetingQualityScoreEnum = pgEnum('MeetingQualityScore', [
 
 export const triageTierEnum = pgEnum('TriageTier', ['critical', 'should-do', 'nice-to-have']);
 
+export const referralStatusEnum = pgEnum('ReferralStatus', [
+  'PENDING',
+  'ONBOARDED',
+  'CONVERTED',
+  'EXPIRED',
+]);
+
+export const creditTransactionTypeEnum = pgEnum('CreditTransactionType', [
+  'REFERRAL_SIGNUP',
+  'REFERRAL_CONVERSION',
+  'INVITEE_BONUS',
+  'MANUAL_ADJUSTMENT',
+  'CREDIT_USED',
+  'CREDIT_EXPIRED',
+]);
+
 // TypeScript types from enums
 export type MeetingSource = (typeof meetingSourceEnum.enumValues)[number];
 export type MeetingStatus = (typeof meetingStatusEnum.enumValues)[number];
@@ -131,3 +147,5 @@ export type UserNotificationType = (typeof userNotificationTypeEnum.enumValues)[
 export type NotificationSourceType = (typeof notificationSourceTypeEnum.enumValues)[number];
 export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[number];
 export type TriageTier = (typeof triageTierEnum.enumValues)[number];
+export type ReferralStatus = (typeof referralStatusEnum.enumValues)[number];
+export type CreditTransactionType = (typeof creditTransactionTypeEnum.enumValues)[number];

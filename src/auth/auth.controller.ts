@@ -292,14 +292,15 @@ export class AuthController {
 
       const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
-      let successUrl = `collabute://auth/callback?token=${tokenData.access_token}&user=${encodedUser}`;
+      // URL-encode tokens to prevent deep link parsing issues
+      let successUrl = `collabute://auth/callback?token=${encodeURIComponent(tokenData.access_token)}&user=${encodedUser}`;
 
       if (tokenData.refresh_token) {
-        successUrl += `&refresh_token=${tokenData.refresh_token}`;
+        successUrl += `&refresh_token=${encodeURIComponent(tokenData.refresh_token)}`;
       }
 
       this.logger.log(
-        `Auth success: ${sessionUserInfo.email}, needsOnboarding: ${needsOnboarding}`,
+        `Auth success: ${sessionUserInfo.email}, hasRefreshToken: ${!!tokenData.refresh_token}, needsOnboarding: ${needsOnboarding}`,
       );
       return response.redirect(successUrl);
     } catch (err) {
