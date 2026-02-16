@@ -25,6 +25,7 @@ import { ProductInsightsModule } from './product-insights/product-insights.modul
 import { BuildRecommendationsModule } from './build-recommendations/build-recommendations.module';
 import { LinearModule } from './linear/linear.module';
 import { ReferralModule } from './referral/referral.module';
+import { BillingModule } from './billing/billing.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { ReferralModule } from './referral/referral.module';
     BuildRecommendationsModule, // Build recommendations generation and management
     LinearModule, // Unified Linear OAuth (user + agent) and webhook handler
     ReferralModule, // Referral program and credits
+    BillingModule, // Stripe subscriptions per organization
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

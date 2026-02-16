@@ -72,7 +72,7 @@ export class VercelAiService {
     const { output } = await generateText({
       model,
       messages: request.messages,
-      // @ts-expect-error - AI SDK has deep type instantiation that TypeScript struggles with
+      // @ts-ignore - AI SDK generic depth exceeds TypeScript recursion limits
       output: Output.object({ schema: request.schema }),
       temperature: request.temperature,
     });

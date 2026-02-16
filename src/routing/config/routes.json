@@ -29,6 +29,7 @@
     "/api/inngest",
     "/api/webhooks/linear",
     "/api/webhooks/workos",
+    "/api/webhooks/stripe",
     "/api/share/*"
   ],
   "services": {
