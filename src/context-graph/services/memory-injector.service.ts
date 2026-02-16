@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import neo4j from 'neo4j-driver';
 import { Neo4jService } from '../neo4j.service';
 import { RedisService } from '@/redis/redis.service';
 import { OrgContextService, type OrganizationContextData } from './org-context.service';
@@ -573,7 +574,7 @@ export class MemoryInjectorService {
         ORDER BY d.madeAt DESC
         LIMIT $limit
         `,
-        { orgId, days: days.toString(), limit },
+        { orgId, days: days.toString(), limit: neo4j.int(limit) },
       );
 
       return result.records.map((r) => {
@@ -612,7 +613,7 @@ export class MemoryInjectorService {
         ORDER BY score DESC
         LIMIT $limit
         `,
-        { orgId, embedding, k: limit * 2, limit },
+        { orgId, embedding, k: neo4j.int(limit * 2), limit: neo4j.int(limit) },
       );
 
       return result.records.map((r) => {
@@ -653,7 +654,7 @@ export class MemoryInjectorService {
         ORDER BY score DESC
         LIMIT $limit
         `,
-        { orgId, embedding, k: limit * 2, limit, tiers },
+        { orgId, embedding, k: neo4j.int(limit * 2), limit: neo4j.int(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -690,7 +691,7 @@ export class MemoryInjectorService {
         ORDER BY m.startTime DESC
         LIMIT $limit
         `,
-        { orgId, limit, tiers },
+        { orgId, limit: neo4j.int(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -727,7 +728,7 @@ export class MemoryInjectorService {
         ORDER BY m.startTime DESC
         LIMIT $limit
         `,
-        { orgId, limit, tiers },
+        { orgId, limit: neo4j.int(limit), tiers },
       );
 
       return result.records.map((r) => r.get('title') as string);
@@ -756,7 +757,7 @@ export class MemoryInjectorService {
         ORDER BY mentions DESC
         LIMIT $limit
         `,
-        { orgId, limit, tiers },
+        { orgId, limit: neo4j.int(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -787,7 +788,7 @@ export class MemoryInjectorService {
         ORDER BY t.createdAt DESC
         LIMIT $limit
         `,
-        { userId, orgId, limit },
+        { userId, orgId, limit: neo4j.int(limit) },
       );
 
       return result.records.map((r) => {
@@ -818,7 +819,7 @@ export class MemoryInjectorService {
         ORDER BY t.createdAt DESC
         LIMIT $limit
         `,
-        { orgId, limit },
+        { orgId, limit: neo4j.int(limit) },
       );
 
       return result.records.map((r) => {

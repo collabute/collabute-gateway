@@ -79,6 +79,7 @@ services:
       - PORT=3001
       - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
       - API_GATEWAY_URL=http://gateway:8080
+      - TASK_SERVICE_URL=http://task:3004
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
