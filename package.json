@@ -4,7 +4,7 @@
   "description": "API Gateway for Collabute AI",
   "main": "dist/main.js",
   "scripts": {
-    "build": "nest build && tsc-alias -p tsconfig.json",
+    "build": "bun tsc --noEmit && nest build && tsc-alias -p tsconfig.json",
     "start": "nest start",
     "start:dev": "nest start",
     "start:debug": "nest start --debug --watch",
@@ -54,6 +54,7 @@
     "pino-pretty": "^11.0.0",
     "postgres": "^3.4.4",
     "reflect-metadata": "^0.2.0",
+    "stripe": "^18.5.0",
     "rxjs": "^7.8.1",
     "uuid": "^9.0.1",
     "ws": "^8.18.3",

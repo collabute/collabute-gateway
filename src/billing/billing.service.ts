@@ -1,15 +1,10 @@
-import {
-  Injectable,
-  Logger,
-  ForbiddenException,
-  BadRequestException,
-} from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, BadRequestException } from '@nestjs/common';
 import Stripe from 'stripe';
 import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
 import type { Config } from '@/config/config.types';
-import { organizationBilling } from '@/database/schema';
+import { organizationBilling } from '@/database/schema/billing';
 import { eq } from 'drizzle-orm';
 
 export interface BillingStatus {
@@ -30,7 +25,9 @@ export class BillingService {
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
   ) {
-    const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as string | undefined;
+    const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
+      | string
+      | undefined;
     const priceId = this.configService.get('STRIPE_PRICE_ID' as keyof Config) as string | undefined;
     this.stripe = secretKey
       ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' })
@@ -96,10 +93,7 @@ export class BillingService {
     return { url: session.url };
   }
 
-  async createPortalSession(
-    organizationId: string,
-    returnUrl: string,
-  ): Promise<{ url: string }> {
+  async createPortalSession(organizationId: string, returnUrl: string): Promise<{ url: string }> {
     const stripe = this.getStripe();
     const [billing] = await this.drizzle.db
       .select({ stripeCustomerId: organizationBilling.stripeCustomerId })
@@ -190,7 +184,9 @@ export class BillingService {
 
     const targetOrgId = metadataOrgId ?? billingBySub?.organizationId;
     if (!targetOrgId) {
-      this.logger.warn('Subscription updated but no org found', { subscriptionId: subscription.id });
+      this.logger.warn('Subscription updated but no org found', {
+        subscriptionId: subscription.id,
+      });
       return;
     }
 
@@ -215,7 +211,9 @@ export class BillingService {
       .limit(1);
 
     if (!billing) {
-      this.logger.warn('Subscription deleted but not found in DB', { subscriptionId: subscription.id });
+      this.logger.warn('Subscription deleted but not found in DB', {
+        subscriptionId: subscription.id,
+      });
       return;
     }
 
