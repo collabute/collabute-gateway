@@ -267,7 +267,7 @@ export class OnboardingService {
   }
 
   /**
-   * Create org in WorkOS + local DB, add user as admin member.
+   * Create org in WorkOS + local DB, add user as owner member.
    * workosUserId: for WorkOS API; resolvedUserId: for local member (FK to user table).
    */
   private async createOrganizationForUser(
@@ -290,7 +290,7 @@ export class OnboardingService {
     await this.workos.userManagement.createOrganizationMembership({
       userId: workosUserId,
       organizationId: workosOrg.id,
-      roleSlug: 'admin',
+      roleSlug: 'owner',
     });
     this.logger.log(`Created WorkOS membership for user ${workosUserId} in org ${workosOrg.id}`);
 
@@ -305,7 +305,7 @@ export class OnboardingService {
     await this.drizzle.db.insert(member).values({
       userId: resolvedUserId,
       organizationId: workosOrg.id,
-      role: 'admin',
+      role: 'owner',
     });
 
     return workosOrg.id;
