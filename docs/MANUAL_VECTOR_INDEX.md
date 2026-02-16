@@ -5,6 +5,7 @@ IVFFlat indexes require ~60MB `maintenance_work_mem` during creation. Railway's 
 ## When to Add
 
 Add the index when:
+
 - The table has meaningful data (1000+ rows for feedback_items)
 - Semantic search performance matters
 - Your Postgres plan allows higher `maintenance_work_mem` (or run via Railway SQL with increased limits)

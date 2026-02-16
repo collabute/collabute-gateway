@@ -1,8 +1,5 @@
--- Migration: Update meeting_summaries embedding dimension to 1536
--- Description: Rebuild pgvector column and index for 1536-dim embeddings
-
-ALTER TABLE "meeting_summaries"
-  ALTER COLUMN "embedding" TYPE vector(1536) USING NULL;
-
+-- Migration: Remove embedding columns from meeting_summaries
+-- Embeddings stored in Neo4j only; Postgres storage removed.
 DROP INDEX IF EXISTS "meeting_summaries_embedding_idx";
--- IVFFlat index deferred (see docs/MANUAL_VECTOR_INDEX.md)
+ALTER TABLE "meeting_summaries" DROP COLUMN IF EXISTS "embedding";
+ALTER TABLE "meeting_summaries" DROP COLUMN IF EXISTS "embedding_model";
