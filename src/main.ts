@@ -4,19 +4,28 @@ import cookieParser from 'cookie-parser';
 import { json, Request, Response, NextFunction } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
+import { loadEnv } from './config/env';
 import { AppModule } from './app.module';
 import { ConfigService } from './config/config.service';
 import { WebSocketProxyService } from './proxy/services/websocket-proxy.service';
+
+loadEnv();
 
 interface RawBodyRequest extends IncomingMessage {
   rawBody?: Buffer;
 }
 
+const LOG_LEVEL = process.env.LOG_LEVEL ?? 'info';
+const nestLoggerLevels: readonly ('error' | 'warn' | 'log' | 'debug')[] =
+  LOG_LEVEL === 'debug' || LOG_LEVEL === 'trace'
+    ? ['error', 'warn', 'log', 'debug']
+    : ['error', 'warn', 'log'];
+
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
   const app = await NestFactory.create(AppModule, {
-    logger: ['error', 'warn', 'log', 'debug'],
+    logger: [...nestLoggerLevels],
     rawBody: true, // Enable raw body access
   });
 
@@ -59,7 +68,9 @@ async function bootstrap() {
 
   // Handle WebSocket upgrades
   server.on('upgrade', async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    logger.debug(`WebSocket upgrade request received: ${request.url}`);
+    if (LOG_LEVEL === 'debug' || LOG_LEVEL === 'trace') {
+      logger.debug(`WebSocket upgrade request received: ${request.url}`);
+    }
 
     try {
       // Note: For WebSocket, session validation would happen in the backend service

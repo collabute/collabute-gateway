@@ -11,7 +11,7 @@ Postgres embedding columns are kept temporarily for rollback. When confident:
 
 1. **feedback_items.embedding** – Drop after backfill validated and Neo4j search stable.
 2. **product_insights.embedding** – Not used for semantic search; drop if semantic search not planned.
-3. **meeting_summaries.embedding** – Meeting-service writes; gateway reads via Neo4j. Drop only if meeting-service stops storing embeddings in Postgres.
+3. **meeting_summaries.embedding** – ✅ Dropped (migration 0011). Meeting embeddings stored in Neo4j only.
 
 ## pgvector extension
 

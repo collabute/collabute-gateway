@@ -27,6 +27,7 @@ export class GoogleOAuthService {
   private readonly scopes = [
     'https://www.googleapis.com/auth/calendar', // Full calendar access
     'https://www.googleapis.com/auth/gmail.readonly', // Read emails
+    'https://www.googleapis.com/auth/gmail.send', // Send emails
     'https://www.googleapis.com/auth/userinfo.email',
   ];
 

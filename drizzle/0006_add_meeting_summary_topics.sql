@@ -1,1 +1,1 @@
-ALTER TABLE "meeting_summaries" ADD COLUMN "topics" jsonb;
+ALTER TABLE "meeting_summaries" ADD COLUMN IF NOT EXISTS "topics" jsonb;

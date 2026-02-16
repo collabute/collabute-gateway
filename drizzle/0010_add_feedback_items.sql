@@ -35,5 +35,4 @@ CREATE INDEX IF NOT EXISTS "feedback_items_submitted_at_idx" ON "feedback_items"
 CREATE INDEX IF NOT EXISTS "feedback_items_org_created_at_idx" ON "feedback_items" ("organization_id", "created_at");
 CREATE INDEX IF NOT EXISTS "feedback_items_source_id_idx" ON "feedback_items" ("source_id");
 
-CREATE INDEX IF NOT EXISTS "feedback_items_embedding_idx" ON "feedback_items"
-  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+-- IVFFlat index deferred (see docs/MANUAL_VECTOR_INDEX.md)
