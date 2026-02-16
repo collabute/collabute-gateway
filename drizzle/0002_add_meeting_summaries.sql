@@ -21,6 +21,5 @@ CREATE TABLE IF NOT EXISTS "meeting_summaries" (
 -- Indexes
 CREATE INDEX IF NOT EXISTS "meeting_summaries_transcription_id_idx" ON "meeting_summaries" ("transcription_id");
 
--- Vector similarity search index (IVFFlat for faster queries)
-CREATE INDEX IF NOT EXISTS "meeting_summaries_embedding_idx" ON "meeting_summaries"
-  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+-- IVFFlat index deferred: requires ~60MB maintenance_work_mem (Railway default 16MB).
+-- Add manually when table has data: see docs/MANUAL_VECTOR_INDEX.md

@@ -5,6 +5,7 @@ import { SessionModule } from '@/session/session.module';
 import { RoutingModule } from '@/routing/routing.module';
 import { TokenEncryptionService } from '@/common/services/token-encryption.service';
 import { LinearController } from './linear.controller';
+import { InternalLinearController } from './internal-linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
 import { LinearAgentService } from './linear-agent.service';
 import { LinearAgentActivityService } from './linear-agent-activity.service';
@@ -22,7 +23,7 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
  */
 @Module({
   imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule],
-  controllers: [LinearController],
+  controllers: [LinearController, InternalLinearController],
   providers: [
     TokenEncryptionService,
     LinearOAuthService,
