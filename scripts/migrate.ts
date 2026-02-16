@@ -48,10 +48,7 @@ async function runMigrations() {
     console.log('📂 Running migrations from ./drizzle');
 
     const db = drizzle(migrationClient);
-    await migrate(db, {
-      migrationsFolder: './drizzle',
-      migrationsSchema: 'public',
-    });
+    await migrate(db, { migrationsFolder: './drizzle' });
 
     console.log('✅ Migrations completed successfully');
 
