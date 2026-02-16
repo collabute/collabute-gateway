@@ -47,9 +47,10 @@ CREATE INDEX IF NOT EXISTS "org_activity_log_org_id_idx" ON "organization_activi
 CREATE INDEX IF NOT EXISTS "org_activity_log_created_at_idx" ON "organization_activity_log" ("created_at" DESC);
 CREATE INDEX IF NOT EXISTS "org_activity_log_resource_type_idx" ON "organization_activity_log" ("resource_type");
 
--- Backfill: Create org settings for existing organizations
+-- Backfill: Create org settings for existing organizations (idempotent)
 INSERT INTO "organization_settings" ("organization_id", "display_name")
-SELECT DISTINCT "organization_id", NULL
-FROM "member"
-WHERE "organization_id" IS NOT NULL
-ON CONFLICT ("organization_id") DO NOTHING;
+SELECT o."id", NULL
+FROM "organization" o
+WHERE NOT EXISTS (
+  SELECT 1 FROM "organization_settings" os WHERE os."organization_id" = o."id"
+);
