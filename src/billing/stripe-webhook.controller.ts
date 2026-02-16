@@ -57,7 +57,11 @@ export class StripeWebhookController {
 
     let event: Stripe.Event;
     try {
-      event = this.stripe.webhooks.constructEvent(payload, signatureHeader, this.webhookSecret);
+      event = await this.stripe.webhooks.constructEventAsync(
+        payload,
+        signatureHeader,
+        this.webhookSecret,
+      );
     } catch (err) {
       throw new BadRequestException(`Webhook signature verification failed: ${err}`);
     }
