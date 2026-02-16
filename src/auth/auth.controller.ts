@@ -260,6 +260,33 @@ export class AuthController {
             const reAuthUrl = `${appUrl}/api/auth/desktop/login?organization_id=${organizationId}`;
             return response.redirect(reAuthUrl);
           }
+        } else {
+          // No memberships: try to auto-add user to org matching their email domain.
+          // This mirrors web session behavior so desktop users follow the same org assignment policy.
+          const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
+            tokenData.user.id,
+            {
+              email: tokenData.user.email,
+              name:
+                [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') ||
+                null,
+              image: null,
+            },
+          );
+
+          if (domainMatch) {
+            organizationId = domainMatch.organizationId;
+            organizationName = domainMatch.organizationName;
+            this.logger.log(
+              `Auto-added user ${tokenData.user.id} to org ${organizationId} (domain match)`,
+            );
+
+            // Membership was created after token issuance, so request an org-scoped token.
+            if (!tokenHasOrgId) {
+              const reAuthUrl = `${appUrl}/api/auth/desktop/login?organization_id=${organizationId}`;
+              return response.redirect(reAuthUrl);
+            }
+          }
         }
       } catch (membershipError) {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
