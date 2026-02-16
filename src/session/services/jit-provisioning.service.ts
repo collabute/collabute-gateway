@@ -52,6 +52,17 @@ export class JITProvisioningService {
 
   private readonly WORKOS_PROVIDER_ID = 'workos';
 
+  /** Extract PostgreSQL error code from error (handles Drizzle/pg wrapping) */
+  private extractPgErrorCode(error: unknown): string | undefined {
+    let current: unknown = error;
+    while (current) {
+      const err = current as { code?: string; cause?: unknown };
+      if (typeof err?.code === 'string') return err.code;
+      current = err?.cause;
+    }
+    return undefined;
+  }
+
   /**
    * Resolve WorkOS user id to our internal user id. When user exists by email with different id,
    * we create an account link and return the existing user's id.
@@ -146,16 +157,10 @@ export class JITProvisioningService {
       });
       return userId;
     } catch (error) {
-      const err = error as {
-        code?: string;
-        constraint?: string;
-        cause?: { code?: string; constraint?: string };
-      };
-      const code = err?.code ?? err?.cause?.code;
-      const constraint = err?.constraint ?? err?.cause?.constraint;
-      const isDuplicateEmail = code === '23505' && constraint === 'user_email_unique';
-
-      if (isDuplicateEmail) {
+      const pgCode = this.extractPgErrorCode(error);
+      // 23505 = unique_violation. User table unique constraints: email, referral_code.
+      // We only provide email; referral_code uses default. So 23505 => duplicate email.
+      if (pgCode === '23505') {
         const [existing] = await this.drizzle.db
           .select({ id: user.id })
           .from(user)
