@@ -36,4 +36,4 @@ CREATE INDEX IF NOT EXISTS "feedback_items_org_created_at_idx" ON "feedback_item
 CREATE INDEX IF NOT EXISTS "feedback_items_source_id_idx" ON "feedback_items" ("source_id");
 
 CREATE INDEX IF NOT EXISTS "feedback_items_embedding_idx" ON "feedback_items"
-  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 16);

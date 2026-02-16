@@ -21,6 +21,6 @@ CREATE TABLE IF NOT EXISTS "meeting_summaries" (
 -- Indexes
 CREATE INDEX IF NOT EXISTS "meeting_summaries_transcription_id_idx" ON "meeting_summaries" ("transcription_id");
 
--- Vector similarity search index (IVFFlat for faster queries)
+-- Vector similarity search index (IVFFlat; lists=16 fits within 16MB maintenance_work_mem on Railway)
 CREATE INDEX IF NOT EXISTS "meeting_summaries_embedding_idx" ON "meeting_summaries"
-  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 16);

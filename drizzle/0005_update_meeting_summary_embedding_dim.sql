@@ -6,4 +6,4 @@ ALTER TABLE "meeting_summaries"
 
 DROP INDEX IF EXISTS "meeting_summaries_embedding_idx";
 CREATE INDEX IF NOT EXISTS "meeting_summaries_embedding_idx" ON "meeting_summaries"
-  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+  USING ivfflat (embedding vector_cosine_ops) WITH (lists = 16);

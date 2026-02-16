@@ -21,14 +21,14 @@ export class LoggingInterceptor implements NestInterceptor {
 
     const startTime = Date.now();
 
-    this.logger.log(`→ ${method} ${url} [${requestId}] ${ip} ${userAgent}`);
+    this.logger.debug(`→ ${method} ${url} [${requestId}] ${ip} ${userAgent}`);
 
     return next.handle().pipe(
       tap({
         next: () => {
           const { statusCode } = response;
           const duration = Date.now() - startTime;
-          this.logger.log(`← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`);
+          this.logger.debug(`← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`);
         },
         error: (error) => {
           const duration = Date.now() - startTime;
