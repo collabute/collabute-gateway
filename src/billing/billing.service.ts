@@ -4,7 +4,7 @@ import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
 import type { Config } from '@/config/config.types';
-import { organizationBilling } from '@/database/schema/billing';
+import { organizationBilling } from '../database/schema/billing';
 import { eq } from 'drizzle-orm';
 
 export interface BillingStatus {
