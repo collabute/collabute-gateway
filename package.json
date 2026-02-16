@@ -1,6 +1,6 @@
 {
   "name": "collabute-gateway",
-  "version": "2026.01.1",
+  "version": "2026.02.1",
   "description": "API Gateway for Collabute AI",
   "main": "dist/main.js",
   "scripts": {
