@@ -10,6 +10,7 @@ import {
 import type { Request } from 'express';
 import { Public } from '@/common/decorators/public.decorator';
 import { ConfigService } from '@/config/config.service';
+import type { Config } from '@/config/config.types';
 import { BillingService } from './billing.service';
 import Stripe from 'stripe';
 
@@ -26,9 +27,9 @@ export class StripeWebhookController {
     private readonly configService: ConfigService,
     private readonly billingService: BillingService,
   ) {
-    const secretKey = this.configService.get('STRIPE_SECRET_KEY');
-    const whSecret = this.configService.get('STRIPE_WEBHOOK_SECRET');
-    if (secretKey && whSecret) {
+    const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as string | undefined;
+    const whSecret = this.configService.get('STRIPE_WEBHOOK_SECRET' as keyof Config) as string | undefined;
+    if (secretKey && whSecret && typeof secretKey === 'string' && typeof whSecret === 'string') {
       this.stripe = new Stripe(secretKey, { apiVersion: '2025-08-27.basil' });
       this.webhookSecret = whSecret;
     }

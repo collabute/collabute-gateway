@@ -8,8 +8,8 @@ import Stripe from 'stripe';
 import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
-import { organizationBilling } from '@/database/schema/billing';
-import { organization } from '@/database/schema';
+import type { Config } from '@/config/config.types';
+import { organizationBilling } from '@/database/schema';
 import { eq } from 'drizzle-orm';
 
 export interface BillingStatus {
@@ -30,12 +30,12 @@ export class BillingService {
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
   ) {
-    const secretKey = this.configService.get('STRIPE_SECRET_KEY');
-    const priceId = this.configService.get('STRIPE_PRICE_ID');
+    const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as string | undefined;
+    const priceId = this.configService.get('STRIPE_PRICE_ID' as keyof Config) as string | undefined;
     this.stripe = secretKey
       ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' })
       : (null as unknown as Stripe);
-    this.priceId = priceId ?? '';
+    this.priceId = typeof priceId === 'string' ? priceId : '';
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
 
