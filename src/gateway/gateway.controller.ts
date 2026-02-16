@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { BACKEND_PROXY, type IBackendProxy } from '@/proxy/interfaces/backend-proxy.interface';
 import { PermissionsService } from '@/permissions/permissions.service';
 import type { RequestUser } from '@/session/types';
+import { BillingService } from '@/billing/billing.service';
 
 @Controller()
 export class GatewayController {
@@ -13,12 +14,36 @@ export class GatewayController {
     @Inject(BACKEND_PROXY)
     private readonly backendProxy: IBackendProxy,
     private readonly permissionsService: PermissionsService,
+    private readonly billingService: BillingService,
   ) {}
+
+  private isSubscriptionExemptPath(path: string): boolean {
+    return (
+      /^\/api\/auth(?:\/|$)/i.test(path) ||
+      /^\/api\/billing\/(status|checkout|portal)$/i.test(path) ||
+      /^\/api\/webhooks\/stripe(?:\/|$)/i.test(path) ||
+      /^\/api\/health(?:\/|$)/i.test(path) ||
+      /^\/api\/google-oauth\/callback(?:\/|$)/i.test(path)
+    );
+  }
 
   @All('*')
   async handleRequest(@Req() request: Request, @Res() response: Response): Promise<void> {
     const requestId = (request.headers['x-request-id'] as string) || uuidv4();
     const user = request.user as RequestUser | undefined;
+    const hasInternalAuth = Boolean(request.headers['x-internal-key']);
+
+    if (user && user.activeOrganizationId && !hasInternalAuth) {
+      const isExempt = this.isSubscriptionExemptPath(request.path);
+      if (!isExempt) {
+        const billing = await this.billingService.getStatus(user.activeOrganizationId);
+        if (!billing.subscribed) {
+          throw new ForbiddenException(
+            'Active subscription required. Start your 30-day free trial or update billing to continue.',
+          );
+        }
+      }
+    }
 
     // Check canUseIntegration for Linear routes proxied to task service
     if (user && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(request.path)) {

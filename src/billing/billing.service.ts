@@ -174,6 +174,42 @@ export class BillingService {
     this.logger.log(`Billing updated for org ${organizationId}: ${subscription.status}`);
   }
 
+  async handleSubscriptionCreated(subscription: Stripe.Subscription): Promise<void> {
+    const organizationId = subscription.metadata?.organizationId;
+    const customerId = subscription.customer as string | null;
+
+    if (!organizationId || !customerId) {
+      this.logger.warn('Subscription created but missing metadata', {
+        subscriptionId: subscription.id,
+        organizationId,
+      });
+      return;
+    }
+
+    const periodEnd = (subscription as { current_period_end?: number }).current_period_end;
+    await this.drizzle.db
+      .insert(organizationBilling)
+      .values({
+        organizationId,
+        stripeCustomerId: customerId,
+        stripeSubscriptionId: subscription.id,
+        status: subscription.status,
+        currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
+      })
+      .onConflictDoUpdate({
+        target: organizationBilling.organizationId,
+        set: {
+          stripeCustomerId: customerId,
+          stripeSubscriptionId: subscription.id,
+          status: subscription.status,
+          currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
+          updatedAt: new Date(),
+        },
+      });
+
+    this.logger.log(`Billing created from subscription.created for org ${organizationId}`);
+  }
+
   async handleSubscriptionUpdated(subscription: Stripe.Subscription): Promise<void> {
     const metadataOrgId = subscription.metadata?.organizationId;
     const [billingBySub] = await this.drizzle.db

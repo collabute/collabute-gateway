@@ -37,11 +37,7 @@ export class BillingController {
       throw new BadRequestException('Organization not found');
     }
 
-    return this.billingService.createCheckoutSession(
-      organizationId,
-      user.email,
-      org.name,
-    );
+    return this.billingService.createCheckoutSession(organizationId, user.email, org.name);
   }
 
   @Post('portal')
