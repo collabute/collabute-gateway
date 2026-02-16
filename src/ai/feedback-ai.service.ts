@@ -83,7 +83,7 @@ export class FeedbackAiService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        // @ts-expect-error - AI SDK has deep type instantiation issues with complex schemas
+        // @ts-ignore - AI SDK generic depth exceeds TypeScript recursion limits
         output: Output.object({ schema: ExtractedInsightsSchema }),
         temperature: 0.3,
       });
