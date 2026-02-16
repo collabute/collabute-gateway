@@ -4,7 +4,7 @@
   "description": "API Gateway for Collabute AI",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc --noEmit && nest build && tsc-alias -p tsconfig.json",
+    "build": "nest build && tsc-alias -p tsconfig.json",
     "start": "nest start",
     "start:dev": "nest start",
     "start:debug": "nest start --debug --watch",

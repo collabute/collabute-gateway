@@ -25,9 +25,7 @@ export const organizationBilling = pgTable(
   },
   (table) => ({
     orgIdx: index('organization_billing_org_idx').on(table.organizationId),
-    stripeCustomerIdx: index('organization_billing_stripe_customer_idx').on(
-      table.stripeCustomerId,
-    ),
+    stripeCustomerIdx: index('organization_billing_stripe_customer_idx').on(table.stripeCustomerId),
   }),
 );
 

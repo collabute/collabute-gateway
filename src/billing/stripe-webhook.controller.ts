@@ -74,6 +74,12 @@ export class StripeWebhookController {
         }
         break;
       }
+      case 'customer.subscription.created': {
+        // Fallback if checkout.session.completed failed (e.g. webhook error)
+        const subscription = event.data.object as Stripe.Subscription;
+        await this.billingService.handleSubscriptionCreated(subscription);
+        break;
+      }
       case 'customer.subscription.updated': {
         const subscription = event.data.object as Stripe.Subscription;
         await this.billingService.handleSubscriptionUpdated(subscription);
