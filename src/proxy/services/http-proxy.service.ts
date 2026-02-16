@@ -28,6 +28,8 @@ export class HttpProxyService implements IBackendProxy {
       userEmail,
       userName,
       organizationName,
+      userRole,
+      userPermissions,
     } = context;
 
     const routeMatch = this.routeRegistry.getRouteMatch(request.path);
@@ -60,12 +62,22 @@ export class HttpProxyService implements IBackendProxy {
       headers['X-Organization-Name'] = organizationName;
     }
 
+    if (userRole) {
+      headers['X-User-Role'] = userRole;
+    }
+
+    if (userPermissions) {
+      headers['X-User-Permissions'] = userPermissions;
+    }
+
     this.logger.debug(
       `Proxying ${request.method} ${request.url} to ${routeMatch.service} service at ${targetUrl}`,
     );
-    this.logger.debug(`User context - userId: ${userId}, organizationId: ${organizationId}`);
     this.logger.debug(
-      `Headers being sent: X-User-ID=${headers['X-User-ID']}, X-Organization-ID=${headers['X-Organization-ID']}`,
+      `User context - userId: ${userId}, organizationId: ${organizationId}, role: ${userRole}`,
+    );
+    this.logger.debug(
+      `Headers being sent: X-User-ID=${headers['X-User-ID']}, X-Organization-ID=${headers['X-Organization-ID']}, X-User-Role=${headers['X-User-Role']}`,
     );
 
     // Use SSE streaming for SSE handler type
@@ -165,6 +177,11 @@ export class HttpProxyService implements IBackendProxy {
       const rateLimitHeader = proxyResponse.headers.get('X-RateLimit-Remaining');
       if (rateLimitHeader) {
         response.setHeader('X-RateLimit-Remaining', rateLimitHeader);
+      }
+
+      // Flush headers immediately so client knows connection is streaming
+      if (typeof (response as { flushHeaders?: () => void }).flushHeaders === 'function') {
+        (response as { flushHeaders: () => void }).flushHeaders();
       }
 
       // Check if response body exists and is streamable

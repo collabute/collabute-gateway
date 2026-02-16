@@ -107,6 +107,16 @@ export interface ExistingDecision {
   madeAt: string;
 }
 
+export interface TeamMemberAssignmentContext {
+  userId: string;
+  name: string;
+  assignedTaskCount: number;
+  completedSimilarTasks: number;
+  meetingParticipation: number;
+  recentDecisionCount: number;
+  topicExpertiseScore: number;
+}
+
 @Injectable()
 export class GraphRAGService {
   private readonly logger = new Logger(GraphRAGService.name);
@@ -610,6 +620,88 @@ export class GraphRAGService {
         userPreferences: {},
       };
     }
+  }
+
+  /**
+   * Get assignment context for each team member in an organization.
+   * Used by auto-assign AI to rank potential assignees.
+   */
+  async getAutoAssignContext(
+    organizationId: string,
+    _taskEmbedding: number[] | null,
+  ): Promise<TeamMemberAssignmentContext[]> {
+    if (!this.neo4j.isAvailable()) {
+      this.logger.warn('Neo4j not available - returning empty auto-assign context');
+      return [];
+    }
+
+    try {
+      const result = await this.neo4j.runQuery(
+        `
+        MATCH (u:User {organizationId: $orgId})
+        WHERE u.active = true OR u.active IS NULL
+
+        // Active assigned tasks (workload)
+        OPTIONAL MATCH (u)-[:ASSIGNED_TO]->(activeTask:Task)
+        WHERE activeTask.organizationId = $orgId
+          AND activeTask.status IN ['TODO', 'IN_PROGRESS', 'IN_REVIEW']
+        WITH u, count(DISTINCT activeTask) AS assignedTaskCount
+
+        // Completed tasks (experience signal)
+        OPTIONAL MATCH (u)-[:ASSIGNED_TO]->(completedTask:Task)
+        WHERE completedTask.organizationId = $orgId
+          AND completedTask.status IN ['DONE', 'CANCELLED']
+        WITH u, assignedTaskCount, count(DISTINCT completedTask) AS completedCount
+
+        // Meeting participation (last 30 days)
+        OPTIONAL MATCH (u)-[:ATTENDED]->(m:Meeting)
+        WHERE m.organizationId = $orgId
+          AND m.startTime > datetime() - duration('P30D')
+        WITH u, assignedTaskCount, completedCount, count(DISTINCT m) AS meetingCount
+
+        // Recent decisions
+        OPTIONAL MATCH (u)-[:MADE]->(d:Decision)
+        WHERE d.organizationId = $orgId
+          AND d.madeAt > datetime() - duration('P30D')
+        WITH u, assignedTaskCount, completedCount, meetingCount, count(DISTINCT d) AS decisionCount
+
+        RETURN
+          u.id AS userId,
+          u.name AS name,
+          assignedTaskCount,
+          completedCount AS completedSimilarTasks,
+          meetingCount AS meetingParticipation,
+          decisionCount AS recentDecisionCount
+        ORDER BY assignedTaskCount ASC, completedCount DESC
+        `,
+        { orgId: organizationId },
+      );
+
+      return result.records.map((r: Neo4jRecord<RecordShape>) => {
+        const record = r.toObject();
+        return {
+          userId: record.userId as string,
+          name: (record.name as string) ?? 'Unknown',
+          assignedTaskCount: this.toInt(record.assignedTaskCount),
+          completedSimilarTasks: this.toInt(record.completedSimilarTasks),
+          meetingParticipation: this.toInt(record.meetingParticipation),
+          recentDecisionCount: this.toInt(record.recentDecisionCount),
+          topicExpertiseScore: 0, // Computed separately if embedding available
+        };
+      });
+    } catch (error) {
+      this.logger.error('Failed to get auto-assign context', error);
+      return [];
+    }
+  }
+
+  /** Safely convert Neo4j integer to JS number */
+  private toInt(value: unknown): number {
+    if (typeof value === 'number') return value;
+    if (value && typeof value === 'object' && 'toNumber' in value) {
+      return (value as { toNumber: () => number }).toNumber();
+    }
+    return 0;
   }
 
   async getExistingDecisions(

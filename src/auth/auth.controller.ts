@@ -5,7 +5,9 @@ import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organization, member, user as userTable } from '@/database/schema';
-import { eq, count } from 'drizzle-orm';
+import { eq, count, and } from 'drizzle-orm';
+import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
+import { OnboardingService } from '@/onboarding/onboarding.service';
 
 @Controller('api/auth')
 export class AuthController {
@@ -15,6 +17,8 @@ export class AuthController {
   constructor(
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
+    private readonly jitProvisioning: JITProvisioningService,
+    private readonly onboardingService: OnboardingService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -57,6 +61,12 @@ export class AuthController {
       }
 
       const user = await this.workos.userManagement.getUser(payload.sub);
+      const userName = [user.firstName, user.lastName].filter(Boolean).join(' ') || null;
+      const userInfo = {
+        email: user.email,
+        name: userName,
+        image: (user as { profilePictureUrl?: string | null }).profilePictureUrl ?? null,
+      };
 
       // Get organization info
       let organizationId: string | null = null;
@@ -71,19 +81,47 @@ export class AuthController {
         if (allMemberships.length >= 1) {
           organizationId = allMemberships[0].organizationId;
           organizationName = allMemberships[0].organizationName;
+        } else {
+          // No memberships: try to auto-add user to org matching their email domain
+          const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
+            user.id,
+            userInfo,
+          );
+          if (domainMatch) {
+            organizationId = domainMatch.organizationId;
+            organizationName = domainMatch.organizationName;
+            this.logger.log(`Auto-added user ${user.id} to org ${organizationId} (domain match)`);
+          }
         }
       } catch (membershipError) {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
-      const { needsOnboarding, needsPersonalOnboarding } =
-        await this.checkOnboardingStatus(payload.sub, organizationId);
+      if (organizationId) {
+        try {
+          await this.jitProvisioning.provisionUser(
+            user.id,
+            userInfo.email,
+            userInfo.name,
+            userInfo.image,
+            organizationId,
+          );
+        } catch (jitError) {
+          this.logger.warn('JIT provisioning failed in session check:', jitError);
+        }
+      }
+
+      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+        payload.sub,
+        organizationId,
+        userInfo,
+      );
 
       return response.json({
         user: {
           id: user.id,
           email: user.email,
-          name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null,
+          name: userName,
           organizationId,
           organizationName,
           needsOnboarding,
@@ -227,29 +265,56 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
-      const { needsOnboarding, needsPersonalOnboarding } =
-        await this.checkOnboardingStatus(tokenData.user.id, organizationId);
+      const userName =
+        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+      const userProfile = {
+        email: tokenData.user.email,
+        name: userName,
+        image: null,
+      };
 
-      const userInfo = {
+      if (organizationId) {
+        try {
+          await this.jitProvisioning.provisionUser(
+            tokenData.user.id,
+            userProfile.email,
+            userProfile.name,
+            userProfile.image,
+            organizationId,
+          );
+        } catch (jitError) {
+          this.logger.warn('JIT provisioning failed in desktop callback:', jitError);
+        }
+      }
+
+      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+        tokenData.user.id,
+        organizationId,
+        userProfile,
+      );
+
+      const sessionUserInfo = {
         id: tokenData.user.id,
         email: tokenData.user.email,
-        name:
-          [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null,
+        name: userName,
         organizationId,
         organizationName,
         needsOnboarding,
         needsPersonalOnboarding,
       };
 
-      const encodedUser = Buffer.from(JSON.stringify(userInfo)).toString('base64url');
+      const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
-      let successUrl = `collabute://auth/callback?token=${tokenData.access_token}&user=${encodedUser}`;
+      // URL-encode tokens to prevent deep link parsing issues
+      let successUrl = `collabute://auth/callback?token=${encodeURIComponent(tokenData.access_token)}&user=${encodedUser}`;
 
       if (tokenData.refresh_token) {
-        successUrl += `&refresh_token=${tokenData.refresh_token}`;
+        successUrl += `&refresh_token=${encodeURIComponent(tokenData.refresh_token)}`;
       }
 
-      this.logger.log(`Auth success: ${userInfo.email}, needsOnboarding: ${needsOnboarding}`);
+      this.logger.log(
+        `Auth success: ${sessionUserInfo.email}, hasRefreshToken: ${!!tokenData.refresh_token}, needsOnboarding: ${needsOnboarding}`,
+      );
       return response.redirect(successUrl);
     } catch (err) {
       this.logger.error('Desktop callback error:', err);
@@ -268,47 +333,118 @@ export class AuthController {
   private async checkOnboardingStatus(
     userId: string,
     organizationId: string | null,
+    userInfo?: { email: string; name: string | null; image: string | null },
   ): Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }> {
     let needsOnboarding = false;
     let needsPersonalOnboarding = false;
 
+    let resolvedUserId = userId;
+    try {
+      const resolved = await this.jitProvisioning.resolveUserId(userId);
+      if (resolved) resolvedUserId = resolved;
+    } catch {
+      // Continue with original userId
+    }
+
+    // First, check if user has completed their personal profile (name/jobTitle)
+    let userHasProfile = false;
+    try {
+      const [localUser] = await this.drizzle.db
+        .select({ name: userTable.name, jobTitle: userTable.jobTitle })
+        .from(userTable)
+        .where(eq(userTable.id, resolvedUserId))
+        .limit(1);
+
+      userHasProfile = !!(localUser && localUser.name && localUser.jobTitle);
+    } catch {
+      // Default to no profile on error
+    }
+
+    // If user doesn't have profile, they need personal onboarding
+    if (!userHasProfile) {
+      needsPersonalOnboarding = true;
+    }
+
     if (!organizationId) {
-      return { needsOnboarding: true, needsPersonalOnboarding: false };
+      // No org means they need full onboarding (profile + org setup)
+      return { needsOnboarding: true, needsPersonalOnboarding };
+    }
+
+    // Check if user is a member of the organization
+    let isMember = false;
+    try {
+      const [memberRecord] = await this.drizzle.db
+        .select()
+        .from(member)
+        .where(and(eq(member.organizationId, organizationId), eq(member.userId, resolvedUserId)))
+        .limit(1);
+
+      isMember = !!memberRecord;
+    } catch {
+      // Default to not a member on error
+    }
+
+    // If user is not a member, try JIT provisioning then re-check
+    if (!isMember && organizationId && userInfo) {
+      try {
+        const provisioned = await this.jitProvisioning.provisionUser(
+          userId,
+          userInfo.email,
+          userInfo.name,
+          userInfo.image,
+          organizationId,
+        );
+
+        const [memberRecord] = await this.drizzle.db
+          .select()
+          .from(member)
+          .where(and(eq(member.organizationId, organizationId), eq(member.userId, provisioned.id)))
+          .limit(1);
+
+        isMember = !!memberRecord;
+      } catch (jitError) {
+        this.logger.warn('JIT provisioning failed during onboarding check:', jitError);
+      }
+    }
+
+    // If user is not a member, they need onboarding to set up the org
+    if (!isMember) {
+      needsOnboarding = true;
+      return { needsOnboarding, needsPersonalOnboarding };
     }
 
     try {
       const [orgData] = await this.drizzle.db
-        .select({ onboardingCompleted: organization.onboardingCompleted })
+        .select({
+          onboardingCompleted: organization.onboardingCompleted,
+          name: organization.name,
+        })
         .from(organization)
         .where(eq(organization.id, organizationId))
         .limit(1);
 
-      if (orgData && orgData.onboardingCompleted === false) {
+      if (orgData) {
         const [memberCount] = await this.drizzle.db
           .select({ count: count() })
           .from(member)
           .where(eq(member.organizationId, organizationId));
 
-        needsOnboarding = (memberCount?.count ?? 0) <= 1;
+        const isFirstMember = (memberCount?.count ?? 0) <= 1;
+
+        // Require onboarding if:
+        // 1. Org onboarding is incomplete AND user is first member AND has profile
+        // 2. OR org was skipped (has default name "My Organization") AND user is first member AND has profile
+        if (userHasProfile && isFirstMember) {
+          const wasSkipped = orgData.name === 'My Organization';
+          const isIncomplete = orgData.onboardingCompleted === false;
+
+          if (isIncomplete || wasSkipped) {
+            needsOnboarding = true;
+          }
+        }
       }
     } catch {
       // Default to no onboarding on error
-    }
-
-    if (!needsOnboarding) {
-      try {
-        const [localUser] = await this.drizzle.db
-          .select({ name: userTable.name, jobTitle: userTable.jobTitle })
-          .from(userTable)
-          .where(eq(userTable.id, userId))
-          .limit(1);
-
-        if (!localUser || !localUser.name || !localUser.jobTitle) {
-          needsPersonalOnboarding = true;
-        }
-      } catch {
-        // Default to no personal onboarding on error
-      }
     }
 
     return { needsOnboarding, needsPersonalOnboarding };

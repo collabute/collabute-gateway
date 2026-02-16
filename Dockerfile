@@ -7,7 +7,8 @@ WORKDIR /app
 COPY package.json bun.lock* ./
 
 # Install dependencies (need all deps for webpack build)
-RUN bun install --frozen-lockfile
+# Note: Not using --frozen-lockfile to handle lockfile version differences between local bun and Railway's bun
+RUN bun install
 
 # Copy source code and config files
 COPY . .
@@ -20,18 +21,25 @@ FROM oven/bun:1-slim AS production
 
 WORKDIR /app
 
-# Copy package files for runtime dependencies
+# Copy package files
 COPY package.json bun.lock* ./
 
-# Install production dependencies only (for native modules if any)
-RUN bun install --frozen-lockfile --production --ignore-scripts
+# Copy node_modules from builder stage (avoids lockfile issues with --production)
+COPY --from=builder /app/node_modules ./node_modules
 
 # Copy bundled application from builder stage
 COPY --from=builder /app/dist ./dist
+
+# Copy migration files (needed for startup migrations)
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/scripts ./scripts
+RUN chmod +x /app/scripts/start.sh
+COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
 
 # Railway uses PORT env var, default to 8080
 ENV PORT=8080
 EXPOSE 8080
 
-# Start the bundled application
-CMD ["bun", "dist/main.js"]
+# Start the bundled application with migrations
+# Railway's startCommand in railway.json will override this if specified
+CMD ["bun", "run", "start:prod"]

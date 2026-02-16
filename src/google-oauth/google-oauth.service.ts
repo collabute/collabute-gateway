@@ -250,14 +250,50 @@ export class GoogleOAuthService {
   }
 
   /**
-   * Disconnect (remove tokens)
+   * Disconnect (remove tokens) and clean up calendar data in meeting-service
    */
   async disconnect(userId: string): Promise<void> {
     const db = this.drizzle.db;
 
     await db.delete(googleOAuthTokens).where(eq(googleOAuthTokens.userId, userId));
 
+    // Clean up calendar data in meeting-service
+    await this.cleanupMeetingServiceData(userId);
+
     this.logger.log(`Disconnected Google account for user ${userId}`);
+  }
+
+  /**
+   * Notify meeting-service to remove calendar data for this user
+   */
+  private async cleanupMeetingServiceData(userId: string): Promise<void> {
+    const meetingServiceUrl = this.config.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-user-id': userId,
+      };
+      if (internalKey) {
+        headers['x-internal-service-key'] = internalKey;
+      }
+
+      const response = await fetch(`${meetingServiceUrl}/calendar/internal/cleanup`, {
+        method: 'POST',
+        headers,
+      });
+
+      if (!response.ok) {
+        this.logger.warn(`Meeting-service calendar cleanup failed: ${response.status}`);
+      }
+    } catch (error) {
+      // Non-critical: log but don't fail the disconnect
+      this.logger.warn(
+        `Failed to clean up meeting-service calendar data for user ${userId}:`,
+        error,
+      );
+    }
   }
 
   /**

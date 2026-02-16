@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Neo4jService } from '@/context-graph/neo4j.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import { user } from '@/database/schema';
-import { eq } from 'drizzle-orm';
 import { DecisionTrackerService } from './decision-tracker.service';
 import { TopicIntelligenceService } from './topic-intelligence.service';
 import type { PersonalDigest } from '../insight-engine.types';

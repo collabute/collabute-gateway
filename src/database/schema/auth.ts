@@ -1,6 +1,7 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
 import { pgTable, text, timestamp, boolean, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import { createId } from './utils';
+import { referral } from './referrals';
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -9,6 +10,7 @@ export const user = pgTable('user', {
   emailVerified: boolean('email_verified').default(false).notNull(),
   image: text('image'),
   jobTitle: text('job_title'),
+  referralCode: text('referral_code').unique(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
     .defaultNow()
@@ -94,9 +96,12 @@ export const organization = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
     metadata: text('metadata'),
     onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
+    /** Email domain for auto-joining (e.g. collabute.com). Users with matching domain are added to this org. */
+    primaryDomain: text('primary_domain'),
   },
   (table) => ({
     slugUidx: uniqueIndex('organization_slug_uidx').on(table.slug),
+    primaryDomainIdx: index('organization_primary_domain_idx').on(table.primaryDomain),
   }),
 );
 
@@ -130,12 +135,15 @@ export const invitation = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     email: text('email').notNull(),
     role: text('role'),
+    // pending_approval = member request awaiting admin; pending = WorkOS invite sent; accepted/revoked/expired/rejected
     status: text('status').default('pending').notNull(),
     expiresAt: timestamp('expires_at').notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     inviterId: text('inviter_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    approvedBy: text('approved_by'),
+    approvedAt: timestamp('approved_at'),
   },
   (table) => ({
     organizationIdIdx: index('invitation_organizationId_idx').on(table.organizationId),
@@ -153,6 +161,8 @@ export const userRelations = relations(user, ({ one, many }) => ({
   assignedTasks: many(tasks, { relationName: 'taskAssignee' }),
   createdTasks: many(tasks, { relationName: 'taskCreator' }),
   meetingParticipants: many(meetingParticipants),
+  referralsMade: many(referral, { relationName: 'referrer' }),
+  referredBy: many(referral, { relationName: 'referred' }),
 }));
 
 import { slackIdentities } from './slack';

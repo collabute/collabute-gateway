@@ -17,6 +17,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
 
     const service = new ConfigService();
     expect(service).toBeDefined();
@@ -29,6 +30,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
     process.env.BACKEND_URL = 'http://localhost:3000';
 
     const service = new ConfigService();
@@ -44,6 +46,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
 
     const service = new ConfigService();
 
@@ -64,6 +67,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'short';
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
 
     expect(() => new ConfigService()).toThrow('Configuration validation failed');
   });
@@ -73,6 +77,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
     process.env.NODE_ENV = 'development';
 
     const service = new ConfigService();
@@ -87,6 +92,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
     process.env.PORT = '9000';
 
     const service = new ConfigService();
@@ -100,6 +106,7 @@ describe('ConfigService', () => {
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
     process.env.BACKEND_TIMEOUT = '60000';
 
     const service = new ConfigService();

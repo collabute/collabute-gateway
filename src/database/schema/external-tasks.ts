@@ -35,6 +35,8 @@ export const externalTasks = pgTable(
     // User mappings
     assigneeUserId: text('assignee_user_id'), // Platform user (if mapped)
     assigneeExternalId: text('assignee_external_id'), // Provider user ID
+    assigneeName: text('assignee_name'), // Display name from provider
+    assigneeAvatarUrl: text('assignee_avatar_url'), // Avatar URL from provider
     reporterExternalId: text('reporter_external_id'),
 
     dueDate: timestamp('due_date', { withTimezone: true }),
@@ -76,6 +78,12 @@ export const externalTasks = pgTable(
     assigneeIdx: index('external_tasks_assignee_idx').on(table.assigneeUserId),
     internalTaskIdx: index('external_tasks_internal_task_idx').on(table.internalTaskId),
     externalKeyIdx: index('external_tasks_external_key_idx').on(table.externalKey),
+    // Composite index for the primary filtered query pattern
+    orgStatusUpdatedIdx: index('external_tasks_org_status_updated_idx').on(
+      table.organizationId,
+      table.status,
+      table.externalUpdatedAt,
+    ),
   }),
 );
 

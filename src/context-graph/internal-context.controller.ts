@@ -1,7 +1,19 @@
 import { Controller, Post, Body, Headers, Logger, HttpStatus, HttpException } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
-import { GraphRAGService, type RetrievedContext } from './services/graph-rag.service';
+import {
+  GraphRAGService,
+  type RetrievedContext,
+  type TeamMemberAssignmentContext,
+} from './services/graph-rag.service';
+import { EmbeddingService } from './services/embedding.service';
+import { MemoryInjectorService } from './services/memory-injector.service';
+import { ContextPublisherService } from './services/context-publisher.service';
+import {
+  MEMORY_INTENTS,
+  type MemoryInjectionRequest,
+  type MemoryInjectionResponse,
+} from './interfaces/memory-injection.interface';
 
 interface GetUserContextRequest {
   userId: string;
@@ -93,6 +105,34 @@ interface GetExistingDecisionsResponse {
   decisions: ExistingDecision[];
 }
 
+interface EmbedRequest {
+  texts: string[];
+}
+
+interface EmbedResponse {
+  embeddings: number[][];
+}
+
+interface AutoAssignContextRequest {
+  organizationId: string;
+  taskTitle: string;
+  taskDescription?: string;
+}
+
+interface AutoAssignContextResponse {
+  memberContexts: TeamMemberAssignmentContext[];
+}
+
+interface SuggestionFeedbackRequest {
+  suggestionId: string;
+  organizationId: string;
+  userId: string;
+  action: 'sent' | 'skipped';
+  ruleId: string;
+  suggestionType?: string;
+  channelId?: string;
+}
+
 /**
  * Internal context controller for service-to-service communication.
  * These endpoints are protected by INTERNAL_SERVICE_KEY and should only be
@@ -105,6 +145,9 @@ export class InternalContextController {
   constructor(
     private readonly configService: ConfigService,
     private readonly graphRAG: GraphRAGService,
+    private readonly embeddingService: EmbeddingService,
+    private readonly memoryInjector: MemoryInjectorService,
+    private readonly contextPublisher: ContextPublisherService,
   ) {}
 
   private validateInternalKey(internalKey: string | undefined): void {
@@ -316,6 +359,190 @@ export class InternalContextController {
       this.logger.error(`Failed to get existing decisions: ${message}`);
       throw new HttpException(
         'Failed to retrieve existing decisions',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * POST /internal/context/embed
+   * Generate embeddings for given texts using text-embedding-3-large @ 1536 dims.
+   * Results are cached permanently in Redis (same text = same embedding).
+   */
+  @Post('embed')
+  @Public()
+  async embed(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: EmbedRequest,
+  ): Promise<EmbedResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.texts || !Array.isArray(body.texts) || body.texts.length === 0) {
+      throw new HttpException('texts must be a non-empty array of strings', HttpStatus.BAD_REQUEST);
+    }
+
+    if (body.texts.length > 20) {
+      throw new HttpException('Maximum 20 texts per request', HttpStatus.BAD_REQUEST);
+    }
+
+    if (!this.embeddingService.isAvailable()) {
+      throw new HttpException('Embedding service not configured', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    try {
+      const embeddings = await this.embeddingService.embedBatch(body.texts);
+
+      this.logger.debug(`Generated ${embeddings.length} embeddings`);
+
+      return { embeddings };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to generate embeddings: ${message}`);
+      throw new HttpException('Failed to generate embeddings', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * POST /internal/context/memory
+   * Inject organizational memory based on intent type.
+   * Returns pre-formatted system prompt addendum + structured context.
+   */
+  @Post('memory')
+  @Public()
+  async getMemory(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: MemoryInjectionRequest,
+  ): Promise<MemoryInjectionResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.userId || !body.organizationId || !body.intentType) {
+      throw new HttpException(
+        'userId, organizationId, and intentType are required',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (!MEMORY_INTENTS.includes(body.intentType)) {
+      throw new HttpException(`Unsupported intentType: ${body.intentType}`, HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const result = await this.memoryInjector.inject(body);
+
+      this.logger.debug(
+        `Memory injection for intent=${body.intentType}: confidence=${result.confidence.toFixed(2)}, sources=${result.sources.length}`,
+      );
+
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to inject memory: ${message}`);
+      throw new HttpException('Failed to inject memory', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * POST /internal/context/auto-assign
+   * Get team member assignment context for AI auto-assign.
+   * Returns workload, task history, meeting participation, and decision counts per user.
+   */
+  @Post('auto-assign')
+  @Public()
+  async getAutoAssignContext(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: AutoAssignContextRequest,
+  ): Promise<AutoAssignContextResponse> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.organizationId || !body.taskTitle) {
+      throw new HttpException('organizationId and taskTitle are required', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      // Generate embedding for task content (for future topic expertise scoring)
+      const taskText = [body.taskTitle, body.taskDescription].filter(Boolean).join(' ');
+      let taskEmbedding: number[] | null = null;
+
+      if (this.embeddingService.isAvailable()) {
+        try {
+          const embeddings = await this.embeddingService.embedBatch([taskText]);
+          taskEmbedding = embeddings[0] ?? null;
+        } catch {
+          this.logger.warn('Failed to generate task embedding for auto-assign');
+        }
+      }
+
+      const memberContexts = await this.graphRAG.getAutoAssignContext(
+        body.organizationId,
+        taskEmbedding,
+      );
+
+      this.logger.debug(
+        `Retrieved auto-assign context: ${memberContexts.length} members for org=${body.organizationId}`,
+      );
+
+      return { memberContexts };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to get auto-assign context: ${message}`);
+      throw new HttpException(
+        'Failed to retrieve auto-assign context',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * POST /internal/context/suggestion-feedback
+   * Record suggestion sent/skipped feedback for preference learning.
+   * Creates Outcome nodes in Neo4j with ruleId for per-rule tracking.
+   */
+  @Post('suggestion-feedback')
+  @Public()
+  async suggestionFeedback(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: SuggestionFeedbackRequest,
+  ): Promise<{ success: boolean }> {
+    this.validateInternalKey(internalKey);
+
+    if (
+      !body.suggestionId ||
+      !body.organizationId ||
+      !body.userId ||
+      !body.action ||
+      !body.ruleId
+    ) {
+      throw new HttpException(
+        'suggestionId, organizationId, userId, action, and ruleId are required',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    if (body.action !== 'sent' && body.action !== 'skipped') {
+      throw new HttpException('action must be "sent" or "skipped"', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      await this.contextPublisher.publishSuggestionFeedback({
+        suggestionId: body.suggestionId,
+        organizationId: body.organizationId,
+        userId: body.userId,
+        action: body.action,
+        ruleId: body.ruleId,
+        suggestionType: body.suggestionType,
+        channelId: body.channelId,
+      });
+
+      this.logger.debug(
+        `Published suggestion feedback: ${body.suggestionId} ${body.action} rule=${body.ruleId}`,
+      );
+
+      return { success: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to publish suggestion feedback: ${message}`);
+      throw new HttpException(
+        'Failed to record suggestion feedback',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }

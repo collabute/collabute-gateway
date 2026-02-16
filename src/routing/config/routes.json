@@ -11,6 +11,7 @@
     "/api/auth/session/refresh",
     "/api/auth/desktop/login",
     "/api/auth/desktop/callback",
+    "/api/auth/actions",
     "/api/auth/google/desktop/callback",
     "/api/integrations/google-calendar/connect",
     "/api/integrations/google-calendar/callback",
@@ -23,8 +24,12 @@
     "/slack/commands",
     "/slack/interactive",
     "/api/linear/oauth/callback",
+    "/api/linear/agent/oauth/callback",
+    "/api/linear/agent/webhook",
     "/api/inngest",
-    "/api/webhooks/linear"
+    "/api/webhooks/linear",
+    "/api/webhooks/workos",
+    "/api/share/*"
   ],
   "services": {
     "meeting": {
@@ -44,6 +49,10 @@
     }
   },
   "routes": [
+    {
+      "pattern": "/api/share*",
+      "service": "meeting"
+    },
     {
       "pattern": "/api/meetings*",
       "service": "meeting"
@@ -82,11 +91,23 @@
       "service": "task"
     },
     {
-      "pattern": "/api/linear*",
+      "pattern": "/api/webhooks/linear",
       "service": "task"
     },
     {
-      "pattern": "/api/webhooks/linear",
+      "pattern": "/api/linear/teams*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/linear/team-members",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/linear/sync-users",
+      "service": "task"
+    },
+    {
+      "pattern": "/internal/linear*",
       "service": "task"
     },
     {
@@ -110,6 +131,7 @@
   "specialHandlers": {
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
+    "/api/linear/agent/webhook": "webhook",
     "/api/slack/events": "webhook",
     "/api/slack/commands": "webhook",
     "/api/slack/interactive": "webhook",
@@ -118,6 +140,7 @@
     "/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
-    "/api/chat/stream": "sse"
+    "/api/chat/stream": "sse",
+    "/api/chat/agent-stream": "sse"
   }
 }

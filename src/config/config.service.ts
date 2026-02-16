@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { loadEnv } from './env';
 import { ConfigSchema, type Config } from './config.types';
 
 @Injectable()
@@ -6,6 +7,7 @@ export class ConfigService {
   private readonly config: Config;
 
   constructor() {
+    loadEnv();
     const result = ConfigSchema.safeParse(process.env);
 
     if (!result.success) {

@@ -106,6 +106,24 @@ export class OAuthCallbackController {
     .close-btn:active {
       transform: scale(0.98);
     }
+    .open-app-btn {
+      display: inline-block;
+      margin-top: 0.75rem;
+      padding: 0.625rem 1.5rem;
+      background: transparent;
+      color: #a3a3a3;
+      border: 1px solid #2a2a2a;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none;
+    }
+    .open-app-btn:hover {
+      background: #1b1c1d;
+      color: #f5f5f5;
+    }
   </style>
 </head>
 <body>
@@ -119,6 +137,8 @@ export class OAuthCallbackController {
       You can close this tab and return to the Collabute app.
     </div>
     <button class="close-btn" onclick="window.close()">Close Window</button>
+    <br>
+    <a class="open-app-btn" href="collabute://open">Open Collabute</a>
   </div>
   <script>
     if (window.opener) {

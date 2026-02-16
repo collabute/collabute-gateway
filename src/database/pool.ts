@@ -1,9 +1,9 @@
 import { Pool } from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from './schema';
 
 let pool: Pool;
-let db: ReturnType<typeof drizzle>;
+let db: NodePgDatabase<typeof schema>;
 
 export const initializeDatabase = (connectionString: string) => {
   if (!pool) {

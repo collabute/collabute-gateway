@@ -1,7 +1,8 @@
-import { Controller, All, Req, Res, Inject, Logger } from '@nestjs/common';
+import { Controller, All, Req, Res, Inject, Logger, ForbiddenException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { BACKEND_PROXY, type IBackendProxy } from '@/proxy/interfaces/backend-proxy.interface';
+import { PermissionsService } from '@/permissions/permissions.service';
 import type { RequestUser } from '@/session/types';
 
 @Controller()
@@ -11,12 +12,49 @@ export class GatewayController {
   constructor(
     @Inject(BACKEND_PROXY)
     private readonly backendProxy: IBackendProxy,
+    private readonly permissionsService: PermissionsService,
   ) {}
 
   @All('*')
   async handleRequest(@Req() request: Request, @Res() response: Response): Promise<void> {
     const requestId = (request.headers['x-request-id'] as string) || uuidv4();
     const user = request.user as RequestUser | undefined;
+
+    // Check canUseIntegration for Linear routes proxied to task service
+    if (user && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(request.path)) {
+      const organizationId = user.activeOrganizationId;
+      if (organizationId) {
+        const canUse = await this.permissionsService.canUseIntegration(
+          {
+            userId: user.id,
+            organizationId,
+            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+          },
+          'linear',
+        );
+        if (!canUse) {
+          throw new ForbiddenException('You do not have access to the Linear integration');
+        }
+      }
+    }
+
+    // Check canUseIntegration for Slack status/config routes proxied to communication service
+    if (user && /^\/api\/slack\/(status|channels|suggestions)/i.test(request.path)) {
+      const organizationId = user.activeOrganizationId;
+      if (organizationId) {
+        const canUse = await this.permissionsService.canUseIntegration(
+          {
+            userId: user.id,
+            organizationId,
+            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+          },
+          'slack',
+        );
+        if (!canUse) {
+          throw new ForbiddenException('You do not have access to the Slack integration');
+        }
+      }
+    }
 
     await this.backendProxy.proxyRequest({
       request,
@@ -26,6 +64,8 @@ export class GatewayController {
       organizationId: user?.activeOrganizationId ?? undefined,
       userEmail: user?.email,
       userName: user?.name ?? undefined,
+      userRole: user?.membership?.role,
+      userPermissions: user?.permissions ? [...user.permissions].join(',') : undefined,
     });
   }
 }

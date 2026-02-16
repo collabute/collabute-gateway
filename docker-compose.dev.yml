@@ -16,13 +16,15 @@ services:
       - WORKOS_API_KEY=${WORKOS_API_KEY}
       - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
       - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
-      - BACKEND_URL=${BACKEND_URL}
+      - WORKOS_WEBHOOK_SECRET=${WORKOS_WEBHOOK_SECRET}
       - BACKEND_TIMEOUT=${BACKEND_TIMEOUT:-30000}
     env_file:
       - .env
     volumes:
-      - .:/app
-      - /app/node_modules
+      - ./src:/app/src
+      - ./nest-cli.json:/app/nest-cli.json
+      - ./tsconfig.json:/app/tsconfig.json
+      - ./tsconfig.build.json:/app/tsconfig.build.json
     networks:
       - collabute-network
     depends_on:

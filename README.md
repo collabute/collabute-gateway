@@ -66,6 +66,7 @@ DATABASE_URL=postgresql://...
 WORKOS_API_KEY=sk_...
 WORKOS_CLIENT_ID=client_...
 WORKOS_COOKIE_PASSWORD=<32+ characters>
+WORKOS_WEBHOOK_SECRET=whsec_...
 BACKEND_URL=http://localhost:3000
 BACKEND_TIMEOUT=30000
 ```
@@ -73,33 +74,28 @@ BACKEND_TIMEOUT=30000
 ## Gateway Service Workflow
 
 Request
-  ↓
+↓
 LoggingInterceptor (logs incoming request)
-  ↓
+↓
 CorsInterceptor (sets CORS headers)
-  ↓
+↓
 AuthGuard
-  ├→ StaticRouteRegistryService (checks if route is public)
-  ├→ SessionExtractionService (extracts token from cookie/header)
-  ├→ WorkOSSessionValidatorService
-  │   └→ DrizzleService (queries users table)
-  └→ SessionEnricherService
-      └→ DrizzleService (queries users, slackIdentities, member tables)
-  ↓
+├→ StaticRouteRegistryService (checks if route is public)
+├→ SessionExtractionService (extracts token from cookie/header)
+├→ WorkOSSessionValidatorService
+│ └→ DrizzleService (queries users table)
+└→ SessionEnricherService
+└→ DrizzleService (queries users, slackIdentities, member tables)
+↓
 GatewayController
-  ↓
+↓
 HttpProxyService
-  ├→ StaticRouteRegistryService (gets backend URL & timeout)
-  └→ fetch() to backend service
-  ↓
+├→ StaticRouteRegistryService (gets backend URL & timeout)
+└→ fetch() to backend service
+↓
 Response
-  ↓
+↓
 LoggingInterceptor (logs response with duration)
-
-
-
-
-
 
 ## Running the Gateway
 
@@ -141,6 +137,24 @@ docker-compose -f docker-compose.dev.yml logs -f gateway-dev
 # Stop services
 docker-compose -f docker-compose.dev.yml down
 ```
+
+#### Full Stack Local (`bun local`)
+
+Runs gateway, meeting, task, communication, and Inngest services via Docker:
+
+```bash
+bun run local
+```
+
+**Clean restart** (use when you hit `EADDRINUSE` or port conflicts):
+
+```bash
+bun run local:clean
+```
+
+This runs `docker compose down` first to release ports, then starts fresh.
+
+**Workflow tip:** When editing gateway code while the stack is under load, Nest watch mode can trigger restarts that race with the old process. If you see `EADDRINUSE` or `ForkTsCheckerWebpackPlugin` OOM errors, stop `bun local` (Ctrl+C), wait a few seconds, then run `bun run local:clean` for a clean start.
 
 #### Build Docker Image Only
 
@@ -189,6 +203,7 @@ bun run test:e2e
 ### Public Routes
 
 Configured in `src/routing/config/routes.json`:
+
 - `/health`, `/healthz`, `/gateway-health`
 - `/api/auth/*` (all auth endpoints)
 - OAuth callbacks

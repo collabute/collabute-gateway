@@ -1,0 +1,69 @@
+import type { OrganizationContextData } from '../services/org-context.service';
+import type {
+  DecisionContext,
+  MeetingContext,
+  TaskContext,
+  TopicContext,
+} from '../services/graph-rag.service';
+
+export const MEMORY_INTENTS = [
+  'chat',
+  'qa',
+  'summary',
+  'title',
+  'topic_extraction',
+  'decision_extraction',
+  'suggestion_ai',
+  'suggestion_generation',
+  'triage',
+  'message_evaluation',
+  'calendar_reminder',
+  'cross_domain_general',
+] as const;
+
+export type MemoryIntentType = (typeof MEMORY_INTENTS)[number];
+
+export interface MemoryInjectionRequest {
+  userId: string;
+  organizationId: string;
+  intentType: MemoryIntentType;
+  query?: string;
+  embedding?: number[];
+  meetingId?: string;
+  channelId?: string;
+}
+
+export interface UserPatternData {
+  priorityBias?: 'increase' | 'decrease';
+  prefersVerbStartTitles?: boolean;
+  averageModificationRate?: number;
+  suppressedRules?: string[];
+  boostedRules?: string[];
+  acceptanceRateByRule?: Record<string, number>;
+}
+
+export interface MemoryTrace {
+  id: string;
+  type: 'meeting' | 'decision' | 'topic' | 'task' | 'outcome';
+  title: string;
+  date: string;
+  /** Key phrase this memory informed (optional, for inline trace matching) */
+  phrase?: string;
+}
+
+export interface MemoryInjectionResponse {
+  /** Pre-formatted markdown to append to system prompt */
+  systemPromptAddendum: string;
+  structuredContext: {
+    orgContext?: OrganizationContextData;
+    recentDecisions?: DecisionContext[];
+    relatedMeetings?: MeetingContext[];
+    relatedTopics?: TopicContext[];
+    userPatterns?: UserPatternData;
+    relatedTasks?: TaskContext[];
+  };
+  confidence: number;
+  sources: string[];
+  /** Lightweight metadata about each memory source used, for UI attribution */
+  traces: MemoryTrace[];
+}

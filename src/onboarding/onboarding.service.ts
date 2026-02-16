@@ -3,10 +3,18 @@ import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
 import { UserActionService } from '@/context-graph/services/user-action.service';
+import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
+import { ReferralService } from '@/referral/referral.service';
 import { user, organization, member, createId } from '@/database/schema';
-import { eq } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
 import type { CompletePersonalOnboardingDto } from './dto/complete-personal-onboarding.dto';
+
+export interface OnboardingUserInfo {
+  email: string;
+  name: string | null;
+  image: string | null;
+}
 
 export interface OnboardingResult {
   success: boolean;
@@ -31,6 +39,8 @@ export class OnboardingService {
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
     private readonly userActionService: UserActionService,
+    private readonly jitProvisioning: JITProvisioningService,
+    private readonly referralService: ReferralService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -39,14 +49,37 @@ export class OnboardingService {
     userId: string,
     organizationId: string | null,
     dto: CompleteOnboardingDto,
+    userInfo: OnboardingUserInfo,
   ): Promise<OnboardingResult> {
     const { name, companyName, role } = dto;
 
     let orgId = organizationId;
+    let resolvedUserId: string;
 
     if (!orgId) {
-      orgId = await this.createOrganizationForUser(userId, companyName);
+      const provisioned = await this.jitProvisioning.provisionUser(
+        userId,
+        userInfo.email,
+        userInfo.name,
+        userInfo.image,
+        undefined,
+      );
+      resolvedUserId = provisioned.id;
+      const domain = this.extractEmailDomain(userInfo.email);
+      const existingOrgId = domain ? await this.findOrganizationByDomain(domain) : null;
+      if (existingOrgId) {
+        orgId = await this.addUserToExistingOrganization(userId, resolvedUserId, existingOrgId);
+      } else {
+        orgId = await this.createOrganizationForUser(
+          userId,
+          resolvedUserId,
+          companyName,
+          userInfo.email,
+        );
+      }
     } else {
+      const resolved = await this.jitProvisioning.resolveUserId(userId);
+      resolvedUserId = resolved ?? userId;
       await this.drizzle.db
         .update(organization)
         .set({ name: companyName, onboardingCompleted: true })
@@ -55,11 +88,10 @@ export class OnboardingService {
 
     this.logger.log(`Completing onboarding for user ${userId} in org ${orgId}`);
 
-    // Update user record
     const [updatedUser] = await this.drizzle.db
       .update(user)
       .set({ name, jobTitle: role })
-      .where(eq(user.id, userId))
+      .where(eq(user.id, resolvedUserId))
       .returning({ id: user.id, name: user.name, email: user.email });
 
     if (!updatedUser) {
@@ -80,6 +112,17 @@ export class OnboardingService {
     // Create Neo4j nodes
     await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
     await this.userActionService.ensureUserNode(userId, updatedUser.email, updatedUser.name, orgId);
+
+    // Process referral reward if referred via code
+    if (dto.referralCode) {
+      try {
+        await this.referralService.trackReferralSignup(dto.referralCode, resolvedUserId);
+        await this.referralService.completeOnboardingReward(resolvedUserId, orgId);
+        this.logger.log(`Referral reward processed for code ${dto.referralCode}`);
+      } catch (error) {
+        this.logger.warn(`Referral processing failed for code ${dto.referralCode}: ${error}`);
+      }
+    }
 
     this.logger.log(`Onboarding completed for user ${userId}`);
 
@@ -106,11 +149,13 @@ export class OnboardingService {
   ): Promise<{ success: boolean }> {
     const { name, role } = dto;
 
-    // Update user record
+    const resolved = await this.jitProvisioning.resolveUserId(userId);
+    const resolvedUserId = resolved ?? userId;
+
     const [updatedUser] = await this.drizzle.db
       .update(user)
       .set({ name, jobTitle: role })
-      .where(eq(user.id, userId))
+      .where(eq(user.id, resolvedUserId))
       .returning({ id: user.id, email: user.email, name: user.name });
 
     if (!updatedUser) {
@@ -139,41 +184,170 @@ export class OnboardingService {
     return { success: true };
   }
 
-  /** Create org in WorkOS + local DB, add user as admin member */
-  private async createOrganizationForUser(userId: string, companyName: string): Promise<string> {
+  /**
+   * When user has no org memberships, try to add them to an org matching their email domain.
+   * Returns orgId if found and added, null otherwise.
+   */
+  async tryAddUserToOrgByDomain(
+    workosUserId: string,
+    userInfo: OnboardingUserInfo,
+  ): Promise<{ organizationId: string; organizationName: string } | null> {
+    const domain = this.extractEmailDomain(userInfo.email);
+    if (!domain) return null;
+
+    const organizationId = await this.findOrganizationByDomain(domain);
+    if (!organizationId) return null;
+
+    const provisioned = await this.jitProvisioning.provisionUser(
+      workosUserId,
+      userInfo.email,
+      userInfo.name,
+      userInfo.image,
+      undefined,
+    );
+
+    await this.addUserToExistingOrganization(workosUserId, provisioned.id, organizationId);
+
+    const [org] = await this.drizzle.db
+      .select({ name: organization.name })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .limit(1);
+
+    return {
+      organizationId,
+      organizationName: org?.name ?? 'Organization',
+    };
+  }
+
+  private extractEmailDomain(email: string): string | null {
+    const normalized = email.trim().toLowerCase();
+    const atIndex = normalized.lastIndexOf('@');
+    if (atIndex <= 0 || atIndex === normalized.length - 1) return null;
+    return normalized.slice(atIndex + 1);
+  }
+
+  private async findOrganizationByDomain(domain: string): Promise<string | null> {
+    const normalized = domain.toLowerCase();
+    const [row] = await this.drizzle.db
+      .select({ id: organization.id })
+      .from(organization)
+      .where(
+        and(
+          sql`${organization.primaryDomain} IS NOT NULL`,
+          sql`LOWER(${organization.primaryDomain}) = ${normalized}`,
+        ),
+      )
+      .limit(1);
+    return row?.id ?? null;
+  }
+
+  /**
+   * Add user to existing org (WorkOS + local). Used when user's email domain matches org.
+   */
+  private async addUserToExistingOrganization(
+    workosUserId: string,
+    resolvedUserId: string,
+    organizationId: string,
+  ): Promise<string> {
+    await this.workos.userManagement.createOrganizationMembership({
+      userId: workosUserId,
+      organizationId,
+      roleSlug: 'member',
+    });
+    this.logger.log(`Added user ${workosUserId} to existing org ${organizationId} (domain match)`);
+
+    await this.drizzle.db.insert(member).values({
+      userId: resolvedUserId,
+      organizationId,
+      role: 'member',
+    });
+
+    return organizationId;
+  }
+
+  /**
+   * Create org in WorkOS + local DB, add user as admin member.
+   * workosUserId: for WorkOS API; resolvedUserId: for local member (FK to user table).
+   */
+  private async createOrganizationForUser(
+    workosUserId: string,
+    resolvedUserId: string,
+    companyName: string,
+    creatorEmail: string,
+  ): Promise<string> {
     const baseSlug = companyName
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .substring(0, 43);
     const slug = `${baseSlug}-${createId().slice(0, 6)}`;
+    const primaryDomain = this.extractEmailDomain(creatorEmail);
 
-    // Create org in WorkOS
     const workosOrg = await this.workos.organizations.createOrganization({ name: companyName });
     this.logger.log(`Created WorkOS org ${workosOrg.id} (${companyName})`);
 
-    // Create membership in WorkOS
     await this.workos.userManagement.createOrganizationMembership({
-      userId,
+      userId: workosUserId,
       organizationId: workosOrg.id,
       roleSlug: 'admin',
     });
-    this.logger.log(`Created WorkOS membership for user ${userId} in org ${workosOrg.id}`);
+    this.logger.log(`Created WorkOS membership for user ${workosUserId} in org ${workosOrg.id}`);
 
-    // Create local DB records
     await this.drizzle.db.insert(organization).values({
       id: workosOrg.id,
       name: companyName,
       slug,
       onboardingCompleted: true,
+      primaryDomain: primaryDomain ?? undefined,
     });
 
     await this.drizzle.db.insert(member).values({
-      userId,
+      userId: resolvedUserId,
       organizationId: workosOrg.id,
       role: 'admin',
     });
 
     return workosOrg.id;
+  }
+
+  /** Skip onboarding - allows app access but marks onboarding as skipped */
+  async skipOnboarding(
+    userId: string,
+    organizationId: string | null,
+    userInfo: OnboardingUserInfo,
+  ): Promise<{ success: boolean }> {
+    if (!organizationId) {
+      const provisioned = await this.jitProvisioning.provisionUser(
+        userId,
+        userInfo.email,
+        userInfo.name,
+        userInfo.image,
+        undefined,
+      );
+      const defaultOrgId = await this.createOrganizationForUser(
+        userId,
+        provisioned.id,
+        'My Organization',
+        userInfo.email,
+      );
+      // Mark as completed so they can access the app
+      await this.drizzle.db
+        .update(organization)
+        .set({ onboardingCompleted: true })
+        .where(eq(organization.id, defaultOrgId));
+
+      this.logger.log(`Onboarding skipped for user ${userId}, created default org`);
+      return { success: true };
+    }
+
+    // Mark org onboarding as completed so user can access the app
+    await this.drizzle.db
+      .update(organization)
+      .set({ onboardingCompleted: true })
+      .where(eq(organization.id, organizationId));
+
+    this.logger.log(`Onboarding skipped for user ${userId} in org ${organizationId}`);
+    return { success: true };
   }
 }

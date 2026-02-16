@@ -7,6 +7,7 @@ import { SessionModule } from './session/session.module';
 import { RoutingModule } from './routing/routing.module';
 import { ProxyModule } from './proxy/proxy.module';
 import { CommonModule } from './common/common.module';
+import { PermissionsModule } from './permissions/permissions.module';
 import { GatewayModule } from './gateway/gateway.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
@@ -18,6 +19,12 @@ import { OnboardingModule } from './onboarding/onboarding.module';
 import { TeamModule } from './team/team.module';
 import { AgentPreferencesModule } from './agent-preferences/agent-preferences.module';
 import { InsightEngineModule } from './insight-engine/insight-engine.module';
+import { WorkosWebhookModule } from './workos-webhook/workos-webhook.module';
+import { FeedbackModule } from './feedback/feedback.module';
+import { ProductInsightsModule } from './product-insights/product-insights.module';
+import { BuildRecommendationsModule } from './build-recommendations/build-recommendations.module';
+import { LinearModule } from './linear/linear.module';
+import { ReferralModule } from './referral/referral.module';
 
 @Module({
   imports: [
@@ -29,6 +36,7 @@ import { InsightEngineModule } from './insight-engine/insight-engine.module';
     RoutingModule,
     ProxyModule,
     CommonModule,
+    PermissionsModule, // Permission evaluation and guards
     HealthModule,
     AuthModule, // Auth routes must be before GatewayModule (catch-all)
     WidgetsModule, // Widget token generation for Pipes
@@ -39,7 +47,13 @@ import { InsightEngineModule } from './insight-engine/insight-engine.module';
     TeamModule, // Team member management and invitations
     AgentPreferencesModule, // Agent autonomy preferences per user
     InsightEngineModule, // Cross-meeting intelligence and insights
-    GatewayModule,
+    WorkosWebhookModule, // WorkOS webhook sync for invitations/memberships
+    FeedbackModule, // Feedback upload and retrieval
+    ProductInsightsModule, // Product insights dashboard, pain points, feature requests, trends
+    BuildRecommendationsModule, // Build recommendations generation and management
+    LinearModule, // Unified Linear OAuth (user + agent) and webhook handler
+    ReferralModule, // Referral program and credits
+    GatewayModule, // Must stay last -- catch-all proxy
   ],
 })
 export class AppModule {}
