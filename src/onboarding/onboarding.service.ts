@@ -192,6 +192,21 @@ export class OnboardingService {
     workosUserId: string,
     userInfo: OnboardingUserInfo,
   ): Promise<{ organizationId: string; organizationName: string } | null> {
+    // Policy: if user already has any active membership, keep current org assignment unchanged.
+    const memberships = await this.workos.userManagement.listOrganizationMemberships({
+      userId: workosUserId,
+      statuses: ['active'],
+    });
+    const allMemberships = await memberships.autoPagination();
+    if (allMemberships.length >= 1) {
+      return {
+        organizationId: allMemberships[0].organizationId,
+        organizationName: allMemberships[0].organizationName ?? 'Organization',
+      };
+    }
+
+    // Policy: auto-join is allowed for every domain (including public providers),
+    // so users on the same domain always converge into the same organization.
     const domain = this.extractEmailDomain(userInfo.email);
     if (!domain) return null;
 
@@ -325,19 +340,29 @@ export class OnboardingService {
         userInfo.image,
         undefined,
       );
-      const defaultOrgId = await this.createOrganizationForUser(
-        userId,
-        provisioned.id,
-        'My Organization',
-        userInfo.email,
-      );
+
+      // Before creating a default org, try to resolve an existing org by membership/domain.
+      const domainMatch = await this.tryAddUserToOrgByDomain(userId, userInfo);
+      const resolvedOrganizationId =
+        domainMatch?.organizationId ??
+        (await this.createOrganizationForUser(
+          userId,
+          provisioned.id,
+          'My Organization',
+          userInfo.email,
+        ));
+
       // Mark as completed so they can access the app
       await this.drizzle.db
         .update(organization)
         .set({ onboardingCompleted: true })
-        .where(eq(organization.id, defaultOrgId));
+        .where(eq(organization.id, resolvedOrganizationId));
 
-      this.logger.log(`Onboarding skipped for user ${userId}, created default org`);
+      this.logger.log(
+        domainMatch
+          ? `Onboarding skipped for user ${userId}, reused org ${resolvedOrganizationId}`
+          : `Onboarding skipped for user ${userId}, created default org`,
+      );
       return { success: true };
     }
 
