@@ -48,8 +48,8 @@ CREATE INDEX IF NOT EXISTS "org_activity_log_created_at_idx" ON "organization_ac
 CREATE INDEX IF NOT EXISTS "org_activity_log_resource_type_idx" ON "organization_activity_log" ("resource_type");
 
 -- Backfill: Create org settings for existing organizations (idempotent)
-INSERT INTO "organization_settings" ("organization_id", "display_name")
-SELECT o."id", NULL
+INSERT INTO "organization_settings" ("id", "organization_id", "display_name")
+SELECT gen_random_uuid(), o."id", NULL
 FROM "organization" o
 WHERE NOT EXISTS (
   SELECT 1 FROM "organization_settings" os WHERE os."organization_id" = o."id"
