@@ -1,13 +1,49 @@
-CREATE TYPE "public"."AudioChunkStatus" AS ENUM('RECEIVED', 'PROCESSING', 'TRANSCRIBED', 'FAILED');--> statement-breakpoint
-CREATE TYPE "public"."LinearSyncStatus" AS ENUM('PENDING', 'SYNCED', 'FAILED');--> statement-breakpoint
-CREATE TYPE "public"."MeetingQualityScore" AS ENUM('productive', 'moderate', 'needs-attention');--> statement-breakpoint
-CREATE TYPE "public"."MeetingSource" AS ENUM('MANUAL', 'GOOGLE_MEET', 'ZOOM');--> statement-breakpoint
-CREATE TYPE "public"."MeetingStatus" AS ENUM('SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED');--> statement-breakpoint
-CREATE TYPE "public"."NotificationChannel" AS ENUM('SLACK_DM', 'SLACK_CHANNEL', 'EMAIL');--> statement-breakpoint
-CREATE TYPE "public"."NotificationStatus" AS ENUM('PENDING', 'SENT', 'DELIVERED', 'FAILED');--> statement-breakpoint
-CREATE TYPE "public"."TaskPriority" AS ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT');--> statement-breakpoint
-CREATE TYPE "public"."TaskStatus" AS ENUM('PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');--> statement-breakpoint
-CREATE TABLE "account" (
+DO $$ BEGIN
+ CREATE TYPE "public"."AudioChunkStatus" AS ENUM('RECEIVED', 'PROCESSING', 'TRANSCRIBED', 'FAILED');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."LinearSyncStatus" AS ENUM('PENDING', 'SYNCED', 'FAILED');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."MeetingQualityScore" AS ENUM('productive', 'moderate', 'needs-attention');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."MeetingSource" AS ENUM('MANUAL', 'GOOGLE_MEET', 'ZOOM');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."MeetingStatus" AS ENUM('SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."NotificationChannel" AS ENUM('SLACK_DM', 'SLACK_CHANNEL', 'EMAIL');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."NotificationStatus" AS ENUM('PENDING', 'SENT', 'DELIVERED', 'FAILED');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."TaskPriority" AS ENUM('LOW', 'MEDIUM', 'HIGH', 'URGENT');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ CREATE TYPE "public"."TaskStatus" AS ENUM('PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED');
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "account" (
 	"id" text PRIMARY KEY NOT NULL,
 	"account_id" text NOT NULL,
 	"provider_id" text NOT NULL,
@@ -23,7 +59,7 @@ CREATE TABLE "account" (
 	"updated_at" timestamp NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "invitation" (
+CREATE TABLE IF NOT EXISTS "invitation" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"email" text NOT NULL,
@@ -34,7 +70,7 @@ CREATE TABLE "invitation" (
 	"inviter_id" text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "member" (
+CREATE TABLE IF NOT EXISTS "member" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"user_id" text NOT NULL,
@@ -42,7 +78,7 @@ CREATE TABLE "member" (
 	"created_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "organization" (
+CREATE TABLE IF NOT EXISTS "organization" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"slug" text NOT NULL,
@@ -52,7 +88,7 @@ CREATE TABLE "organization" (
 	CONSTRAINT "organization_slug_unique" UNIQUE("slug")
 );
 --> statement-breakpoint
-CREATE TABLE "session" (
+CREATE TABLE IF NOT EXISTS "session" (
 	"id" text PRIMARY KEY NOT NULL,
 	"expires_at" timestamp NOT NULL,
 	"token" text NOT NULL,
@@ -65,7 +101,7 @@ CREATE TABLE "session" (
 	CONSTRAINT "session_token_unique" UNIQUE("token")
 );
 --> statement-breakpoint
-CREATE TABLE "user" (
+CREATE TABLE IF NOT EXISTS "user" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text,
 	"email" text NOT NULL,
@@ -76,7 +112,7 @@ CREATE TABLE "user" (
 	CONSTRAINT "user_email_unique" UNIQUE("email")
 );
 --> statement-breakpoint
-CREATE TABLE "verification" (
+CREATE TABLE IF NOT EXISTS "verification" (
 	"id" text PRIMARY KEY NOT NULL,
 	"identifier" text NOT NULL,
 	"value" text NOT NULL,
@@ -85,7 +121,7 @@ CREATE TABLE "verification" (
 	"updated_at" timestamp DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "audio_chunks" (
+CREATE TABLE IF NOT EXISTS "audio_chunks" (
 	"id" text PRIMARY KEY NOT NULL,
 	"sequence_number" integer NOT NULL,
 	"start_time" real NOT NULL,
@@ -101,7 +137,7 @@ CREATE TABLE "audio_chunks" (
 	CONSTRAINT "audio_chunks_meeting_sequence_unique" UNIQUE("meeting_id","sequence_number")
 );
 --> statement-breakpoint
-CREATE TABLE "google_identities" (
+CREATE TABLE IF NOT EXISTS "google_identities" (
 	"id" text PRIMARY KEY NOT NULL,
 	"google_email" text NOT NULL,
 	"google_user_id" text,
@@ -117,7 +153,7 @@ CREATE TABLE "google_identities" (
 	CONSTRAINT "google_identities_user_id_unique" UNIQUE("user_id")
 );
 --> statement-breakpoint
-CREATE TABLE "linear_identities" (
+CREATE TABLE IF NOT EXISTS "linear_identities" (
 	"id" text PRIMARY KEY NOT NULL,
 	"linear_user_id" text NOT NULL,
 	"linear_email" text,
@@ -129,7 +165,7 @@ CREATE TABLE "linear_identities" (
 	CONSTRAINT "linear_identities_user_workspace_unique" UNIQUE("user_id","workspace_id")
 );
 --> statement-breakpoint
-CREATE TABLE "linear_teams" (
+CREATE TABLE IF NOT EXISTS "linear_teams" (
 	"id" text PRIMARY KEY NOT NULL,
 	"linear_team_id" text NOT NULL,
 	"linear_team_name" text NOT NULL,
@@ -140,7 +176,7 @@ CREATE TABLE "linear_teams" (
 	CONSTRAINT "linear_teams_team_workspace_unique" UNIQUE("linear_team_id","workspace_id")
 );
 --> statement-breakpoint
-CREATE TABLE "linear_workspaces" (
+CREATE TABLE IF NOT EXISTS "linear_workspaces" (
 	"id" text PRIMARY KEY NOT NULL,
 	"linear_organization_id" text NOT NULL,
 	"linear_organization_name" text NOT NULL,
@@ -156,7 +192,7 @@ CREATE TABLE "linear_workspaces" (
 	CONSTRAINT "linear_workspaces_organization_id_unique" UNIQUE("organization_id")
 );
 --> statement-breakpoint
-CREATE TABLE "task_linear_issues" (
+CREATE TABLE IF NOT EXISTS "task_linear_issues" (
 	"id" text PRIMARY KEY NOT NULL,
 	"linear_issue_id" text,
 	"linear_issue_key" text,
@@ -172,7 +208,7 @@ CREATE TABLE "task_linear_issues" (
 	CONSTRAINT "task_linear_issues_task_id_unique" UNIQUE("task_id")
 );
 --> statement-breakpoint
-CREATE TABLE "meeting_participants" (
+CREATE TABLE IF NOT EXISTS "meeting_participants" (
 	"id" text PRIMARY KEY NOT NULL,
 	"display_name" text NOT NULL,
 	"email" text,
@@ -184,7 +220,7 @@ CREATE TABLE "meeting_participants" (
 	CONSTRAINT "meeting_participants_meeting_email_unique" UNIQUE("meeting_id","email")
 );
 --> statement-breakpoint
-CREATE TABLE "meetings" (
+CREATE TABLE IF NOT EXISTS "meetings" (
 	"id" text PRIMARY KEY NOT NULL,
 	"title" text,
 	"source" "MeetingSource" DEFAULT 'MANUAL' NOT NULL,
@@ -203,7 +239,7 @@ CREATE TABLE "meetings" (
 	"quality_signals" jsonb
 );
 --> statement-breakpoint
-CREATE TABLE "task_notifications" (
+CREATE TABLE IF NOT EXISTS "task_notifications" (
 	"id" text PRIMARY KEY NOT NULL,
 	"channel" "NotificationChannel" NOT NULL,
 	"status" "NotificationStatus" DEFAULT 'PENDING' NOT NULL,
@@ -216,7 +252,7 @@ CREATE TABLE "task_notifications" (
 	"task_id" text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "slack_channels" (
+CREATE TABLE IF NOT EXISTS "slack_channels" (
 	"id" text PRIMARY KEY NOT NULL,
 	"channel_id" text NOT NULL,
 	"channel_name" text NOT NULL,
@@ -225,7 +261,7 @@ CREATE TABLE "slack_channels" (
 	CONSTRAINT "slack_channels_channel_workspace_unique" UNIQUE("channel_id","workspace_id")
 );
 --> statement-breakpoint
-CREATE TABLE "slack_identities" (
+CREATE TABLE IF NOT EXISTS "slack_identities" (
 	"id" text PRIMARY KEY NOT NULL,
 	"slack_user_id" text NOT NULL,
 	"slack_username" text,
@@ -240,7 +276,7 @@ CREATE TABLE "slack_identities" (
 	CONSTRAINT "slack_identities_user_workspace_unique" UNIQUE("slack_user_id","workspace_id")
 );
 --> statement-breakpoint
-CREATE TABLE "slack_workspaces" (
+CREATE TABLE IF NOT EXISTS "slack_workspaces" (
 	"id" text PRIMARY KEY NOT NULL,
 	"team_id" text NOT NULL,
 	"team_name" text NOT NULL,
@@ -254,7 +290,7 @@ CREATE TABLE "slack_workspaces" (
 	CONSTRAINT "slack_workspaces_organization_id_unique" UNIQUE("organization_id")
 );
 --> statement-breakpoint
-CREATE TABLE "tasks" (
+CREATE TABLE IF NOT EXISTS "tasks" (
 	"id" text PRIMARY KEY NOT NULL,
 	"title" text NOT NULL,
 	"description" text,
@@ -271,7 +307,7 @@ CREATE TABLE "tasks" (
 	"created_by_id" text
 );
 --> statement-breakpoint
-CREATE TABLE "transcription_segments" (
+CREATE TABLE IF NOT EXISTS "transcription_segments" (
 	"id" text PRIMARY KEY NOT NULL,
 	"text" text NOT NULL,
 	"start_time" real NOT NULL,
@@ -282,7 +318,7 @@ CREATE TABLE "transcription_segments" (
 	"transcription_id" text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "transcriptions" (
+CREATE TABLE IF NOT EXISTS "transcriptions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"full_text" text NOT NULL,
 	"language" text DEFAULT 'en',
@@ -297,7 +333,7 @@ CREATE TABLE "transcriptions" (
 	CONSTRAINT "transcriptions_meeting_id_unique" UNIQUE("meeting_id")
 );
 --> statement-breakpoint
-CREATE TABLE "calendar_events" (
+CREATE TABLE IF NOT EXISTS "calendar_events" (
 	"id" text PRIMARY KEY NOT NULL,
 	"google_event_id" text NOT NULL,
 	"google_calendar_id" text DEFAULT 'primary' NOT NULL,
@@ -320,7 +356,7 @@ CREATE TABLE "calendar_events" (
 	CONSTRAINT "calendar_events_user_google_event_unique" UNIQUE("user_id","google_event_id")
 );
 --> statement-breakpoint
-CREATE TABLE "calendar_sync_state" (
+CREATE TABLE IF NOT EXISTS "calendar_sync_state" (
 	"id" text PRIMARY KEY NOT NULL,
 	"user_id" text NOT NULL,
 	"organization_id" text,
@@ -334,47 +370,71 @@ CREATE TABLE "calendar_sync_state" (
 	CONSTRAINT "calendar_sync_state_user_id_unique" UNIQUE("user_id")
 );
 --> statement-breakpoint
-ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "invitation" ADD CONSTRAINT "invitation_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_user_id_fk" FOREIGN KEY ("inviter_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "member" ADD CONSTRAINT "member_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "member" ADD CONSTRAINT "member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "invitation_organizationId_idx" ON "invitation" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "invitation_email_idx" ON "invitation" USING btree ("email");--> statement-breakpoint
-CREATE INDEX "member_organizationId_idx" ON "member" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "member_userId_idx" ON "member" USING btree ("user_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "organization_slug_uidx" ON "organization" USING btree ("slug");--> statement-breakpoint
-CREATE INDEX "session_userId_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");--> statement-breakpoint
-CREATE INDEX "audio_chunks_meeting_id_idx" ON "audio_chunks" USING btree ("meeting_id");--> statement-breakpoint
-CREATE INDEX "audio_chunks_status_idx" ON "audio_chunks" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "google_identities_email_idx" ON "google_identities" USING btree ("google_email");--> statement-breakpoint
-CREATE INDEX "google_identities_google_user_id_idx" ON "google_identities" USING btree ("google_user_id");--> statement-breakpoint
-CREATE INDEX "linear_identities_user_id_idx" ON "linear_identities" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "linear_identities_linear_user_id_idx" ON "linear_identities" USING btree ("linear_user_id");--> statement-breakpoint
-CREATE INDEX "linear_teams_workspace_id_idx" ON "linear_teams" USING btree ("workspace_id");--> statement-breakpoint
-CREATE INDEX "linear_workspaces_org_id_idx" ON "linear_workspaces" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "linear_workspaces_linear_org_id_idx" ON "linear_workspaces" USING btree ("linear_organization_id");--> statement-breakpoint
-CREATE INDEX "task_linear_issues_task_id_idx" ON "task_linear_issues" USING btree ("task_id");--> statement-breakpoint
-CREATE INDEX "task_linear_issues_sync_status_idx" ON "task_linear_issues" USING btree ("sync_status");--> statement-breakpoint
-CREATE INDEX "task_linear_issues_workspace_id_idx" ON "task_linear_issues" USING btree ("workspace_id");--> statement-breakpoint
-CREATE INDEX "meeting_participants_meeting_id_idx" ON "meeting_participants" USING btree ("meeting_id");--> statement-breakpoint
-CREATE INDEX "meetings_organization_id_idx" ON "meetings" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "meetings_external_id_idx" ON "meetings" USING btree ("external_id");--> statement-breakpoint
-CREATE INDEX "meetings_status_idx" ON "meetings" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "meetings_created_by_idx" ON "meetings" USING btree ("created_by");--> statement-breakpoint
-CREATE INDEX "task_notifications_task_id_idx" ON "task_notifications" USING btree ("task_id");--> statement-breakpoint
-CREATE INDEX "task_notifications_status_idx" ON "task_notifications" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "slack_identities_slack_user_id_idx" ON "slack_identities" USING btree ("slack_user_id");--> statement-breakpoint
-CREATE INDEX "slack_workspaces_team_id_idx" ON "slack_workspaces" USING btree ("team_id");--> statement-breakpoint
-CREATE INDEX "tasks_meeting_id_idx" ON "tasks" USING btree ("meeting_id");--> statement-breakpoint
-CREATE INDEX "tasks_assignee_id_idx" ON "tasks" USING btree ("assignee_id");--> statement-breakpoint
-CREATE INDEX "tasks_status_idx" ON "tasks" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "transcription_segments_transcription_id_idx" ON "transcription_segments" USING btree ("transcription_id");--> statement-breakpoint
-CREATE INDEX "transcriptions_meeting_id_idx" ON "transcriptions" USING btree ("meeting_id");--> statement-breakpoint
-CREATE INDEX "calendar_events_user_start_time_idx" ON "calendar_events" USING btree ("user_id","start_time");--> statement-breakpoint
-CREATE INDEX "calendar_events_start_time_idx" ON "calendar_events" USING btree ("start_time");--> statement-breakpoint
-CREATE INDEX "calendar_events_organization_id_idx" ON "calendar_events" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "calendar_sync_state_next_sync_idx" ON "calendar_sync_state" USING btree ("next_sync_at");
+DO $$ BEGIN
+ ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "invitation" ADD CONSTRAINT "invitation_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "invitation" ADD CONSTRAINT "invitation_inviter_id_user_id_fk" FOREIGN KEY ("inviter_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "member" ADD CONSTRAINT "member_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "member" ADD CONSTRAINT "member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "account_userId_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "invitation_organizationId_idx" ON "invitation" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "invitation_email_idx" ON "invitation" USING btree ("email");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "member_organizationId_idx" ON "member" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "member_userId_idx" ON "member" USING btree ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "organization_slug_uidx" ON "organization" USING btree ("slug");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "session_userId_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "verification_identifier_idx" ON "verification" USING btree ("identifier");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "audio_chunks_meeting_id_idx" ON "audio_chunks" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "audio_chunks_status_idx" ON "audio_chunks" USING btree ("status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "google_identities_email_idx" ON "google_identities" USING btree ("google_email");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "google_identities_google_user_id_idx" ON "google_identities" USING btree ("google_user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "linear_identities_user_id_idx" ON "linear_identities" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "linear_identities_linear_user_id_idx" ON "linear_identities" USING btree ("linear_user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "linear_teams_workspace_id_idx" ON "linear_teams" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "linear_workspaces_org_id_idx" ON "linear_workspaces" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "linear_workspaces_linear_org_id_idx" ON "linear_workspaces" USING btree ("linear_organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "task_linear_issues_task_id_idx" ON "task_linear_issues" USING btree ("task_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "task_linear_issues_sync_status_idx" ON "task_linear_issues" USING btree ("sync_status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "task_linear_issues_workspace_id_idx" ON "task_linear_issues" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "meeting_participants_meeting_id_idx" ON "meeting_participants" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "meetings_organization_id_idx" ON "meetings" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "meetings_external_id_idx" ON "meetings" USING btree ("external_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "meetings_status_idx" ON "meetings" USING btree ("status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "meetings_created_by_idx" ON "meetings" USING btree ("created_by");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "task_notifications_task_id_idx" ON "task_notifications" USING btree ("task_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "task_notifications_status_idx" ON "task_notifications" USING btree ("status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "slack_identities_slack_user_id_idx" ON "slack_identities" USING btree ("slack_user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "slack_workspaces_team_id_idx" ON "slack_workspaces" USING btree ("team_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tasks_meeting_id_idx" ON "tasks" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tasks_assignee_id_idx" ON "tasks" USING btree ("assignee_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "tasks_status_idx" ON "tasks" USING btree ("status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "transcription_segments_transcription_id_idx" ON "transcription_segments" USING btree ("transcription_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "transcriptions_meeting_id_idx" ON "transcriptions" USING btree ("meeting_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "calendar_events_user_start_time_idx" ON "calendar_events" USING btree ("user_id","start_time");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "calendar_events_start_time_idx" ON "calendar_events" USING btree ("start_time");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "calendar_events_organization_id_idx" ON "calendar_events" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "calendar_sync_state_next_sync_idx" ON "calendar_sync_state" USING btree ("next_sync_at");
