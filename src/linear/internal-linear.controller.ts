@@ -21,7 +21,7 @@ export class InternalLinearController {
     @Headers('x-internal-key') internalKey: string | undefined,
     @Headers('x-organization-id') organizationId: string | undefined,
   ): Promise<{ isConnected: boolean }> {
-    const expectedKey = this.configService.get<string>('INTERNAL_SERVICE_KEY');
+    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
     if (!expectedKey || internalKey !== expectedKey) {
       throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
     }
