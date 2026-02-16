@@ -94,7 +94,7 @@ export class RecommendationsAiService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        // @ts-expect-error - AI SDK has deep type instantiation issues
+        // @ts-ignore - AI SDK generic depth exceeds TypeScript recursion limits
         output: Output.array({ element: RecommendationSchema }),
         temperature: 0.4,
       });
