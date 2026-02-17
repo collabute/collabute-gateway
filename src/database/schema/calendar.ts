@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, index, unique, boolean } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, index, unique, boolean, jsonb } from 'drizzle-orm/pg-core';
 import { relations, type InferSelectModel } from 'drizzle-orm';
 import { createId } from './utils';
 import { user, organization } from './auth';
@@ -27,6 +27,15 @@ export const calendarEvents = pgTable(
 
     // Attendees stored as JSON array of emails
     attendees: text('attendees').array(),
+
+    // Enriched attendee metadata (name + avatar)
+    attendeeProfiles: jsonb('attendee_profiles').$type<
+      Array<{
+        email: string;
+        displayName: string | null;
+        avatarUrl: string | null;
+      }>
+    >(),
 
     // Location (if any)
     location: text('location'),

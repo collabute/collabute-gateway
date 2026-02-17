@@ -1,0 +1,39 @@
+name: Gateway CI
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+      - master
+      - "release/**"
+  push:
+    branches:
+      - develop
+      - main
+      - master
+      - "release/**"
+
+jobs:
+  validate:
+    name: Validate Code + Migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Check migration drift
+        run: bun run db:check

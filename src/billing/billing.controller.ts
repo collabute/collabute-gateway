@@ -11,6 +11,7 @@ import type { RequestUser } from '@/session/types';
 import { RequirePermissions } from '@/permissions/permissions.guard';
 import { Permission } from '@/permissions/permissions.constants';
 import { BillingService } from './billing.service';
+import { EntitlementService } from './entitlement.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organization } from '@/database/schema';
 import { eq } from 'drizzle-orm';
@@ -19,6 +20,7 @@ import { eq } from 'drizzle-orm';
 export class BillingController {
   constructor(
     private readonly billingService: BillingService,
+    private readonly entitlementService: EntitlementService,
     private readonly drizzle: DrizzleService,
   ) {}
 
@@ -55,6 +57,12 @@ export class BillingController {
   async getStatus(@CurrentUser() user: RequestUser) {
     const organizationId = this.requireOrganization(user);
     return this.billingService.getStatus(organizationId);
+  }
+
+  @Get('entitlement')
+  async getEntitlement(@CurrentUser() user: RequestUser) {
+    const organizationId = this.requireOrganization(user);
+    return this.entitlementService.getEntitlement(organizationId);
   }
 
   private requireOrganization(user: RequestUser): string {
