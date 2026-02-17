@@ -44,7 +44,9 @@ export class GatewayController {
 
   private isAiUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
-    return /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path);
+    return (
+      /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path)
+    );
   }
 
   private throwSubscriptionForbidden(code: string, message: string): never {

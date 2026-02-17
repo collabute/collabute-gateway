@@ -83,7 +83,7 @@ export class FeedbackAiService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        // @ts-ignore - AI SDK generic depth exceeds TypeScript recursion limits
+        // @ts-expect-error - AI SDK generic depth exceeds TypeScript recursion limits
         output: Output.object({ schema: ExtractedInsightsSchema }),
         temperature: 0.3,
       });
