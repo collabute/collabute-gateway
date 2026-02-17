@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { BACKEND_PROXY, type IBackendProxy } from '@/proxy/interfaces/backend-proxy.interface';
 import { PermissionsService } from '@/permissions/permissions.service';
 import type { RequestUser } from '@/session/types';
-import { BillingService } from '@/billing/billing.service';
+import { EntitlementService } from '@/billing/entitlement.service';
 
 @Controller()
 export class GatewayController {
@@ -14,17 +14,41 @@ export class GatewayController {
     @Inject(BACKEND_PROXY)
     private readonly backendProxy: IBackendProxy,
     private readonly permissionsService: PermissionsService,
-    private readonly billingService: BillingService,
+    private readonly entitlementService: EntitlementService,
   ) {}
 
   private isSubscriptionExemptPath(path: string): boolean {
     return (
       /^\/api\/auth(?:\/|$)/i.test(path) ||
-      /^\/api\/billing\/(status|checkout|portal)$/i.test(path) ||
+      /^\/api\/billing\/(status|checkout|portal|entitlement)$/i.test(path) ||
       /^\/api\/webhooks\/stripe(?:\/|$)/i.test(path) ||
       /^\/api\/health(?:\/|$)/i.test(path) ||
       /^\/api\/google-oauth\/callback(?:\/|$)/i.test(path)
     );
+  }
+
+  private isPremiumPath(path: string): boolean {
+    return (
+      /^\/api\/linear(?:\/|$)/i.test(path) ||
+      /^\/api\/slack(?:\/|$)/i.test(path) ||
+      /^\/api\/suggestions(?:\/|$)/i.test(path) ||
+      /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
+      /^\/api\/tasks(?:\/|$)/i.test(path)
+    );
+  }
+
+  private isMeetingUsagePath(method: string, path: string): boolean {
+    if (method !== 'POST') return false;
+    return /^\/api\/meetings\/quick-start$/i.test(path) || /^\/api\/meetings$/i.test(path);
+  }
+
+  private isAiUsagePath(method: string, path: string): boolean {
+    if (method !== 'POST') return false;
+    return /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path);
+  }
+
+  private throwSubscriptionForbidden(code: string, message: string): never {
+    throw new ForbiddenException({ code, message });
   }
 
   @All('*')
@@ -33,21 +57,46 @@ export class GatewayController {
     const user = request.user as RequestUser | undefined;
     const hasInternalAuth = Boolean(request.headers['x-internal-key']);
 
-    if (user && user.activeOrganizationId && !hasInternalAuth) {
-      const isExempt = this.isSubscriptionExemptPath(request.path);
+    const method = request.method.toUpperCase();
+    const path = request.path;
+
+    let organizationId: string | null = null;
+    if (user?.activeOrganizationId) {
+      organizationId = user.activeOrganizationId;
+    }
+
+    let entitlement: Awaited<ReturnType<EntitlementService['getEntitlement']>> | null = null;
+
+    if (user && organizationId && !hasInternalAuth) {
+      const isExempt = this.isSubscriptionExemptPath(path);
       if (!isExempt) {
-        const billing = await this.billingService.getStatus(user.activeOrganizationId);
-        if (!billing.subscribed) {
-          throw new ForbiddenException(
-            'Active subscription required. Start your 30-day free trial or update billing to continue.',
+        entitlement = await this.entitlementService.getEntitlement(organizationId);
+
+        if (this.isPremiumPath(path) && !entitlement.gates.canUsePremiumIntegrations) {
+          this.throwSubscriptionForbidden(
+            'PREMIUM_FEATURE_REQUIRES_SUBSCRIPTION',
+            'This feature is part of paid plans. Start your free trial to continue.',
+          );
+        }
+
+        if (this.isMeetingUsagePath(method, path) && !entitlement.gates.canRecord) {
+          this.throwSubscriptionForbidden(
+            entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
+            'Recording is locked until your organization starts a subscription.',
+          );
+        }
+
+        if (this.isAiUsagePath(method, path) && !entitlement.gates.canUseAI) {
+          this.throwSubscriptionForbidden(
+            entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
+            'AI actions are locked until your organization starts a subscription.',
           );
         }
       }
     }
 
     // Check canUseIntegration for Linear routes proxied to task service
-    if (user && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(request.path)) {
-      const organizationId = user.activeOrganizationId;
+    if (user && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(path)) {
       if (organizationId) {
         const canUse = await this.permissionsService.canUseIntegration(
           {
@@ -64,8 +113,7 @@ export class GatewayController {
     }
 
     // Check canUseIntegration for Slack status/config routes proxied to communication service
-    if (user && /^\/api\/slack\/(status|channels|suggestions)/i.test(request.path)) {
-      const organizationId = user.activeOrganizationId;
+    if (user && /^\/api\/slack\/(status|channels|suggestions)/i.test(path)) {
       if (organizationId) {
         const canUse = await this.permissionsService.canUseIntegration(
           {
@@ -86,11 +134,29 @@ export class GatewayController {
       response,
       requestId,
       userId: user?.id,
-      organizationId: user?.activeOrganizationId ?? undefined,
+      organizationId: organizationId ?? undefined,
       userEmail: user?.email,
       userName: user?.name ?? undefined,
       userRole: user?.membership?.role,
       userPermissions: user?.permissions ? [...user.permissions].join(',') : undefined,
     });
+
+    if (!organizationId || hasInternalAuth) {
+      return;
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return;
+    }
+
+    try {
+      if (this.isMeetingUsagePath(method, path)) {
+        await this.entitlementService.incrementMeetingsUsed(organizationId);
+      } else if (this.isAiUsagePath(method, path)) {
+        await this.entitlementService.incrementAiActionsUsed(organizationId);
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to update usage counters for ${organizationId}: ${String(error)}`);
+    }
   }
 }

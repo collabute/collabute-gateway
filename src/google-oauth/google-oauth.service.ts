@@ -28,7 +28,9 @@ export class GoogleOAuthService {
     'https://www.googleapis.com/auth/calendar', // Full calendar access
     'https://www.googleapis.com/auth/gmail.readonly', // Read emails
     'https://www.googleapis.com/auth/gmail.send', // Send emails
+    'https://www.googleapis.com/auth/contacts.readonly', // Contact avatars for attendee enrichment
     'https://www.googleapis.com/auth/userinfo.email',
+    'https://www.googleapis.com/auth/userinfo.profile',
   ];
 
   constructor(
