@@ -6,6 +6,7 @@ import { ConfigService } from '@/config/config.service';
 import type { Config } from '@/config/config.types';
 import { organizationBilling } from '../database/schema/billing';
 import { eq } from 'drizzle-orm';
+import { isPaidStatus } from './billing-status';
 
 export interface BillingStatus {
   subscribed: boolean;
@@ -124,8 +125,7 @@ export class BillingService {
       return { subscribed: false };
     }
 
-    const activeStatuses = ['trialing', 'active'] as const;
-    const subscribed = activeStatuses.includes(billing.status as (typeof activeStatuses)[number]);
+    const subscribed = isPaidStatus(billing.status);
 
     return {
       subscribed,
@@ -135,13 +135,13 @@ export class BillingService {
   }
 
   async handleCheckoutCompleted(session: Stripe.Checkout.Session): Promise<void> {
-    const organizationId = session.metadata?.organizationId;
-    const subscriptionId = session.subscription as string | null;
-    const customerId = session.customer as string | null;
+    const metadataOrganizationId = session.metadata?.organizationId;
+    const subscriptionId = typeof session.subscription === 'string' ? session.subscription : null;
+    const customerId = typeof session.customer === 'string' ? session.customer : null;
 
-    if (!organizationId || !subscriptionId || !customerId) {
-      this.logger.warn('Checkout completed but missing metadata', {
-        organizationId,
+    if (!subscriptionId || !customerId) {
+      this.logger.warn('Checkout completed but missing required subscription/customer', {
+        metadataOrganizationId,
         subscriptionId,
         customerId,
       });
@@ -149,120 +149,222 @@ export class BillingService {
     }
 
     const subscription = await this.getStripe().subscriptions.retrieve(subscriptionId);
-    const periodEnd = (subscription as { current_period_end?: number }).current_period_end;
-
-    await this.drizzle.db
-      .insert(organizationBilling)
-      .values({
-        organizationId,
-        stripeCustomerId: customerId,
-        stripeSubscriptionId: subscriptionId,
-        status: subscription.status,
-        currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-      })
-      .onConflictDoUpdate({
-        target: organizationBilling.organizationId,
-        set: {
-          stripeCustomerId: customerId,
-          stripeSubscriptionId: subscriptionId,
-          status: subscription.status,
-          currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-          updatedAt: new Date(),
-        },
+    const resolvedOrganizationId = await this.resolveOrganizationId({
+      metadataOrganizationId,
+      subscriptionId,
+      customerId,
+    });
+    if (!resolvedOrganizationId) {
+      this.logger.warn('Checkout completed but no organization could be resolved', {
+        metadataOrganizationId,
+        subscriptionId,
+        customerId,
       });
+      return;
+    }
 
-    this.logger.log(`Billing updated for org ${organizationId}: ${subscription.status}`);
+    await this.upsertOrganizationBillingRecord({
+      organizationId: resolvedOrganizationId,
+      stripeCustomerId: customerId,
+      stripeSubscriptionId: subscriptionId,
+      status: subscription.status,
+      currentPeriodEnd: this.getCurrentPeriodEndDate(subscription),
+    });
+
+    this.logger.log(`Billing updated for org ${resolvedOrganizationId}: ${subscription.status}`);
   }
 
   async handleSubscriptionCreated(subscription: Stripe.Subscription): Promise<void> {
-    const organizationId = subscription.metadata?.organizationId;
-    const customerId = subscription.customer as string | null;
-
-    if (!organizationId || !customerId) {
-      this.logger.warn('Subscription created but missing metadata', {
+    const metadataOrganizationId = subscription.metadata?.organizationId;
+    const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
+    if (!customerId) {
+      this.logger.warn('Subscription created but missing customer id', {
         subscriptionId: subscription.id,
-        organizationId,
+        metadataOrganizationId,
       });
       return;
     }
 
-    const periodEnd = (subscription as { current_period_end?: number }).current_period_end;
-    await this.drizzle.db
-      .insert(organizationBilling)
-      .values({
-        organizationId,
-        stripeCustomerId: customerId,
-        stripeSubscriptionId: subscription.id,
-        status: subscription.status,
-        currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-      })
-      .onConflictDoUpdate({
-        target: organizationBilling.organizationId,
-        set: {
-          stripeCustomerId: customerId,
-          stripeSubscriptionId: subscription.id,
-          status: subscription.status,
-          currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-          updatedAt: new Date(),
-        },
+    const resolvedOrganizationId = await this.resolveOrganizationId({
+      metadataOrganizationId,
+      subscriptionId: subscription.id,
+      customerId,
+    });
+    if (!resolvedOrganizationId) {
+      this.logger.warn('Subscription created but no organization could be resolved', {
+        subscriptionId: subscription.id,
+        metadataOrganizationId,
+        customerId,
       });
+      return;
+    }
 
-    this.logger.log(`Billing created from subscription.created for org ${organizationId}`);
+    await this.upsertOrganizationBillingRecord({
+      organizationId: resolvedOrganizationId,
+      stripeCustomerId: customerId,
+      stripeSubscriptionId: subscription.id,
+      status: subscription.status,
+      currentPeriodEnd: this.getCurrentPeriodEndDate(subscription),
+    });
+
+    this.logger.log(`Billing created from subscription.created for org ${resolvedOrganizationId}`);
   }
 
   async handleSubscriptionUpdated(subscription: Stripe.Subscription): Promise<void> {
-    const metadataOrgId = subscription.metadata?.organizationId;
-    const [billingBySub] = await this.drizzle.db
-      .select({ organizationId: organizationBilling.organizationId })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.stripeSubscriptionId, subscription.id))
-      .limit(1);
-
-    const targetOrgId = metadataOrgId ?? billingBySub?.organizationId;
-    if (!targetOrgId) {
+    const metadataOrganizationId = subscription.metadata?.organizationId;
+    const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
+    const resolvedOrganizationId = await this.resolveOrganizationId({
+      metadataOrganizationId,
+      subscriptionId: subscription.id,
+      customerId,
+    });
+    if (!resolvedOrganizationId) {
       this.logger.warn('Subscription updated but no org found', {
         subscriptionId: subscription.id,
+        metadataOrganizationId,
+        customerId,
       });
       return;
     }
 
-    const periodEnd = (subscription as { current_period_end?: number }).current_period_end;
-    await this.drizzle.db
-      .update(organizationBilling)
-      .set({
-        status: subscription.status,
-        currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
-        updatedAt: new Date(),
-      })
-      .where(eq(organizationBilling.organizationId, targetOrgId));
+    await this.upsertOrganizationBillingRecord({
+      organizationId: resolvedOrganizationId,
+      stripeCustomerId: customerId,
+      stripeSubscriptionId: subscription.id,
+      status: subscription.status,
+      currentPeriodEnd: this.getCurrentPeriodEndDate(subscription),
+    });
 
     this.logger.log(`Subscription ${subscription.id} updated: ${subscription.status}`);
   }
 
   async handleSubscriptionDeleted(subscription: Stripe.Subscription): Promise<void> {
-    const [billing] = await this.drizzle.db
-      .select()
-      .from(organizationBilling)
-      .where(eq(organizationBilling.stripeSubscriptionId, subscription.id))
-      .limit(1);
-
-    if (!billing) {
+    const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
+    const billingBySub = await this.getBillingBySubscriptionId(subscription.id);
+    const resolvedOrganizationId = await this.resolveOrganizationId({
+      metadataOrganizationId: subscription.metadata?.organizationId,
+      subscriptionId: subscription.id,
+      customerId,
+    });
+    if (!resolvedOrganizationId) {
       this.logger.warn('Subscription deleted but not found in DB', {
         subscriptionId: subscription.id,
+        customerId,
       });
       return;
     }
 
-    await this.drizzle.db
-      .update(organizationBilling)
-      .set({
-        status: 'canceled',
-        stripeSubscriptionId: null,
-        currentPeriodEnd: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(organizationBilling.organizationId, billing.organizationId));
+    await this.upsertOrganizationBillingRecord({
+      organizationId: resolvedOrganizationId,
+      stripeCustomerId: customerId ?? billingBySub?.stripeCustomerId ?? null,
+      stripeSubscriptionId: null,
+      status: 'canceled',
+      currentPeriodEnd: null,
+    });
 
-    this.logger.log(`Subscription canceled for org ${billing.organizationId}`);
+    this.logger.log(`Subscription canceled for org ${resolvedOrganizationId}`);
+  }
+
+  private getCurrentPeriodEndDate(subscription: Stripe.Subscription): Date | null {
+    const periodEnd = (subscription as { current_period_end?: number | null }).current_period_end;
+    if (!periodEnd) {
+      return null;
+    }
+    return new Date(periodEnd * 1000);
+  }
+
+  private async getBillingBySubscriptionId(subscriptionId: string) {
+    const [billing] = await this.drizzle.db
+      .select({
+        organizationId: organizationBilling.organizationId,
+        stripeCustomerId: organizationBilling.stripeCustomerId,
+      })
+      .from(organizationBilling)
+      .where(eq(organizationBilling.stripeSubscriptionId, subscriptionId))
+      .limit(1);
+    return billing ?? null;
+  }
+
+  private async getBillingByCustomerId(customerId: string) {
+    const [billing] = await this.drizzle.db
+      .select({
+        organizationId: organizationBilling.organizationId,
+        stripeCustomerId: organizationBilling.stripeCustomerId,
+      })
+      .from(organizationBilling)
+      .where(eq(organizationBilling.stripeCustomerId, customerId))
+      .limit(1);
+    return billing ?? null;
+  }
+
+  private async findOrganizationIdByWorkosStripeCustomer(customerId: string): Promise<string | null> {
+    try {
+      const orgs = await this.workos.organizations.listOrganizations({ limit: 100 });
+      const allOrganizations = await orgs.autoPagination();
+      const matchedOrganization = allOrganizations.find((org) => org.stripeCustomerId === customerId);
+      return matchedOrganization?.id ?? null;
+    } catch (error) {
+      this.logger.warn(`Failed WorkOS org lookup by stripe customer ${customerId}: ${String(error)}`);
+      return null;
+    }
+  }
+
+  private async resolveOrganizationId(args: {
+    metadataOrganizationId?: string | null;
+    subscriptionId?: string | null;
+    customerId?: string | null;
+  }): Promise<string | null> {
+    if (args.metadataOrganizationId) {
+      return args.metadataOrganizationId;
+    }
+
+    if (args.subscriptionId) {
+      const billingBySubscription = await this.getBillingBySubscriptionId(args.subscriptionId);
+      if (billingBySubscription?.organizationId) {
+        return billingBySubscription.organizationId;
+      }
+    }
+
+    if (args.customerId) {
+      const billingByCustomer = await this.getBillingByCustomerId(args.customerId);
+      if (billingByCustomer?.organizationId) {
+        return billingByCustomer.organizationId;
+      }
+
+      const workosOrgId = await this.findOrganizationIdByWorkosStripeCustomer(args.customerId);
+      if (workosOrgId) {
+        return workosOrgId;
+      }
+    }
+
+    return null;
+  }
+
+  private async upsertOrganizationBillingRecord(args: {
+    organizationId: string;
+    stripeCustomerId: string | null;
+    stripeSubscriptionId: string | null;
+    status: string;
+    currentPeriodEnd: Date | null;
+  }): Promise<void> {
+    await this.drizzle.db
+      .insert(organizationBilling)
+      .values({
+        organizationId: args.organizationId,
+        stripeCustomerId: args.stripeCustomerId,
+        stripeSubscriptionId: args.stripeSubscriptionId,
+        status: args.status,
+        currentPeriodEnd: args.currentPeriodEnd,
+      })
+      .onConflictDoUpdate({
+        target: organizationBilling.organizationId,
+        set: {
+          stripeCustomerId: args.stripeCustomerId,
+          stripeSubscriptionId: args.stripeSubscriptionId,
+          status: args.status,
+          currentPeriodEnd: args.currentPeriodEnd,
+          updatedAt: new Date(),
+        },
+      });
   }
 }

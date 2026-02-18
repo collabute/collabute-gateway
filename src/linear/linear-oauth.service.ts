@@ -135,19 +135,6 @@ export class LinearOAuthService {
   ): Promise<void> {
     const linearOrg = viewer.organization;
 
-    // Check if Linear org is already connected to another organization
-    const [existingWorkspace] = await this.drizzle.db
-      .select()
-      .from(linearWorkspaces)
-      .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id))
-      .limit(1);
-
-    if (existingWorkspace && existingWorkspace.organizationId !== state.organizationId) {
-      throw new BadRequestException(
-        'Linear organization already connected to another organization',
-      );
-    }
-
     // Linear OAuth tokens are long-lived (no expires_in in response).
     // Default to 10 years if no expiry is provided.
     const tokenExpiresAt = tokenData.expires_in
@@ -160,67 +147,103 @@ export class LinearOAuthService {
       ? this.tokenEncryption.encrypt(tokenData.refresh_token)
       : null;
 
-    if (existingWorkspace) {
-      await this.drizzle.db
-        .update(linearWorkspaces)
-        .set({
-          linearOrganizationName: linearOrg.name,
-          accessToken: encryptedToken,
-          ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
-          tokenExpiresAt,
-        })
-        .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id));
-    } else {
-      await this.drizzle.db.insert(linearWorkspaces).values({
-        linearOrganizationId: linearOrg.id,
-        linearOrganizationName: linearOrg.name,
-        accessToken: encryptedToken,
-        refreshToken: encryptedRefreshToken,
-        tokenExpiresAt,
-        organizationId: state.organizationId,
+    let connectionId = '';
+    this.logger.log(
+      `Linear user OAuth callback start for org ${state.organizationId} (linearOrg=${linearOrg.id})`,
+    );
+
+    try {
+      await this.drizzle.db.transaction(async (tx) => {
+        // Check if Linear org is already connected to another organization.
+        const [existingWorkspace] = await tx
+          .select()
+          .from(linearWorkspaces)
+          .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id))
+          .limit(1);
+
+        if (
+          existingWorkspace &&
+          existingWorkspace.organizationId !== state.organizationId
+        ) {
+          throw new BadRequestException(
+            'Linear organization already connected to another organization',
+          );
+        }
+
+        if (existingWorkspace) {
+          await tx
+            .update(linearWorkspaces)
+            .set({
+              linearOrganizationName: linearOrg.name,
+              accessToken: encryptedToken,
+              ...(encryptedRefreshToken
+                ? { refreshToken: encryptedRefreshToken }
+                : {}),
+              tokenExpiresAt,
+            })
+            .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id));
+        } else {
+          await tx.insert(linearWorkspaces).values({
+            linearOrganizationId: linearOrg.id,
+            linearOrganizationName: linearOrg.name,
+            accessToken: encryptedToken,
+            refreshToken: encryptedRefreshToken,
+            tokenExpiresAt,
+            organizationId: state.organizationId,
+          });
+        }
+
+        // Create/update task_provider_connections for external tasks sync.
+        const [existingConnection] = await tx
+          .select()
+          .from(taskProviderConnections)
+          .where(
+            and(
+              eq(taskProviderConnections.organizationId, state.organizationId),
+              eq(taskProviderConnections.providerType, 'LINEAR'),
+            ),
+          )
+          .limit(1);
+
+        if (existingConnection) {
+          connectionId = existingConnection.id;
+          await tx
+            .update(taskProviderConnections)
+            .set({
+              accessToken: encryptedToken,
+              ...(encryptedRefreshToken
+                ? { refreshToken: encryptedRefreshToken }
+                : {}),
+              tokenExpiresAt,
+              providerWorkspaceId: linearOrg.id,
+              providerWorkspaceName: linearOrg.name,
+            })
+            .where(eq(taskProviderConnections.id, existingConnection.id));
+        } else {
+          const [newConnection] = await tx
+            .insert(taskProviderConnections)
+            .values({
+              providerType: 'LINEAR',
+              providerWorkspaceId: linearOrg.id,
+              providerWorkspaceName: linearOrg.name,
+              accessToken: encryptedToken,
+              refreshToken: encryptedRefreshToken,
+              tokenExpiresAt,
+              organizationId: state.organizationId,
+              installerUserId: state.userId,
+            })
+            .returning();
+
+          connectionId = newConnection.id;
+        }
       });
-    }
-
-    // Create/update task_provider_connections for external tasks sync
-    const [existingConnection] = await this.drizzle.db
-      .select()
-      .from(taskProviderConnections)
-      .where(
-        and(
-          eq(taskProviderConnections.organizationId, state.organizationId),
-          eq(taskProviderConnections.providerType, 'LINEAR'),
-        ),
-      )
-      .limit(1);
-
-    let connectionId: string;
-
-    if (existingConnection) {
-      connectionId = existingConnection.id;
-      await this.drizzle.db
-        .update(taskProviderConnections)
-        .set({
-          accessToken: encryptedToken,
-          ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
-          tokenExpiresAt,
-          providerWorkspaceName: linearOrg.name,
-        })
-        .where(eq(taskProviderConnections.id, existingConnection.id));
-    } else {
-      const [newConnection] = await this.drizzle.db
-        .insert(taskProviderConnections)
-        .values({
-          providerType: 'LINEAR',
-          providerWorkspaceId: linearOrg.id,
-          providerWorkspaceName: linearOrg.name,
-          accessToken: encryptedToken,
-          refreshToken: encryptedRefreshToken,
-          tokenExpiresAt,
-          organizationId: state.organizationId,
-          installerUserId: state.userId,
-        })
-        .returning();
-      connectionId = newConnection.id;
+    } catch (error) {
+      this.logger.error(
+        `Linear user OAuth callback failed for org ${state.organizationId} (linearOrg=${linearOrg.id}): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw error;
     }
 
     // Create user mapping if we have a userId
@@ -228,7 +251,9 @@ export class LinearOAuthService {
       await this.createOrUpdateUserMapping(state.userId, connectionId, viewer);
     }
 
-    this.logger.log(`Linear workspace ${linearOrg.name} connected to org ${state.organizationId}`);
+    this.logger.log(
+      `Linear workspace ${linearOrg.name} connected to org ${state.organizationId} (flow=user, connectionId=${connectionId})`,
+    );
   }
 
   /**
