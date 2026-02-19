@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { member } from '@/database/schema/auth';
 import { organizationUsageCounters } from '@/database/schema/billing';
@@ -91,25 +91,11 @@ export class EntitlementService {
   }
 
   async incrementMeetingsUsed(organizationId: string): Promise<void> {
-    await this.ensureUsageCounter(organizationId);
-    await this.drizzle.db
-      .update(organizationUsageCounters)
-      .set({
-        meetingsUsed: sql`${organizationUsageCounters.meetingsUsed} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(eq(organizationUsageCounters.organizationId, organizationId));
+    await this.incrementUsageCounter(organizationId, 'meetings');
   }
 
   async incrementAiActionsUsed(organizationId: string): Promise<void> {
-    await this.ensureUsageCounter(organizationId);
-    await this.drizzle.db
-      .update(organizationUsageCounters)
-      .set({
-        aiActionsUsed: sql`${organizationUsageCounters.aiActionsUsed} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(eq(organizationUsageCounters.organizationId, organizationId));
+    await this.incrementUsageCounter(organizationId, 'aiActions');
   }
 
   private async getMemberCount(organizationId: string): Promise<number> {
@@ -129,39 +115,88 @@ export class EntitlementService {
     return { periodStart, periodEnd };
   }
 
-  private async ensureUsageCounter(organizationId: string): Promise<void> {
+  private async incrementUsageCounter(
+    organizationId: string,
+    counter: 'meetings' | 'aiActions',
+  ): Promise<void> {
     const now = new Date();
-    const [existing] = await this.drizzle.db
-      .select()
-      .from(organizationUsageCounters)
-      .where(eq(organizationUsageCounters.organizationId, organizationId))
-      .limit(1);
+    const { periodStart, periodEnd } = this.getPeriodBounds(now);
 
-    if (!existing) {
-      const { periodStart, periodEnd } = this.getPeriodBounds(now);
-      await this.drizzle.db.insert(organizationUsageCounters).values({
+    await this.initializeUsageCounter(organizationId, periodStart, periodEnd, now);
+
+    const meetingResetValue = counter === 'meetings' ? 1 : 0;
+    const aiResetValue = counter === 'aiActions' ? 1 : 0;
+    const meetingsIncrement = counter === 'meetings' ? 1 : 0;
+    const aiIncrement = counter === 'aiActions' ? 1 : 0;
+
+    await this.drizzle.db
+      .update(organizationUsageCounters)
+      .set({
+        meetingsUsed: sql<number>`
+          CASE
+            WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${meetingResetValue}
+            ELSE ${organizationUsageCounters.meetingsUsed} + ${meetingsIncrement}
+          END
+        `,
+        aiActionsUsed: sql<number>`
+          CASE
+            WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${aiResetValue}
+            ELSE ${organizationUsageCounters.aiActionsUsed} + ${aiIncrement}
+          END
+        `,
+        periodStart: sql<Date>`
+          CASE
+            WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${periodStart}
+            ELSE ${organizationUsageCounters.periodStart}
+          END
+        `,
+        periodEnd: sql<Date>`
+          CASE
+            WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${periodEnd}
+            ELSE ${organizationUsageCounters.periodEnd}
+          END
+        `,
+        updatedAt: now,
+      })
+      .where(eq(organizationUsageCounters.organizationId, organizationId));
+  }
+
+  private async initializeUsageCounter(
+    organizationId: string,
+    periodStart: Date,
+    periodEnd: Date,
+    now: Date,
+  ): Promise<void> {
+    await this.drizzle.db
+      .insert(organizationUsageCounters)
+      .values({
         organizationId,
         meetingsUsed: 0,
         aiActionsUsed: 0,
         periodStart,
         periodEnd,
-      });
-      return;
-    }
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: organizationUsageCounters.organizationId });
+  }
 
-    if (existing.periodEnd <= now) {
-      const { periodStart, periodEnd } = this.getPeriodBounds(now);
-      await this.drizzle.db
-        .update(organizationUsageCounters)
-        .set({
-          meetingsUsed: 0,
-          aiActionsUsed: 0,
-          periodStart,
-          periodEnd,
-          updatedAt: now,
-        })
-        .where(eq(organizationUsageCounters.organizationId, organizationId));
-    }
+  private async ensureUsageCounter(organizationId: string): Promise<void> {
+    const now = new Date();
+    const { periodStart, periodEnd } = this.getPeriodBounds(now);
+    await this.initializeUsageCounter(organizationId, periodStart, periodEnd, now);
+
+    await this.drizzle.db
+      .update(organizationUsageCounters)
+      .set({
+        meetingsUsed: 0,
+        aiActionsUsed: 0,
+        periodStart,
+        periodEnd,
+        updatedAt: now,
+      })
+      .where(
+        sql`${organizationUsageCounters.organizationId} = ${organizationId} AND ${organizationUsageCounters.periodEnd} <= ${now}`,
+      );
   }
 
   private async getUsageCounter(organizationId: string): Promise<{

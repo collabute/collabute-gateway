@@ -1,1 +1,1 @@
-ALTER TABLE "calendar_events" ADD COLUMN "attendee_profiles" jsonb;
+ALTER TABLE "calendar_events" ADD COLUMN IF NOT EXISTS "attendee_profiles" jsonb;

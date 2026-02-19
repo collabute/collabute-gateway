@@ -113,6 +113,27 @@
       "when": 1771346127091,
       "tag": "0015_condemned_professor_monster",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1771400000000,
+      "tag": "0009_add_activity_log_audit_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1771410000000,
+      "tag": "0011_add_organization_primary_domain",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1771420000000,
+      "tag": "0016_catch_up_all_environments",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Logger,
   Post,
   Req,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ interface RawBodyRequest extends Request {
 
 @Controller('api/webhooks/stripe')
 export class StripeWebhookController {
+  private readonly logger = new Logger(StripeWebhookController.name);
   private stripe: Stripe | null = null;
   private webhookSecret: string | null = null;
 
@@ -68,30 +70,61 @@ export class StripeWebhookController {
 
     switch (event.type) {
       case 'checkout.session.completed': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
         const session = event.data.object as Stripe.Checkout.Session;
         if (session.mode === 'subscription') {
+          if (typeof session.subscription !== 'string' || typeof session.customer !== 'string') {
+            this.logger.warn(
+              'checkout.session.completed missing subscription/customer identifiers',
+              {
+                subscription: session.subscription,
+                customer: session.customer,
+              },
+            );
+            break;
+          }
           await this.billingService.handleCheckoutCompleted(session);
+        } else {
+          this.logger.log('Ignoring checkout.session.completed for non-subscription mode', {
+            eventId: event.id,
+            mode: session.mode,
+          });
         }
         break;
       }
       case 'customer.subscription.created': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
         // Fallback if checkout.session.completed failed (e.g. webhook error)
         const subscription = event.data.object as Stripe.Subscription;
+        if (typeof subscription.id !== 'string') {
+          this.logger.warn('customer.subscription.created missing subscription id');
+          break;
+        }
         await this.billingService.handleSubscriptionCreated(subscription);
         break;
       }
       case 'customer.subscription.updated': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
         const subscription = event.data.object as Stripe.Subscription;
+        if (typeof subscription.id !== 'string') {
+          this.logger.warn('customer.subscription.updated missing subscription id');
+          break;
+        }
         await this.billingService.handleSubscriptionUpdated(subscription);
         break;
       }
       case 'customer.subscription.deleted': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
         const subscription = event.data.object as Stripe.Subscription;
+        if (typeof subscription.id !== 'string') {
+          this.logger.warn('customer.subscription.deleted missing subscription id');
+          break;
+        }
         await this.billingService.handleSubscriptionDeleted(subscription);
         break;
       }
       default:
-        // Ignore unhandled event types
+        this.logger.debug(`Ignoring unhandled Stripe webhook event type: ${event.type}`);
         break;
     }
 
