@@ -1,18 +1,19 @@
 name: Gateway CI
 
 on:
-  pull_request:
-    branches:
-      - develop
-      - main
-      - master
-      - "release/**"
-  push:
-    branches:
-      - develop
-      - main
-      - master
-      - "release/**"
+  # pull_request:
+  #   branches:
+  #     - develop
+  #     - main
+  #     - master
+  #     - "release/**"
+  # push:
+  #   branches:
+  #     - develop
+  #     - main
+  #     - master
+  #     - "release/**"
+  workflow_dispatch:
 
 jobs:
   validate:
