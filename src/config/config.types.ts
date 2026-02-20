@@ -69,6 +69,23 @@ export const ConfigSchema = z.object({
   LINEAR_CLIENT_ID: z.string().optional(),
   LINEAR_CLIENT_SECRET: z.string().optional(),
 
+  // Vercel OAuth (org-level integration)
+  VERCEL_CLIENT_ID: z.string().optional(),
+  VERCEL_CLIENT_SECRET: z.string().optional(),
+  VERCEL_OAUTH_REDIRECT_URI: z.string().url().optional(),
+  VERCEL_OAUTH_SCOPES: z.string().optional(),
+  VERCEL_INTEGRATION_SLUG: z.string().optional(),
+  VERCEL_MARKETPLACE_LINKING_ENABLED: z
+    .union([z.string(), z.boolean()])
+    .optional()
+    .transform((value) => {
+      if (typeof value === 'boolean') return value;
+      if (!value) return false;
+      const normalized = value.trim().toLowerCase();
+      return ['1', 'true', 'yes', 'on'].includes(normalized);
+    }),
+  VERCEL_PENDING_LINK_TTL_SECONDS: z.string().default('600').transform(Number),
+
   // Stripe Billing
   STRIPE_SECRET_KEY: z.string().min(1).optional(),
   STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),

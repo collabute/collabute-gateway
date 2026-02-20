@@ -2,11 +2,69 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
 import { ROUTE_REGISTRY, type IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import { Inject } from '@nestjs/common';
+import type { RequestUser } from '@/session/types';
+import { RetrievalService } from '@/modules/retrieval/retrieval.service';
+import {
+  RETRIEVAL_DEFAULTS,
+  type RetrievalSearchRequest,
+  type RetrievalSearchResponse,
+} from '@/modules/retrieval/retrieval.types';
 import type { IBackendProxy } from '../interfaces/backend-proxy.interface';
 import type { ProxyContext } from '../types';
 
 // SSE streaming timeout (5 minutes for long-running AI responses)
 const SSE_TIMEOUT = 5 * 60 * 1000;
+const CHAT_STREAM_PATH = /^\/api\/chat\/stream$/i;
+const QA_STREAM_PATH = /^\/api\/meetings\/([^/]+)\/qa\/stream$/i;
+
+const FALLBACK_ORDER = [
+  'meeting_transcript_summary_search',
+  'recent_decisions_actions',
+  'tasks_linear_context',
+  'feedback_insights_recommendations',
+] as const;
+
+const TOOL_OPERATION_KEYWORDS = [
+  // Vercel
+  'vercel',
+  'deploy',
+  'deployment',
+  'deployment status',
+  'latest deployment',
+  'latest deploy',
+  'build log',
+  'runtime log',
+  'runtime logs',
+  'runtime',
+  'logs',
+  'log',
+  'incident',
+  'incidents',
+  'error spike',
+  '5xx',
+  '500',
+  'cost driver',
+  'cost drivers',
+  'billing',
+  'spend',
+  'usage',
+  'finops',
+  'prod 500',
+  'production 500',
+  // Linear / tasking
+  'linear',
+  'issue',
+  'task',
+  'ticket',
+  // Slack
+  'slack',
+  'channel',
+  'thread',
+  // Google integrations
+  'gmail',
+  'calendar',
+  'email',
+] as const;
 
 @Injectable()
 export class HttpProxyService implements IBackendProxy {
@@ -14,6 +72,7 @@ export class HttpProxyService implements IBackendProxy {
 
   constructor(
     private readonly configService: ConfigService,
+    private readonly retrievalService: RetrievalService,
     @Inject(ROUTE_REGISTRY)
     private readonly routeRegistry: IRouteRegistry,
   ) {}
@@ -154,13 +213,18 @@ export class HttpProxyService implements IBackendProxy {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), SSE_TIMEOUT);
 
+      // Retrieval preflight is intentionally disabled for chat SSE flows.
+      // Let downstream services own routing/disambiguation without gateway interception.
+      const preflight: Awaited<ReturnType<HttpProxyService['runChatQaRetrievalPreflight']>> = null;
+      const requestBody = request.body;
+
       const proxyResponse = await fetch(targetUrl, {
         method: request.method,
         headers: {
           ...headers,
           Accept: 'text/event-stream',
         },
-        body: this.shouldIncludeBody(request.method) ? JSON.stringify(request.body) : undefined,
+        body: this.shouldIncludeBody(request.method) ? JSON.stringify(requestBody) : undefined,
         signal: controller.signal,
       });
 
@@ -182,6 +246,10 @@ export class HttpProxyService implements IBackendProxy {
       // Flush headers immediately so client knows connection is streaming
       if (typeof (response as { flushHeaders?: () => void }).flushHeaders === 'function') {
         (response as { flushHeaders: () => void }).flushHeaders();
+      }
+
+      if (preflight) {
+        this.emitRetrievalMetadataEvents(response, preflight);
       }
 
       // Check if response body exists and is streamable
@@ -306,4 +374,458 @@ export class HttpProxyService implements IBackendProxy {
     // Default: JSON stringify the parsed body
     return JSON.stringify(request.body);
   }
+
+  private async runChatQaRetrievalPreflight(context: ProxyContext): Promise<{
+    retrieval: RetrievalSearchResponse;
+    fallbackOrder: readonly string[];
+    fallbackStages: Array<{ stage: string; count: number }>;
+    weakEvidence: boolean;
+    augmentedRequestBody: Record<string, unknown>;
+  } | null> {
+    const { request, organizationId, userId, userRole } = context;
+    const method = request.method.toUpperCase();
+    const path = request.path;
+
+    if (method !== 'POST' || (!CHAT_STREAM_PATH.test(path) && !QA_STREAM_PATH.test(path))) {
+      return null;
+    }
+
+    if (!organizationId || !userId) {
+      return null;
+    }
+
+    const body = this.getObjectBody(request.body);
+    const hasSelection = this.hasSelectionPayload(body);
+    if (hasSelection) {
+      this.logger.debug(
+        `[Proxy] retrieval_preflight_skipped_reason=selection_control_turn path=${path}`,
+      );
+    }
+    const scopeFromPath = this.getScopeFromPath(path);
+    const meetingIdFromPath = this.extractMeetingIdFromPath(path);
+    const query = this.extractQueryText(body).trim();
+
+    if (!query) {
+      return null;
+    }
+
+    const contextScope = scopeFromPath ?? (body.contextScope === 'meeting' ? 'meeting' : 'home');
+    const meetingId = this.extractMeetingId(body) ?? meetingIdFromPath;
+
+    const retrievalRequest: RetrievalSearchRequest = {
+      query,
+      contextScope,
+      meetingId: contextScope === 'meeting' ? meetingId : undefined,
+      topK: RETRIEVAL_DEFAULTS.memoryTopK,
+      includeGraph: true,
+    };
+
+    const syntheticUser = {
+      id: userId,
+      activeOrganizationId: organizationId,
+      membership: userRole ? ({ role: userRole } as RequestUser['membership']) : null,
+    } as RequestUser;
+
+    const retrieval = await this.retrievalService.search({
+      requestId: context.requestId,
+      user: syntheticUser,
+      organizationId,
+      request: retrievalRequest,
+    });
+
+    const fallbackStages: Array<{ stage: string; count: number }> = [];
+    const normalizedFallbackItems: RetrievalSearchResponse['fallback']['items'] = [
+      ...retrieval.fallback.items,
+    ];
+    if (retrieval.fallback.used) {
+      const stage1 = await this.fetchMeetingEvidence({
+        meetingId: meetingId ?? '',
+        query,
+        topK: 6,
+        context,
+      });
+      const stage1Items = this.normalizeMeetingEvidenceItems(stage1);
+      normalizedFallbackItems.push(...stage1Items);
+      fallbackStages.push({
+        stage: FALLBACK_ORDER[0],
+        count: stage1Items.length,
+      });
+
+      const stage2 = await this.retrievalService.search({
+        requestId: `${context.requestId}_f2`,
+        user: syntheticUser,
+        organizationId,
+        request: {
+          query,
+          contextScope,
+          meetingId: contextScope === 'meeting' ? meetingId : undefined,
+          topK: 8,
+          includeGraph: false,
+          filters: { types: ['decision', 'task', 'outcome'] },
+        },
+      });
+      normalizedFallbackItems.push(...stage2.memory.items);
+      fallbackStages.push({
+        stage: FALLBACK_ORDER[1],
+        count: stage2.memory.items.length,
+      });
+
+      const stage3 = await this.fetchTaskRecommendationEvidence({
+        query,
+        topK: 8,
+        context,
+      });
+      const stage3Items = this.normalizeTaskEvidenceItems(stage3);
+      normalizedFallbackItems.push(...stage3Items);
+      fallbackStages.push({
+        stage: FALLBACK_ORDER[2],
+        count: stage3Items.length,
+      });
+
+      const stage4 = await this.retrievalService.search({
+        requestId: `${context.requestId}_f4`,
+        user: syntheticUser,
+        organizationId,
+        request: {
+          query,
+          contextScope,
+          meetingId: contextScope === 'meeting' ? meetingId : undefined,
+          topK: 8,
+          includeGraph: false,
+          filters: { types: ['feedback', 'insight', 'topic'] },
+        },
+      });
+      normalizedFallbackItems.push(...stage4.memory.items);
+      fallbackStages.push({ stage: FALLBACK_ORDER[3], count: stage4.memory.items.length });
+    }
+
+    const dedupedFallbackItems = this.dedupeRetrievalItems(normalizedFallbackItems)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, RETRIEVAL_DEFAULTS.fallbackTopK);
+
+    const retrievalWithNormalizedFallback: RetrievalSearchResponse = {
+      ...retrieval,
+      fallback: {
+        ...retrieval.fallback,
+        items: dedupedFallbackItems,
+      },
+    };
+
+    const weakEvidence =
+      !hasSelection &&
+      contextScope !== 'home' &&
+      !this.shouldBypassWeakEvidenceGate(query) &&
+      (retrievalWithNormalizedFallback.memory.items.length <
+        RETRIEVAL_DEFAULTS.minItemsToSkipFallback ||
+        retrievalWithNormalizedFallback.memory.maxScore <
+          RETRIEVAL_DEFAULTS.minScoreToAnswer);
+
+    const sourcesUsed = Array.from(
+      new Set([
+        ...retrievalWithNormalizedFallback.memory.items.map((item) => item.source),
+        ...retrievalWithNormalizedFallback.fallback.items.map((item) => item.source),
+      ]),
+    );
+
+    const augmentedRequestBody = {
+      ...body,
+      retrieval: {
+        ...(this.getObjectBody(body.retrieval) as Record<string, unknown>),
+        mode: 'memory_first',
+        contextScope,
+        query,
+        meetingId: contextScope === 'meeting' ? meetingId : undefined,
+      },
+      gatewayRetrieval: {
+        retrieval: retrievalWithNormalizedFallback,
+        fallbackOrder: FALLBACK_ORDER,
+        fallbackStages,
+        sourcesUsed,
+      },
+      responsePolicy: {
+        requireEvidence: true,
+        noClaimsWithoutEvidence: true,
+        weakEvidenceBehavior: 'uncertainty_and_clarifying_question',
+        sourcesUsed,
+      },
+    };
+
+    return {
+      retrieval: retrievalWithNormalizedFallback,
+      fallbackOrder: FALLBACK_ORDER,
+      fallbackStages,
+      weakEvidence,
+      augmentedRequestBody,
+    };
+  }
+
+  private emitRetrievalMetadataEvents(
+    response: ProxyContext['response'],
+    preflight: {
+      retrieval: RetrievalSearchResponse;
+      fallbackOrder: readonly string[];
+      fallbackStages: Array<{ stage: string; count: number }>;
+      weakEvidence: boolean;
+    },
+  ): void {
+    const sourcesUsed = Array.from(
+      new Set(preflight.retrieval.memory.items.map((item) => item.source)),
+    );
+    this.writeSseEvent(response, {
+      type: 'retrieval_summary',
+      content: preflight.retrieval,
+    });
+    this.writeSseEvent(response, {
+      type: 'sources_used',
+      content: { sources: sourcesUsed },
+    });
+    this.writeSseEvent(response, {
+      type: 'fallback_used',
+      content: {
+        used: preflight.retrieval.fallback.used,
+        reason: preflight.retrieval.fallback.reason,
+        order: preflight.fallbackOrder,
+        stages: preflight.fallbackStages,
+        weakEvidence: preflight.weakEvidence,
+      },
+    });
+  }
+
+  private writeSseEvent(response: ProxyContext['response'], event: Record<string, unknown>): void {
+    response.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+
+  private getObjectBody(value: unknown): Record<string, unknown> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return {};
+    }
+    return value as Record<string, unknown>;
+  }
+
+  private getScopeFromPath(path: string): 'home' | 'meeting' | null {
+    if (CHAT_STREAM_PATH.test(path)) {
+      return 'home';
+    }
+    if (QA_STREAM_PATH.test(path)) {
+      return 'meeting';
+    }
+    return null;
+  }
+
+  private extractMeetingIdFromPath(path: string): string | undefined {
+    const match = path.match(QA_STREAM_PATH);
+    return match?.[1];
+  }
+
+  private extractMeetingId(body: Record<string, unknown>): string | undefined {
+    const candidates = [body.meetingId, body.meetingID];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+    return undefined;
+  }
+
+  private extractQueryText(body: Record<string, unknown>): string {
+    const retrieval = this.getObjectBody(body.retrieval);
+    const candidates = [retrieval.query, body.message, body.question, body.prompt];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return candidate;
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Home chat can invoke integration/tool actions (Vercel, Linear, Slack, Google).
+   * For these operational queries, do not short-circuit with weak-evidence gating.
+   */
+  private shouldBypassWeakEvidenceGate(query: string): boolean {
+    const normalized = query.toLowerCase();
+    return TOOL_OPERATION_KEYWORDS.some((keyword) => normalized.includes(keyword));
+  }
+
+  private hasSelectionPayload(body: Record<string, unknown>): boolean {
+    const selection = this.getObjectBody(body.selection);
+    const pendingId = selection.pendingId;
+    const optionId = selection.optionId;
+    return (
+      typeof pendingId === 'string' &&
+      pendingId.trim().length > 0 &&
+      typeof optionId === 'string' &&
+      optionId.trim().length > 0
+    );
+  }
+
+  private async fetchMeetingEvidence(input: {
+    meetingId: string;
+    query: string;
+    topK: number;
+    context: ProxyContext;
+  }): Promise<MeetingEvidenceResponse | null> {
+    if (!input.meetingId) {
+      return null;
+    }
+
+    const meetingServiceUrl =
+      this.configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+    const response = await fetch(
+      `${meetingServiceUrl}/meetings/${input.meetingId}/qa/retrieval-evidence`,
+      {
+        method: 'POST',
+        headers: this.buildInternalHeaders(input.context),
+        body: JSON.stringify({
+          query: input.query,
+          topK: input.topK,
+        }),
+      },
+    );
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as MeetingEvidenceResponse;
+  }
+
+  private async fetchTaskRecommendationEvidence(input: {
+    query: string;
+    topK: number;
+    context: ProxyContext;
+  }): Promise<TaskEvidenceResponse | null> {
+    const taskServiceUrl =
+      this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
+    const response = await fetch(`${taskServiceUrl}/internal/recommendations/evidence`, {
+      method: 'POST',
+      headers: this.buildInternalHeaders(input.context, true),
+      body: JSON.stringify({
+        query: input.query,
+        topK: input.topK,
+      }),
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as TaskEvidenceResponse;
+  }
+
+  private buildInternalHeaders(
+    context: ProxyContext,
+    includeServiceKey = false,
+  ): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-request-id': context.requestId,
+    };
+
+    if (context.userId) {
+      headers['x-user-id'] = context.userId;
+    }
+    if (context.organizationId) {
+      headers['x-organization-id'] = context.organizationId;
+    }
+    if (context.userRole) {
+      headers['x-user-role'] = context.userRole;
+    }
+    if (context.userPermissions) {
+      headers['x-user-permissions'] = context.userPermissions;
+    }
+    if (includeServiceKey) {
+      const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
+      if (internalKey) {
+        headers['x-internal-service-key'] = internalKey;
+      }
+    }
+
+    return headers;
+  }
+
+  private normalizeMeetingEvidenceItems(
+    payload: MeetingEvidenceResponse | null,
+  ): RetrievalSearchResponse['fallback']['items'] {
+    const items = payload?.memory?.items ?? [];
+    return items.map((item) => ({
+      id: item.id,
+      type: item.type,
+      title: item.text.slice(0, 120),
+      textSnippet: item.text,
+      score: item.score,
+      source: item.source,
+      date: item.timestamp,
+      metadata: item.metadata,
+    }));
+  }
+
+  private normalizeTaskEvidenceItems(
+    payload: TaskEvidenceResponse | null,
+  ): RetrievalSearchResponse['fallback']['items'] {
+    const evidence = payload?.evidence ?? [];
+    return evidence.map((item) => ({
+      id: item.id,
+      type: 'task',
+      title: item.title,
+      textSnippet: item.description,
+      score: item.score,
+      source: 'task_service',
+      date: item.createdAt,
+      metadata: {
+        sourceReferences: item.sourceReferences,
+      },
+    }));
+  }
+
+  private dedupeRetrievalItems(
+    items: RetrievalSearchResponse['fallback']['items'],
+  ): RetrievalSearchResponse['fallback']['items'] {
+    const map = new Map<string, RetrievalSearchResponse['fallback']['items'][number]>();
+    for (const item of items) {
+      const key = `${item.type}:${item.id}`;
+      const existing = map.get(key);
+      if (!existing || item.score > existing.score) {
+        map.set(key, item);
+      }
+    }
+    return Array.from(map.values());
+  }
+}
+
+interface MeetingEvidenceResponse {
+  memory?: {
+    items?: Array<{
+      id: string;
+      type:
+        | 'meeting'
+        | 'decision'
+        | 'topic'
+        | 'task'
+        | 'outcome'
+        | 'feedback'
+        | 'insight';
+      text: string;
+      score: number;
+      source: 'meeting_transcript' | 'neo4j_memory' | 'feedback_store' | 'task_service';
+      timestamp?: string;
+      metadata?: Record<string, unknown>;
+    }>;
+  };
+}
+
+interface TaskEvidenceResponse {
+  evidence?: Array<{
+    id: string;
+    title: string;
+    description?: string;
+    score: number;
+    createdAt: string;
+    sourceReferences: Array<{
+      type: string;
+      id: string;
+      label: string;
+      excerpt?: string;
+    }>;
+  }>;
 }

@@ -26,4 +26,5 @@ export * from './product-insights';
 export * from './build-recommendations';
 export * from './referrals';
 export * from './billing';
+export * from './vercel-integrations';
 export { createId } from './utils';

@@ -4,9 +4,10 @@ import { WebSocketProxyService } from './services/websocket-proxy.service';
 import { BACKEND_PROXY } from './interfaces/backend-proxy.interface';
 import { RoutingModule } from '@/routing/routing.module';
 import { ConfigModule } from '@/config/config.module';
+import { RetrievalModule } from '@/modules/retrieval/retrieval.module';
 
 @Module({
-  imports: [ConfigModule, RoutingModule],
+  imports: [ConfigModule, RoutingModule, RetrievalModule],
   providers: [
     {
       provide: BACKEND_PROXY,

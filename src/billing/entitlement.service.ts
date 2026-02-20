@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { member } from '@/database/schema/auth';
@@ -39,17 +39,56 @@ export interface BillingEntitlement {
 
 @Injectable()
 export class EntitlementService {
+  private readonly logger = new Logger(EntitlementService.name);
+
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly billingService: BillingService,
   ) {}
 
   async getEntitlement(organizationId: string): Promise<BillingEntitlement> {
-    const [billing, memberCount, usage] = await Promise.all([
+    const [billingResult, memberCountResult, usageResult] = await Promise.allSettled([
       this.billingService.getStatus(organizationId),
       this.getMemberCount(organizationId),
       this.getUsageCounter(organizationId),
     ]);
+
+    const billing =
+      billingResult.status === 'fulfilled' ? billingResult.value : { subscribed: false };
+    const memberCount = memberCountResult.status === 'fulfilled' ? memberCountResult.value : 0;
+    const now = new Date();
+    const defaultUsageWindow = this.getPeriodBounds(now);
+    const usage =
+      usageResult.status === 'fulfilled'
+        ? usageResult.value
+        : {
+            periodStart: defaultUsageWindow.periodStart,
+            periodEnd: defaultUsageWindow.periodEnd,
+            meetingsUsed: 0,
+            aiActionsUsed: 0,
+          };
+
+    if (billingResult.status === 'rejected') {
+      this.logger.warn(
+        `Billing status unavailable for org ${organizationId}; using unsubscribed fallback: ${String(
+          billingResult.reason,
+        )}`,
+      );
+    }
+    if (memberCountResult.status === 'rejected') {
+      this.logger.warn(
+        `Member count unavailable for org ${organizationId}; using 0 fallback: ${String(
+          memberCountResult.reason,
+        )}`,
+      );
+    }
+    if (usageResult.status === 'rejected') {
+      this.logger.warn(
+        `Usage counters unavailable for org ${organizationId}; using zero-usage fallback: ${String(
+          usageResult.reason,
+        )}`,
+      );
+    }
 
     const subscribed = billing.subscribed;
     const meetsTeamTrigger = memberCount >= 2;

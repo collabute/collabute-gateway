@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { HttpProxyService } from './http-proxy.service';
 import { ConfigService } from '@/config/config.service';
 import { ROUTE_REGISTRY } from '@/routing/interfaces/route-registry.interface';
+import { RetrievalService } from '@/modules/retrieval/retrieval.service';
 
 describe('HttpProxyService', () => {
   let service: HttpProxyService;
@@ -34,6 +35,12 @@ describe('HttpProxyService', () => {
         {
           provide: ROUTE_REGISTRY,
           useValue: mockRouteRegistry,
+        },
+        {
+          provide: RetrievalService,
+          useValue: {
+            search: jest.fn(),
+          },
         },
       ],
     }).compile();

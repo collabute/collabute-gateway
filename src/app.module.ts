@@ -26,6 +26,8 @@ import { BuildRecommendationsModule } from './build-recommendations/build-recomm
 import { LinearModule } from './linear/linear.module';
 import { ReferralModule } from './referral/referral.module';
 import { BillingModule } from './billing/billing.module';
+import { RetrievalModule } from './modules/retrieval/retrieval.module';
+import { VercelModule } from './vercel/vercel.module';
 
 @Module({
   imports: [
@@ -55,6 +57,8 @@ import { BillingModule } from './billing/billing.module';
     LinearModule, // Unified Linear OAuth (user + agent) and webhook handler
     ReferralModule, // Referral program and credits
     BillingModule, // Stripe subscriptions per organization
+    RetrievalModule, // Memory-first retrieval endpoints and orchestration
+    VercelModule, // Vercel OAuth & marketplace linking endpoints
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

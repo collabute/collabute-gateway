@@ -144,6 +144,7 @@ export const IntegrationType = {
   SLACK: 'slack',
   GOOGLE_CALENDAR: 'google_calendar',
   GMAIL: 'gmail',
+  VERCEL: 'vercel',
 } as const;
 
 export type IntegrationTypeKey = keyof typeof IntegrationType;
@@ -159,6 +160,7 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.SLACK]: 'org',
   [IntegrationType.GOOGLE_CALENDAR]: 'user',
   [IntegrationType.GMAIL]: 'user',
+  [IntegrationType.VERCEL]: 'org',
 } as const;
 
 /**

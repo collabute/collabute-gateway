@@ -113,6 +113,20 @@
       "when": 1771346127091,
       "tag": "0015_condemned_professor_monster",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1771526700000,
+      "tag": "0016_add_vercel_marketplace_linking",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1771510707136,
+      "tag": "0017_slim_jackpot",
+      "breakpoints": true
     }
   ]
 }
