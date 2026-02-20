@@ -84,7 +84,7 @@ export const ConfigSchema = z.object({
       const normalized = value.trim().toLowerCase();
       return ['1', 'true', 'yes', 'on'].includes(normalized);
     }),
-  VERCEL_PENDING_LINK_TTL_SECONDS: z.string().default('600').transform(Number),
+  VERCEL_PENDING_LINK_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(600),
 
   // Stripe Billing
   STRIPE_SECRET_KEY: z.string().min(1).optional(),

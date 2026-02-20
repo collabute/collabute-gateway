@@ -61,7 +61,11 @@ export class VercelOAuthService {
   ) {
     this.clientId = this.configService.get('VERCEL_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('VERCEL_CLIENT_SECRET') ?? '';
-    this.hmacSecret = this.configService.get('INTERNAL_SERVICE_KEY') ?? 'vercel-oauth-secret';
+    const internalServiceKey = this.configService.get('INTERNAL_SERVICE_KEY');
+    if (this.clientId && this.clientSecret && !internalServiceKey) {
+      throw new Error('INTERNAL_SERVICE_KEY is required when Vercel OAuth is enabled');
+    }
+    this.hmacSecret = internalServiceKey ?? '';
     this.appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
     this.redirectUri =
       this.configService.get('VERCEL_OAUTH_REDIRECT_URI') ??
@@ -186,37 +190,82 @@ export class VercelOAuthService {
       throw new BadRequestException('Pending Vercel link already claimed');
     }
 
-    const payload = this.decryptPendingPayload(current.encryptedPayload);
-    const mergedMetadata: VercelCallbackMetadata = {
-      ...payload.metadata,
-      configurationId: current.configurationId ?? payload.metadata.configurationId,
-      teamId: current.teamId ?? payload.metadata.teamId,
-      source: current.source ?? payload.metadata.source,
-      next: current.nextUrl ?? payload.metadata.next,
-    };
-
-    await this.finalizeLink({
-      organizationId,
-      installedBy: actorUserId,
-      token: payload.token,
-      userInfo: payload.userInfo,
-      metadata: mergedMetadata,
-    });
-
-    await this.drizzle.db
+    const claimTime = new Date();
+    const [claimedRow] = await this.drizzle.db
       .update(vercelPendingLinks)
       .set({
         status: 'claimed',
         claimedBy: actorUserId,
         claimedOrganizationId: organizationId,
-        claimedAt: new Date(),
+        claimedAt: claimTime,
       })
-      .where(eq(vercelPendingLinks.id, pendingId));
+      .where(
+        and(
+          eq(vercelPendingLinks.id, pendingId),
+          eq(vercelPendingLinks.status, 'pending'),
+        ),
+      )
+      .returning();
+
+    if (!claimedRow) {
+      const latest = await this.getPendingLinkOrThrow(pendingId);
+      const resolvedLatest = await this.expirePendingLinkIfNeeded(latest);
+
+      if (resolvedLatest.status === 'claimed' && resolvedLatest.claimedOrganizationId === organizationId) {
+        return {
+          status: 'claimed',
+          pendingId,
+          redirectUrl: this.resolveSuccessRedirect(resolvedLatest.nextUrl ?? undefined),
+        };
+      }
+
+      if (resolvedLatest.status === 'expired') {
+        throw new BadRequestException('Pending Vercel link expired');
+      }
+
+      throw new BadRequestException('Pending Vercel link already claimed');
+    }
+
+    const payload = this.decryptPendingPayload(claimedRow.encryptedPayload);
+    const mergedMetadata: VercelCallbackMetadata = {
+      ...payload.metadata,
+      configurationId: claimedRow.configurationId ?? payload.metadata.configurationId,
+      teamId: claimedRow.teamId ?? payload.metadata.teamId,
+      source: claimedRow.source ?? payload.metadata.source,
+      next: claimedRow.nextUrl ?? payload.metadata.next,
+    };
+    try {
+      await this.finalizeLink({
+        organizationId,
+        installedBy: actorUserId,
+        token: payload.token,
+        userInfo: payload.userInfo,
+        metadata: mergedMetadata,
+      });
+    } catch (error) {
+      await this.drizzle.db
+        .update(vercelPendingLinks)
+        .set({
+          status: 'pending',
+          claimedBy: null,
+          claimedOrganizationId: null,
+          claimedAt: null,
+        })
+        .where(
+          and(
+            eq(vercelPendingLinks.id, pendingId),
+            eq(vercelPendingLinks.status, 'claimed'),
+            eq(vercelPendingLinks.claimedBy, actorUserId),
+            eq(vercelPendingLinks.claimedOrganizationId, organizationId),
+          ),
+        );
+      throw error;
+    }
 
     return {
       status: 'claimed',
       pendingId,
-      redirectUrl: this.resolveSuccessRedirect(current.nextUrl ?? payload.metadata.next),
+      redirectUrl: this.resolveSuccessRedirect(claimedRow.nextUrl ?? payload.metadata.next),
     };
   }
 

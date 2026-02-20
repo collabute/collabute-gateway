@@ -259,6 +259,7 @@ export class VercelController {
     initialStatus: 'pending' | 'claimed' | 'expired' | 'not_found',
     redirectUrl?: string,
   ): string {
+    const escapedPendingId = this.escapeHtml(pendingId);
     const safePendingId = encodeURIComponent(pendingId);
     const deepLink = `collabute://integrations/vercel/claim?pendingId=${safePendingId}`;
     const initialStatusLabel =
@@ -376,7 +377,7 @@ export class VercelController {
         <button class="button" onclick="window.close()">Close</button>
       </div>
       <p class="hint">This link expires after a short time for security.</p>
-      <p class="id">Pending ID: ${pendingId}</p>
+      <p class="id">Pending ID: ${escapedPendingId}</p>
     </section>
     <section class="footer">Collabute Vercel Integration</section>
   </main>
@@ -439,5 +440,14 @@ export class VercelController {
   </script>
 </body>
 </html>`;
+  }
+
+  private escapeHtml(value: string): string {
+    return value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 }
