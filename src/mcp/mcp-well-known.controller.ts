@@ -6,6 +6,12 @@ import { McpOAuthService } from './mcp-oauth.service';
 export class McpWellKnownController {
   constructor(private readonly oauth: McpOAuthService) {}
 
+  @Get('oauth-authorization-server')
+  @Public()
+  authorizationServerMetadata() {
+    return this.oauth.getAuthorizationServerMetadata();
+  }
+
   @Get('oauth-protected-resource')
   @Public()
   protectedResourceMetadata() {

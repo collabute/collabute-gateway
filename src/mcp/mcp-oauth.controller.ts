@@ -49,6 +49,15 @@ const authorizeDecisionSchema = authorizeRequestSchema.extend({
   decision: z.enum(['approve', 'deny']).default('approve'),
 });
 
+const registerClientSchema = z.object({
+  client_name: optionalText(120),
+  redirect_uris: z.array(z.string().trim().min(1)).optional(),
+  grant_types: z.array(z.string().trim().min(1)).optional(),
+  response_types: z.array(z.string().trim().min(1)).optional(),
+  scope: optionalText(500),
+  token_endpoint_auth_method: optionalText(32),
+});
+
 const tokenRequestSchema = z.union([
   z.object({
     grant_type: z.literal('urn:ietf:params:oauth:grant-type:device_code'),
@@ -339,6 +348,55 @@ export class McpOAuthController {
       refresh_token: token.refreshToken,
       scope: token.scope,
     });
+  }
+
+  @Post('oauth/register')
+  @Public()
+  async registerClient(@Req() request: Request, @Body() body: unknown, @Res() response: Response) {
+    this.rateLimiter.assertWithinLimit(this.oauthRateLimitKey(request, 'register'), 30, 60_000);
+    const parsed = registerClientSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      return response.status(400).json({
+        error: 'invalid_client_metadata',
+        error_description: 'Invalid dynamic client registration payload',
+      });
+    }
+
+    try {
+      const registered = this.oauth.registerPublicClient({
+        clientName: parsed.data.client_name,
+        redirectUris: parsed.data.redirect_uris,
+        grantTypes: parsed.data.grant_types,
+        responseTypes: parsed.data.response_types,
+        scope: parsed.data.scope,
+        tokenEndpointAuthMethod: parsed.data.token_endpoint_auth_method,
+      });
+
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Pragma', 'no-cache');
+      return response.status(201).json({
+        client_id: registered.clientId,
+        client_name: registered.clientName,
+        redirect_uris: registered.redirectUris,
+        grant_types: registered.grantTypes,
+        response_types: registered.responseTypes,
+        scope: registered.scope,
+        token_endpoint_auth_method: registered.tokenEndpointAuthMethod,
+        client_id_issued_at: registered.clientIdIssuedAt,
+      });
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        const payload = error.getResponse();
+        if (payload && typeof payload === 'object' && 'error' in payload) {
+          return response.status(400).json(payload);
+        }
+      }
+
+      return response.status(400).json({
+        error: 'invalid_client_metadata',
+        error_description: 'Unable to register client',
+      });
+    }
   }
 
   private resolveScopes(scope: string | undefined, scopes?: string[]): string[] | undefined {

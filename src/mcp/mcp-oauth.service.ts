@@ -517,6 +517,7 @@ export class McpOAuthService {
       issuer: base,
       authorization_endpoint: `${base}/api/mcp/oauth/authorize`,
       token_endpoint: `${base}/api/mcp/oauth/token`,
+      registration_endpoint: `${base}/api/mcp/oauth/register`,
       device_authorization_endpoint: `${base}/api/mcp/oauth/device/start`,
       grant_types_supported: [
         'authorization_code',
@@ -527,6 +528,48 @@ export class McpOAuthService {
       token_endpoint_auth_methods_supported: ['none'],
       code_challenge_methods_supported: ['S256'],
       scopes_supported: [...AGENT_TOKEN_SCOPES],
+    };
+  }
+
+  registerPublicClient(input: {
+    clientName?: string;
+    redirectUris?: string[];
+    grantTypes?: string[];
+    responseTypes?: string[];
+    scope?: string;
+    tokenEndpointAuthMethod?: string;
+  }): {
+    clientId: string;
+    clientName: string;
+    redirectUris: string[];
+    grantTypes: string[];
+    responseTypes: string[];
+    scope: string;
+    tokenEndpointAuthMethod: 'none';
+    clientIdIssuedAt: number;
+  } {
+    const clientName = (input.clientName ?? 'Collabute MCP Client').trim() || 'Collabute MCP Client';
+    const redirectUris = (input.redirectUris ?? []).map((uri) => this.validateClientRedirect(uri));
+    const grantTypes = this.normalizeGrantTypes(input.grantTypes);
+    const responseTypes = this.normalizeResponseTypes(input.responseTypes);
+    const scope = this.normalizeScopesFromScopeString(input.scope).join(' ');
+
+    if (input.tokenEndpointAuthMethod && input.tokenEndpointAuthMethod !== 'none') {
+      throw new BadRequestException({
+        error: 'invalid_client_metadata',
+        error_description: 'Only token_endpoint_auth_method=none is supported.',
+      });
+    }
+
+    return {
+      clientId: `clbt_mcp_client_${randomBytes(12).toString('hex')}`,
+      clientName,
+      redirectUris,
+      grantTypes,
+      responseTypes,
+      scope,
+      tokenEndpointAuthMethod: 'none',
+      clientIdIssuedAt: Math.floor(Date.now() / 1000),
     };
   }
 
@@ -571,6 +614,17 @@ export class McpOAuthService {
 
   normalizeClientIdentifier(clientId?: string, clientName?: string, fallback: string = 'mcp-client'): string {
     return this.normalizeClientId(clientId, clientName, fallback);
+  }
+
+  normalizeScopesFromScopeString(scope?: string): AgentTokenScope[] {
+    if (!scope?.trim()) return [...AGENT_TOKEN_SCOPES];
+
+    const scopes = scope
+      .split(/\s+/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+
+    return this.normalizeScopes(scopes);
   }
 
   private async issueTokens(input: {
@@ -761,6 +815,47 @@ export class McpOAuthService {
     }
 
     return fallback;
+  }
+
+  private normalizeGrantTypes(grantTypes?: string[]): string[] {
+    const supported = new Set([
+      'authorization_code',
+      'refresh_token',
+      'urn:ietf:params:oauth:grant-type:device_code',
+    ]);
+    const defaults = ['authorization_code', 'refresh_token'];
+    if (!grantTypes || grantTypes.length === 0) {
+      return defaults;
+    }
+
+    const normalized = Array.from(new Set(grantTypes.map((entry) => entry.trim()).filter(Boolean)));
+    const invalid = normalized.filter((entry) => !supported.has(entry));
+    if (invalid.length > 0) {
+      throw new BadRequestException({
+        error: 'invalid_client_metadata',
+        error_description: `Unsupported grant_types: ${invalid.join(', ')}`,
+      });
+    }
+
+    return normalized;
+  }
+
+  private normalizeResponseTypes(responseTypes?: string[]): string[] {
+    const defaults = ['code'];
+    if (!responseTypes || responseTypes.length === 0) {
+      return defaults;
+    }
+
+    const normalized = Array.from(new Set(responseTypes.map((entry) => entry.trim()).filter(Boolean)));
+    const invalid = normalized.filter((entry) => entry !== 'code');
+    if (invalid.length > 0) {
+      throw new BadRequestException({
+        error: 'invalid_client_metadata',
+        error_description: `Unsupported response_types: ${invalid.join(', ')}`,
+      });
+    }
+
+    return normalized;
   }
 
   private generateUserCode(): string {
