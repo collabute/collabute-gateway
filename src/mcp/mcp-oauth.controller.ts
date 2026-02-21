@@ -98,6 +98,7 @@ export class McpOAuthController {
   @Get('oauth/authorize')
   @Public()
   async authorize(
+    @Req() request: Request,
     @CurrentUser() user: RequestUser | undefined,
     @Res() response: Response,
     @Query() query: unknown,
@@ -115,7 +116,7 @@ export class McpOAuthController {
     const scopeString = (this.resolveScopes(parsed.data.scope) ?? []).join(' ');
 
     if (!user?.id || !user.activeOrganizationId) {
-      const loginPath = '/api/auth/login';
+      const loginPath = this.buildLoginPath(request.originalUrl || request.url || '/api/mcp/oauth/authorize');
       response
         .status(401)
         .type('html')
@@ -199,6 +200,7 @@ export class McpOAuthController {
   @Get('oauth/device/approve')
   @Public()
   async approvalPage(
+    @Req() request: Request,
     @CurrentUser() user: RequestUser | undefined,
     @Res() response: Response,
     @Query('user_code') userCodeFromQuery?: string,
@@ -207,7 +209,7 @@ export class McpOAuthController {
     const pending = await this.oauth.getPendingDeviceAuthorization(userCode);
 
     if (!user?.id || !user.activeOrganizationId) {
-      const loginPath = '/api/auth/login';
+      const loginPath = this.buildLoginPath(request.originalUrl || request.url || '/api/mcp/oauth/device/approve');
       response.status(401).type('html').send(this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'));
       return;
     }
@@ -419,6 +421,11 @@ export class McpOAuthController {
       url.searchParams.set(key, value);
     });
     return url.toString();
+  }
+
+  private buildLoginPath(returnTo: string): string {
+    const normalized = returnTo.startsWith('/') ? returnTo : `/api/mcp/oauth/authorize`;
+    return `/api/auth/login?return_to=${encodeURIComponent(normalized)}`;
   }
 
   private renderSignInRequiredPage(loginPath: string, clientName: string): string {
