@@ -140,7 +140,8 @@ docker-compose -f docker-compose.dev.yml down
 
 #### Full Stack Local (`bun local`)
 
-Runs gateway, meeting, task, communication, and Inngest services via Docker:
+Runs gateway, meeting, task, communication, and Inngest services via Docker.
+It does **not** start local Postgres/Redis; it expects cloud-backed `DATABASE_URL` and `REDIS_URL` from your env files:
 
 ```bash
 bun run local

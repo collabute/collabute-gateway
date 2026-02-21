@@ -27,8 +27,8 @@
     "db:generate:idempotent": "bun run db:generate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "local": "docker compose -f docker-compose.local.yml up --build gateway meeting task communication inngest",
-    "local:clean": "docker compose -f docker-compose.local.yml down && docker compose -f docker-compose.local.yml up --build gateway meeting task communication inngest",
+    "local": "docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
+    "local:clean": "docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
     "typecheck": "tsc --noEmit --incremental false -p tsconfig.json",
     "db:check": "bash scripts/check-migration-drift.sh"
   },

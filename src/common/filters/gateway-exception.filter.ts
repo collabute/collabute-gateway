@@ -31,6 +31,28 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     const status =
       exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
+    if (exception instanceof HttpException) {
+      const exceptionResponse = exception.getResponse();
+      if (
+        this.isMcpOAuthRoute(request.url) &&
+        typeof exceptionResponse === 'object' &&
+        exceptionResponse !== null &&
+        typeof (exceptionResponse as Record<string, unknown>).error === 'string'
+      ) {
+        if (status >= 500) {
+          this.logger.error(
+            `${request.method} ${request.url} - ${status}`,
+            exception instanceof Error ? exception.stack : exception,
+          );
+        } else {
+          this.logger.warn(`${request.method} ${request.url} - ${status}`);
+        }
+
+        response.status(status).json(exceptionResponse);
+        return;
+      }
+    }
+
     const errorResponse: ErrorResponse = {
       success: false,
       error: this.getErrorObject(exception, status),
@@ -98,5 +120,9 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     };
 
     return codes[status] || 'UNKNOWN_ERROR';
+  }
+
+  private isMcpOAuthRoute(path: string): boolean {
+    return path.startsWith('/api/mcp/oauth') || path.startsWith('/api/mcp/.well-known/');
   }
 }

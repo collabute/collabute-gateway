@@ -28,6 +28,9 @@ import { ReferralModule } from './referral/referral.module';
 import { BillingModule } from './billing/billing.module';
 import { RetrievalModule } from './modules/retrieval/retrieval.module';
 import { VercelModule } from './vercel/vercel.module';
+import { AgentTokensModule } from './agent-tokens/agent-tokens.module';
+import { McpModule } from './mcp/mcp.module';
+import { AgentProposalsModule } from './agent-proposals/agent-proposals.module';
 
 @Module({
   imports: [
@@ -59,6 +62,9 @@ import { VercelModule } from './vercel/vercel.module';
     BillingModule, // Stripe subscriptions per organization
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
+    AgentTokensModule, // Personal access token management for external AI agent clients
+    AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
+    McpModule, // MCP transport and capability registry for external AI agents
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })
