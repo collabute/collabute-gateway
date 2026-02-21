@@ -1,32 +1,37 @@
-import {
-  BadRequestException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { and, eq, gt, isNull } from 'drizzle-orm';
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { DrizzleService } from '@/database/drizzle.service';
-import { mcpOauthDeviceCodes, mcpOauthRefreshTokens } from '@/database/schema';
-import { ConfigService } from '@/config/config.service';
 import {
-  AGENT_TOKEN_SCOPES,
-  type AgentTokenScope,
-} from '@/agent-tokens/agent-tokens.service';
+  mcpOauthAccessTokens,
+  mcpOauthAuthCodes,
+  mcpOauthDeviceCodes,
+  mcpOauthGrants,
+  mcpOauthRefreshTokens,
+} from '@/database/schema';
+import { ConfigService } from '@/config/config.service';
+import { AGENT_TOKEN_SCOPES, type AgentTokenScope } from '@/agent-tokens/agent-tokens.service';
 
 const DEVICE_CODE_LENGTH = 48;
 const USER_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const USER_CODE_LENGTH = 8;
+const ACCESS_TOKEN_LENGTH = 36;
+const REFRESH_TOKEN_LENGTH = 40;
+const AUTH_CODE_LENGTH = 36;
 
 @Injectable()
 export class McpOAuthService {
-  private readonly audience = 'collabute-mcp';
+  private readonly issuerUrl: string;
 
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    this.issuerUrl = this.resolveIssuer();
+  }
 
   async startDeviceAuthorization(input: {
+    clientId?: string;
     clientName?: string;
     scopes?: string[];
   }): Promise<{
@@ -38,6 +43,7 @@ export class McpOAuthService {
     interval: number;
   }> {
     const scopes = this.normalizeScopes(input.scopes);
+    const clientId = this.normalizeClientId(input.clientId, input.clientName, 'mcp-device-client');
     const deviceCode = randomBytes(DEVICE_CODE_LENGTH).toString('base64url');
     const userCode = this.generateUserCode();
     const expiresIn = this.configService.get('MCP_OAUTH_DEVICE_CODE_TTL_SECONDS');
@@ -46,6 +52,7 @@ export class McpOAuthService {
     await this.drizzle.db.insert(mcpOauthDeviceCodes).values({
       deviceCodeHash: this.hashSecret(deviceCode),
       userCode,
+      clientId,
       clientName: input.clientName?.trim() || null,
       requestedScopes: scopes,
       status: 'pending',
@@ -61,6 +68,39 @@ export class McpOAuthService {
       verificationUriComplete: `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
       expiresIn,
       interval: 5,
+    };
+  }
+
+  async getPendingDeviceAuthorization(userCodeRaw: string): Promise<{
+    clientId: string;
+    clientName: string | null;
+    scopes: AgentTokenScope[];
+    expiresAt: Date;
+    status: string;
+  } | null> {
+    const userCode = userCodeRaw.trim().toUpperCase();
+    if (!userCode) return null;
+
+    const [row] = await this.drizzle.db
+      .select({
+        clientId: mcpOauthDeviceCodes.clientId,
+        clientName: mcpOauthDeviceCodes.clientName,
+        requestedScopes: mcpOauthDeviceCodes.requestedScopes,
+        expiresAt: mcpOauthDeviceCodes.expiresAt,
+        status: mcpOauthDeviceCodes.status,
+      })
+      .from(mcpOauthDeviceCodes)
+      .where(eq(mcpOauthDeviceCodes.userCode, userCode))
+      .limit(1);
+
+    if (!row) return null;
+
+    return {
+      clientId: row.clientId,
+      clientName: row.clientName,
+      scopes: this.normalizeScopes(row.requestedScopes),
+      expiresAt: row.expiresAt,
+      status: row.status,
     };
   }
 
@@ -91,9 +131,28 @@ export class McpOAuthService {
           gt(mcpOauthDeviceCodes.expiresAt, new Date()),
         ),
       )
-      .returning({ id: mcpOauthDeviceCodes.id });
+      .returning({
+        id: mcpOauthDeviceCodes.id,
+        clientId: mcpOauthDeviceCodes.clientId,
+        clientName: mcpOauthDeviceCodes.clientName,
+        requestedScopes: mcpOauthDeviceCodes.requestedScopes,
+      });
 
     if (updated) {
+      const scopes = this.normalizeScopes(updated.requestedScopes);
+      const grant = await this.findOrCreateGrant({
+        clientId: updated.clientId,
+        clientName: updated.clientName ?? undefined,
+        userId: input.userId,
+        organizationId: input.organizationId,
+        scopes,
+      });
+
+      await this.drizzle.db
+        .update(mcpOauthDeviceCodes)
+        .set({ grantId: grant.id })
+        .where(eq(mcpOauthDeviceCodes.id, updated.id));
+
       return { approved: true };
     }
 
@@ -121,6 +180,121 @@ export class McpOAuthService {
     return { approved: true };
   }
 
+  async authorizeCodeGrant(input: {
+    clientId: string;
+    clientName?: string;
+    redirectUri: string;
+    userId: string;
+    organizationId: string;
+    scopes?: string[];
+    codeChallenge: string;
+    codeChallengeMethod: 'S256';
+  }): Promise<{ code: string; scope: string }> {
+    const scopes = this.normalizeScopes(input.scopes);
+
+    const grant = await this.findOrCreateGrant({
+      clientId: input.clientId,
+      clientName: input.clientName,
+      userId: input.userId,
+      organizationId: input.organizationId,
+      scopes,
+    });
+
+    const code = `clbt_mcp_ac_${randomBytes(AUTH_CODE_LENGTH).toString('base64url')}`;
+    const expiresIn = this.configService.get('MCP_OAUTH_AUTH_CODE_TTL_SECONDS');
+    const expiresAt = new Date(Date.now() + expiresIn * 1000);
+
+    await this.drizzle.db.insert(mcpOauthAuthCodes).values({
+      codeHash: this.hashSecret(code),
+      clientId: input.clientId,
+      clientName: input.clientName ?? null,
+      redirectUri: input.redirectUri,
+      codeChallenge: input.codeChallenge,
+      codeChallengeMethod: input.codeChallengeMethod,
+      scopes,
+      expiresAt,
+      grantId: grant.id,
+      organizationId: input.organizationId,
+      userId: input.userId,
+    });
+
+    return { code, scope: scopes.join(' ') };
+  }
+
+  async exchangeAuthorizationCode(input: {
+    code: string;
+    clientId: string;
+    redirectUri: string;
+    codeVerifier: string;
+  }): Promise<{
+    accessToken: string;
+    tokenType: 'Bearer';
+    expiresIn: number;
+    refreshToken: string;
+    scope: string;
+  }> {
+    const hashedCode = this.hashSecret(input.code);
+
+    const [consumed] = await this.drizzle.db
+      .update(mcpOauthAuthCodes)
+      .set({ consumedAt: new Date() })
+      .where(
+        and(
+          eq(mcpOauthAuthCodes.codeHash, hashedCode),
+          isNull(mcpOauthAuthCodes.consumedAt),
+          gt(mcpOauthAuthCodes.expiresAt, new Date()),
+        ),
+      )
+      .returning({
+        id: mcpOauthAuthCodes.id,
+        clientId: mcpOauthAuthCodes.clientId,
+        clientName: mcpOauthAuthCodes.clientName,
+        redirectUri: mcpOauthAuthCodes.redirectUri,
+        codeChallenge: mcpOauthAuthCodes.codeChallenge,
+        codeChallengeMethod: mcpOauthAuthCodes.codeChallengeMethod,
+        scopes: mcpOauthAuthCodes.scopes,
+        grantId: mcpOauthAuthCodes.grantId,
+        userId: mcpOauthAuthCodes.userId,
+        organizationId: mcpOauthAuthCodes.organizationId,
+      });
+
+    if (!consumed) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'Invalid or expired authorization code',
+      });
+    }
+
+    if (consumed.clientId !== input.clientId || consumed.redirectUri !== input.redirectUri) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'Authorization code does not match client or redirect URI',
+      });
+    }
+
+    this.verifyPkce(consumed.codeChallengeMethod, consumed.codeChallenge, input.codeVerifier);
+
+    const grant = await this.getActiveGrant(consumed.grantId);
+
+    const scopes = this.normalizeScopes(consumed.scopes);
+    const tokens = await this.issueTokens({
+      userId: consumed.userId,
+      organizationId: consumed.organizationId,
+      clientId: consumed.clientId,
+      clientName: consumed.clientName ?? undefined,
+      scopes,
+      grantId: grant.id,
+    });
+
+    return {
+      accessToken: tokens.accessToken,
+      tokenType: 'Bearer',
+      expiresIn: tokens.expiresIn,
+      refreshToken: tokens.refreshToken,
+      scope: scopes.join(' '),
+    };
+  }
+
   async exchangeDeviceCode(input: {
     deviceCode: string;
   }): Promise<{
@@ -132,7 +306,6 @@ export class McpOAuthService {
   }> {
     const hashedDeviceCode = this.hashSecret(input.deviceCode);
 
-    // Atomic consume: only one concurrent caller can move approved -> consumed.
     const [consumed] = await this.drizzle.db
       .update(mcpOauthDeviceCodes)
       .set({
@@ -150,9 +323,11 @@ export class McpOAuthService {
       .returning({
         id: mcpOauthDeviceCodes.id,
         requestedScopes: mcpOauthDeviceCodes.requestedScopes,
+        clientId: mcpOauthDeviceCodes.clientId,
         clientName: mcpOauthDeviceCodes.clientName,
         userId: mcpOauthDeviceCodes.userId,
         organizationId: mcpOauthDeviceCodes.organizationId,
+        grantId: mcpOauthDeviceCodes.grantId,
       });
 
     if (!consumed) {
@@ -188,17 +363,29 @@ export class McpOAuthService {
       });
     }
 
-    const scopes = (consumed.requestedScopes as AgentTokenScope[]) ?? [...AGENT_TOKEN_SCOPES];
+    const scopes = this.normalizeScopes(consumed.requestedScopes);
+    const grant = consumed.grantId
+      ? await this.getActiveGrant(consumed.grantId)
+      : await this.findOrCreateGrant({
+          clientId: consumed.clientId,
+          clientName: consumed.clientName ?? undefined,
+          userId: consumed.userId,
+          organizationId: consumed.organizationId,
+          scopes,
+        });
+
     const tokens = await this.issueTokens({
       userId: consumed.userId,
       organizationId: consumed.organizationId,
       scopes,
+      clientId: consumed.clientId,
       clientName: consumed.clientName ?? undefined,
+      grantId: grant.id,
     });
 
     return {
       accessToken: tokens.accessToken,
-      tokenType: 'Bearer',
+      tokenType: tokens.tokenType,
       expiresIn: tokens.expiresIn,
       refreshToken: tokens.refreshToken,
       scope: scopes.join(' '),
@@ -216,7 +403,6 @@ export class McpOAuthService {
   }> {
     const hashedRefreshToken = this.hashSecret(input.refreshToken);
 
-    // Atomic rotation: revoke old refresh token in the same statement used to claim it.
     const [match] = await this.drizzle.db
       .update(mcpOauthRefreshTokens)
       .set({
@@ -232,10 +418,12 @@ export class McpOAuthService {
       )
       .returning({
         id: mcpOauthRefreshTokens.id,
+        clientId: mcpOauthRefreshTokens.clientId,
         clientName: mcpOauthRefreshTokens.clientName,
         scopes: mcpOauthRefreshTokens.scopes,
         userId: mcpOauthRefreshTokens.userId,
         organizationId: mcpOauthRefreshTokens.organizationId,
+        grantId: mcpOauthRefreshTokens.grantId,
       });
 
     if (!match) {
@@ -245,37 +433,81 @@ export class McpOAuthService {
       });
     }
 
-    const scopes = (match.scopes as AgentTokenScope[]) ?? [...AGENT_TOKEN_SCOPES];
+    const scopes = this.normalizeScopes(match.scopes);
+    const grant = match.grantId
+      ? await this.getActiveGrant(match.grantId)
+      : await this.findOrCreateGrant({
+          clientId: match.clientId,
+          clientName: match.clientName ?? undefined,
+          userId: match.userId,
+          organizationId: match.organizationId,
+          scopes,
+        });
+
     const tokens = await this.issueTokens({
       userId: match.userId,
       organizationId: match.organizationId,
       scopes,
+      clientId: match.clientId,
       clientName: match.clientName ?? undefined,
+      grantId: grant.id,
     });
 
     return {
       accessToken: tokens.accessToken,
-      tokenType: 'Bearer',
+      tokenType: tokens.tokenType,
       expiresIn: tokens.expiresIn,
       refreshToken: tokens.refreshToken,
       scope: scopes.join(' '),
     };
   }
 
-  authenticateAccessToken(token: string): {
+  async authenticateAccessToken(token: string): Promise<{
     tokenId: string;
     userId: string;
     organizationId: string;
     scopes: AgentTokenScope[];
-  } {
-    const claims = this.verifyJwt(token);
-    const scopes = this.normalizeScopes(claims.scp);
+    clientId: string;
+    authFlow: string;
+  }> {
+    const hashedToken = this.hashSecret(token);
+
+    const [match] = await this.drizzle.db
+      .update(mcpOauthAccessTokens)
+      .set({ lastUsedAt: new Date() })
+      .where(
+        and(
+          eq(mcpOauthAccessTokens.tokenHash, hashedToken),
+          isNull(mcpOauthAccessTokens.revokedAt),
+          gt(mcpOauthAccessTokens.expiresAt, new Date()),
+        ),
+      )
+      .returning({
+        id: mcpOauthAccessTokens.id,
+        userId: mcpOauthAccessTokens.userId,
+        organizationId: mcpOauthAccessTokens.organizationId,
+        scopes: mcpOauthAccessTokens.scopes,
+        grantId: mcpOauthAccessTokens.grantId,
+      });
+
+    if (!match) {
+      throw new UnauthorizedException('Invalid access token');
+    }
+
+    const grant = await this.getActiveGrant(match.grantId);
+
+    await this.drizzle.db
+      .update(mcpOauthGrants)
+      .set({ lastUsedAt: new Date() })
+      .where(eq(mcpOauthGrants.id, grant.id));
 
     return {
-      tokenId: `oauth_${claims.jti}`,
-      userId: claims.sub,
-      organizationId: claims.org,
-      scopes,
+      tokenId: `oauth_${match.id}`,
+      userId: match.userId,
+      organizationId: match.organizationId,
+      scopes: this.normalizeScopes(match.scopes),
+      clientId: grant.clientId,
+      authFlow: 'access_token',
     };
   }
 
@@ -283,59 +515,212 @@ export class McpOAuthService {
     const base = this.issuer();
     return {
       issuer: base,
+      authorization_endpoint: `${base}/api/mcp/oauth/authorize`,
       token_endpoint: `${base}/api/mcp/oauth/token`,
       device_authorization_endpoint: `${base}/api/mcp/oauth/device/start`,
-      grant_types_supported: ['urn:ietf:params:oauth:grant-type:device_code', 'refresh_token'],
+      grant_types_supported: [
+        'authorization_code',
+        'refresh_token',
+        'urn:ietf:params:oauth:grant-type:device_code',
+      ],
+      response_types_supported: ['code'],
       token_endpoint_auth_methods_supported: ['none'],
+      code_challenge_methods_supported: ['S256'],
       scopes_supported: [...AGENT_TOKEN_SCOPES],
-      response_types_supported: [],
+    };
+  }
+
+  getProtectedResourceMetadata(resourcePath: string = '/api/mcp') {
+    const base = this.issuer();
+    const resource = resourcePath.startsWith('http') ? resourcePath : `${base}${resourcePath}`;
+    return {
+      resource,
+      authorization_servers: [base],
+      bearer_methods_supported: ['header'],
+      scopes_supported: [...AGENT_TOKEN_SCOPES],
     };
   }
 
   getBearerAuthenticateHeader(): string {
     const base = this.issuer();
-    return `Bearer realm="collabute-mcp", error="invalid_token", authorization_uri="${base}/api/mcp/oauth/device/start", token_uri="${base}/api/mcp/oauth/token"`;
+    return `Bearer realm=\"collabute-mcp\", error=\"invalid_token\", authorization_uri=\"${base}/api/mcp/oauth/authorize\", token_uri=\"${base}/api/mcp/oauth/token\"`;
+  }
+
+  validateClientRedirect(redirectUri: string): string {
+    let parsed: URL;
+    try {
+      parsed = new URL(redirectUri);
+    } catch {
+      throw new BadRequestException('Invalid redirect_uri');
+    }
+
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+
+    if (!isLocalHttp) {
+      throw new BadRequestException('redirect_uri must be HTTPS (or localhost HTTP for local dev)');
+    }
+
+    return parsed.toString();
+  }
+
+  normalizeClientIdentifier(clientId?: string, clientName?: string, fallback: string = 'mcp-client'): string {
+    return this.normalizeClientId(clientId, clientName, fallback);
   }
 
   private async issueTokens(input: {
     userId: string;
     organizationId: string;
-    scopes: AgentTokenScope[];
+    clientId: string;
     clientName?: string;
+    scopes: AgentTokenScope[];
+    grantId: string;
   }): Promise<{
     accessToken: string;
+    tokenType: 'Bearer';
     expiresIn: number;
     refreshToken: string;
   }> {
     const expiresIn = this.configService.get('MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS');
     const refreshTtlDays = this.configService.get('MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS');
 
-    const now = Math.floor(Date.now() / 1000);
-    const payload = {
-      iss: this.issuer(),
-      aud: this.audience,
-      sub: input.userId,
-      org: input.organizationId,
-      scp: input.scopes,
-      iat: now,
-      exp: now + expiresIn,
-      jti: randomUUID(),
-    };
+    const accessToken = `clbt_mcp_at_${randomBytes(ACCESS_TOKEN_LENGTH).toString('base64url')}`;
+    const refreshToken = `clbt_mcp_rt_${randomBytes(REFRESH_TOKEN_LENGTH).toString('base64url')}`;
 
-    const accessToken = this.signJwt(payload);
-    const refreshToken = `clbt_mcp_rt_${randomBytes(30).toString('base64url')}`;
+    const accessExpiresAt = new Date(Date.now() + expiresIn * 1000);
     const refreshExpiresAt = new Date(Date.now() + refreshTtlDays * 24 * 60 * 60 * 1000);
+
+    await this.drizzle.db.insert(mcpOauthAccessTokens).values({
+      tokenHash: this.hashSecret(accessToken),
+      scopes: input.scopes,
+      expiresAt: accessExpiresAt,
+      userId: input.userId,
+      organizationId: input.organizationId,
+      grantId: input.grantId,
+    });
 
     await this.drizzle.db.insert(mcpOauthRefreshTokens).values({
       tokenHash: this.hashSecret(refreshToken),
+      clientId: input.clientId,
       clientName: input.clientName ?? null,
       scopes: input.scopes,
       expiresAt: refreshExpiresAt,
       userId: input.userId,
       organizationId: input.organizationId,
+      grantId: input.grantId,
     });
 
-    return { accessToken, expiresIn, refreshToken };
+    await this.drizzle.db
+      .update(mcpOauthGrants)
+      .set({ lastUsedAt: new Date() })
+      .where(eq(mcpOauthGrants.id, input.grantId));
+
+    return {
+      accessToken,
+      tokenType: 'Bearer',
+      expiresIn,
+      refreshToken,
+    };
+  }
+
+  private async findOrCreateGrant(input: {
+    clientId: string;
+    clientName?: string;
+    userId: string;
+    organizationId: string;
+    scopes: AgentTokenScope[];
+  }): Promise<{ id: string; clientId: string }> {
+    const scopeKey = this.scopeKey(input.scopes);
+
+    const existing = await this.drizzle.db
+      .select({
+        id: mcpOauthGrants.id,
+        scopes: mcpOauthGrants.scopes,
+        clientId: mcpOauthGrants.clientId,
+      })
+      .from(mcpOauthGrants)
+      .where(
+        and(
+          eq(mcpOauthGrants.userId, input.userId),
+          eq(mcpOauthGrants.organizationId, input.organizationId),
+          eq(mcpOauthGrants.clientId, input.clientId),
+          isNull(mcpOauthGrants.revokedAt),
+        ),
+      )
+      .orderBy(desc(mcpOauthGrants.grantedAt))
+      .limit(10);
+
+    const reused = existing.find((row) => this.scopeKey(this.normalizeScopes(row.scopes)) === scopeKey);
+    if (reused) {
+      return { id: reused.id, clientId: reused.clientId };
+    }
+
+    const [created] = await this.drizzle.db
+      .insert(mcpOauthGrants)
+      .values({
+        clientId: input.clientId,
+        clientName: input.clientName ?? null,
+        scopes: input.scopes,
+        organizationId: input.organizationId,
+        userId: input.userId,
+      })
+      .returning({ id: mcpOauthGrants.id, clientId: mcpOauthGrants.clientId });
+
+    if (!created) {
+      throw new BadRequestException('Failed to create OAuth grant');
+    }
+
+    return created;
+  }
+
+  private async getActiveGrant(grantId: string): Promise<{
+    id: string;
+    clientId: string;
+  }> {
+    const [grant] = await this.drizzle.db
+      .select({ id: mcpOauthGrants.id, clientId: mcpOauthGrants.clientId })
+      .from(mcpOauthGrants)
+      .where(and(eq(mcpOauthGrants.id, grantId), isNull(mcpOauthGrants.revokedAt)))
+      .limit(1);
+
+    if (!grant) {
+      throw new UnauthorizedException('OAuth grant is no longer active');
+    }
+
+    return grant;
+  }
+
+  private verifyPkce(method: string, codeChallenge: string, verifier: string): void {
+    if (method !== 'S256') {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'Unsupported code challenge method',
+      });
+    }
+
+    const normalizedVerifier = verifier.trim();
+    if (normalizedVerifier.length < 43 || normalizedVerifier.length > 128) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'Invalid code verifier length',
+      });
+    }
+
+    const digest = createHash('sha256').update(normalizedVerifier).digest('base64url');
+
+    const a = Buffer.from(digest);
+    const b = Buffer.from(codeChallenge);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'PKCE verification failed',
+      });
+    }
   }
 
   private normalizeScopes(scopes?: string[]): AgentTokenScope[] {
@@ -354,6 +739,30 @@ export class McpOAuthService {
     return normalized as AgentTokenScope[];
   }
 
+  private scopeKey(scopes: AgentTokenScope[]): string {
+    return [...scopes].sort().join(' ');
+  }
+
+  private normalizeClientId(clientId: string | undefined, clientName: string | undefined, fallback: string): string {
+    const direct = clientId?.trim();
+    if (direct && /^[A-Za-z0-9._-]{2,80}$/.test(direct)) {
+      return direct;
+    }
+
+    const fromName = (clientName ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80);
+
+    if (fromName.length >= 2) {
+      return fromName;
+    }
+
+    return fallback;
+  }
+
   private generateUserCode(): string {
     let output = '';
     for (let i = 0; i < USER_CODE_LENGTH; i += 1) {
@@ -363,105 +772,51 @@ export class McpOAuthService {
   }
 
   private hashSecret(secret: string): string {
-    return createHmac('sha256', this.jwtSecret()).update(secret).digest('base64url');
+    return createHmac('sha256', this.signingSecret()).update(secret).digest('base64url');
   }
 
-  private signJwt(payload: Record<string, unknown>): string {
-    const secret = this.jwtSecret();
-    const header = { alg: 'HS256', typ: 'JWT' };
-    const encodedHeader = this.base64UrlEncode(JSON.stringify(header));
-    const encodedPayload = this.base64UrlEncode(JSON.stringify(payload));
-    const signingInput = `${encodedHeader}.${encodedPayload}`;
-    const signature = createHmac('sha256', secret).update(signingInput).digest('base64url');
-    return `${signingInput}.${signature}`;
-  }
-
-  private verifyJwt(token: string): {
-    jti: string;
-    sub: string;
-    org: string;
-    scp?: string[];
-    exp: number;
-    aud: string;
-    iss: string;
-  } {
-    const parts = token.split('.');
-    if (parts.length !== 3) {
-      throw new UnauthorizedException('Invalid access token');
-    }
-
-    const [encodedHeader, encodedPayload, signature] = parts;
-    const signingInput = `${encodedHeader}.${encodedPayload}`;
-    const expectedSignature = createHmac('sha256', this.jwtSecret())
-      .update(signingInput)
-      .digest('base64url');
-
-    const a = Buffer.from(signature);
-    const b = Buffer.from(expectedSignature);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) {
-      throw new UnauthorizedException('Invalid access token signature');
-    }
-
-    let parsed: {
-      jti?: string;
-      sub?: string;
-      org?: string;
-      scp?: string[];
-      exp?: number;
-      aud?: string;
-      iss?: string;
-    };
-    try {
-      const payloadRaw = Buffer.from(encodedPayload, 'base64url').toString('utf8');
-      parsed = JSON.parse(payloadRaw) as {
-        jti?: string;
-        sub?: string;
-        org?: string;
-        scp?: string[];
-        exp?: number;
-        aud?: string;
-        iss?: string;
-      };
-    } catch {
-      throw new UnauthorizedException('Invalid access token payload');
-    }
-
-    if (!parsed.jti || !parsed.sub || !parsed.org || !parsed.exp || !parsed.aud || !parsed.iss) {
-      throw new UnauthorizedException('Invalid access token claims');
-    }
-
-    if (parsed.exp <= Math.floor(Date.now() / 1000)) {
-      throw new UnauthorizedException('Access token expired');
-    }
-
-    if (parsed.aud !== this.audience || parsed.iss !== this.issuer()) {
-      throw new UnauthorizedException('Invalid access token audience/issuer');
-    }
-
-    return {
-      jti: parsed.jti,
-      sub: parsed.sub,
-      org: parsed.org,
-      scp: parsed.scp,
-      exp: parsed.exp,
-      aud: parsed.aud,
-      iss: parsed.iss,
-    };
-  }
-
-  private base64UrlEncode(input: string): string {
-    return Buffer.from(input, 'utf8').toString('base64url');
-  }
-
-  private jwtSecret(): string {
+  private signingSecret(): string {
     return this.configService.get('MCP_OAUTH_JWT_SECRET') ?? this.configService.get('WORKOS_ACTIONS_SECRET');
   }
 
   private issuer(): string {
-    return (
-      this.configService.get('API_URL') ??
-      this.configService.get('APP_URL') ??
-      'https://api.collabute.com'
+    return this.issuerUrl;
+  }
+
+  private resolveIssuer(): string {
+    const candidates: Array<string | undefined> = [
+      this.configService.get('MCP_OAUTH_ISSUER'),
+      this.configService.get('API_URL'),
+      this.configService.get('APP_URL'),
+      process.env.RAILWAY_PUBLIC_DOMAIN,
+      process.env.RAILWAY_STATIC_URL,
+    ];
+
+    for (const candidate of candidates) {
+      const normalized = this.normalizeIssuerCandidate(candidate);
+      if (normalized) {
+        return normalized;
+      }
+    }
+
+    throw new Error(
+      'MCP OAuth issuer could not be resolved. Set MCP_OAUTH_ISSUER, API_URL, APP_URL, or Railway public domain environment variables.',
     );
+  }
+
+  private normalizeIssuerCandidate(candidate: string | undefined): string | null {
+    if (!candidate) return null;
+    const value = candidate.trim();
+    if (!value) return null;
+
+    const prefixed = value.startsWith('http://') || value.startsWith('https://') ? value : `https://${value}`;
+
+    try {
+      const parsed = new URL(prefixed);
+      if (!parsed.hostname) return null;
+      return parsed.origin;
+    } catch {
+      return null;
+    }
   }
 }

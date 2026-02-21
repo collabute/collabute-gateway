@@ -1,20 +1,23 @@
-import { BadRequestException, Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomUUID } from 'crypto';
 import { Public } from '@/common/decorators/public.decorator';
 import {
+  initializeParamsSchema,
   mcpJsonRpcRequestSchema,
   promptsGetParamsSchema,
   resourcesReadParamsSchema,
   toolsCallParamsSchema,
 } from './mcp.schemas';
 import { McpAuthGuard } from './mcp-auth.guard';
-import { McpRegistryService } from './mcp-registry.service';
+import { McpRegistryService, McpScopeError } from './mcp-registry.service';
 import { MCP_ERROR_CODES, type McpAuthContext, type McpJsonRpcRequest } from './mcp.types';
 import { McpAuditService } from './mcp-audit.service';
 
 type McpRequest = Request & { mcpAuth?: McpAuthContext };
 const MAX_RESULT_BYTES = 1_000_000;
+const MCP_PROTOCOL_VERSION = '2025-06-18';
+const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|cookie|api[_-]?key|refresh)/i;
 
 @Controller('api/mcp')
 export class McpController {
@@ -22,6 +25,22 @@ export class McpController {
     private readonly registry: McpRegistryService,
     private readonly audit: McpAuditService,
   ) {}
+
+  @Get()
+  @Public()
+  discovery() {
+    return {
+      name: 'Collabute MCP',
+      transport: 'http',
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      jsonRpcEndpoint: '/api/mcp',
+      auth: {
+        type: 'oauth2',
+        protectedResourceMetadata: '/.well-known/oauth-protected-resource',
+        authorizationServerMetadata: '/api/mcp/.well-known/oauth-authorization-server',
+      },
+    };
+  }
 
   @Post()
   @Public()
@@ -44,25 +63,34 @@ export class McpController {
     }
 
     const auth = request.mcpAuth;
+    const id = parsed.data.id ?? null;
     if (!auth) {
-      return this.error(parsed.data.id, MCP_ERROR_CODES.UNAUTHENTICATED, 'Unauthenticated');
+      return this.error(id, MCP_ERROR_CODES.UNAUTHENTICATED, 'Unauthenticated');
     }
 
     let response;
     try {
       response = await this.dispatch(parsed.data, auth);
     } catch (error) {
-      response = this.error(
-        parsed.data.id,
-        MCP_ERROR_CODES.INTERNAL_ERROR,
-        error instanceof Error ? error.message : 'Unexpected MCP error',
-      );
+      if (error instanceof McpScopeError) {
+        response = this.error(
+          id,
+          MCP_ERROR_CODES.FORBIDDEN_SCOPE,
+          `Missing required scope: ${error.requiredScope}`,
+        );
+      } else {
+        response = this.error(
+          id,
+          MCP_ERROR_CODES.INTERNAL_ERROR,
+          error instanceof Error ? error.message : 'Unexpected MCP error',
+        );
+      }
     }
 
     const resultSizeBytes = Buffer.byteLength(JSON.stringify(response), 'utf8');
     if (resultSizeBytes > MAX_RESULT_BYTES) {
       response = this.error(
-        parsed.data.id,
+        id,
         MCP_ERROR_CODES.INTERNAL_ERROR,
         'MCP result exceeded maximum response size',
       );
@@ -72,6 +100,10 @@ export class McpController {
       requestId,
       method: parsed.data.method,
       toolName: parsed.data.method === 'tools/call' ? this.extractToolName(parsed.data.params) : undefined,
+      clientId: auth.clientId,
+      scopeSet: auth.scopes,
+      authFlow: auth.authFlow,
+      redactedArgsSummary: this.summarizeArgs(parsed.data.params),
       status: 'error' in response ? 'error' : 'success',
       errorCode: 'error' in response ? String(response.error.code) : undefined,
       latencyMs: Date.now() - startedAt,
@@ -87,48 +119,73 @@ export class McpController {
   }
 
   private async dispatch(payload: McpJsonRpcRequest, auth: McpAuthContext) {
+    const id = payload.id ?? null;
+
     switch (payload.method) {
+      case 'initialize': {
+        const parsed = initializeParamsSchema.safeParse(payload.params);
+        if (!parsed.success) {
+          return this.error(id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid initialize params');
+        }
+
+        return this.success(id, {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          serverInfo: {
+            name: 'collabute-mcp',
+            version: '1.0.0',
+          },
+          capabilities: {
+            tools: {},
+            resources: {},
+            prompts: {},
+          },
+        });
+      }
+      case 'ping':
+        return this.success(id, {});
+      case 'notifications/initialized':
+        return this.success(id, {});
       case 'tools/list':
-        return this.success(payload.id, this.registry.listTools());
+        return this.success(id, this.registry.listTools(auth.scopes));
       case 'tools/call': {
         const parsed = toolsCallParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
-          return this.error(payload.id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid tools/call params');
+          return this.error(id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid tools/call params');
         }
         const result = await this.registry.callTool({
           name: parsed.data.name,
           args: parsed.data.arguments ?? {},
           auth,
         });
-        return this.success(payload.id, result);
+        return this.success(id, result);
       }
       case 'resources/list':
-        return this.success(payload.id, this.registry.listResources());
+        return this.success(id, this.registry.listResources());
       case 'resources/read': {
         const parsed = resourcesReadParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
           return this.error(
-            payload.id,
+            id,
             MCP_ERROR_CODES.INVALID_PARAMS,
             'Invalid resources/read params',
           );
         }
-        return this.success(payload.id, this.registry.readResource(parsed.data.uri));
+        return this.success(id, this.registry.readResource(parsed.data.uri));
       }
       case 'prompts/list':
-        return this.success(payload.id, this.registry.listPrompts());
+        return this.success(id, this.registry.listPrompts());
       case 'prompts/get': {
         const parsed = promptsGetParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
-          return this.error(payload.id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid prompts/get params');
+          return this.error(id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid prompts/get params');
         }
         return this.success(
-          payload.id,
+          id,
           this.registry.getPrompt(parsed.data.name, parsed.data.arguments),
         );
       }
       default:
-        return this.error(payload.id, MCP_ERROR_CODES.METHOD_NOT_FOUND, 'Method not found');
+        return this.error(id, MCP_ERROR_CODES.METHOD_NOT_FOUND, 'Method not found');
     }
   }
 
@@ -162,5 +219,30 @@ export class McpController {
     if (!params) return undefined;
     const name = params['name'];
     return typeof name === 'string' ? name : undefined;
+  }
+
+  private summarizeArgs(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    if (!params || typeof params !== 'object') return undefined;
+    return this.redactSensitive(params) as Record<string, unknown>;
+  }
+
+  private redactSensitive(input: unknown): unknown {
+    if (Array.isArray(input)) {
+      return input.map((item) => this.redactSensitive(item));
+    }
+    if (!input || typeof input !== 'object') {
+      return input;
+    }
+
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) {
+        out[key] = '[REDACTED]';
+      } else {
+        out[key] = this.redactSensitive(value);
+      }
+    }
+
+    return out;
   }
 }

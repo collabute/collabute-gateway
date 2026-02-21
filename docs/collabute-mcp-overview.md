@@ -8,6 +8,7 @@ Instead of each AI tool connecting directly to Slack, Linear, Vercel, and meetin
 ## Why It Matters
 - Consistency: Every AI assistant sees the same organizational truth.
 - Security: Access is controlled by Collabute roles and permissions.
+- Secure sign-in: OAuth links each MCP client session directly to a real user + org.
 - Reliability: Data is normalized into one format.
 - Auditability: Activity can be logged and reviewed.
 - Faster adoption: New AI tools can plug in without rebuilding integrations.
@@ -50,6 +51,7 @@ If the task is generic and does not need company context, MCP may not be needed.
 For initial rollout, MCP is typically:
 - Read-heavy for context and status
 - Controlled for changes (proposal and approval where needed)
+- OAuth-only access for MCP endpoint usage (no manual PAT export required)
 
 This helps avoid accidental or low-confidence writes from autonomous agents.
 

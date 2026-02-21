@@ -1,14 +1,11 @@
 import {
   CanActivate,
   ExecutionContext,
-  HttpException,
-  HttpStatus,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { AgentTokensService } from '@/agent-tokens/agent-tokens.service';
 import type { McpAuthContext } from './mcp.types';
 import { McpRateLimitService } from './mcp-rate-limit.service';
 import { McpOAuthService } from './mcp-oauth.service';
@@ -20,7 +17,6 @@ export class McpAuthGuard implements CanActivate {
   private readonly logger = new Logger(McpAuthGuard.name);
 
   constructor(
-    private readonly agentTokensService: AgentTokensService,
     private readonly rateLimiter: McpRateLimitService,
     private readonly oauthService: McpOAuthService,
   ) {}
@@ -41,57 +37,39 @@ export class McpAuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing bearer token');
     }
 
-    const auth = await this.authenticateAny(token, response);
+    const auth = await this.authenticateOAuth(token, response);
     this.rateLimiter.assertWithinLimit(auth.tokenId);
     request.mcpAuth = {
       tokenId: auth.tokenId,
       userId: auth.userId,
       organizationId: auth.organizationId,
       scopes: auth.scopes,
+      clientId: auth.clientId,
+      authFlow: auth.authFlow,
     };
 
     return true;
   }
 
-  private async authenticateAny(
+  private async authenticateOAuth(
     token: string,
     response: { setHeader: (name: string, value: string) => void },
   ): Promise<McpAuthContext> {
     try {
-      return await this.agentTokensService.authenticateToken(token);
-    } catch (patError) {
-      if (!this.isAuthFailure(patError)) {
-        throw patError;
-      }
-
-      try {
-        return this.oauthService.authenticateAccessToken(token);
-      } catch (oauthError) {
-        if (!this.isAuthFailure(oauthError)) {
-          throw oauthError;
-        }
-
-        this.logger.debug(
-          `MCP authentication failed for both PAT and OAuth token: ${
-            oauthError instanceof Error ? oauthError.message : 'unknown error'
-          }`,
-        );
-        response.setHeader('WWW-Authenticate', this.oauthService.getBearerAuthenticateHeader());
-        throw new UnauthorizedException({
-          message: 'Invalid bearer token',
-          error: 'invalid_token',
-          hint:
-            'Use PAT bearer token or OAuth device flow via /api/mcp/oauth/device/start and /api/mcp/oauth/token',
-        });
-      }
+      return await this.oauthService.authenticateAccessToken(token);
+    } catch (oauthError) {
+      this.logger.debug(
+        `MCP OAuth token authentication failed: ${
+          oauthError instanceof Error ? oauthError.message : 'unknown error'
+        }`,
+      );
+      response.setHeader('WWW-Authenticate', this.oauthService.getBearerAuthenticateHeader());
+      throw new UnauthorizedException({
+        message: 'Invalid bearer token',
+        error: 'invalid_token',
+        hint:
+          'Authenticate via OAuth authorization code (PKCE) or device flow: /api/mcp/oauth/authorize, /api/mcp/oauth/device/start, /api/mcp/oauth/token',
+      });
     }
-  }
-
-  private isAuthFailure(error: unknown): boolean {
-    if (error instanceof UnauthorizedException) return true;
-    if (error instanceof HttpException) {
-      return error.getStatus() === HttpStatus.UNAUTHORIZED;
-    }
-    return false;
   }
 }

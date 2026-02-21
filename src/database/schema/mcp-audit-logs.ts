@@ -12,6 +12,10 @@ export const mcpAuditLogs = pgTable(
     requestId: text('request_id').notNull(),
     method: text('method').notNull(),
     toolName: text('tool_name'),
+    clientId: text('client_id'),
+    scopeSet: text('scope_set').array().notNull().default([]),
+    authFlow: text('auth_flow'),
+    redactedArgsSummary: jsonb('redacted_args_summary').$type<Record<string, unknown>>(),
     status: text('status').notNull(), // success | error
     errorCode: text('error_code'),
     latencyMs: integer('latency_ms').notNull(),
@@ -29,6 +33,7 @@ export const mcpAuditLogs = pgTable(
     orgCreatedIdx: index('mcp_audit_logs_org_created_idx').on(table.organizationId, table.createdAt),
     userCreatedIdx: index('mcp_audit_logs_user_created_idx').on(table.userId, table.createdAt),
     methodIdx: index('mcp_audit_logs_method_idx').on(table.method),
+    clientIdx: index('mcp_audit_logs_client_idx').on(table.clientId),
     requestIdx: index('mcp_audit_logs_request_id_idx').on(table.requestId),
   }),
 );
@@ -45,4 +50,3 @@ export const mcpAuditLogsRelations = relations(mcpAuditLogs, ({ one }) => ({
 }));
 
 export type McpAuditLog = InferSelectModel<typeof mcpAuditLogs>;
-

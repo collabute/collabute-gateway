@@ -16,15 +16,37 @@ import type { RequestUser } from '@/session/types';
 import { McpOAuthService } from './mcp-oauth.service';
 import { McpRateLimitService } from './mcp-rate-limit.service';
 
+const optionalText = (max: number) =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim().length === 0 ? undefined : value),
+    z.string().trim().min(1).max(max).optional(),
+  );
+
 const deviceStartSchema = z.object({
   clientName: z.string().trim().min(1).max(120).optional(),
   client_name: z.string().trim().min(1).max(120).optional(),
+  client_id: z.string().trim().min(2).max(80).optional(),
   scopes: z.array(z.string().trim().min(1)).optional(),
   scope: z.string().trim().min(1).optional(),
 });
 
 const deviceApproveSchema = z.object({
   userCode: z.string().trim().min(4).max(32),
+});
+
+const authorizeRequestSchema = z.object({
+  response_type: z.literal('code'),
+  client_id: z.string().trim().min(2).max(80),
+  client_name: optionalText(120),
+  redirect_uri: z.string().trim().min(1),
+  scope: optionalText(500),
+  state: optionalText(500),
+  code_challenge: z.string().trim().min(43).max(128),
+  code_challenge_method: z.literal('S256').default('S256'),
+});
+
+const authorizeDecisionSchema = authorizeRequestSchema.extend({
+  decision: z.enum(['approve', 'deny']).default('approve'),
 });
 
 const tokenRequestSchema = z.union([
@@ -35,6 +57,13 @@ const tokenRequestSchema = z.union([
   z.object({
     grant_type: z.literal('refresh_token'),
     refresh_token: z.string().min(1),
+  }),
+  z.object({
+    grant_type: z.literal('authorization_code'),
+    code: z.string().min(1),
+    client_id: z.string().trim().min(2).max(80),
+    redirect_uri: z.string().trim().min(1),
+    code_verifier: z.string().trim().min(43).max(128),
   }),
 ]);
 
@@ -51,25 +80,133 @@ export class McpOAuthController {
     return this.oauth.getAuthorizationServerMetadata();
   }
 
-  @Get('oauth/device/approve')
+  @Get('.well-known/oauth-protected-resource')
   @Public()
-  approvalPage(
+  protectedResourceMetadata() {
+    return this.oauth.getProtectedResourceMetadata('/api/mcp');
+  }
+
+  @Get('oauth/authorize')
+  @Public()
+  async authorize(
     @CurrentUser() user: RequestUser | undefined,
     @Res() response: Response,
-    @Query('user_code') userCodeFromQuery?: string,
+    @Query() query: unknown,
   ) {
-    const userCode = (userCodeFromQuery ?? '').trim().toUpperCase();
+    const parsed = authorizeRequestSchema.safeParse(query ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: 'invalid_request',
+        error_description: 'Invalid authorization request',
+        issues: parsed.error.errors,
+      });
+    }
+
+    const safeRedirectUri = this.oauth.validateClientRedirect(parsed.data.redirect_uri);
+    const scopeString = (this.resolveScopes(parsed.data.scope) ?? []).join(' ');
 
     if (!user?.id || !user.activeOrganizationId) {
       const loginPath = '/api/auth/login';
       response
         .status(401)
         .type('html')
-        .send(this.renderSignInRequiredPage(userCode, loginPath));
+        .send(this.renderSignInRequiredPage(loginPath, parsed.data.client_name ?? parsed.data.client_id));
       return;
     }
 
-    response.status(200).type('html').send(this.renderApprovalFormPage(userCode, user.email));
+    response
+      .status(200)
+      .type('html')
+      .send(
+        this.renderAuthorizePage({
+          ...parsed.data,
+          redirect_uri: safeRedirectUri,
+          scope: scopeString,
+          user,
+        }),
+      );
+  }
+
+  @Post('oauth/authorize')
+  @Public()
+  async authorizeDecision(
+    @Req() request: Request,
+    @CurrentUser() user: RequestUser | undefined,
+    @Body() body: unknown,
+    @Res() response: Response,
+  ) {
+    this.rateLimiter.assertWithinLimit(this.oauthRateLimitKey(request, 'authorize'), 30, 60_000);
+
+    const parsed = authorizeDecisionSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: 'invalid_request',
+        error_description: 'Invalid authorization decision request',
+        issues: parsed.error.errors,
+      });
+    }
+
+    const redirectUri = this.oauth.validateClientRedirect(parsed.data.redirect_uri);
+
+    if (!user?.id || !user.activeOrganizationId) {
+      const deniedUrl = this.withOAuthQuery(redirectUri, {
+        error: 'access_denied',
+        ...(parsed.data.state ? { state: parsed.data.state } : {}),
+      });
+      return response.redirect(deniedUrl);
+    }
+
+    if (parsed.data.decision === 'deny') {
+      const deniedUrl = this.withOAuthQuery(redirectUri, {
+        error: 'access_denied',
+        ...(parsed.data.state ? { state: parsed.data.state } : {}),
+      });
+      return response.redirect(deniedUrl);
+    }
+
+    const scopeList = this.resolveScopes(parsed.data.scope);
+    const clientId = this.oauth.normalizeClientIdentifier(parsed.data.client_id, parsed.data.client_name);
+
+    const authorization = await this.oauth.authorizeCodeGrant({
+      clientId,
+      clientName: parsed.data.client_name,
+      redirectUri,
+      userId: user.id,
+      organizationId: user.activeOrganizationId,
+      scopes: scopeList,
+      codeChallenge: parsed.data.code_challenge,
+      codeChallengeMethod: parsed.data.code_challenge_method,
+    });
+
+    const successUrl = this.withOAuthQuery(redirectUri, {
+      code: authorization.code,
+      ...(parsed.data.state ? { state: parsed.data.state } : {}),
+      ...(authorization.scope ? { scope: authorization.scope } : {}),
+    });
+
+    return response.redirect(successUrl);
+  }
+
+  @Get('oauth/device/approve')
+  @Public()
+  async approvalPage(
+    @CurrentUser() user: RequestUser | undefined,
+    @Res() response: Response,
+    @Query('user_code') userCodeFromQuery?: string,
+  ) {
+    const userCode = (userCodeFromQuery ?? '').trim().toUpperCase();
+    const pending = await this.oauth.getPendingDeviceAuthorization(userCode);
+
+    if (!user?.id || !user.activeOrganizationId) {
+      const loginPath = '/api/auth/login';
+      response.status(401).type('html').send(this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'));
+      return;
+    }
+
+    response
+      .status(200)
+      .type('html')
+      .send(this.renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes));
   }
 
   @Post('oauth/device/start')
@@ -87,6 +224,7 @@ export class McpOAuthController {
     }
 
     const result = await this.oauth.startDeviceAuthorization({
+      clientId: parsed.data.client_id,
       clientName: parsed.data.clientName ?? parsed.data.client_name,
       scopes: this.resolveScopes(parsed.data.scope, parsed.data.scopes),
     });
@@ -155,14 +293,30 @@ export class McpOAuthController {
       });
     }
 
-    if (response) {
-      response.setHeader('Cache-Control', 'no-store');
-      response.setHeader('Pragma', 'no-cache');
-    }
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Pragma', 'no-cache');
 
     if (parsed.data.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {
       const token = await this.oauth.exchangeDeviceCode({
         deviceCode: parsed.data.device_code,
+      });
+
+      return response.status(200).json({
+        access_token: token.accessToken,
+        token_type: token.tokenType,
+        expires_in: token.expiresIn,
+        refresh_token: token.refreshToken,
+        scope: token.scope,
+      });
+    }
+
+    if (parsed.data.grant_type === 'authorization_code') {
+      const redirectUri = this.oauth.validateClientRedirect(parsed.data.redirect_uri);
+      const token = await this.oauth.exchangeAuthorizationCode({
+        code: parsed.data.code,
+        clientId: this.oauth.normalizeClientIdentifier(parsed.data.client_id),
+        redirectUri,
+        codeVerifier: parsed.data.code_verifier,
       });
 
       return response.status(200).json({
@@ -187,7 +341,7 @@ export class McpOAuthController {
     });
   }
 
-  private resolveScopes(scope: string | undefined, scopes: string[] | undefined): string[] | undefined {
+  private resolveScopes(scope: string | undefined, scopes?: string[]): string[] | undefined {
     if (scopes?.length) return scopes;
     if (!scope) return undefined;
     return scope
@@ -201,50 +355,137 @@ export class McpOAuthController {
     return `mcp_oauth:${action}:${ip}`;
   }
 
-  private renderSignInRequiredPage(userCode: string, loginPath: string): string {
-    const safeCode = this.escapeHtml(userCode);
+  private withOAuthQuery(baseUrl: string, params: Record<string, string>): string {
+    const url = new URL(baseUrl);
+    Object.entries(params).forEach(([key, value]) => {
+      url.searchParams.set(key, value);
+    });
+    return url.toString();
+  }
+
+  private renderSignInRequiredPage(loginPath: string, clientName: string): string {
     const safeLoginPath = this.escapeHtml(loginPath);
-    const safeHiddenCode = this.escapeHtml(userCode);
+    const safeClientName = this.escapeHtml(clientName);
 
     return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Approve Collabute MCP Access</title>
+    <title>Sign in required</title>
     <style>
       body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 640px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
       .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
       h1 { margin: 0 0 10px; font-size: 24px; }
       p { margin: 0 0 14px; line-height: 1.6; color: #374151; }
-      code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 2px 8px; font-size: 14px; }
       a.button { display: inline-block; padding: 10px 14px; background: #111827; color: #fff; border-radius: 10px; text-decoration: none; font-weight: 600; }
     </style>
   </head>
   <body>
     <div class="card">
       <h1>Sign in required</h1>
-      <p>You need to sign in to Collabute before approving this MCP authorization request.</p>
-      ${
-        safeCode
-          ? `<p>User code: <code>${safeCode}</code></p>`
-          : '<p>Open this page with a valid <code>user_code</code> query parameter from the device flow.</p>'
-      }
+      <p>You need to sign in to approve <strong>${safeClientName}</strong> access to your Collabute workspace.</p>
       <p><a class="button" href="${safeLoginPath}">Sign in to Collabute</a></p>
-      ${
-        safeCode
-          ? `<p>After signing in, come back to this URL or re-open the verification link from your MCP client.</p>`
-          : ''
-      }
-      <input type="hidden" value="${safeHiddenCode}" />
     </div>
   </body>
 </html>`;
   }
 
-  private renderApprovalFormPage(userCode: string, userEmail: string): string {
+  private renderAuthorizePage(input: {
+    response_type: 'code';
+    client_id: string;
+    client_name?: string;
+    redirect_uri: string;
+    scope?: string;
+    state?: string;
+    code_challenge: string;
+    code_challenge_method: 'S256';
+    user: RequestUser;
+  }): string {
+    const safeClient = this.escapeHtml(input.client_name ?? input.client_id);
+    const safeClientId = this.escapeHtml(input.client_id);
+    const safeRedirect = this.escapeHtml(input.redirect_uri);
+    const safeUser = this.escapeHtml(input.user.email);
+    const scopes = (input.scope ?? '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((s) => this.escapeHtml(s));
+
+    return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Authorize MCP Client</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 720px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
+      .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
+      h1 { margin: 0 0 10px; font-size: 24px; }
+      p { margin: 0 0 12px; line-height: 1.6; color: #374151; }
+      ul { margin: 8px 0 16px 18px; padding: 0; color: #374151; }
+      .meta { color: #6b7280; font-size: 14px; }
+      .actions { display: flex; gap: 10px; margin-top: 14px; }
+      button { border: 0; border-radius: 10px; padding: 11px 15px; font-size: 15px; font-weight: 600; cursor: pointer; }
+      .approve { background: #111827; color: #fff; }
+      .deny { background: #e5e7eb; color: #111827; }
+      code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 2px 8px; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>Authorize ${safeClient}</h1>
+      <p>Signed in as <strong>${safeUser}</strong>.</p>
+      <p><strong>Client ID:</strong> <code>${safeClientId}</code></p>
+      <p><strong>Redirect URI:</strong> <code>${safeRedirect}</code></p>
+      <p><strong>Requested scopes:</strong></p>
+      <ul>
+        ${scopes.length ? scopes.map((scope) => `<li><code>${scope}</code></li>`).join('') : '<li><code>default</code></li>'}
+      </ul>
+      <p class="meta">Only approve if you trust this client. Access is limited to your current organization.</p>
+
+      <form method="post" action="/api/mcp/oauth/authorize">
+        <input type="hidden" name="decision" value="approve" />
+        <input type="hidden" name="response_type" value="code" />
+        <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
+        <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
+        <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
+        <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
+        <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
+        <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
+        <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
+        <div class="actions">
+          <button class="approve" type="submit">Approve</button>
+        </div>
+      </form>
+
+      <form method="post" action="/api/mcp/oauth/authorize">
+        <input type="hidden" name="decision" value="deny" />
+        <input type="hidden" name="response_type" value="code" />
+        <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
+        <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
+        <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
+        <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
+        <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
+        <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
+        <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
+        <div class="actions">
+          <button class="deny" type="submit">Deny</button>
+        </div>
+      </form>
+    </div>
+  </body>
+</html>`;
+  }
+
+  private renderApprovalFormPage(
+    userCode: string,
+    userEmail: string,
+    clientName?: string | null,
+    scopes?: string[],
+  ): string {
     const safeCode = this.escapeHtml(userCode);
     const safeEmail = this.escapeHtml(userEmail);
+    const safeClient = this.escapeHtml(clientName || 'MCP Client');
 
     return `<!doctype html>
 <html lang="en">
@@ -253,26 +494,35 @@ export class McpOAuthController {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Approve Collabute MCP Access</title>
     <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 640px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 680px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
       .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
       h1 { margin: 0 0 10px; font-size: 24px; }
       p { margin: 0 0 14px; line-height: 1.6; color: #374151; }
       label { display: block; font-weight: 600; margin-bottom: 8px; }
       input[type="text"] { width: 100%; border: 1px solid #d1d5db; border-radius: 10px; padding: 10px 12px; font-size: 15px; margin-bottom: 14px; box-sizing: border-box; }
       button { border: 0; background: #111827; color: #fff; border-radius: 10px; padding: 11px 15px; font-size: 15px; font-weight: 600; cursor: pointer; }
+      code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 2px 8px; }
+      ul { margin: 8px 0 16px 18px; padding: 0; color: #374151; }
       .meta { color: #6b7280; font-size: 14px; }
     </style>
   </head>
   <body>
     <div class="card">
       <h1>Approve MCP access</h1>
-      <p>Signed in as <strong>${safeEmail}</strong>. Approve this device to access Collabute MCP for your current organization.</p>
+      <p>Signed in as <strong>${safeEmail}</strong>.</p>
+      <p>Client requesting access: <strong>${safeClient}</strong>.</p>
+      <p>Requested scopes:</p>
+      <ul>
+        ${(scopes ?? []).length
+          ? (scopes ?? []).map((scope) => `<li><code>${this.escapeHtml(scope)}</code></li>`).join('')
+          : '<li><code>default</code></li>'}
+      </ul>
       <form method="post" action="/api/mcp/oauth/device/approve">
         <label for="userCode">User code</label>
         <input id="userCode" name="userCode" type="text" value="${safeCode}" required autocomplete="off" />
         <button type="submit">Approve access</button>
       </form>
-      <p class="meta">If code is missing, paste it exactly as shown in your MCP client.</p>
+      <p class="meta">Access will be limited to your current organization and allowed scopes.</p>
     </div>
   </body>
 </html>`;

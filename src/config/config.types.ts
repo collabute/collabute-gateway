@@ -63,10 +63,13 @@ export const ConfigSchema = z.object({
   API_URL: z.string().url().optional(),
 
   // MCP OAuth (interactive auth for MCP clients)
+  MCP_OAUTH_ISSUER: z.string().url().optional(),
   MCP_OAUTH_JWT_SECRET: z.string().min(32).optional(),
+  MCP_OAUTH_AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
   MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   MCP_OAUTH_DEVICE_CODE_TTL_SECONDS: z.coerce.number().int().min(120).max(1800).default(600),
+  MCP_AUDIT_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
 
   // Token encryption (shared with task-service — must use same key)
   ENCRYPTION_KEY: z.string().min(32),

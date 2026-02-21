@@ -8,3 +8,5 @@ export * from './mcp-audit.service';
 export * from './mcp-rate-limit.service';
 export * from './mcp-oauth.service';
 export * from './mcp-oauth.controller';
+export * from './mcp-well-known.controller';
+export * from './mcp-maintenance.service';

@@ -3,12 +3,17 @@ export interface McpAuthContext {
   userId: string;
   organizationId: string;
   scopes: string[];
+  clientId?: string;
+  authFlow?: string;
 }
 
 export interface McpJsonRpcRequest {
   jsonrpc: '2.0';
-  id: string | number | null;
+  id?: string | number | null;
   method:
+    | 'initialize'
+    | 'ping'
+    | 'notifications/initialized'
     | 'tools/list'
     | 'tools/call'
     | 'resources/list'
@@ -68,4 +73,3 @@ export const MCP_ERROR_CODES = {
   NOT_IMPLEMENTED: -32010,
   UPSTREAM_ERROR: -32020,
 } as const;
-

@@ -16,6 +16,7 @@ import { PermissionsService } from '@/permissions/permissions.service';
 import { RetrievalService } from '@/modules/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/vercel/vercel-oauth.service';
 import { AgentProposalsService } from '@/agent-proposals/agent-proposals.service';
+import type { AgentTokenScope } from '@/agent-tokens/agent-tokens.service';
 import type {
   McpAuthContext,
   McpPromptDefinition,
@@ -105,6 +106,29 @@ const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|cookie|api[_
 const VERCEL_TIMEOUT_MS = 10_000;
 const VERCEL_MAX_RETRIES = 2;
 
+const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
+  'memory.search': 'memory:read',
+  'memory.get_bundle': 'memory:read',
+  'linear.search_tasks': 'linear:read',
+  'linear.get_task': 'linear:read',
+  'slack.search_threads': 'slack:read',
+  'slack.list_suggestions': 'slack:read',
+  'vercel.list_projects': 'vercel:read',
+  'vercel.list_deployments': 'vercel:read',
+  'vercel.get_deployment': 'vercel:read',
+  'memory.propose_write': 'write:propose',
+  'integration.propose_action': 'write:propose',
+};
+
+export class McpScopeError extends Error {
+  constructor(
+    public readonly requiredScope: AgentTokenScope,
+    public readonly toolName: string,
+  ) {
+    super(`Tool ${toolName} requires scope ${requiredScope}`);
+  }
+}
+
 @Injectable()
 export class McpRegistryService {
   constructor(
@@ -116,9 +140,8 @@ export class McpRegistryService {
     private readonly agentProposals: AgentProposalsService,
   ) {}
 
-  listTools(): { tools: McpToolDefinition[] } {
-    return {
-      tools: [
+  listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
+    const tools: McpToolDefinition[] = [
         {
           name: 'system.ping',
           description: 'Health check for MCP connectivity and tenant resolution.',
@@ -264,7 +287,18 @@ export class McpRegistryService {
             additionalProperties: false,
           },
         },
-      ],
+      ];
+
+    if (!availableScopes || availableScopes.length === 0) {
+      return { tools };
+    }
+
+    const set = new Set(availableScopes);
+    return {
+      tools: tools.filter((tool) => {
+        const requiredScope = TOOL_SCOPE_REQUIREMENTS[tool.name];
+        return !requiredScope || set.has(requiredScope);
+      }),
     };
   }
 
@@ -273,6 +307,8 @@ export class McpRegistryService {
     args: Record<string, unknown>;
     auth: McpAuthContext;
   }): Promise<Record<string, unknown>> {
+    this.assertScopeForTool(input.name, input.auth.scopes);
+
     switch (input.name) {
       case 'system.ping':
         return this.ok({
@@ -330,6 +366,15 @@ export class McpRegistryService {
         );
       default:
         return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+    }
+  }
+
+  private assertScopeForTool(toolName: string, scopes: string[]): void {
+    const requiredScope = TOOL_SCOPE_REQUIREMENTS[toolName];
+    if (!requiredScope) return;
+
+    if (!scopes.includes(requiredScope)) {
+      throw new McpScopeError(requiredScope, toolName);
     }
   }
 

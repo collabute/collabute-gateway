@@ -92,10 +92,13 @@ Every tool response should include:
 This keeps downstream agent behavior predictable and reduces prompt-level ambiguity.
 
 ## Authentication and Authorization Model
-Recommended v1:
-- Personal access token (PAT) per user + org scope.
-- Token revocation and expiry support.
-- Role-based checks using existing permission service.
+Current model (OAuth-first, PAT disabled for MCP):
+- OAuth 2.1 style authorization code + PKCE for interactive clients.
+- Device flow fallback for CLI/headless flows.
+- Access tokens are opaque and stored hashed at rest.
+- Refresh tokens are rotated and stored hashed at rest.
+- Every token is bound to exactly one user and one organization.
+- Role-based checks and integration checks run on every tool call.
 
 Security requirements:
 - Never expose provider secrets to clients.
@@ -115,6 +118,57 @@ MCP should return structured errors (e.g. auth, forbidden, not connected, valida
 1. Surface clear user-facing fallback text.
 2. Avoid inventing missing data.
 3. Suggest next action (connect integration, adjust scope, retry later).
+
+## MCP Endpoints (Production Shape)
+- `GET /api/mcp`: discovery metadata for MCP clients.
+- `POST /api/mcp`: JSON-RPC MCP endpoint (OAuth bearer required).
+- `GET /.well-known/oauth-protected-resource`: origin-level protected resource metadata.
+- `GET /api/mcp/.well-known/oauth-protected-resource`: path-level protected resource metadata.
+- `GET /api/mcp/.well-known/oauth-authorization-server`: OAuth authorization server metadata.
+- `GET /api/mcp/oauth/authorize`: browser consent page (auth code + PKCE).
+- `POST /api/mcp/oauth/token`: token exchange (`authorization_code`, `device_code`, `refresh_token`).
+- `POST /api/mcp/oauth/device/start`: start device flow.
+- `GET|POST /api/mcp/oauth/device/approve`: user approval flow.
+
+## Railway Dev Verification
+Assume `BASE_URL=https://collabute-gateway-dev.up.railway.app`.
+
+1. Discovery:
+```bash
+curl -sS ${BASE_URL}/api/mcp | jq
+```
+2. Protected resource metadata:
+```bash
+curl -sS ${BASE_URL}/.well-known/oauth-protected-resource | jq
+curl -sS ${BASE_URL}/api/mcp/.well-known/oauth-protected-resource | jq
+```
+3. Authorization server metadata:
+```bash
+curl -sS ${BASE_URL}/api/mcp/.well-known/oauth-authorization-server | jq
+```
+4. Unauthenticated MCP call must be `401` with `WWW-Authenticate`:
+```bash
+curl -i -sS ${BASE_URL}/api/mcp \\\n+  -X POST \\\n+  -H 'content-type: application/json' \\\n+  --data '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}'
+```
+
+## Client Setup (Primary Targets)
+### Claude Code
+```bash
+claude mcp add --transport http collabute https://collabute-gateway-dev.up.railway.app/api/mcp
+```
+Then start a Claude Code session and run `/mcp` once to complete OAuth.
+
+### Codex CLI
+```bash
+codex mcp add collabute --url https://collabute-gateway-dev.up.railway.app/api/mcp
+```
+Then connect from the MCP menu/flow and complete OAuth in browser.
+
+### Cursor
+Use Cursor MCP server settings to add:
+- Name: `collabute`
+- URL: `https://collabute-gateway-dev.up.railway.app/api/mcp`
+Cursor will initiate OAuth on first tool use.
 
 ## Operational Requirements
 - Observability: per-tool success/error/latency metrics.
