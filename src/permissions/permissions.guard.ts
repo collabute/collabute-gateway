@@ -8,7 +8,6 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { AuthGuard } from '../common/guards/auth.guard';
 import {
   PermissionValue,
   RoleValue,
@@ -94,7 +93,7 @@ export class PermissionsGuard implements CanActivate {
 export function RequirePermissions(...permissions: PermissionValue[]) {
   return applyDecorators(
     SetMetadata(PERMISSIONS_KEY, permissions),
-    UseGuards(AuthGuard, PermissionsGuard),
+    UseGuards(PermissionsGuard),
   );
 }
 
@@ -107,7 +106,7 @@ export function RequirePermissions(...permissions: PermissionValue[]) {
  * adminAction() { ... }
  */
 export function RequireRoles(...roles: RoleValue[]) {
-  return applyDecorators(SetMetadata(ROLES_KEY, roles), UseGuards(AuthGuard, PermissionsGuard));
+  return applyDecorators(SetMetadata(ROLES_KEY, roles), UseGuards(PermissionsGuard));
 }
 
 /**

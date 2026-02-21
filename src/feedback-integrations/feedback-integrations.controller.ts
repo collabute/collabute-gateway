@@ -1,5 +1,4 @@
-import { Controller, Get, Post, Delete, Param, Query, UseGuards } from '@nestjs/common';
-import { AuthGuard } from '@/common/guards/auth.guard';
+import { Controller, Get, Post, Delete, Param, Query } from '@nestjs/common';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { FeedbackIntegrationsService } from './feedback-integrations.service';
 
@@ -14,7 +13,6 @@ class OAuthCallbackDto {
 }
 
 @Controller('api/feedback-integrations')
-@UseGuards(AuthGuard)
 export class FeedbackIntegrationsController {
   constructor(private readonly integrationsService: FeedbackIntegrationsService) {}
 

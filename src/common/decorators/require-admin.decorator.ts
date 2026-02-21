@@ -5,7 +5,6 @@ import {
   ForbiddenException,
   UseGuards,
 } from '@nestjs/common';
-import { AuthGuard } from '../guards/auth.guard';
 
 /**
  * Guard that checks if the user has admin or owner role.
@@ -39,7 +38,7 @@ class AdminGuard {
  * getSettings() { ... }
  */
 export function RequireAdmin() {
-  return applyDecorators(UseGuards(AuthGuard, AdminGuard));
+  return applyDecorators(UseGuards(AdminGuard));
 }
 
 /**
