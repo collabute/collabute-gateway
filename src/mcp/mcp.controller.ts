@@ -1,4 +1,13 @@
-import { BadRequestException, Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { randomUUID } from 'crypto';
 import { Public } from '@/common/decorators/public.decorator';
@@ -44,6 +53,7 @@ export class McpController {
 
   @Post()
   @Public()
+  @HttpCode(200)
   @UseGuards(McpAuthGuard)
   async handle(@Req() request: McpRequest, @Body() body: unknown) {
     const startedAt = Date.now();
@@ -68,7 +78,10 @@ export class McpController {
       return this.error(id, MCP_ERROR_CODES.UNAUTHENTICATED, 'Unauthenticated');
     }
 
-    let response;
+    let response:
+      | ReturnType<McpController['success']>
+      | ReturnType<McpController['error']>
+      | undefined;
     try {
       response = await this.dispatch(parsed.data, auth);
     } catch (error) {
@@ -87,13 +100,15 @@ export class McpController {
       }
     }
 
-    const resultSizeBytes = Buffer.byteLength(JSON.stringify(response), 'utf8');
-    if (resultSizeBytes > MAX_RESULT_BYTES) {
-      response = this.error(
-        id,
-        MCP_ERROR_CODES.INTERNAL_ERROR,
-        'MCP result exceeded maximum response size',
-      );
+    if (response) {
+      const resultSizeBytes = Buffer.byteLength(JSON.stringify(response), 'utf8');
+      if (resultSizeBytes > MAX_RESULT_BYTES) {
+        response = this.error(
+          id,
+          MCP_ERROR_CODES.INTERNAL_ERROR,
+          'MCP result exceeded maximum response size',
+        );
+      }
     }
 
     await this.audit.log({
@@ -104,10 +119,10 @@ export class McpController {
       scopeSet: auth.scopes,
       authFlow: auth.authFlow,
       redactedArgsSummary: this.summarizeArgs(parsed.data.params),
-      status: 'error' in response ? 'error' : 'success',
-      errorCode: 'error' in response ? String(response.error.code) : undefined,
+      status: response && 'error' in response ? 'error' : 'success',
+      errorCode: response && 'error' in response ? String(response.error.code) : undefined,
       latencyMs: Date.now() - startedAt,
-      resultSizeBytes: Buffer.byteLength(JSON.stringify(response), 'utf8'),
+      resultSizeBytes: response ? Buffer.byteLength(JSON.stringify(response), 'utf8') : 0,
       organizationId: auth.organizationId,
       userId: auth.userId,
       metadata: this.buildAuditMetadata(auth.tokenId, parsed.data.params, response),
@@ -142,7 +157,8 @@ export class McpController {
       case 'ping':
         return this.success(id, {});
       case 'notifications/initialized':
-        return this.success(id, {});
+        // JSON-RPC notification: no response payload should be emitted.
+        return undefined;
       case 'tools/list':
         return this.success(id, this.registry.listTools(auth.scopes));
       case 'tools/call': {
@@ -159,6 +175,8 @@ export class McpController {
       }
       case 'resources/list':
         return this.success(id, this.registry.listResources());
+      case 'resources/templates/list':
+        return this.success(id, { resourceTemplates: [] });
       case 'resources/read': {
         const parsed = resourcesReadParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
@@ -227,7 +245,10 @@ export class McpController {
   private buildAuditMetadata(
     tokenId: string,
     params: Record<string, unknown> | undefined,
-    response: ReturnType<McpController['success']> | ReturnType<McpController['error']>,
+    response:
+      | ReturnType<McpController['success']>
+      | ReturnType<McpController['error']>
+      | undefined,
   ): Record<string, unknown> {
     const metadata: Record<string, unknown> = { tokenId };
     const toolInput = this.extractToolInputMetadata(params);
@@ -266,8 +287,12 @@ export class McpController {
   }
 
   private extractToolResultMetadata(
-    response: ReturnType<McpController['success']> | ReturnType<McpController['error']>,
+    response:
+      | ReturnType<McpController['success']>
+      | ReturnType<McpController['error']>
+      | undefined,
   ): Record<string, unknown> | undefined {
+    if (!response) return undefined;
     if (!('result' in response)) return undefined;
     const result = response.result;
     if (!result || typeof result !== 'object' || !('data' in result)) return undefined;

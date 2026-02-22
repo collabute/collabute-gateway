@@ -7,6 +7,7 @@ export const mcpMethodSchema = z.enum([
   'tools/list',
   'tools/call',
   'resources/list',
+  'resources/templates/list',
   'resources/read',
   'prompts/list',
   'prompts/get',
