@@ -75,7 +75,10 @@ export class McpController {
     const auth = request.mcpAuth;
     const id = parsed.data.id ?? null;
     if (!auth) {
-      return this.error(id, MCP_ERROR_CODES.UNAUTHENTICATED, 'Unauthenticated');
+      return this.error(id, MCP_ERROR_CODES.UNAUTHENTICATED, 'Unauthenticated', {
+        hint:
+          'Authenticate with OAuth before sending MCP requests. Start with /api/mcp/oauth/authorize or /api/mcp/oauth/device/start.',
+      });
     }
 
     let response:
@@ -90,6 +93,11 @@ export class McpController {
           id,
           MCP_ERROR_CODES.FORBIDDEN_SCOPE,
           `Missing required scope: ${error.requiredScope}`,
+          {
+            requiredScope: error.requiredScope,
+            toolName: error.toolName,
+            hint: `Re-authorize this MCP connection and include scope ${error.requiredScope}.`,
+          },
         );
       } else {
         response = this.error(
@@ -176,7 +184,7 @@ export class McpController {
       case 'resources/list':
         return this.success(id, this.registry.listResources());
       case 'resources/templates/list':
-        return this.success(id, { resourceTemplates: [] });
+        return this.success(id, this.registry.listResourceTemplates());
       case 'resources/read': {
         const parsed = resourcesReadParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
@@ -213,13 +221,19 @@ export class McpController {
     } as const;
   }
 
-  private error(id: string | number | null, code: number, message: string) {
+  private error(
+    id: string | number | null,
+    code: number,
+    message: string,
+    data?: Record<string, unknown>,
+  ) {
     return {
       jsonrpc: '2.0',
       id,
       error: {
         code,
         message,
+        ...(data ? { data } : {}),
       },
     } as const;
   }

@@ -129,4 +129,31 @@ describe('McpRegistryService meeting tools', () => {
     expect(data.count).toBe(0);
     expect(data.items).toEqual([]);
   });
+
+  it('lists guidance resources and templates', () => {
+    const service = createService();
+    const resources = service.listResources().resources.map((resource) => resource.uri);
+    const templates = service
+      .listResourceTemplates()
+      .resourceTemplates.map((template) => template.uriTemplate);
+
+    expect(resources).toContain('collabute://capabilities');
+    expect(resources).toContain('collabute://playbooks');
+    expect(resources).toContain('collabute://tool-guidance');
+    expect(templates).toContain('collabute://playbooks/{workflow}');
+    expect(templates).toContain('collabute://tool-guidance/{toolName}');
+  });
+
+  it('reads playbook and tool guidance resources', () => {
+    const service = createService();
+
+    const playbookResource = service.readResource('collabute://playbooks/meeting-to-task');
+    const playbookText = (playbookResource.contents as Array<{ text: string }>)[0]?.text;
+    expect(playbookText).toContain('meeting.propose_task_from_meeting');
+
+    const toolResource = service.readResource('collabute://tool-guidance/meeting.get');
+    const toolText = (toolResource.contents as Array<{ text: string }>)[0]?.text;
+    expect(toolText).toContain('meetingId');
+    expect(toolText).toContain('meeting:read');
+  });
 });

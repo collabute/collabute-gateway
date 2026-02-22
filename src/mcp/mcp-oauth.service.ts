@@ -295,9 +295,7 @@ export class McpOAuthService {
     };
   }
 
-  async exchangeDeviceCode(input: {
-    deviceCode: string;
-  }): Promise<{
+  async exchangeDeviceCode(input: { deviceCode: string }): Promise<{
     accessToken: string;
     tokenType: 'Bearer';
     expiresIn: number;
@@ -392,9 +390,7 @@ export class McpOAuthService {
     };
   }
 
-  async refresh(input: {
-    refreshToken: string;
-  }): Promise<{
+  async refresh(input: { refreshToken: string }): Promise<{
     accessToken: string;
     tokenType: 'Bearer';
     expiresIn: number;
@@ -585,7 +581,8 @@ export class McpOAuthService {
     tokenEndpointAuthMethod: 'none';
     clientIdIssuedAt: number;
   } {
-    const clientName = (input.clientName ?? 'Collabute MCP Client').trim() || 'Collabute MCP Client';
+    const clientName =
+      (input.clientName ?? 'Collabute MCP Client').trim() || 'Collabute MCP Client';
     const redirectUris = (input.redirectUris ?? []).map((uri) => this.validateClientRedirect(uri));
     const grantTypes = this.normalizeGrantTypes(input.grantTypes);
     const responseTypes = this.normalizeResponseTypes(input.responseTypes);
@@ -642,14 +639,49 @@ export class McpOAuthService {
       parsed.protocol === 'http:' &&
       (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
 
-    if (!isLocalHttp) {
-      throw new BadRequestException('redirect_uri must be HTTPS (or localhost HTTP for local dev)');
+    if (isLocalHttp) {
+      return parsed.toString();
     }
 
-    return parsed.toString();
+    if (this.isAllowedNativeAppRedirect(parsed)) {
+      return parsed.toString();
+    }
+
+    throw new BadRequestException(
+      'redirect_uri must be HTTPS, localhost HTTP, or an approved native app URI scheme',
+    );
   }
 
-  normalizeClientIdentifier(clientId?: string, clientName?: string, fallback: string = 'mcp-client'): string {
+  private isAllowedNativeAppRedirect(parsed: URL): boolean {
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol === 'http:' || protocol === 'https:') {
+      return false;
+    }
+
+    // Explicitly disallow unsafe browser-executable / local-file schemes.
+    if (protocol === 'javascript:' || protocol === 'data:' || protocol === 'file:') {
+      return false;
+    }
+
+    // Require a valid custom URI scheme token.
+    const scheme = protocol.slice(0, -1);
+    if (!/^[a-z][a-z0-9+.-]*$/.test(scheme)) {
+      return false;
+    }
+
+    // Native redirect URIs should not embed credentials or fragments.
+    if (parsed.username || parsed.password || parsed.hash) {
+      return false;
+    }
+
+    return true;
+  }
+
+  normalizeClientIdentifier(
+    clientId?: string,
+    clientName?: string,
+    fallback: string = 'mcp-client',
+  ): string {
     return this.normalizeClientId(clientId, clientName, fallback);
   }
 
@@ -746,7 +778,9 @@ export class McpOAuthService {
       .orderBy(desc(mcpOauthGrants.grantedAt))
       .limit(10);
 
-    const reused = existing.find((row) => this.scopeKey(this.normalizeScopes(row.scopes)) === scopeKey);
+    const reused = existing.find(
+      (row) => this.scopeKey(this.normalizeScopes(row.scopes)) === scopeKey,
+    );
     if (reused) {
       return { id: reused.id, clientId: reused.clientId };
     }
@@ -834,7 +868,11 @@ export class McpOAuthService {
     return [...scopes].sort().join(' ');
   }
 
-  private normalizeClientId(clientId: string | undefined, clientName: string | undefined, fallback: string): string {
+  private normalizeClientId(
+    clientId: string | undefined,
+    clientName: string | undefined,
+    fallback: string,
+  ): string {
     const direct = clientId?.trim();
     if (direct && /^[A-Za-z0-9._-]{2,80}$/.test(direct)) {
       return direct;
@@ -883,7 +921,9 @@ export class McpOAuthService {
       return defaults;
     }
 
-    const normalized = Array.from(new Set(responseTypes.map((entry) => entry.trim()).filter(Boolean)));
+    const normalized = Array.from(
+      new Set(responseTypes.map((entry) => entry.trim()).filter(Boolean)),
+    );
     const invalid = normalized.filter((entry) => entry !== 'code');
     if (invalid.length > 0) {
       throw new BadRequestException({
@@ -908,7 +948,10 @@ export class McpOAuthService {
   }
 
   private signingSecret(): string {
-    return this.configService.get('MCP_OAUTH_JWT_SECRET') ?? this.configService.get('WORKOS_ACTIONS_SECRET');
+    return (
+      this.configService.get('MCP_OAUTH_JWT_SECRET') ??
+      this.configService.get('WORKOS_ACTIONS_SECRET')
+    );
   }
 
   private issuer(): string {
@@ -941,7 +984,8 @@ export class McpOAuthService {
     const value = candidate.trim();
     if (!value) return null;
 
-    const prefixed = value.startsWith('http://') || value.startsWith('https://') ? value : `https://${value}`;
+    const prefixed =
+      value.startsWith('http://') || value.startsWith('https://') ? value : `https://${value}`;
 
     try {
       const parsed = new URL(prefixed);

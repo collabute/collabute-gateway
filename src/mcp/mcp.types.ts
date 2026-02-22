@@ -44,10 +44,18 @@ export interface McpToolDefinition {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
 }
 
 export interface McpResourceDefinition {
   uri: string;
+  name: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface McpResourceTemplateDefinition {
+  uriTemplate: string;
   name: string;
   description?: string;
   mimeType?: string;

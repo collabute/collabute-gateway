@@ -27,6 +27,7 @@ import type {
   McpAuthContext,
   McpPromptDefinition,
   McpResourceDefinition,
+  McpResourceTemplateDefinition,
   McpToolDefinition,
 } from './mcp.types';
 
@@ -167,6 +168,97 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'meeting.propose_task_from_meeting': 'write:propose',
 };
 
+const RESOURCE_URIS = {
+  capabilities: 'collabute://capabilities',
+  playbooks: 'collabute://playbooks',
+  toolGuidance: 'collabute://tool-guidance',
+} as const;
+
+const RESOURCE_TEMPLATES: McpResourceTemplateDefinition[] = [
+  {
+    uriTemplate: 'collabute://playbooks/{workflow}',
+    name: 'Collabute MCP Playbook',
+    description: 'Get one workflow playbook by key (for example meeting-to-task).',
+    mimeType: 'application/json',
+  },
+  {
+    uriTemplate: 'collabute://tool-guidance/{toolName}',
+    name: 'Collabute MCP Tool Guidance',
+    description: 'Get per-tool usage guidance, required scope, and examples.',
+    mimeType: 'application/json',
+  },
+];
+
+const PLAYBOOKS: Record<string, Record<string, unknown>> = {
+  'meeting-to-task': {
+    title: 'Recent meetings to task proposal',
+    goal: 'Turn meeting evidence into a safe task proposal.',
+    requiredScopes: ['meeting:read', 'write:propose'],
+    sequence: [
+      {
+        step: 1,
+        tool: 'meeting.list_recent',
+        why: 'Find deterministic recent meetings for the user organization.',
+      },
+      {
+        step: 2,
+        tool: 'meeting.get',
+        why: 'Gather summary, memory evidence, and transcript snippets.',
+      },
+      {
+        step: 3,
+        tool: 'meeting.propose_task_from_meeting',
+        why: 'Create a pending proposal using cited snippet ids (safe write path).',
+      },
+    ],
+    avoid: ['Do not call meeting.get_transcript unless user asks for full transcript text.'],
+  },
+  'incident-triage': {
+    title: 'Deployment incident triage',
+    goal: 'Correlate deployment failures with communication context.',
+    requiredScopes: ['vercel:read', 'slack:read', 'memory:read'],
+    sequence: [
+      {
+        step: 1,
+        tool: 'vercel.list_deployments',
+        why: 'Find failing deployments and affected projects.',
+      },
+      {
+        step: 2,
+        tool: 'slack.search_threads',
+        why: 'Pull incident discussion context and ownership signals.',
+      },
+      {
+        step: 3,
+        tool: 'memory.search',
+        why: 'Retrieve cross-source prior decisions and action context.',
+      },
+    ],
+  },
+  'planning-status': {
+    title: 'Planning and execution status',
+    goal: 'Summarize planned work versus current execution signals.',
+    requiredScopes: ['linear:read', 'meeting:read', 'memory:read'],
+    sequence: [
+      {
+        step: 1,
+        tool: 'linear.search_tasks',
+        why: 'Load relevant tasks and current status.',
+      },
+      {
+        step: 2,
+        tool: 'meeting.list_recent',
+        why: 'Connect current work to recent planning meetings.',
+      },
+      {
+        step: 3,
+        tool: 'memory.get_bundle',
+        why: 'Produce compact context package for response synthesis.',
+      },
+    ],
+  },
+};
+
 export class McpScopeError extends Error {
   constructor(
     public readonly requiredScope: AgentTokenScope,
@@ -191,12 +283,20 @@ export class McpRegistryService {
     const tools: McpToolDefinition[] = [
         {
           name: 'system.ping',
-          description: 'Health check for MCP connectivity and tenant resolution.',
+          description:
+            'Health check for MCP connectivity and tenant resolution. Use first when troubleshooting MCP setup.',
           inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+          annotations: {
+            title: 'System Ping',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'memory.search',
-          description: 'Run memory-first retrieval against organizational context.',
+          description:
+            'Semantic memory retrieval across organization context. Best for broad historical context and decisions.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -208,10 +308,17 @@ export class McpRegistryService {
             required: ['query'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Search Memory',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'memory.get_bundle',
-          description: 'Get intent-specific memory bundle for a task.',
+          description:
+            'Build an intent-specific context bundle sized to token budget. Use after retrieval when preparing a grounded response.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -222,10 +329,17 @@ export class McpRegistryService {
             },
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Get Memory Bundle',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'meeting.list_recent',
-          description: 'List recent organization meetings deterministically.',
+          description:
+            'Deterministic recent-meeting discovery. Use before meeting.get for meeting-first workflows.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -241,10 +355,17 @@ export class McpRegistryService {
             },
             additionalProperties: false,
           },
+          annotations: {
+            title: 'List Recent Meetings',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'meeting.get',
-          description: 'Get one meeting with summary, memory evidence, and transcript snippets.',
+          description:
+            'Get one meeting with summary, embedding-ranked memory evidence, and cited transcript snippets.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -256,10 +377,17 @@ export class McpRegistryService {
             required: ['meetingId'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Get Meeting Context',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'meeting.get_transcript',
-          description: 'Get explicit full meeting transcript segments with pagination.',
+          description:
+            'Explicit full transcript access with pagination. Use only when user requests full transcript text.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -270,10 +398,17 @@ export class McpRegistryService {
             required: ['meetingId'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Get Meeting Transcript',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'linear.search_tasks',
-          description: 'Search normalized external Linear tasks cached in Collabute.',
+          description:
+            'Search normalized Linear tasks cached in Collabute. Use for project status and task lookup.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -283,6 +418,12 @@ export class McpRegistryService {
               limit: { type: 'number' },
             },
             additionalProperties: false,
+          },
+          annotations: {
+            title: 'Search Linear Tasks',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
           },
         },
         {
@@ -294,10 +435,17 @@ export class McpRegistryService {
             required: ['externalTaskId'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Get Linear Task',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'slack.search_threads',
-          description: 'Search Slack thread/message content in Collabute indexes.',
+          description:
+            'Search Slack threads/messages indexed in Collabute. Use for conversation context and ownership clues.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -307,6 +455,12 @@ export class McpRegistryService {
             },
             required: ['query'],
             additionalProperties: false,
+          },
+          annotations: {
+            title: 'Search Slack Threads',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
           },
         },
         {
@@ -320,6 +474,12 @@ export class McpRegistryService {
             },
             additionalProperties: false,
           },
+          annotations: {
+            title: 'List Slack Suggestions',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'vercel.list_projects',
@@ -329,10 +489,17 @@ export class McpRegistryService {
             properties: { limit: { type: 'number' } },
             additionalProperties: false,
           },
+          annotations: {
+            title: 'List Vercel Projects',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'vercel.list_deployments',
-          description: 'List deployments from connected Vercel integration.',
+          description:
+            'List deployments from connected Vercel integration. Useful for release and incident triage.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -341,6 +508,12 @@ export class McpRegistryService {
               limit: { type: 'number' },
             },
             additionalProperties: false,
+          },
+          annotations: {
+            title: 'List Vercel Deployments',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
           },
         },
         {
@@ -352,10 +525,17 @@ export class McpRegistryService {
             required: ['deploymentId'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Get Vercel Deployment',
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+          },
         },
         {
           name: 'memory.propose_write',
-          description: 'Create a pending proposal to write memory data.',
+          description:
+            'Create a pending proposal to write memory data. This does not mutate data immediately.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -367,10 +547,17 @@ export class McpRegistryService {
             required: ['type', 'content'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Propose Memory Write',
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+          },
         },
         {
           name: 'integration.propose_action',
-          description: 'Create a pending proposal for integration-side action.',
+          description:
+            'Create a pending proposal for integration action (Linear/Slack/Vercel). No direct external mutation.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -381,11 +568,17 @@ export class McpRegistryService {
             required: ['provider', 'actionType'],
             additionalProperties: false,
           },
+          annotations: {
+            title: 'Propose Integration Action',
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
+          },
         },
         {
           name: 'meeting.propose_task_from_meeting',
           description:
-            'Create a pending proposal for creating a Linear task from meeting evidence.',
+            'Create a pending proposal for creating a Linear task from meeting evidence with snippet citations.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -403,6 +596,12 @@ export class McpRegistryService {
             },
             required: ['meetingId', 'title'],
             additionalProperties: false,
+          },
+          annotations: {
+            title: 'Propose Task From Meeting',
+            readOnlyHint: false,
+            destructiveHint: false,
+            idempotentHint: false,
           },
         },
       ];
@@ -520,17 +719,35 @@ export class McpRegistryService {
     return {
       resources: [
         {
-          uri: 'collabute://capabilities',
+          uri: RESOURCE_URIS.capabilities,
           name: 'Collabute MCP Capabilities',
-          description: 'High-level list of currently available MCP capabilities.',
+          description: 'High-level MCP capabilities, scopes, and workflow pointers.',
+          mimeType: 'application/json',
+        },
+        {
+          uri: RESOURCE_URIS.playbooks,
+          name: 'Collabute MCP Playbooks',
+          description: 'Suggested tool-call sequences for common user intents.',
+          mimeType: 'application/json',
+        },
+        {
+          uri: RESOURCE_URIS.toolGuidance,
+          name: 'Collabute MCP Tool Guidance',
+          description: 'Per-tool usage guidance, scope requirements, and example args.',
           mimeType: 'application/json',
         },
       ],
     };
   }
 
+  listResourceTemplates(): { resourceTemplates: McpResourceTemplateDefinition[] } {
+    return { resourceTemplates: RESOURCE_TEMPLATES };
+  }
+
   readResource(uri: string): Record<string, unknown> {
-    if (uri === 'collabute://capabilities') {
+    if (uri === RESOURCE_URIS.capabilities) {
+      const toolGuidanceUri = RESOURCE_URIS.toolGuidance;
+      const playbookUri = RESOURCE_URIS.playbooks;
       return {
         contents: [
           {
@@ -538,14 +755,102 @@ export class McpRegistryService {
             mimeType: 'application/json',
             text: JSON.stringify(
               {
-                version: 'v0-phase3',
+                version: 'v1-guided',
+                authModel: 'oauth2-bearer',
+                defaultWorkflow: 'meeting-to-task',
                 tools: this.listTools().tools.map((t) => t.name),
-                resources: ['collabute://capabilities'],
+                toolScopes: TOOL_SCOPE_REQUIREMENTS,
+                resources: [RESOURCE_URIS.capabilities, playbookUri, toolGuidanceUri],
+                resourceTemplates: RESOURCE_TEMPLATES.map((template) => template.uriTemplate),
                 prompts: ['collabute.default'],
+                guidance: {
+                  playbooks: playbookUri,
+                  toolGuidance: toolGuidanceUri,
+                  hint:
+                    'When user asks to derive tasks from meetings, use meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting.',
+                },
               },
               null,
               2,
             ),
+          },
+        ],
+      };
+    }
+
+    if (uri === RESOURCE_URIS.playbooks) {
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify(
+              {
+                workflows: PLAYBOOKS,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    }
+
+    if (uri === RESOURCE_URIS.toolGuidance) {
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify(
+              {
+                tools: this.buildToolGuidance(),
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    }
+
+    if (uri.startsWith('collabute://playbooks/')) {
+      const workflow = uri.slice('collabute://playbooks/'.length).trim();
+      const playbook = PLAYBOOKS[workflow];
+      if (!playbook) {
+        return this.fail(
+          'MCP_RESOURCE_NOT_FOUND',
+          `Playbook ${workflow} not found. Read ${RESOURCE_URIS.playbooks} for available keys.`,
+        );
+      }
+
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify({ workflow, ...playbook }, null, 2),
+          },
+        ],
+      };
+    }
+
+    if (uri.startsWith('collabute://tool-guidance/')) {
+      const toolName = decodeURIComponent(uri.slice('collabute://tool-guidance/'.length).trim());
+      const tool = this.buildToolGuidance()[toolName];
+      if (!tool) {
+        return this.fail(
+          'MCP_RESOURCE_NOT_FOUND',
+          `Tool guidance for ${toolName} not found. Read ${RESOURCE_URIS.toolGuidance} for supported tools.`,
+        );
+      }
+
+      return {
+        contents: [
+          {
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify({ toolName, ...tool }, null, 2),
           },
         ],
       };
@@ -614,6 +919,109 @@ export class McpRegistryService {
           },
         },
       ],
+    };
+  }
+
+  private buildToolGuidance(): Record<string, Record<string, unknown>> {
+    return {
+      'meeting.list_recent': {
+        scope: 'meeting:read',
+        whenToUse:
+          'First step for any recent-meeting request. Deterministic discovery avoids missing meetings.',
+        avoidWhen: 'Do not use for full transcript text requests.',
+        exampleArgs: { limit: 10, statuses: ['IN_PROGRESS', 'PROCESSING', 'COMPLETED'] },
+      },
+      'meeting.get': {
+        scope: 'meeting:read',
+        whenToUse:
+          'After selecting a meeting, gather summary plus ranked memory/transcript evidence for grounded outputs.',
+        avoidWhen: 'Do not use for paginated full transcript export.',
+        exampleArgs: { meetingId: 'mtg_x', query: 'action items and owners', evidenceLimit: 12 },
+      },
+      'meeting.get_transcript': {
+        scope: 'meeting:read',
+        whenToUse: 'Only when user explicitly asks for full transcript text.',
+        avoidWhen: 'Avoid as default context source due payload size and privacy minimization.',
+        exampleArgs: { meetingId: 'mtg_x', offset: 0, limit: 200 },
+      },
+      'meeting.propose_task_from_meeting': {
+        scope: 'write:propose',
+        whenToUse:
+          'Create safe task proposals from meeting evidence; include sourceSnippetIds when available.',
+        avoidWhen: 'Do not treat as direct external task mutation.',
+        exampleArgs: {
+          meetingId: 'mtg_x',
+          title: 'Finalize launch checklist',
+          sourceSnippetIds: ['seg_22', 'seg_24'],
+        },
+      },
+      'memory.search': {
+        scope: 'memory:read',
+        whenToUse: 'Broad contextual retrieval across organization memory.',
+        avoidWhen: 'Not deterministic for strict recency lists.',
+        exampleArgs: { query: 'recent decisions about launch', topK: 10 },
+      },
+      'memory.get_bundle': {
+        scope: 'memory:read',
+        whenToUse: 'Build compact context package tuned for specific intent before final response.',
+        avoidWhen: 'Avoid as first discovery step when exact objects are needed.',
+        exampleArgs: { intentType: 'summary', tokenBudget: 2000 },
+      },
+      'linear.search_tasks': {
+        scope: 'linear:read',
+        whenToUse: 'Find tasks by keyword/status/assignee in normalized Linear cache.',
+        avoidWhen: 'Use linear.get_task when id is already known.',
+        exampleArgs: { query: 'launch checklist', status: 'in_progress', limit: 20 },
+      },
+      'linear.get_task': {
+        scope: 'linear:read',
+        whenToUse: 'Read one known task with normalized fields.',
+        exampleArgs: { externalTaskId: 'ENG-123' },
+      },
+      'slack.search_threads': {
+        scope: 'slack:read',
+        whenToUse: 'Find conversation context and decisions in Slack threads.',
+        exampleArgs: { query: 'incident rollback', limit: 20 },
+      },
+      'slack.list_suggestions': {
+        scope: 'slack:read',
+        whenToUse: 'Review generated suggestions for follow-up messaging.',
+        exampleArgs: { status: 'PENDING', limit: 20 },
+      },
+      'vercel.list_projects': {
+        scope: 'vercel:read',
+        whenToUse: 'Enumerate available Vercel projects for selection.',
+        exampleArgs: { limit: 20 },
+      },
+      'vercel.list_deployments': {
+        scope: 'vercel:read',
+        whenToUse: 'Inspect deployment timeline and states for release/incident analysis.',
+        exampleArgs: { projectId: 'prj_x', state: 'ERROR', limit: 20 },
+      },
+      'vercel.get_deployment': {
+        scope: 'vercel:read',
+        whenToUse: 'Inspect one deployment in depth when id is known.',
+        exampleArgs: { deploymentId: 'dpl_x' },
+      },
+      'memory.propose_write': {
+        scope: 'write:propose',
+        whenToUse: 'Propose a memory write safely for review/approval.',
+        exampleArgs: { type: 'decision', content: 'Use feature flag for rollout' },
+      },
+      'integration.propose_action': {
+        scope: 'write:propose',
+        whenToUse: 'Propose external integration actions without direct mutation.',
+        exampleArgs: {
+          provider: 'linear',
+          actionType: 'linear:create_task',
+          payload: { title: 'Follow up' },
+        },
+      },
+      'system.ping': {
+        scope: 'none',
+        whenToUse: 'Connectivity and tenant-resolution smoke checks.',
+        exampleArgs: {},
+      },
     };
   }
 
