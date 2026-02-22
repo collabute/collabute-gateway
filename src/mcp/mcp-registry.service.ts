@@ -1,17 +1,23 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, ilike, inArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/context-graph/services/memory-injector.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   externalTasks,
+  meetings,
+  meetingParticipants,
+  meetingSummaries,
   members,
   slackMessageBuffer,
   slackMessageThreads,
   slackSuggestions,
   slackWorkspaces,
+  transcriptionSegments,
+  transcriptions,
 } from '@/database/schema';
 import type { RequestUser } from '@/session/types';
+import { Permission } from '@/permissions/permissions.constants';
 import { PermissionsService } from '@/permissions/permissions.service';
 import { RetrievalService } from '@/modules/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/vercel/vercel-oauth.service';
@@ -102,6 +108,43 @@ const integrationProposeActionArgsSchema = z.object({
   payload: z.record(z.string(), z.unknown()).optional(),
 });
 
+const meetingStatusSchema = z.enum(['SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED']);
+const defaultRecentMeetingStatuses: Array<z.infer<typeof meetingStatusSchema>> = [
+  'IN_PROGRESS',
+  'PROCESSING',
+  'COMPLETED',
+];
+
+const meetingListRecentArgsSchema = z.object({
+  limit: z.number().int().min(1).max(50).default(10),
+  since: z.string().datetime({ offset: true }).optional(),
+  statuses: z.array(meetingStatusSchema).min(1).max(5).optional(),
+});
+
+const meetingGetArgsSchema = z.object({
+  meetingId: z.string().trim().min(1),
+  query: z.string().trim().min(1).optional(),
+  evidenceLimit: z.number().int().min(1).max(30).default(12),
+  transcriptSnippetLimit: z.number().int().min(1).max(20).default(8),
+});
+
+const meetingGetTranscriptArgsSchema = z.object({
+  meetingId: z.string().trim().min(1),
+  offset: z.number().int().min(0).default(0),
+  limit: z.number().int().min(1).max(200).default(200),
+});
+
+const meetingProposeTaskArgsSchema = z.object({
+  meetingId: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  description: z.string().trim().min(1).optional(),
+  assigneeUserId: z.string().trim().min(1).optional(),
+  dueDate: z.string().date().optional(),
+  priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
+  projectId: z.string().trim().min(1).optional(),
+  sourceSnippetIds: z.array(z.string().trim().min(1)).max(50).optional(),
+});
+
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|cookie|api[_-]?key|refresh)/i;
 const VERCEL_TIMEOUT_MS = 10_000;
 const VERCEL_MAX_RETRIES = 2;
@@ -109,6 +152,9 @@ const VERCEL_MAX_RETRIES = 2;
 const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'memory.search': 'memory:read',
   'memory.get_bundle': 'memory:read',
+  'meeting.list_recent': 'meeting:read',
+  'meeting.get': 'meeting:read',
+  'meeting.get_transcript': 'meeting:read',
   'linear.search_tasks': 'linear:read',
   'linear.get_task': 'linear:read',
   'slack.search_threads': 'slack:read',
@@ -118,6 +164,7 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'vercel.get_deployment': 'vercel:read',
   'memory.propose_write': 'write:propose',
   'integration.propose_action': 'write:propose',
+  'meeting.propose_task_from_meeting': 'write:propose',
 };
 
 export class McpScopeError extends Error {
@@ -173,6 +220,54 @@ export class McpRegistryService {
               meetingId: { type: 'string' },
               tokenBudget: { type: 'number' },
             },
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'meeting.list_recent',
+          description: 'List recent organization meetings deterministically.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'number' },
+              since: { type: 'string', format: 'date-time' },
+              statuses: {
+                type: 'array',
+                items: {
+                  type: 'string',
+                  enum: ['SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED'],
+                },
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'meeting.get',
+          description: 'Get one meeting with summary, memory evidence, and transcript snippets.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              meetingId: { type: 'string' },
+              query: { type: 'string' },
+              evidenceLimit: { type: 'number' },
+              transcriptSnippetLimit: { type: 'number' },
+            },
+            required: ['meetingId'],
+            additionalProperties: false,
+          },
+        },
+        {
+          name: 'meeting.get_transcript',
+          description: 'Get explicit full meeting transcript segments with pagination.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              meetingId: { type: 'string' },
+              offset: { type: 'number' },
+              limit: { type: 'number' },
+            },
+            required: ['meetingId'],
             additionalProperties: false,
           },
         },
@@ -287,6 +382,29 @@ export class McpRegistryService {
             additionalProperties: false,
           },
         },
+        {
+          name: 'meeting.propose_task_from_meeting',
+          description:
+            'Create a pending proposal for creating a Linear task from meeting evidence.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              meetingId: { type: 'string' },
+              title: { type: 'string' },
+              description: { type: 'string' },
+              assigneeUserId: { type: 'string' },
+              dueDate: { type: 'string', format: 'date' },
+              priority: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] },
+              projectId: { type: 'string' },
+              sourceSnippetIds: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['meetingId', 'title'],
+            additionalProperties: false,
+          },
+        },
       ];
 
     if (!availableScopes || availableScopes.length === 0) {
@@ -323,6 +441,19 @@ export class McpRegistryService {
       case 'memory.get_bundle':
         return this.ok(
           await this.memoryGetBundle(memoryBundleArgsSchema.parse(input.args), input.auth),
+        );
+      case 'meeting.list_recent':
+        return this.ok(
+          await this.meetingListRecent(meetingListRecentArgsSchema.parse(input.args), input.auth),
+        );
+      case 'meeting.get':
+        return this.ok(await this.meetingGet(meetingGetArgsSchema.parse(input.args), input.auth));
+      case 'meeting.get_transcript':
+        return this.ok(
+          await this.meetingGetTranscript(
+            meetingGetTranscriptArgsSchema.parse(input.args),
+            input.auth,
+          ),
         );
       case 'linear.search_tasks':
         return this.ok(
@@ -361,6 +492,13 @@ export class McpRegistryService {
         return this.ok(
           await this.integrationProposeAction(
             integrationProposeActionArgsSchema.parse(input.args),
+            input.auth,
+          ),
+        );
+      case 'meeting.propose_task_from_meeting':
+        return this.ok(
+          await this.meetingProposeTaskFromMeeting(
+            meetingProposeTaskArgsSchema.parse(input.args),
             input.auth,
           ),
         );
@@ -446,7 +584,7 @@ export class McpRegistryService {
             content: {
               type: 'text',
               text:
-                'Use Collabute MCP when requests are organization-specific, require recent org state, or need Slack/Linear/Vercel context. For generic requests, avoid unnecessary tool calls.',
+                'Use Collabute MCP when requests are organization-specific, require recent org state, or need meeting/Slack/Linear/Vercel context. For requests like "recent meetings then create a task", follow: meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting. Use meeting.get_transcript only when full transcript text is explicitly requested.',
             },
           },
           ...(task
@@ -520,6 +658,399 @@ export class McpRegistryService {
       confidence: result.confidence,
       sources: result.sources,
       promptAddendum: this.trimByBudget(result.systemPromptAddendum, args.tokenBudget),
+    };
+  }
+
+  private async meetingListRecent(
+    args: z.infer<typeof meetingListRecentArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertMeetingRead(auth);
+
+    const statuses = args.statuses?.length ? args.statuses : defaultRecentMeetingStatuses;
+    const conditions = [
+      eq(meetings.organizationId, auth.organizationId),
+      inArray(meetings.status, statuses),
+    ];
+
+    if (args.since) {
+      conditions.push(gt(meetings.createdAt, new Date(args.since)));
+    }
+
+    const rows = await this.drizzle.db
+      .select()
+      .from(meetings)
+      .where(and(...conditions))
+      .orderBy(desc(meetings.actualEnd), desc(meetings.scheduledStart), desc(meetings.createdAt))
+      .limit(args.limit);
+
+    const meetingIds = rows.map((meeting) => meeting.id);
+    if (!meetingIds.length) {
+      return { count: 0, items: [] };
+    }
+
+    const participants = await this.drizzle.db
+      .select({ meetingId: meetingParticipants.meetingId })
+      .from(meetingParticipants)
+      .where(inArray(meetingParticipants.meetingId, meetingIds));
+
+    const participantCountByMeeting = new Map<string, number>();
+    for (const participant of participants) {
+      participantCountByMeeting.set(
+        participant.meetingId,
+        (participantCountByMeeting.get(participant.meetingId) ?? 0) + 1,
+      );
+    }
+
+    const transcriptionRows = await this.drizzle.db
+      .select({ id: transcriptions.id, meetingId: transcriptions.meetingId })
+      .from(transcriptions)
+      .where(inArray(transcriptions.meetingId, meetingIds));
+    const transcriptionByMeetingId = new Map(transcriptionRows.map((row) => [row.meetingId, row]));
+
+    const transcriptionIds = transcriptionRows.map((row) => row.id);
+    const summaryTranscriptionIds = new Set<string>();
+    if (transcriptionIds.length > 0) {
+      const summaryRows = await this.drizzle.db
+        .select({ transcriptionId: meetingSummaries.transcriptionId })
+        .from(meetingSummaries)
+        .where(inArray(meetingSummaries.transcriptionId, transcriptionIds));
+      for (const row of summaryRows) {
+        summaryTranscriptionIds.add(row.transcriptionId);
+      }
+    }
+
+    return {
+      count: rows.length,
+      items: rows.map((meeting) => {
+        const transcription = transcriptionByMeetingId.get(meeting.id);
+        return {
+          meetingId: meeting.id,
+          title: meeting.title,
+          status: meeting.status,
+          scheduledStart: meeting.scheduledStart,
+          actualEnd: meeting.actualEnd,
+          participantCount: participantCountByMeeting.get(meeting.id) ?? 0,
+          hasTranscript: Boolean(transcription),
+          hasSummary: Boolean(transcription && summaryTranscriptionIds.has(transcription.id)),
+          qualityScore: meeting.qualityScore,
+        };
+      }),
+    };
+  }
+
+  private async meetingGet(
+    args: z.infer<typeof meetingGetArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertMeetingRead(auth);
+
+    const [meeting] = await this.drizzle.db
+      .select()
+      .from(meetings)
+      .where(and(eq(meetings.id, args.meetingId), eq(meetings.organizationId, auth.organizationId)))
+      .limit(1);
+
+    if (!meeting) {
+      return this.fail('MCP_NOT_FOUND', `Meeting ${args.meetingId} not found.`);
+    }
+
+    const [participantTotal] = await this.drizzle.db
+      .select({ count: count() })
+      .from(meetingParticipants)
+      .where(eq(meetingParticipants.meetingId, meeting.id));
+    const participantCount = Number(participantTotal?.count ?? 0);
+
+    const [transcription] = await this.drizzle.db
+      .select({
+        id: transcriptions.id,
+        meetingId: transcriptions.meetingId,
+      })
+      .from(transcriptions)
+      .where(eq(transcriptions.meetingId, meeting.id))
+      .limit(1);
+
+    const [summary] = transcription
+      ? await this.drizzle.db
+          .select({
+            summary: meetingSummaries.summary,
+            topics: meetingSummaries.topics,
+          })
+          .from(meetingSummaries)
+          .where(eq(meetingSummaries.transcriptionId, transcription.id))
+          .limit(1)
+      : [undefined];
+
+    const requestUser = await this.buildRequestUser(auth);
+    const retrievalQuery = args.query ?? meeting.title ?? 'meeting context';
+    const memory = await this.retrievalService.search({
+      requestId: `mcp_${Date.now()}`,
+      user: requestUser,
+      organizationId: auth.organizationId,
+      request: {
+        query: retrievalQuery,
+        contextScope: 'meeting',
+        meetingId: meeting.id,
+        topK: args.evidenceLimit,
+        includeGraph: true,
+      },
+    });
+
+    const queryTerms = this.tokenizeQuery(args.query ?? '');
+    const snippetCandidates = transcription
+      ? await this.drizzle.db
+          .select({
+            id: transcriptionSegments.id,
+            text: transcriptionSegments.text,
+            startTime: transcriptionSegments.startTime,
+            endTime: transcriptionSegments.endTime,
+            speakerLabel: transcriptionSegments.speakerLabel,
+            confidence: transcriptionSegments.confidence,
+          })
+          .from(transcriptionSegments)
+          .where(eq(transcriptionSegments.transcriptionId, transcription.id))
+          .orderBy(asc(transcriptionSegments.startTime))
+          .limit(600)
+      : [];
+
+    const rankedSnippets = snippetCandidates
+      .map((segment) => ({
+        ...segment,
+        score:
+          queryTerms.length > 0
+            ? this.lexicalScore(queryTerms, segment.text)
+            : Number(segment.confidence ?? 0),
+      }))
+      .sort((a, b) => {
+        if (queryTerms.length === 0) {
+          return Number(a.startTime) - Number(b.startTime);
+        }
+        if (b.score === a.score) {
+          return Number(a.startTime) - Number(b.startTime);
+        }
+        return b.score - a.score;
+      })
+      .slice(0, args.transcriptSnippetLimit);
+
+    const topics = Array.isArray(summary?.topics)
+      ? summary.topics
+          .map((topic) => ({
+            id:
+              topic && typeof topic === 'object' && 'id' in topic && typeof topic.id === 'string'
+                ? topic.id
+                : '',
+            name:
+              topic &&
+              typeof topic === 'object' &&
+              'name' in topic &&
+              typeof topic.name === 'string'
+                ? topic.name
+                : '',
+            description:
+              topic &&
+              typeof topic === 'object' &&
+              'description' in topic &&
+              typeof topic.description === 'string'
+                ? topic.description
+                : '',
+          }))
+          .filter((topic) => topic.id || topic.name || topic.description)
+      : [];
+
+    return {
+      meeting: {
+        meetingId: meeting.id,
+        title: meeting.title,
+        status: meeting.status,
+        scheduledStart: meeting.scheduledStart,
+        scheduledEnd: meeting.scheduledEnd,
+        actualStart: meeting.actualStart,
+        actualEnd: meeting.actualEnd,
+        participantCount,
+        hasTranscript: Boolean(transcription),
+        hasSummary: Boolean(summary),
+        qualityScore: meeting.qualityScore,
+      },
+      summary: {
+        text: summary?.summary ?? null,
+        topics,
+      },
+      evidence: {
+        memoryItems: memory.memory.items.slice(0, args.evidenceLimit).map((item) => ({
+          id: item.id,
+          type: item.type,
+          text: item.textSnippet ?? item.title,
+          score: item.score,
+          source: item.source,
+        })),
+        transcriptSnippets: rankedSnippets.map((segment) => ({
+          segmentId: segment.id,
+          speaker: segment.speakerLabel ?? 'Unknown speaker',
+          startTime: segment.startTime,
+          endTime: segment.endTime,
+          text: segment.text,
+          score: segment.score,
+        })),
+      },
+      diagnostics: {
+        meetingId: meeting.id,
+        memoryLatencyMs: memory.diagnostics.latencyMs,
+        snippetCount: rankedSnippets.length,
+        transcriptPagingUsed: false,
+      },
+    };
+  }
+
+  private async meetingGetTranscript(
+    args: z.infer<typeof meetingGetTranscriptArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertMeetingRead(auth);
+
+    const [meeting] = await this.drizzle.db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(and(eq(meetings.id, args.meetingId), eq(meetings.organizationId, auth.organizationId)))
+      .limit(1);
+
+    if (!meeting) {
+      return this.fail('MCP_NOT_FOUND', `Meeting ${args.meetingId} not found.`);
+    }
+
+    const [transcription] = await this.drizzle.db
+      .select({
+        id: transcriptions.id,
+        wordCount: transcriptions.wordCount,
+        durationSeconds: transcriptions.durationSeconds,
+      })
+      .from(transcriptions)
+      .where(eq(transcriptions.meetingId, meeting.id))
+      .limit(1);
+
+    if (!transcription) {
+      return this.fail('MCP_NOT_FOUND', `Transcript for meeting ${meeting.id} not found.`);
+    }
+
+    const [totalCountRow] = await this.drizzle.db
+      .select({ count: count() })
+      .from(transcriptionSegments)
+      .where(eq(transcriptionSegments.transcriptionId, transcription.id));
+    const totalSegments = Number(totalCountRow?.count ?? 0);
+
+    const rows = await this.drizzle.db
+      .select({
+        segmentId: transcriptionSegments.id,
+        speakerLabel: transcriptionSegments.speakerLabel,
+        startTime: transcriptionSegments.startTime,
+        endTime: transcriptionSegments.endTime,
+        text: transcriptionSegments.text,
+      })
+      .from(transcriptionSegments)
+      .where(eq(transcriptionSegments.transcriptionId, transcription.id))
+      .orderBy(asc(transcriptionSegments.startTime))
+      .limit(args.limit)
+      .offset(args.offset);
+
+    const nextOffset = args.offset + rows.length;
+    const hasMore = nextOffset < totalSegments;
+
+    return {
+      meetingId: meeting.id,
+      transcription: {
+        id: transcription.id,
+        wordCount: transcription.wordCount,
+        durationSeconds: transcription.durationSeconds,
+      },
+      page: {
+        offset: args.offset,
+        limit: args.limit,
+        nextOffset: hasMore ? nextOffset : null,
+        hasMore,
+        totalSegments,
+      },
+      segments: rows,
+      diagnostics: {
+        meetingId: meeting.id,
+        snippetCount: rows.length,
+        transcriptPagingUsed: true,
+      },
+    };
+  }
+
+  private async meetingProposeTaskFromMeeting(
+    args: z.infer<typeof meetingProposeTaskArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertMeetingRead(auth);
+    await this.assertIntegrationUse(auth, 'linear');
+
+    const [meeting] = await this.drizzle.db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(and(eq(meetings.id, args.meetingId), eq(meetings.organizationId, auth.organizationId)))
+      .limit(1);
+
+    if (!meeting) {
+      return this.fail('MCP_NOT_FOUND', `Meeting ${args.meetingId} not found.`);
+    }
+
+    if (args.sourceSnippetIds?.length) {
+      const [transcription] = await this.drizzle.db
+        .select({ id: transcriptions.id })
+        .from(transcriptions)
+        .where(eq(transcriptions.meetingId, meeting.id))
+        .limit(1);
+
+      if (!transcription) {
+        return this.fail(
+          'MCP_NOT_FOUND',
+          `Meeting ${args.meetingId} has no transcript for source snippet references.`,
+        );
+      }
+
+      const validSegments = await this.drizzle.db
+        .select({ id: transcriptionSegments.id })
+        .from(transcriptionSegments)
+        .where(
+          and(
+            eq(transcriptionSegments.transcriptionId, transcription.id),
+            inArray(transcriptionSegments.id, args.sourceSnippetIds),
+          ),
+        );
+
+      const validIds = new Set(validSegments.map((segment) => segment.id));
+      const invalidIds = args.sourceSnippetIds.filter((segmentId) => !validIds.has(segmentId));
+      if (invalidIds.length > 0) {
+        return this.fail(
+          'MCP_INVALID_ARGS',
+          `sourceSnippetIds contain invalid ids for meeting ${args.meetingId}: ${invalidIds.join(', ')}`,
+        );
+      }
+    }
+
+    const proposal = await this.agentProposals.createFromMcp(auth, {
+      provider: 'integration',
+      actionType: 'linear:create_task_from_meeting',
+      payload: {
+        meetingId: args.meetingId,
+        title: args.title,
+        description: args.description,
+        assigneeUserId: args.assigneeUserId,
+        dueDate: args.dueDate,
+        priority: args.priority,
+        projectId: args.projectId,
+        sourceSnippetIds: args.sourceSnippetIds ?? [],
+      },
+    });
+
+    return {
+      status: 'pending',
+      proposalId: proposal.id,
+      provider: 'linear',
+      actionType: 'linear:create_task_from_meeting',
+      createdAt: proposal.createdAt,
+      meetingId: args.meetingId,
+      snippetCount: args.sourceSnippetIds?.length ?? 0,
     };
   }
 
@@ -937,6 +1468,52 @@ export class McpRegistryService {
     if (!canUse) {
       throw new ForbiddenException(`You do not have access to ${integrationType} integration`);
     }
+  }
+
+  private async assertMeetingRead(auth: McpAuthContext): Promise<void> {
+    const [membership] = await this.drizzle.db
+      .select({ role: members.role })
+      .from(members)
+      .where(and(eq(members.userId, auth.userId), eq(members.organizationId, auth.organizationId)))
+      .limit(1);
+
+    if (!membership) {
+      throw new ForbiddenException('You do not belong to this organization');
+    }
+
+    const role = (membership.role ?? 'member') as 'member' | 'admin' | 'owner';
+    const hasMeetingRead = this.permissions.hasPermission(
+      { userId: auth.userId, organizationId: auth.organizationId, role },
+      Permission.MEETING_VIEW,
+    );
+
+    if (!hasMeetingRead) {
+      throw new ForbiddenException('You do not have permission to view meetings');
+    }
+  }
+
+  private tokenizeQuery(query: string): string[] {
+    return Array.from(
+      new Set(
+        query
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .map((token) => token.trim())
+          .filter((token) => token.length > 1),
+      ),
+    );
+  }
+
+  private lexicalScore(queryTokens: string[], text: string): number {
+    if (!queryTokens.length) return 0;
+    const normalized = text.toLowerCase();
+    let hitCount = 0;
+    for (const token of queryTokens) {
+      if (normalized.includes(token)) {
+        hitCount += 1;
+      }
+    }
+    return hitCount / queryTokens.length;
   }
 
   private trimByBudget(text: string, tokenBudget: number): string {

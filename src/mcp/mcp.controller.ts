@@ -110,9 +110,7 @@ export class McpController {
       resultSizeBytes: Buffer.byteLength(JSON.stringify(response), 'utf8'),
       organizationId: auth.organizationId,
       userId: auth.userId,
-      metadata: {
-        tokenId: auth.tokenId,
-      },
+      metadata: this.buildAuditMetadata(auth.tokenId, parsed.data.params, response),
     });
 
     return response;
@@ -224,6 +222,73 @@ export class McpController {
   private summarizeArgs(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
     if (!params || typeof params !== 'object') return undefined;
     return this.redactSensitive(params) as Record<string, unknown>;
+  }
+
+  private buildAuditMetadata(
+    tokenId: string,
+    params: Record<string, unknown> | undefined,
+    response: ReturnType<McpController['success']> | ReturnType<McpController['error']>,
+  ): Record<string, unknown> {
+    const metadata: Record<string, unknown> = { tokenId };
+    const toolInput = this.extractToolInputMetadata(params);
+    const toolResult = this.extractToolResultMetadata(response);
+
+    for (const [key, value] of Object.entries({ ...toolInput, ...toolResult })) {
+      if (value !== undefined) {
+        metadata[key] = value;
+      }
+    }
+
+    return metadata;
+  }
+
+  private extractToolInputMetadata(
+    params: Record<string, unknown> | undefined,
+  ): Record<string, unknown> | undefined {
+    if (!params) return undefined;
+
+    const toolName = typeof params['name'] === 'string' ? params['name'] : undefined;
+    const toolArgs =
+      params['arguments'] && typeof params['arguments'] === 'object'
+        ? (params['arguments'] as Record<string, unknown>)
+        : undefined;
+
+    if (!toolName || !toolArgs) return undefined;
+
+    const meetingId = typeof toolArgs['meetingId'] === 'string' ? toolArgs['meetingId'] : undefined;
+    const sourceSnippetIds = Array.isArray(toolArgs['sourceSnippetIds']) ? toolArgs['sourceSnippetIds'] : undefined;
+
+    return {
+      meetingId,
+      transcriptPagingUsed: toolName === 'meeting.get_transcript' ? true : undefined,
+      snippetCount: sourceSnippetIds?.length,
+    };
+  }
+
+  private extractToolResultMetadata(
+    response: ReturnType<McpController['success']> | ReturnType<McpController['error']>,
+  ): Record<string, unknown> | undefined {
+    if (!('result' in response)) return undefined;
+    const result = response.result;
+    if (!result || typeof result !== 'object' || !('data' in result)) return undefined;
+
+    const data = result.data;
+    if (!data || typeof data !== 'object') return undefined;
+    const diagnostics =
+      'diagnostics' in data && data.diagnostics && typeof data.diagnostics === 'object'
+        ? (data.diagnostics as Record<string, unknown>)
+        : undefined;
+    if (!diagnostics) return undefined;
+
+    return {
+      meetingId: typeof diagnostics['meetingId'] === 'string' ? diagnostics['meetingId'] : undefined,
+      snippetCount:
+        typeof diagnostics['snippetCount'] === 'number' ? diagnostics['snippetCount'] : undefined,
+      transcriptPagingUsed:
+        typeof diagnostics['transcriptPagingUsed'] === 'boolean'
+          ? diagnostics['transcriptPagingUsed']
+          : undefined,
+    };
   }
 
   private redactSensitive(input: unknown): unknown {

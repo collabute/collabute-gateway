@@ -1,13 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  Post,
-  Req,
-  Res,
-  Query,
-} from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Req, Res, Query } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Public } from '@/common/decorators/public.decorator';
@@ -116,11 +107,18 @@ export class McpOAuthController {
     const scopeString = (this.resolveScopes(parsed.data.scope) ?? []).join(' ');
 
     if (!user?.id || !user.activeOrganizationId) {
-      const loginPath = this.buildLoginPath(request.originalUrl || request.url || '/api/mcp/oauth/authorize');
+      const loginPath = this.buildLoginPath(
+        request.originalUrl || request.url || '/api/mcp/oauth/authorize',
+      );
       response
         .status(401)
         .type('html')
-        .send(this.renderSignInRequiredPage(loginPath, parsed.data.client_name ?? parsed.data.client_id));
+        .send(
+          this.renderSignInRequiredPage(
+            loginPath,
+            parsed.data.client_name ?? parsed.data.client_id,
+          ),
+        );
       return;
     }
 
@@ -175,7 +173,10 @@ export class McpOAuthController {
     }
 
     const scopeList = this.resolveScopes(parsed.data.scope);
-    const clientId = this.oauth.normalizeClientIdentifier(parsed.data.client_id, parsed.data.client_name);
+    const clientId = this.oauth.normalizeClientIdentifier(
+      parsed.data.client_id,
+      parsed.data.client_name,
+    );
 
     const authorization = await this.oauth.authorizeCodeGrant({
       clientId,
@@ -209,15 +210,22 @@ export class McpOAuthController {
     const pending = await this.oauth.getPendingDeviceAuthorization(userCode);
 
     if (!user?.id || !user.activeOrganizationId) {
-      const loginPath = this.buildLoginPath(request.originalUrl || request.url || '/api/mcp/oauth/device/approve');
-      response.status(401).type('html').send(this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'));
+      const loginPath = this.buildLoginPath(
+        request.originalUrl || request.url || '/api/mcp/oauth/device/approve',
+      );
+      response
+        .status(401)
+        .type('html')
+        .send(this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'));
       return;
     }
 
     response
       .status(200)
       .type('html')
-      .send(this.renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes));
+      .send(
+        this.renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes),
+      );
   }
 
   @Post('oauth/device/start')
@@ -258,7 +266,11 @@ export class McpOAuthController {
     @Res() response: Response,
     @Query('user_code') userCodeFromQuery?: string,
   ) {
-    this.rateLimiter.assertWithinLimit(this.oauthRateLimitKey(request, 'device_approve'), 20, 60_000);
+    this.rateLimiter.assertWithinLimit(
+      this.oauthRateLimitKey(request, 'device_approve'),
+      20,
+      60_000,
+    );
 
     const parsed = deviceApproveSchema.safeParse({
       ...(typeof body === 'object' && body ? body : {}),
@@ -431,29 +443,32 @@ export class McpOAuthController {
   private renderSignInRequiredPage(loginPath: string, clientName: string): string {
     const safeLoginPath = this.escapeHtml(loginPath);
     const safeClientName = this.escapeHtml(clientName);
+    const body = `
+      <section class="card">
+        <div class="status-row">
+          <span class="brand-badge">Collabute MCP</span>
+          <span class="status-chip">Auth required</span>
+        </div>
+        <h1>Sign in required</h1>
+        <p class="lead">Sign in with your Collabute account to continue OAuth authorization.</p>
+        <div class="info-grid">
+          <div class="info-row">
+            <span class="info-label">Client</span>
+            <span class="mono">${safeClientName}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Access model</span>
+            <span class="info-value">Org-scoped tools with explicit consent</span>
+          </div>
+        </div>
+        <div class="actions">
+          <a class="btn btn-primary" href="${safeLoginPath}">Sign in to Collabute</a>
+        </div>
+        <p class="footnote">After sign in, you will return here to review requested scopes.</p>
+      </section>
+    `;
 
-    return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sign in required</title>
-    <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 640px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
-      .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
-      h1 { margin: 0 0 10px; font-size: 24px; }
-      p { margin: 0 0 14px; line-height: 1.6; color: #374151; }
-      a.button { display: inline-block; padding: 10px 14px; background: #111827; color: #fff; border-radius: 10px; text-decoration: none; font-weight: 600; }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <h1>Sign in required</h1>
-      <p>You need to sign in to approve <strong>${safeClientName}</strong> access to your Collabute workspace.</p>
-      <p><a class="button" href="${safeLoginPath}">Sign in to Collabute</a></p>
-    </div>
-  </body>
-</html>`;
+    return this.renderPageShell('Sign in required', body);
   }
 
   private renderAuthorizePage(input: {
@@ -475,71 +490,64 @@ export class McpOAuthController {
       .split(/\s+/)
       .filter(Boolean)
       .map((s) => this.escapeHtml(s));
-
-    return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Authorize MCP Client</title>
-    <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 720px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
-      .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
-      h1 { margin: 0 0 10px; font-size: 24px; }
-      p { margin: 0 0 12px; line-height: 1.6; color: #374151; }
-      ul { margin: 8px 0 16px 18px; padding: 0; color: #374151; }
-      .meta { color: #6b7280; font-size: 14px; }
-      .actions { display: flex; gap: 10px; margin-top: 14px; }
-      button { border: 0; border-radius: 10px; padding: 11px 15px; font-size: 15px; font-weight: 600; cursor: pointer; }
-      .approve { background: #111827; color: #fff; }
-      .deny { background: #e5e7eb; color: #111827; }
-      code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 2px 8px; }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <h1>Authorize ${safeClient}</h1>
-      <p>Signed in as <strong>${safeUser}</strong>.</p>
-      <p><strong>Client ID:</strong> <code>${safeClientId}</code></p>
-      <p><strong>Redirect URI:</strong> <code>${safeRedirect}</code></p>
-      <p><strong>Requested scopes:</strong></p>
-      <ul>
-        ${scopes.length ? scopes.map((scope) => `<li><code>${scope}</code></li>`).join('') : '<li><code>default</code></li>'}
-      </ul>
-      <p class="meta">Only approve if you trust this client. Access is limited to your current organization.</p>
-
-      <form method="post" action="/api/mcp/oauth/authorize">
-        <input type="hidden" name="decision" value="approve" />
-        <input type="hidden" name="response_type" value="code" />
-        <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
-        <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
-        <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
-        <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
-        <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
-        <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
-        <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
-        <div class="actions">
-          <button class="approve" type="submit">Approve</button>
+    const scopeBadges = this.renderScopeBadges(scopes);
+    const body = `
+      <section class="card">
+        <div class="status-row">
+          <span class="brand-badge">Collabute MCP</span>
+          <span class="status-chip">Consent</span>
         </div>
-      </form>
-
-      <form method="post" action="/api/mcp/oauth/authorize">
-        <input type="hidden" name="decision" value="deny" />
-        <input type="hidden" name="response_type" value="code" />
-        <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
-        <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
-        <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
-        <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
-        <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
-        <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
-        <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
-        <div class="actions">
-          <button class="deny" type="submit">Deny</button>
+        <h1>Authorize ${safeClient}</h1>
+        <p class="lead">Signed in as <strong>${safeUser}</strong>.</p>
+        <div class="info-grid">
+          <div class="info-row">
+            <span class="info-label">Client ID</span>
+            <span class="mono">${safeClientId}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Redirect URI</span>
+            <span class="mono">${safeRedirect}</span>
+          </div>
         </div>
-      </form>
-    </div>
-  </body>
-</html>`;
+        <p class="section-label">Requested scopes</p>
+        <div class="scope-wrap">
+          ${scopeBadges}
+        </div>
+        <p class="footnote">Access is limited to your active organization and approved scopes.</p>
+
+        <form method="post" action="/api/mcp/oauth/authorize">
+          <input type="hidden" name="decision" value="approve" />
+          <input type="hidden" name="response_type" value="code" />
+          <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
+          <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
+          <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
+          <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
+          <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
+          <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
+          <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
+          <div class="actions">
+            <button class="btn btn-primary" type="submit">Approve access</button>
+          </div>
+        </form>
+
+        <form method="post" action="/api/mcp/oauth/authorize">
+          <input type="hidden" name="decision" value="deny" />
+          <input type="hidden" name="response_type" value="code" />
+          <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
+          <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
+          <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
+          <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
+          <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
+          <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
+          <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
+          <div class="actions secondary">
+            <button class="btn btn-secondary" type="submit">Deny</button>
+          </div>
+        </form>
+      </section>
+    `;
+
+    return this.renderPageShell('Authorize MCP Client', body);
   }
 
   private renderApprovalFormPage(
@@ -551,70 +559,291 @@ export class McpOAuthController {
     const safeCode = this.escapeHtml(userCode);
     const safeEmail = this.escapeHtml(userEmail);
     const safeClient = this.escapeHtml(clientName || 'MCP Client');
+    const scopeBadges = this.renderScopeBadges(scopes ?? []);
+    const body = `
+      <section class="card">
+        <div class="status-row">
+          <span class="brand-badge">Collabute MCP</span>
+          <span class="status-chip">Device flow</span>
+        </div>
+        <h1>Approve MCP access</h1>
+        <p class="lead">Signed in as <strong>${safeEmail}</strong>.</p>
+        <div class="info-grid">
+          <div class="info-row">
+            <span class="info-label">Client</span>
+            <span class="info-value">${safeClient}</span>
+          </div>
+        </div>
+        <p class="section-label">Requested scopes</p>
+        <div class="scope-wrap">
+          ${scopeBadges}
+        </div>
+        <form method="post" action="/api/mcp/oauth/device/approve">
+          <label class="field-label" for="userCode">User code</label>
+          <input id="userCode" name="userCode" type="text" value="${safeCode}" required autocomplete="off" />
+          <div class="actions">
+            <button class="btn btn-primary" type="submit">Approve access</button>
+          </div>
+        </form>
+        <p class="footnote">Access remains limited to your active organization and approved scopes.</p>
+      </section>
+    `;
 
-    return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Approve Collabute MCP Access</title>
-    <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 680px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
-      .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
-      h1 { margin: 0 0 10px; font-size: 24px; }
-      p { margin: 0 0 14px; line-height: 1.6; color: #374151; }
-      label { display: block; font-weight: 600; margin-bottom: 8px; }
-      input[type="text"] { width: 100%; border: 1px solid #d1d5db; border-radius: 10px; padding: 10px 12px; font-size: 15px; margin-bottom: 14px; box-sizing: border-box; }
-      button { border: 0; background: #111827; color: #fff; border-radius: 10px; padding: 11px 15px; font-size: 15px; font-weight: 600; cursor: pointer; }
-      code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 2px 8px; }
-      ul { margin: 8px 0 16px 18px; padding: 0; color: #374151; }
-      .meta { color: #6b7280; font-size: 14px; }
-    </style>
-  </head>
-  <body>
-    <div class="card">
-      <h1>Approve MCP access</h1>
-      <p>Signed in as <strong>${safeEmail}</strong>.</p>
-      <p>Client requesting access: <strong>${safeClient}</strong>.</p>
-      <p>Requested scopes:</p>
-      <ul>
-        ${(scopes ?? []).length
-          ? (scopes ?? []).map((scope) => `<li><code>${this.escapeHtml(scope)}</code></li>`).join('')
-          : '<li><code>default</code></li>'}
-      </ul>
-      <form method="post" action="/api/mcp/oauth/device/approve">
-        <label for="userCode">User code</label>
-        <input id="userCode" name="userCode" type="text" value="${safeCode}" required autocomplete="off" />
-        <button type="submit">Approve access</button>
-      </form>
-      <p class="meta">Access will be limited to your current organization and allowed scopes.</p>
-    </div>
-  </body>
-</html>`;
+    return this.renderPageShell('Approve Collabute MCP Access', body);
   }
 
   private renderApprovalSuccessPage(userCode: string): string {
     const safeCode = this.escapeHtml(userCode);
+    const body = `
+      <section class="card success">
+        <div class="status-row">
+          <span class="brand-badge">Collabute MCP</span>
+          <span class="status-chip success-chip">Approved</span>
+        </div>
+        <h1>Access approved</h1>
+        <p class="lead">Device code <span class="mono">${safeCode}</span> is now authorized.</p>
+        <p class="footnote">Return to your MCP client and complete token exchange.</p>
+      </section>
+    `;
+
+    return this.renderPageShell('MCP access approved', body);
+  }
+
+  private renderScopeBadges(scopes: string[]): string {
+    const safeScopes = scopes.filter(Boolean);
+    const scopeValues = safeScopes.length ? safeScopes : ['default'];
+    return scopeValues
+      .map((scope) => `<span class="scope-chip mono">${this.escapeHtml(scope)}</span>`)
+      .join('');
+  }
+
+  private renderPageShell(title: string, body: string): string {
+    const safeTitle = this.escapeHtml(title);
     return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>MCP access approved</title>
+    <title>${safeTitle}</title>
     <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 640px; margin: 0 auto; padding: 48px 20px; color: #111827; background: #f9fafb; }
-      .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; box-shadow: 0 8px 24px rgba(0,0,0,.04); }
-      h1 { margin: 0 0 10px; font-size: 24px; }
-      p { margin: 0 0 14px; line-height: 1.6; color: #374151; }
-      code { background: #f3f4f6; border: 1px solid #e5e7eb; border-radius: 8px; padding: 2px 8px; font-size: 14px; }
+      :root {
+        --background: #1a1a1a;
+        --foreground: #e7e7e7;
+        --card: #232323;
+        --muted: #262626;
+        --muted-foreground: #a8a8a8;
+        --border: #333333;
+        --primary: #ffffff;
+        --primary-foreground: #121212;
+        --accent: #3a9ddd;
+        --success: #22c55e;
+        --success-bg: rgba(34, 197, 94, 0.15);
+        --success-border: rgba(34, 197, 94, 0.3);
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background:
+          radial-gradient(circle at 12% 0%, rgba(58, 157, 221, 0.22), transparent 42%),
+          radial-gradient(circle at 90% 100%, rgba(58, 157, 221, 0.12), transparent 36%),
+          var(--background);
+        color: var(--foreground);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 28px 16px;
+      }
+      .shell {
+        width: min(760px, 100%);
+        animation: card-appear 160ms ease-out;
+      }
+      .card {
+        background: #202020;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 22px 22px 18px;
+        box-shadow:
+          0 20px 40px -28px rgba(0, 0, 0, 0.8),
+          0 1px 0 rgba(255, 255, 255, 0.06) inset;
+      }
+      .status-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .brand-badge,
+      .status-chip {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--muted);
+        color: var(--muted-foreground);
+      }
+      .brand-badge {
+        color: var(--foreground);
+        border-color: rgba(58, 157, 221, 0.34);
+      }
+      .success-chip {
+        color: var(--success);
+        background: var(--success-bg);
+        border-color: var(--success-border);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(22px, 4vw, 30px);
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+      }
+      .lead {
+        margin: 0 0 14px;
+        color: var(--muted-foreground);
+        line-height: 1.5;
+        font-size: 14px;
+      }
+      .info-grid {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: rgba(38, 38, 38, 0.72);
+        overflow: hidden;
+        margin-bottom: 14px;
+      }
+      .info-row {
+        display: flex;
+        gap: 14px;
+        justify-content: space-between;
+        align-items: baseline;
+        padding: 10px 12px;
+      }
+      .info-row + .info-row {
+        border-top: 1px solid rgba(51, 51, 51, 0.68);
+      }
+      .info-label {
+        color: var(--muted-foreground);
+        font-size: 12px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .info-value {
+        color: var(--foreground);
+        font-size: 14px;
+        text-align: right;
+      }
+      .section-label {
+        margin: 0 0 8px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--muted-foreground);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .scope-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .scope-chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 9px;
+        border-radius: 9px;
+        border: 1px solid rgba(58, 157, 221, 0.38);
+        background: rgba(58, 157, 221, 0.12);
+        color: var(--foreground);
+        font-size: 12px;
+      }
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        word-break: break-all;
+      }
+      .field-label {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      input[type="text"] {
+        width: 100%;
+        border: 1px solid var(--border);
+        background: var(--muted);
+        color: var(--foreground);
+        border-radius: 10px;
+        padding: 11px 12px;
+        font-size: 15px;
+        margin-bottom: 14px;
+        outline: none;
+      }
+      input[type="text"]:focus {
+        border-color: #4da9e3;
+        box-shadow: 0 0 0 2px rgba(58, 157, 221, 0.18);
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+      }
+      .actions.secondary {
+        margin-top: 10px;
+      }
+      .btn {
+        width: 100%;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        padding: 11px 13px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        text-align: center;
+        transition: all 140ms ease;
+      }
+      .btn-primary {
+        background: var(--primary);
+        color: var(--primary-foreground);
+      }
+      .btn-primary:hover {
+        background: rgba(255, 255, 255, 0.9);
+      }
+      .btn-secondary {
+        background: transparent;
+        color: var(--muted-foreground);
+        border-color: var(--border);
+      }
+      .btn-secondary:hover {
+        color: var(--foreground);
+        border-color: rgba(58, 157, 221, 0.4);
+        background: rgba(58, 157, 221, 0.08);
+      }
+      .footnote {
+        margin: 12px 0 0;
+        color: #8e8e8e;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      @keyframes card-appear {
+        from { opacity: 0; transform: scale(0.97) translateY(4px); }
+        to { opacity: 1; transform: scale(1) translateY(0); }
+      }
+      @media (max-width: 640px) {
+        body { padding: 18px 12px; }
+        .card { padding: 18px 16px 15px; border-radius: 12px; }
+        .info-row { flex-direction: column; align-items: flex-start; gap: 4px; }
+        .info-value { text-align: left; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shell { animation: none; }
+        .btn { transition: none; }
+      }
     </style>
   </head>
   <body>
-    <div class="card">
-      <h1>Access approved</h1>
-      <p>Device code <code>${safeCode}</code> is approved.</p>
-      <p>Return to your MCP client and continue the token exchange step.</p>
-    </div>
+    <main class="shell">${body}</main>
   </body>
 </html>`;
   }
