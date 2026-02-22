@@ -404,19 +404,7 @@ export class McpOAuthService {
     const hashedRefreshToken = this.hashSecret(input.refreshToken);
 
     const [match] = await this.drizzle.db
-      .update(mcpOauthRefreshTokens)
-      .set({
-        revokedAt: new Date(),
-        lastUsedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(mcpOauthRefreshTokens.tokenHash, hashedRefreshToken),
-          isNull(mcpOauthRefreshTokens.revokedAt),
-          gt(mcpOauthRefreshTokens.expiresAt, new Date()),
-        ),
-      )
-      .returning({
+      .select({
         id: mcpOauthRefreshTokens.id,
         clientId: mcpOauthRefreshTokens.clientId,
         clientName: mcpOauthRefreshTokens.clientName,
@@ -424,9 +412,40 @@ export class McpOAuthService {
         userId: mcpOauthRefreshTokens.userId,
         organizationId: mcpOauthRefreshTokens.organizationId,
         grantId: mcpOauthRefreshTokens.grantId,
-      });
+        expiresAt: mcpOauthRefreshTokens.expiresAt,
+        revokedAt: mcpOauthRefreshTokens.revokedAt,
+        lastUsedAt: mcpOauthRefreshTokens.lastUsedAt,
+      })
+      .from(mcpOauthRefreshTokens)
+      .where(eq(mcpOauthRefreshTokens.tokenHash, hashedRefreshToken))
+      .limit(1);
 
     if (!match) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'Invalid refresh token',
+      });
+    }
+
+    if (match.expiresAt.getTime() <= Date.now()) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'Refresh token expired',
+      });
+    }
+
+    // Backward-compatibility for clients that still present legacy rotated tokens.
+    // Earlier server behavior revoked refresh tokens on every refresh. Some MCP
+    // clients retry initialization using older persisted state, which can cause
+    // persistent invalid_grant loops. We accept tokens that were revoked by that
+    // legacy rotation path (revokedAt + lastUsedAt set together), then normalize
+    // them into the current non-rotating refresh behavior.
+    const isLegacyRotatedToken =
+      Boolean(match.revokedAt) &&
+      Boolean(match.lastUsedAt) &&
+      match.revokedAt?.getTime() === match.lastUsedAt?.getTime();
+
+    if (match.revokedAt && !isLegacyRotatedToken) {
       throw new BadRequestException({
         error: 'invalid_grant',
         error_description: 'Invalid refresh token',
@@ -444,20 +463,38 @@ export class McpOAuthService {
           scopes,
         });
 
-    const tokens = await this.issueTokens({
+    const now = new Date();
+    const expiresIn = this.configService.get('MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS');
+    const accessToken = `clbt_mcp_at_${randomBytes(ACCESS_TOKEN_LENGTH).toString('base64url')}`;
+    const accessExpiresAt = new Date(Date.now() + expiresIn * 1000);
+
+    await this.drizzle.db.insert(mcpOauthAccessTokens).values({
+      tokenHash: this.hashSecret(accessToken),
+      scopes,
+      expiresAt: accessExpiresAt,
       userId: match.userId,
       organizationId: match.organizationId,
-      scopes,
-      clientId: match.clientId,
-      clientName: match.clientName ?? undefined,
       grantId: grant.id,
     });
 
+    await this.drizzle.db
+      .update(mcpOauthRefreshTokens)
+      .set({
+        lastUsedAt: now,
+        revokedAt: null,
+      })
+      .where(eq(mcpOauthRefreshTokens.id, match.id));
+
+    await this.drizzle.db
+      .update(mcpOauthGrants)
+      .set({ lastUsedAt: now })
+      .where(eq(mcpOauthGrants.id, grant.id));
+
     return {
-      accessToken: tokens.accessToken,
-      tokenType: tokens.tokenType,
-      expiresIn: tokens.expiresIn,
-      refreshToken: tokens.refreshToken,
+      accessToken,
+      tokenType: 'Bearer',
+      expiresIn,
+      refreshToken: input.refreshToken,
       scope: scopes.join(' '),
     };
   }
