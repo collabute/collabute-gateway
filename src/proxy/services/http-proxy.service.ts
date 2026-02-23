@@ -728,6 +728,15 @@ export class HttpProxyService implements IBackendProxy {
     if (context.organizationId) {
       headers['x-organization-id'] = context.organizationId;
     }
+    if (context.userEmail) {
+      headers['x-user-email'] = context.userEmail;
+    }
+    if (context.userName) {
+      headers['x-user-name'] = context.userName;
+    }
+    if (context.organizationName) {
+      headers['x-organization-name'] = context.organizationName;
+    }
     if (context.userRole) {
       headers['x-user-role'] = context.userRole;
     }

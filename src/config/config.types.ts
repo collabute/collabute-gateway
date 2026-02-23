@@ -50,6 +50,8 @@ export const ConfigSchema = z.object({
 
   // AI Gateway (for AI service calls)
   AI_GATEWAY_API_KEY: z.string().optional(),
+  POSTHOG_PROJECT_API_KEY: z.string().optional(),
+  POSTHOG_HOST: z.string().url().optional(),
 
   // S3 Storage (for file uploads)
   S3_ENDPOINT: z.string().url().optional(),
