@@ -6,6 +6,8 @@ import { PermissionsService } from '@/permissions/permissions.service';
 import type { RequestUser } from '@/session/types';
 import { EntitlementService } from '@/billing/entitlement.service';
 
+const truthy = new Set(['1', 'true', 'yes', 'on']);
+
 @Controller()
 export class GatewayController {
   private readonly logger = new Logger(GatewayController.name);
@@ -31,6 +33,7 @@ export class GatewayController {
     return (
       /^\/api\/linear(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
+      /^\/api\/vercel(?:\/|$)/i.test(path) ||
       /^\/api\/suggestions(?:\/|$)/i.test(path) ||
       /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
       /^\/api\/tasks(?:\/|$)/i.test(path)
@@ -40,6 +43,12 @@ export class GatewayController {
   private isMeetingUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
     return /^\/api\/meetings\/quick-start$/i.test(path) || /^\/api\/meetings$/i.test(path);
+  }
+
+  private isSubscriptionEnforcementDisabled(): boolean {
+    const value = process.env.DISABLE_SUBSCRIPTION_ENFORCEMENT;
+    if (!value) return false;
+    return truthy.has(value.trim().toLowerCase());
   }
 
   private isAiUsagePath(method: string, path: string): boolean {
@@ -69,7 +78,9 @@ export class GatewayController {
 
     let entitlement: Awaited<ReturnType<EntitlementService['getEntitlement']>> | null = null;
 
-    if (user && organizationId && !hasInternalAuth) {
+    const subscriptionEnforcementDisabled = this.isSubscriptionEnforcementDisabled();
+
+    if (user && organizationId && !hasInternalAuth && !subscriptionEnforcementDisabled) {
       const isExempt = this.isSubscriptionExemptPath(path);
       if (!isExempt) {
         entitlement = await this.entitlementService.getEntitlement(organizationId);
@@ -143,7 +154,7 @@ export class GatewayController {
       userPermissions: user?.permissions ? [...user.permissions].join(',') : undefined,
     });
 
-    if (!organizationId || hasInternalAuth) {
+    if (!organizationId || hasInternalAuth || subscriptionEnforcementDisabled) {
       return;
     }
 

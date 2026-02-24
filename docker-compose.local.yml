@@ -15,7 +15,7 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=8080
-      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
       - MEETING_SERVICE_URL=http://meeting:3001
       - TASK_SERVICE_URL=http://task:3004
       - COMMUNICATION_SERVICE_URL=http://communication:3002
@@ -35,11 +35,16 @@ services:
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
       - STRIPE_PRICE_ID=${STRIPE_PRICE_ID}
+      - VERCEL_CLIENT_ID=${VERCEL_CLIENT_ID}
+      - VERCEL_CLIENT_SECRET=${VERCEL_CLIENT_SECRET}
+      - VERCEL_OAUTH_REDIRECT_URI=${VERCEL_OAUTH_REDIRECT_URI}
+      - VERCEL_OAUTH_SCOPES=${VERCEL_OAUTH_SCOPES}
+      - VERCEL_INTEGRATION_SLUG=${VERCEL_INTEGRATION_SLUG}
+      - VERCEL_MARKETPLACE_LINKING_ENABLED=${VERCEL_MARKETPLACE_LINKING_ENABLED:-false}
+      - VERCEL_PENDING_LINK_TTL_SECONDS=${VERCEL_PENDING_LINK_TTL_SECONDS:-600}
     networks:
       - collabute-local
     depends_on:
-      postgres:
-        condition: service_healthy
       meeting:
         condition: service_started
       task:
@@ -79,22 +84,18 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3001
-      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
       - API_GATEWAY_URL=http://gateway:8080
       - TASK_SERVICE_URL=http://task:3004
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
-      - REDIS_URL=redis://redis:6379
+      - REDIS_URL=${REDIS_URL:?REDIS_URL is required}
     env_file:
       - ../collabute-meeting-service/.env
     networks:
       - collabute-local
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
       inngest:
         condition: service_started
     healthcheck:
@@ -114,7 +115,7 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3004
-      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
       - APP_URL=http://localhost:8080
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
@@ -124,8 +125,6 @@ services:
     networks:
       - collabute-local
     depends_on:
-      postgres:
-        condition: service_healthy
       inngest:
         condition: service_started
     healthcheck:
@@ -145,63 +144,18 @@ services:
     environment:
       - NODE_ENV=development
       - PORT=3002
-      - DATABASE_URL=${DATABASE_URL:-postgresql://postgres:postgres@postgres:5432/collabute}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
     env_file:
       - ../collabute-communication-service/.env
     networks:
       - collabute-local
-    depends_on:
-      postgres:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3002/healthz"]
       interval: 30s
       timeout: 10s
       retries: 3
 
-  postgres:
-    image: pgvector/pgvector:pg16
-    container_name: collabute-postgres-local
-    restart: unless-stopped
-    ports:
-      - "5432:5432"
-    environment:
-      - POSTGRES_DB=collabute
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
-    volumes:
-      - postgres-local-data:/var/lib/postgresql/data
-    networks:
-      - collabute-local
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
-  redis:
-    image: redis:7-alpine
-    container_name: collabute-redis-local
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis-local-data:/data
-    networks:
-      - collabute-local
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
-
 networks:
   collabute-local:
     driver: bridge
-
-volumes:
-  postgres-local-data:
-    driver: local
-  redis-local-data:
-    driver: local

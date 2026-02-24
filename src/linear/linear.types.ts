@@ -200,7 +200,15 @@ export interface AgentChatRequest {
 
 // Chat stream events from meeting service
 export interface ChatStreamEvent {
-  type: 'chunk' | 'tool_call' | 'tool_result' | 'done' | 'error';
+  type:
+    | 'chunk'
+    | 'tool_call'
+    | 'tool_result'
+    | 'done'
+    | 'error'
+    | 'retrieval_summary'
+    | 'sources_used'
+    | 'fallback_used';
   content?: string;
   toolName?: string;
   toolArgs?: Record<string, unknown>;

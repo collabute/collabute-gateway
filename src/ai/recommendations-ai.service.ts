@@ -78,8 +78,7 @@ export class RecommendationsAiService {
   async generateRecommendations(
     dto: GenerateRecommendationsDto,
   ): Promise<GeneratedRecommendation[]> {
-    const gateway = this.aiService.getGateway();
-    if (!gateway) {
+    if (!this.aiService.getGateway()) {
       this.logger.warn('AI service not available');
       return [];
     }
@@ -89,7 +88,16 @@ export class RecommendationsAiService {
 
     try {
       const { output } = await generateText({
-        model: gateway.languageModel(RECOMMENDATION_MODEL),
+        model: this.aiService.getLanguageModel(RECOMMENDATION_MODEL, {
+          traceId: `recommendations_${dto.organizationId}_${Date.now()}`,
+          groups: { organization: dto.organizationId },
+          privacyMode: true,
+          properties: {
+            aiSurface: 'gateway-recommendations',
+            insightsCount: dto.insights.length,
+            feedbackCount: dto.feedback.length,
+          },
+        }),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

@@ -9,6 +9,10 @@ import { eq, count, and } from 'drizzle-orm';
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 import { OnboardingService } from '@/onboarding/onboarding.service';
 
+interface LoginStatePayload {
+  return_to?: string;
+}
+
 @Controller('api/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -143,13 +147,45 @@ export class AuthController {
     return this.getSession(request, response);
   }
 
+  @Get('login')
+  @Public()
+  async login(@Req() request: Request, @Res() response: Response) {
+    const params = new URLSearchParams();
+    const returnTo = this.coerceQueryString(
+      request.query.redirect,
+      this.coerceQueryString(request.query.return_to),
+    );
+    const organizationId = this.coerceQueryString(request.query.organization_id);
+
+    if (returnTo) {
+      params.set('return_to', returnTo);
+    }
+    if (organizationId) {
+      params.set('organization_id', organizationId);
+    }
+
+    const loginPath = params.size ? `/api/auth/desktop/login?${params.toString()}` : '/api/auth/desktop/login';
+    return response.redirect(loginPath);
+  }
+
+  @Get('callback')
+  @Public()
+  async callback(@Req() request: Request, @Res() response: Response) {
+    return this.desktopCallback(request, response);
+  }
+
   @Get('desktop/login')
   @Public()
   async desktopLogin(@Req() request: Request, @Res() response: Response) {
     const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
     const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
     const redirectUri = `${appUrl}/api/auth/desktop/callback`;
-    const organizationId = request.query.organization_id as string | undefined;
+    const organizationId = this.coerceQueryString(request.query.organization_id);
+    const requestedReturnTo = this.coerceQueryString(
+      request.query.return_to,
+      this.coerceQueryString(request.query.redirect),
+    );
+    const sanitizedReturnTo = this.sanitizeReturnTo(requestedReturnTo, request);
 
     if (!workosClientId) {
       this.logger.error('WORKOS_CLIENT_ID not configured');
@@ -169,6 +205,10 @@ export class AuthController {
       authUrl.searchParams.set('organization_id', organizationId);
     }
 
+    if (sanitizedReturnTo) {
+      authUrl.searchParams.set('state', this.encodeLoginState({ return_to: sanitizedReturnTo }));
+    }
+
     return response.redirect(authUrl.toString());
   }
 
@@ -176,14 +216,31 @@ export class AuthController {
   @Public()
   async desktopCallback(@Req() request: Request, @Res() response: Response) {
     const { code, error, error_description } = request.query;
+    const state = this.coerceQueryString(request.query.state);
+    const loginState = this.decodeLoginState(state);
+    const returnTo = this.sanitizeReturnTo(loginState?.return_to, request);
 
     if (error) {
       this.logger.error(`Desktop auth error: ${error} - ${error_description}`);
+      if (returnTo) {
+        const redirectUrl = this.withQuery(returnTo, {
+          auth_error: String(error),
+          auth_error_description: String(error_description || 'Authentication failed'),
+        });
+        return response.redirect(redirectUrl);
+      }
       const errorUrl = `collabute://auth/callback?error=${error}&message=${encodeURIComponent(String(error_description || 'Authentication failed'))}`;
       return response.redirect(errorUrl);
     }
 
     if (!code) {
+      if (returnTo) {
+        const redirectUrl = this.withQuery(returnTo, {
+          auth_error: 'no_code',
+          auth_error_description: 'No authorization code received',
+        });
+        return response.redirect(redirectUrl);
+      }
       const errorUrl =
         'collabute://auth/callback?error=no_code&message=No authorization code received';
       return response.redirect(errorUrl);
@@ -212,6 +269,13 @@ export class AuthController {
       if (!tokenResponse.ok) {
         const errorData = await tokenResponse.text();
         this.logger.error(`WorkOS token exchange failed: ${errorData}`);
+        if (returnTo) {
+          const redirectUrl = this.withQuery(returnTo, {
+            auth_error: 'token_exchange_failed',
+            auth_error_description: 'Failed to authenticate',
+          });
+          return response.redirect(redirectUrl);
+        }
         const errorUrl =
           'collabute://auth/callback?error=token_exchange_failed&message=Failed to authenticate';
         return response.redirect(errorUrl);
@@ -257,7 +321,7 @@ export class AuthController {
 
           // If user has an org but token doesn't have org_id, redirect to re-auth
           if (!tokenHasOrgId) {
-            const reAuthUrl = `${appUrl}/api/auth/desktop/login?organization_id=${organizationId}`;
+            const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo);
             return response.redirect(reAuthUrl);
           }
         } else {
@@ -283,7 +347,7 @@ export class AuthController {
 
             // Membership was created after token issuance, so request an org-scoped token.
             if (!tokenHasOrgId) {
-              const reAuthUrl = `${appUrl}/api/auth/desktop/login?organization_id=${organizationId}`;
+              const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo);
               return response.redirect(reAuthUrl);
             }
           }
@@ -332,6 +396,11 @@ export class AuthController {
 
       const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
+      if (returnTo) {
+        this.setSessionCookie(response, tokenData.access_token);
+        return response.redirect(returnTo);
+      }
+
       // URL-encode tokens to prevent deep link parsing issues
       let successUrl = `collabute://auth/callback?token=${encodeURIComponent(tokenData.access_token)}&user=${encodedUser}`;
 
@@ -345,6 +414,13 @@ export class AuthController {
       return response.redirect(successUrl);
     } catch (err) {
       this.logger.error('Desktop callback error:', err);
+      if (returnTo) {
+        const redirectUrl = this.withQuery(returnTo, {
+          auth_error: 'callback_failed',
+          auth_error_description: 'Authentication callback failed',
+        });
+        return response.redirect(redirectUrl);
+      }
       const errorUrl =
         'collabute://auth/callback?error=callback_failed&message=Authentication callback failed';
       return response.redirect(errorUrl);
@@ -354,6 +430,12 @@ export class AuthController {
   @Get('logout')
   @Public()
   async logout(@Res() response: Response) {
+    response.clearCookie('wos-session', {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: this.configService.isProduction,
+    });
     return response.json({ success: true });
   }
 
@@ -544,5 +626,149 @@ export class AuthController {
         message: 'Failed to refresh token',
       });
     }
+  }
+
+  private buildReAuthUrl(appUrl: string, organizationId: string, returnTo?: string): string {
+    const query = new URLSearchParams({ organization_id: organizationId });
+    if (returnTo) {
+      query.set('return_to', returnTo);
+    }
+    return `${appUrl}/api/auth/desktop/login?${query.toString()}`;
+  }
+
+  private setSessionCookie(response: Response, accessToken: string): void {
+    const ttlMs = this.extractTokenTtlMs(accessToken);
+
+    response.cookie('wos-session', accessToken, {
+      httpOnly: true,
+      secure: this.configService.isProduction,
+      sameSite: 'lax',
+      path: '/',
+      ...(ttlMs ? { maxAge: ttlMs } : {}),
+    });
+  }
+
+  private extractTokenTtlMs(token: string): number | undefined {
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return undefined;
+
+      const payloadBase64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payload = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf-8')) as {
+        exp?: number;
+      };
+
+      if (!payload.exp) return undefined;
+      const ttlMs = payload.exp * 1000 - Date.now();
+      if (ttlMs <= 0) return undefined;
+      return ttlMs;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private encodeLoginState(payload: LoginStatePayload): string {
+    return Buffer.from(JSON.stringify(payload)).toString('base64url');
+  }
+
+  private decodeLoginState(state: string | undefined): LoginStatePayload | null {
+    if (!state) return null;
+
+    try {
+      const parsed = JSON.parse(Buffer.from(state, 'base64url').toString('utf-8')) as LoginStatePayload;
+      if (!parsed || typeof parsed !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private sanitizeReturnTo(
+    candidate: string | undefined,
+    request: Request,
+  ): string | undefined {
+    if (!candidate) return undefined;
+    const trimmed = candidate.trim();
+    if (!trimmed) return undefined;
+
+    if (trimmed.startsWith('/')) {
+      return trimmed;
+    }
+
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      this.logger.warn(`Discarded invalid return_to URL: ${trimmed}`);
+      return undefined;
+    }
+
+    const allowedOrigins = this.allowedReturnOrigins(request);
+    if (!allowedOrigins.has(url.origin)) {
+      this.logger.warn(`Discarded untrusted return_to origin: ${url.origin}`);
+      return undefined;
+    }
+
+    return url.toString();
+  }
+
+  private allowedReturnOrigins(request: Request): Set<string> {
+    const origins = new Set<string>();
+
+    const appUrl = this.configService.get('APP_URL');
+    const frontendUrl = this.configService.get('FRONTEND_URL');
+    const landingUrl = this.configService.get('LANDING_URL');
+
+    [appUrl, frontendUrl, landingUrl]
+      .filter((value): value is string => Boolean(value))
+      .forEach((value) => {
+        try {
+          origins.add(new URL(value).origin);
+        } catch {
+          // ignore malformed env values
+        }
+      });
+
+    const host = request.get('host');
+    if (host) {
+      const forwardedProtoRaw = request.headers['x-forwarded-proto'];
+      const forwardedProto = Array.isArray(forwardedProtoRaw)
+        ? forwardedProtoRaw[0]
+        : forwardedProtoRaw?.split(',')[0];
+      const protocol = (forwardedProto || request.protocol || 'https').trim();
+      origins.add(`${protocol}://${host}`);
+    }
+
+    return origins;
+  }
+
+  private withQuery(baseUrl: string, params: Record<string, string>): string {
+    const url = new URL(baseUrl, 'http://localhost');
+    Object.entries(params).forEach(([key, value]) => {
+      url.searchParams.set(key, value);
+    });
+
+    if (baseUrl.startsWith('/')) {
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+
+    return url.toString();
+  }
+
+  private coerceQueryString(
+    value: unknown,
+    fallback?: string | undefined,
+  ): string | undefined {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+
+    if (Array.isArray(value) && typeof value[0] === 'string') {
+      const trimmed = value[0].trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+
+    return fallback;
   }
 }

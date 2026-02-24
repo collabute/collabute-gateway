@@ -134,6 +134,62 @@
       "when": 1771420000000,
       "tag": "0016_catch_up_all_environments",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1771526700000,
+      "tag": "0016_add_vercel_marketplace_linking",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1771510707136,
+      "tag": "0017_slim_jackpot",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1771697640000,
+      "tag": "0018_add_agent_access_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1771710660000,
+      "tag": "0019_add_agent_write_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1771711020000,
+      "tag": "0020_add_mcp_audit_logs",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1771720440000,
+      "tag": "0021_add_mcp_oauth_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1771733100000,
+      "tag": "0022_mcp_oauth_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1771709726806,
+      "tag": "0023_slow_sebastian_shaw",
+      "breakpoints": true
     }
   ]
 }

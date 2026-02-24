@@ -71,6 +71,11 @@ export class AuthGuard implements CanActivate {
         // Build minimal user context from headers (trusted internal service call)
         const email = (request.headers['x-user-email'] as string | undefined) ?? '';
         const name = (request.headers['x-user-name'] as string | undefined) ?? null;
+        if (!email) {
+          this.logger.warn(
+            `Internal auth request missing x-user-email header for user ${userId}, org ${organizationId}`,
+          );
+        }
         request.user = {
           id: userId,
           activeOrganizationId: organizationId,

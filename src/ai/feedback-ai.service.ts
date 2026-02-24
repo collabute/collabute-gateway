@@ -67,8 +67,7 @@ export class FeedbackAiService {
   }
 
   async extractInsights(dto: ExtractInsightsDto): Promise<ExtractedInsights> {
-    const gateway = this.aiService.getGateway();
-    if (!gateway) {
+    if (!this.aiService.getGateway()) {
       this.logger.warn('AI service not available, returning empty insights');
       return this.emptyInsights();
     }
@@ -78,7 +77,15 @@ export class FeedbackAiService {
 
     try {
       const { output } = await generateText({
-        model: gateway.languageModel(FEEDBACK_EXTRACTION_MODEL),
+        model: this.aiService.getLanguageModel(FEEDBACK_EXTRACTION_MODEL, {
+          traceId: `feedback_extract_${dto.organizationId}_${Date.now()}`,
+          groups: { organization: dto.organizationId },
+          privacyMode: true,
+          properties: {
+            aiSurface: 'gateway-feedback-insights',
+            sourceType: dto.sourceType,
+          },
+        }),
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

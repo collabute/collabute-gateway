@@ -122,6 +122,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       'CREATE INDEX message_expires IF NOT EXISTS FOR (m:Message) ON (m.expiresAt)',
       'CREATE INDEX feedback_org IF NOT EXISTS FOR (f:Feedback) ON (f.organizationId)',
       'CREATE INDEX feedback_source_type IF NOT EXISTS FOR (f:Feedback) ON (f.sourceType)',
+      `CREATE FULLTEXT INDEX memory_fulltext IF NOT EXISTS\n       FOR (n:Meeting|Decision|Topic|Task|Outcome|Feedback|TranscriptSegment)\n       ON EACH [n.title, n.summary, n.description, n.name, n.text]`,
     ];
 
     // Vector indexes for semantic search (1536 dims = text-embedding-3-large)
