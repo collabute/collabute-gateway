@@ -67,6 +67,10 @@ services:
       [
         "inngest",
         "dev",
+        "--log-level",
+        "error",
+        "--no-discovery",
+        "--no-poll",
         "-u",
         "http://meeting:3001/api/inngest",
         "-u",
