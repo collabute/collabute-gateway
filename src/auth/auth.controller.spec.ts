@@ -20,8 +20,10 @@ describe('AuthController (desktop org assignment)', () => {
       if (key === 'WORKOS_API_KEY') return 'test-api-key';
       if (key === 'WORKOS_CLIENT_ID') return 'test-client-id';
       if (key === 'APP_URL') return 'http://localhost:8080';
+      if (key === 'LANDING_URL') return 'https://collabute.ai';
       return '';
     }),
+    isProduction: false,
   };
 
   const onboardingServiceMock = {
@@ -104,6 +106,91 @@ describe('AuthController (desktop org assignment)', () => {
     expect(redirectMock).toHaveBeenCalledWith(
       'http://localhost:8080/api/auth/desktop/login?organization_id=org-domain-acme',
     );
+  });
+
+  it('maps /api/auth/login redirect param to desktop login return_to', async () => {
+    const request = {
+      query: { redirect: 'https://collabute.ai/share/abc123' },
+    } as unknown as Request;
+
+    const redirectMock = jest.fn();
+    const response = {
+      redirect: redirectMock,
+    } as unknown as Response;
+
+    await controller.login(request, response);
+
+    expect(redirectMock).toHaveBeenCalledWith(
+      '/api/auth/desktop/login?return_to=https%3A%2F%2Fcollabute.ai%2Fshare%2Fabc123',
+    );
+  });
+
+  it('sets wos-session cookie and redirects back to return_to during browser callback flow', async () => {
+    const accessToken = createJwt({ sub: 'workos-user-3', org_id: 'org-web' });
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: accessToken,
+        user: {
+          id: 'workos-user-3',
+          email: 'web@acme.com',
+          first_name: 'Web',
+          last_name: 'User',
+        },
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const membershipsApiMock = {
+      autoPagination: jest.fn().mockResolvedValue([{ organizationId: 'org-web', organizationName: 'Web Org' }]),
+    };
+    const listMembershipsMock = jest.fn().mockResolvedValue(membershipsApiMock);
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships = listMembershipsMock;
+
+    const controllerWithPrivateMethods = controller as unknown as {
+      checkOnboardingStatus: (
+        userId: string,
+        organizationId: string | null,
+        userInfo?: { email: string; name: string | null; image: string | null },
+      ) => Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }>;
+    };
+    jest
+      .spyOn(controllerWithPrivateMethods, 'checkOnboardingStatus')
+      .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
+
+    const state = Buffer.from(
+      JSON.stringify({ return_to: '/api/mcp/oauth/authorize?client_id=abc' }),
+    ).toString('base64url');
+
+    const request = {
+      query: { code: 'desktop-auth-code', state },
+      headers: {},
+      get: jest.fn((name: string) => (name.toLowerCase() === 'host' ? 'localhost:8080' : undefined)),
+      protocol: 'http',
+    } as unknown as Request;
+
+    const redirectMock = jest.fn();
+    const cookieMock = jest.fn();
+    const response = {
+      redirect: redirectMock,
+      cookie: cookieMock,
+    } as unknown as Response;
+
+    await controller.desktopCallback(request, response);
+
+    expect(cookieMock).toHaveBeenCalledWith(
+      'wos-session',
+      accessToken,
+      expect.objectContaining({
+        httpOnly: true,
+        sameSite: 'lax',
+      }),
+    );
+    expect(redirectMock).toHaveBeenCalledWith('/api/mcp/oauth/authorize?client_id=abc');
   });
 
   it('keeps existing memberships as source of truth and skips domain auto-join', async () => {

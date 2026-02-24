@@ -3,6 +3,7 @@ import { ConfigService } from '@/config/config.service';
 import { RedisService } from '@/redis/redis.service';
 import OpenAI from 'openai';
 import crypto from 'crypto';
+import { PostHog } from 'posthog-node';
 
 const EMBEDDING_MODEL = 'text-embedding-3-large';
 const EMBEDDING_DIMENSIONS = 1536;
@@ -13,6 +14,7 @@ const CACHE_PREFIX = 'emb:';
 export class EmbeddingService {
   private readonly logger = new Logger(EmbeddingService.name);
   private readonly client: OpenAI | null;
+  private readonly posthogClient: PostHog | null;
 
   constructor(
     private readonly configService: ConfigService,
@@ -20,6 +22,15 @@ export class EmbeddingService {
   ) {
     const apiKey = this.configService.get('OPENAI_API_KEY') as string | undefined;
     this.client = apiKey ? new OpenAI({ apiKey }) : null;
+    const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as
+      | string
+      | undefined;
+    const posthogHost =
+      (this.configService.get('POSTHOG_HOST') as string | undefined) ??
+      'https://us.i.posthog.com';
+    this.posthogClient = posthogApiKey
+      ? new PostHog(posthogApiKey, { host: posthogHost })
+      : null;
 
     if (!this.client) {
       this.logger.warn('OPENAI_API_KEY not configured - embedding service disabled');
@@ -59,10 +70,22 @@ export class EmbeddingService {
     // Generate embeddings for uncached texts
     if (uncachedTexts.length > 0) {
       try {
+        const startedAt = Date.now();
         const response = await this.client.embeddings.create({
           model: EMBEDDING_MODEL,
           input: uncachedTexts,
           dimensions: EMBEDDING_DIMENSIONS,
+        });
+        this.posthogClient?.capture({
+          event: 'ai_embedding_batch_completed',
+          distinctId: 'system',
+          properties: {
+            aiSurface: 'gateway-context-graph-embedding',
+            model: EMBEDDING_MODEL,
+            dimensions: EMBEDDING_DIMENSIONS,
+            batchSize: uncachedTexts.length,
+            durationMs: Date.now() - startedAt,
+          },
         });
 
         // Map results back and cache
@@ -76,6 +99,17 @@ export class EmbeddingService {
         }
       } catch (error) {
         this.logger.error('Embedding generation failed', error);
+        this.posthogClient?.capture({
+          event: 'ai_embedding_batch_failed',
+          distinctId: 'system',
+          properties: {
+            aiSurface: 'gateway-context-graph-embedding',
+            model: EMBEDDING_MODEL,
+            dimensions: EMBEDDING_DIMENSIONS,
+            batchSize: uncachedTexts.length,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
         throw error;
       }
     }

@@ -30,7 +30,11 @@ COPY --from=builder /app/node_modules ./node_modules
 # Copy bundled application from builder stage
 COPY --from=builder /app/dist ./dist
 
-
+# Copy migration files (needed for startup migrations)
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/scripts ./scripts
+RUN chmod +x /app/scripts/start.sh
+COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
 
 # Railway uses PORT env var, default to 8080
 ENV PORT=8080
@@ -38,4 +42,4 @@ EXPOSE 8080
 
 # Start the bundled application with migrations
 # Railway's startCommand in railway.json will override this if specified
-CMD ["bun", "run", "dist/main.js"]
+CMD ["bun", "run", "start:prod"]

@@ -50,6 +50,8 @@ export const ConfigSchema = z.object({
 
   // AI Gateway (for AI service calls)
   AI_GATEWAY_API_KEY: z.string().optional(),
+  POSTHOG_PROJECT_API_KEY: z.string().optional(),
+  POSTHOG_HOST: z.string().url().optional(),
 
   // S3 Storage (for file uploads)
   S3_ENDPOINT: z.string().url().optional(),
@@ -62,12 +64,38 @@ export const ConfigSchema = z.object({
   // API URL (for external API calls)
   API_URL: z.string().url().optional(),
 
+  // MCP OAuth (interactive auth for MCP clients)
+  MCP_OAUTH_ISSUER: z.string().url().optional(),
+  MCP_OAUTH_JWT_SECRET: z.string().min(32).optional(),
+  MCP_OAUTH_AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
+  MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+  MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  MCP_OAUTH_DEVICE_CODE_TTL_SECONDS: z.coerce.number().int().min(120).max(1800).default(600),
+  MCP_AUDIT_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+
   // Token encryption (shared with task-service — must use same key)
   ENCRYPTION_KEY: z.string().min(32),
 
   // Linear OAuth (shared between user integration and agent)
   LINEAR_CLIENT_ID: z.string().optional(),
   LINEAR_CLIENT_SECRET: z.string().optional(),
+
+  // Vercel OAuth (org-level integration)
+  VERCEL_CLIENT_ID: z.string().optional(),
+  VERCEL_CLIENT_SECRET: z.string().optional(),
+  VERCEL_OAUTH_REDIRECT_URI: z.string().url().optional(),
+  VERCEL_OAUTH_SCOPES: z.string().optional(),
+  VERCEL_INTEGRATION_SLUG: z.string().optional(),
+  VERCEL_MARKETPLACE_LINKING_ENABLED: z
+    .union([z.string(), z.boolean()])
+    .optional()
+    .transform((value) => {
+      if (typeof value === 'boolean') return value;
+      if (!value) return false;
+      const normalized = value.trim().toLowerCase();
+      return ['1', 'true', 'yes', 'on'].includes(normalized);
+    }),
+  VERCEL_PENDING_LINK_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(600),
 
   // Stripe Billing
   STRIPE_SECRET_KEY: z.string().min(1).optional(),

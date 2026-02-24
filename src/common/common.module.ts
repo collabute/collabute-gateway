@@ -11,9 +11,10 @@ import { RoutingModule } from '@/routing/routing.module';
 @Module({
   imports: [SessionModule, RoutingModule],
   providers: [
+    AuthGuard,
     {
       provide: APP_GUARD,
-      useClass: AuthGuard,
+      useExisting: AuthGuard,
     },
     {
       provide: APP_FILTER,
@@ -28,5 +29,6 @@ import { RoutingModule } from '@/routing/routing.module';
       useClass: LoggingInterceptor,
     },
   ],
+  exports: [AuthGuard],
 })
 export class CommonModule {}

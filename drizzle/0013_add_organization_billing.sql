@@ -13,11 +13,13 @@ CREATE TABLE IF NOT EXISTS "organization_billing" (
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
+    SELECT 1
+    FROM pg_constraint
     WHERE conname = 'organization_billing_organization_id_organization_id_fk'
   ) THEN
-    ALTER TABLE "organization_billing" ADD CONSTRAINT "organization_billing_organization_id_organization_id_fk"
-    FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+    ALTER TABLE "organization_billing"
+      ADD CONSTRAINT "organization_billing_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
   END IF;
 END $$;
 --> statement-breakpoint

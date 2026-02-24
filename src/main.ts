@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
-import { json, Request, Response, NextFunction } from 'express';
+import { json, Request, Response, NextFunction, urlencoded } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { loadEnv } from './config/env';
@@ -31,6 +31,9 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const wsProxyService = app.get(WebSocketProxyService);
+
+  // OAuth token/device endpoints often use application/x-www-form-urlencoded.
+  app.use('/api/mcp/oauth', urlencoded({ extended: false, limit: '20kb' }));
 
   // JSON body parser with route-specific limits
   // Default limit is conservative to prevent memory exhaustion attacks

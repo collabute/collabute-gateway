@@ -10,7 +10,7 @@ Internet
     ▼
 ┌─────────────────────────────────────────────────────────┐
 │  API Gateway (Public)                                   │
-│  https://api.collabute.com                              │
+│  https://api.collabute.ai                              │
 │  - Authentication (WorkOS)                              │
 │  - Session validation                                   │
 │  - Request routing                                      │
@@ -68,7 +68,7 @@ Or connect your GitHub repository to Railway for automatic deployments.
 
 | Service       | Public Domain           | Private Network |
 | ------------- | ----------------------- | --------------- |
-| Gateway       | `api.collabute.com`     | Yes             |
+| Gateway       | `api.collabute.ai`     | Yes             |
 | Meeting       | None (remove if exists) | Yes             |
 | Task          | None (remove if exists) | Yes             |
 | Communication | None (remove if exists) | Yes             |
@@ -113,7 +113,7 @@ COMMUNICATION_SERVICE_URL=http://collabute-communication-service.railway.interna
 
 # Application URLs
 FRONTEND_URL=https://app.collabute.com
-APP_URL=https://api.collabute.com
+APP_URL=https://api.collabute.ai
 
 # Logging
 LOG_LEVEL=info
@@ -124,7 +124,7 @@ LOG_LEVEL=info
 ### 5. Configure Custom Domain (Optional)
 
 1. Go to Gateway service → Settings → Public Networking
-2. Add custom domain: `api.collabute.com`
+2. Add custom domain: `api.collabute.ai`
 3. Configure DNS records as instructed by Railway
 4. Enable HTTPS (automatic with Railway)
 
@@ -133,8 +133,8 @@ LOG_LEVEL=info
 In your WorkOS dashboard, add the production redirect URIs:
 
 ```
-https://api.collabute.com/api/auth/callback
-https://api.collabute.com/api/auth/desktop/callback
+https://api.collabute.ai/api/auth/callback
+https://api.collabute.ai/api/auth/desktop/callback
 collabute://auth/callback
 ```
 
@@ -144,11 +144,11 @@ collabute://auth/callback
 
 ```bash
 # Simple health check
-curl https://api.collabute.com/healthz
+curl https://api.collabute.ai/healthz
 # Response: {"status":"ok"}
 
 # Detailed health check
-curl https://api.collabute.com/gateway-health
+curl https://api.collabute.ai/gateway-health
 # Response:
 # {
 #   "status": "healthy",
@@ -169,7 +169,7 @@ curl https://api.collabute.com/gateway-health
 ### Test Authenticated Request
 
 ```bash
-curl https://api.collabute.com/api/meetings \
+curl https://api.collabute.ai/api/meetings \
   -H "Authorization: Bearer <your_access_token>" \
   -H "Content-Type: application/json"
 ```
@@ -181,7 +181,7 @@ curl https://api.collabute.com/api/meetings \
 ```typescript
 // config.ts
 export const API_URL =
-  process.env.NODE_ENV === 'production' ? 'https://api.collabute.com' : 'http://localhost:8080';
+  process.env.NODE_ENV === 'production' ? 'https://api.collabute.ai' : 'http://localhost:8080';
 
 // All API calls go through the gateway
 const response = await fetch(`${API_URL}/api/meetings`, {
@@ -196,7 +196,7 @@ const response = await fetch(`${API_URL}/api/meetings`, {
 
 ```env
 # .env.production
-COLLABUTE_API_URL=https://api.collabute.com
+COLLABUTE_API_URL=https://api.collabute.ai
 ```
 
 ## Route Mapping

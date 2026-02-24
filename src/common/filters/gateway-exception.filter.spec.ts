@@ -162,4 +162,51 @@ describe('GatewayExceptionFilter', () => {
       );
     });
   });
+
+  it('should passthrough OAuth error payloads for MCP OAuth routes', () => {
+    mockRequest.url = '/api/mcp/oauth/token';
+    const exception = new HttpException(
+      {
+        error: 'invalid_grant',
+        error_description: 'Invalid refresh token',
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(400);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      error: 'invalid_grant',
+      error_description: 'Invalid refresh token',
+    });
+  });
+
+  it('should keep default wrapper for non-MCP OAuth routes', () => {
+    mockRequest.url = '/api/not-mcp';
+    const exception = new HttpException(
+      {
+        error: 'invalid_grant',
+        error_description: 'Invalid refresh token',
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(400);
+    expect(mockResponse.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'Http Exception',
+          details: undefined,
+        },
+        path: '/api/not-mcp',
+      }),
+    );
+  });
 });
