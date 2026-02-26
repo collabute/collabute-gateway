@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { eq, and, desc, sql } from 'drizzle-orm';
+import { count, eq, and, desc, inArray } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { userNotifications } from '@/database/schema';
 import type {
@@ -64,11 +64,11 @@ export class InboxService {
     const db = this.drizzle.db;
 
     const [result] = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: count() })
       .from(userNotifications)
       .where(and(eq(userNotifications.userId, userId), eq(userNotifications.read, false)));
 
-    return result?.count ?? 0;
+    return Number(result?.count ?? 0);
   }
 
   async markAsRead(userId: string, notificationIds: string[]): Promise<number> {
@@ -83,7 +83,7 @@ export class InboxService {
       .where(
         and(
           eq(userNotifications.userId, userId),
-          sql`${userNotifications.id} = ANY(${notificationIds})`,
+          inArray(userNotifications.id, notificationIds),
         ),
       );
 
