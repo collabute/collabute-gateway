@@ -28,8 +28,10 @@ export class VercelController {
   @Get('oauth/url')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
   async getOAuthUrl(@CurrentUser() user: RequestUser): Promise<{ url: string }> {
-    if (!this.oauthService.isConfigured()) {
-      throw new BadRequestException('Vercel integration is not configured');
+    const missing = this.oauthService.getMissingConfiguration();
+    if (missing.length > 0) {
+      const details = missing.length > 0 ? ` Missing: ${missing.join(', ')}` : '';
+      throw new BadRequestException(`Vercel integration is not configured.${details}`);
     }
 
     const organizationId = user.activeOrganizationId;

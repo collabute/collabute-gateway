@@ -31,6 +31,7 @@ export class GatewayController {
 
   private isPremiumPath(path: string): boolean {
     return (
+      /^\/api\/linear(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
       /^\/api\/vercel(?:\/|$)/i.test(path) ||
       /^\/api\/suggestions(?:\/|$)/i.test(path) ||

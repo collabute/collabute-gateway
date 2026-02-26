@@ -59,8 +59,8 @@ export class VercelOAuthService {
     private readonly tokenEncryption: TokenEncryptionService,
     private readonly permissionsService: PermissionsService,
   ) {
-    this.clientId = this.configService.get('VERCEL_CLIENT_ID') ?? '';
-    this.clientSecret = this.configService.get('VERCEL_CLIENT_SECRET') ?? '';
+    this.clientId = (this.configService.get('VERCEL_CLIENT_ID') ?? '').trim();
+    this.clientSecret = (this.configService.get('VERCEL_CLIENT_SECRET') ?? '').trim();
     const internalServiceKey = this.configService.get('INTERNAL_SERVICE_KEY');
     if (this.clientId && this.clientSecret && !internalServiceKey) {
       throw new Error('INTERNAL_SERVICE_KEY is required when Vercel OAuth is enabled');
@@ -81,6 +81,14 @@ export class VercelOAuthService {
 
   isConfigured(): boolean {
     return Boolean(this.clientId && this.clientSecret);
+  }
+
+  getMissingConfiguration(): string[] {
+    const missing: string[] = [];
+    if (!this.clientId) missing.push('VERCEL_CLIENT_ID');
+    if (!this.clientSecret) missing.push('VERCEL_CLIENT_SECRET');
+    if (this.integrationSlug.length === 0) missing.push('VERCEL_INTEGRATION_SLUG');
+    return missing;
   }
 
   isMarketplaceLinkingEnabled(): boolean {

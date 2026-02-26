@@ -80,17 +80,27 @@ export class GoogleOAuthController {
       // Exchange code for tokens (redirectUri must match the one used in auth request)
       const tokens = await this.googleOAuth.exchangeCode(body.code, body.redirectUri);
 
-      // Get user info to store the email
-      const userInfo = await this.googleOAuth.getUserInfo(tokens.access_token);
+      let email: string | undefined;
+
+      // User profile scopes are optional for this integration.
+      // If unavailable, continue connecting with calendar read-only access.
+      try {
+        const userInfo = await this.googleOAuth.getUserInfo(tokens.access_token);
+        email = userInfo.email;
+      } catch (error) {
+        this.logger.warn(
+          `Google user info unavailable for user ${user.id}; continuing without email: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
 
       // Save tokens
-      await this.googleOAuth.saveTokens(user.id, tokens, userInfo.email);
+      await this.googleOAuth.saveTokens(user.id, tokens, email);
 
       this.logger.log(`Successfully connected Google account for user ${user.id}`);
 
       return {
         success: true,
-        email: userInfo.email,
+        email,
       };
     } catch (error) {
       this.logger.error(`OAuth callback failed for user ${user.id}:`, error);

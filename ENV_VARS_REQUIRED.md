@@ -58,6 +58,15 @@ These have defaults or are only needed for specific features:
 - `GOOGLE_CLIENT_ID` - Google OAuth client ID
 - `GOOGLE_CLIENT_SECRET` - Google OAuth client secret
 
+#### Vercel OAuth (optional - required for Vercel integration)
+- `VERCEL_CLIENT_ID` - Vercel OAuth client ID
+- `VERCEL_CLIENT_SECRET` - Vercel OAuth client secret
+- `VERCEL_INTEGRATION_SLUG` - Marketplace integration slug used for install URL generation
+- `VERCEL_OAUTH_REDIRECT_URI` - Optional callback override (defaults to `${APP_URL}/api/vercel/oauth/callback`)
+- `VERCEL_MARKETPLACE_LINKING_ENABLED` - Optional flag for pending-link claim flow (`true`/`false`)
+- `VERCEL_PENDING_LINK_TTL_SECONDS` - Optional pending-link TTL in seconds (default: `600`)
+- `INTERNAL_SERVICE_KEY` - Required (min 32 chars) when Vercel OAuth is enabled
+
 #### Redis (optional - only if using Redis features)
 - `REDIS_URL` - Redis connection URL
 
