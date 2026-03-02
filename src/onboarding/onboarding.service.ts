@@ -5,6 +5,7 @@ import { ConfigService } from '@/config/config.service';
 import { UserActionService } from '@/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 import { ReferralService } from '@/referral/referral.service';
+import { PosthogAnalyticsService } from '@/ai';
 import { user, organization, member, createId } from '@/database/schema';
 import { eq, and, sql } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
@@ -41,6 +42,7 @@ export class OnboardingService {
     private readonly userActionService: UserActionService,
     private readonly jitProvisioning: JITProvisioningService,
     private readonly referralService: ReferralService,
+    private readonly posthogAnalytics: PosthogAnalyticsService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -125,6 +127,17 @@ export class OnboardingService {
     }
 
     this.logger.log(`Onboarding completed for user ${userId}`);
+    this.posthogAnalytics.capture({
+      event: 'User_Signed_Up',
+      distinctId: updatedUser.id,
+      groups: { organization: orgData.id },
+      properties: {
+        userId: updatedUser.id,
+        organizationId: orgData.id,
+        email: updatedUser.email,
+        name: updatedUser.name ?? name,
+      },
+    });
 
     return {
       success: true,
@@ -180,6 +193,17 @@ export class OnboardingService {
     );
 
     this.logger.log(`Personal onboarding completed for user ${userId}`);
+    this.posthogAnalytics.capture({
+      event: 'User_Signed_Up',
+      distinctId: updatedUser.id,
+      groups: { organization: organizationId },
+      properties: {
+        userId: updatedUser.id,
+        organizationId,
+        email: updatedUser.email,
+        name: updatedUser.name ?? name,
+      },
+    });
 
     return { success: true };
   }

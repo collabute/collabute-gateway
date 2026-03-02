@@ -190,6 +190,13 @@
       "when": 1771709726806,
       "tag": "0023_slow_sebastian_shaw",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1772323200000,
+      "tag": "0025_add_slack_proactive_durability",
+      "breakpoints": true
     }
   ]
 }

@@ -125,8 +125,8 @@ export class GatewayController {
       }
     }
 
-    // Check canUseIntegration for Slack status/config routes proxied to communication service
-    if (user && /^\/api\/slack\/(status|channels|suggestions)/i.test(path)) {
+    // Check canUseIntegration for Slack routes proxied to communication service
+    if (user && /^\/api\/slack(?:\/|$)/i.test(path)) {
       if (organizationId) {
         const canUse = await this.permissionsService.canUseIntegration(
           {
