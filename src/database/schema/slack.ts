@@ -258,6 +258,68 @@ export const slackSuggestionsRelations = relations(slackSuggestions, ({ one }) =
   }),
 }));
 
+// Durable dedupe/throttle markers for proactive Slack features.
+export const slackProactiveMarkers = pgTable(
+  'slack_proactive_markers',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id').notNull(),
+    proactiveType: text('proactive_type').notNull(),
+    contextId: text('context_id').notNull(),
+    recipientId: text('recipient_id').notNull(),
+    lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({
+    uniqueMarker: unique('slack_proactive_markers_unique').on(
+      table.organizationId,
+      table.proactiveType,
+      table.contextId,
+      table.recipientId,
+    ),
+    expiresIdx: index('slack_proactive_markers_expires_idx').on(table.expiresAt),
+  }),
+);
+
+// Sent recap linkage for no-response follow-up generation.
+export const slackProactiveFollowups = pgTable(
+  'slack_proactive_followups',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id').notNull(),
+    originSuggestionId: text('origin_suggestion_id').notNull(),
+    originMessageId: text('origin_message_id').notNull(),
+    originChannelId: text('origin_channel_id').notNull(),
+    originMessageTs: text('origin_message_ts').notNull(),
+    recipientId: text('recipient_id').notNull(),
+    recipientType: text('recipient_type').notNull(),
+    hasReply: boolean('has_reply').notNull().default(false),
+    lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }).notNull().defaultNow(),
+    followUpGeneratedAt: timestamp('follow_up_generated_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({
+    uniqueOrigin: unique('slack_proactive_followups_origin_unique').on(
+      table.organizationId,
+      table.originMessageId,
+    ),
+    replyIdx: index('slack_proactive_followups_reply_idx').on(
+      table.organizationId,
+      table.hasReply,
+      table.lastCheckedAt,
+    ),
+  }),
+);
+
 // Dead letter table for failed suggestion processing
 export const suggestionFailures = pgTable(
   'suggestion_failures',
