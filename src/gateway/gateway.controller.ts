@@ -40,6 +40,19 @@ export class GatewayController {
     );
   }
 
+  /**
+   * Temporary bypass: Linear integration setup + task sync paths should not be
+   * blocked by subscription paywall while rollout is in progress.
+   */
+  private isLinearSubscriptionBypassPath(path: string): boolean {
+    return (
+      /^\/api\/linear(?:\/|$)/i.test(path) ||
+      /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
+      /^\/api\/tasks(?:\/|$)/i.test(path) ||
+      /^\/api\/suggestions(?:\/|$)/i.test(path)
+    );
+  }
+
   private isMeetingUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
     return /^\/api\/meetings\/quick-start$/i.test(path) || /^\/api\/meetings$/i.test(path);
@@ -85,7 +98,11 @@ export class GatewayController {
       if (!isExempt) {
         entitlement = await this.entitlementService.getEntitlement(organizationId);
 
-        if (this.isPremiumPath(path) && !entitlement.gates.canUsePremiumIntegrations) {
+        if (
+          this.isPremiumPath(path) &&
+          !this.isLinearSubscriptionBypassPath(path) &&
+          !entitlement.gates.canUsePremiumIntegrations
+        ) {
           this.throwSubscriptionForbidden(
             'PREMIUM_FEATURE_REQUIRES_SUBSCRIPTION',
             'This feature is part of paid plans. Start your free trial to continue.',
