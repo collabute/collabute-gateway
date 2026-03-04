@@ -28,13 +28,19 @@ export class McpAuthGuard implements CanActivate {
 
     if (!authorization?.startsWith('Bearer ')) {
       response.setHeader('WWW-Authenticate', this.oauthService.getBearerAuthenticateHeader());
-      throw new UnauthorizedException('Missing bearer token');
+      throw new UnauthorizedException({
+        error: 'invalid_token',
+        error_description: 'Missing bearer token',
+      });
     }
 
     const token = authorization.slice('Bearer '.length).trim();
     if (!token) {
       response.setHeader('WWW-Authenticate', this.oauthService.getBearerAuthenticateHeader());
-      throw new UnauthorizedException('Missing bearer token');
+      throw new UnauthorizedException({
+        error: 'invalid_token',
+        error_description: 'Missing bearer token',
+      });
     }
 
     const auth = await this.authenticateOAuth(token, response);
@@ -65,10 +71,9 @@ export class McpAuthGuard implements CanActivate {
       );
       response.setHeader('WWW-Authenticate', this.oauthService.getBearerAuthenticateHeader());
       throw new UnauthorizedException({
-        message: 'Invalid bearer token',
         error: 'invalid_token',
-        hint:
-          'Authenticate via OAuth authorization code (PKCE) or device flow: /api/mcp/oauth/authorize, /api/mcp/oauth/device/start, /api/mcp/oauth/token',
+        error_description:
+          'Invalid bearer token. Authenticate via OAuth authorization code (PKCE) or device flow.',
       });
     }
   }

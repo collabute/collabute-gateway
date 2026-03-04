@@ -34,10 +34,9 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const exceptionResponse = exception.getResponse();
       if (
-        this.isMcpOAuthRoute(request.url) &&
+        this.shouldPassthroughMcpErrorPayload(request.url, exceptionResponse) &&
         typeof exceptionResponse === 'object' &&
-        exceptionResponse !== null &&
-        typeof (exceptionResponse as Record<string, unknown>).error === 'string'
+        exceptionResponse !== null
       ) {
         if (status >= 500) {
           this.logger.error(
@@ -124,5 +123,30 @@ export class GatewayExceptionFilter implements ExceptionFilter {
 
   private isMcpOAuthRoute(path: string): boolean {
     return path.startsWith('/api/mcp/oauth') || path.startsWith('/api/mcp/.well-known/');
+  }
+
+  private isMcpRoute(path: string): boolean {
+    return path === '/api/mcp' || path.startsWith('/api/mcp/');
+  }
+
+  private shouldPassthroughMcpErrorPayload(path: string, payload: unknown): boolean {
+    if (!payload || typeof payload !== 'object') return false;
+
+    const response = payload as Record<string, unknown>;
+
+    // OAuth-compliant error payloads.
+    if (
+      (this.isMcpOAuthRoute(path) || this.isMcpRoute(path)) &&
+      typeof response.error === 'string'
+    ) {
+      return true;
+    }
+
+    // JSON-RPC error envelopes from /api/mcp handler.
+    if (this.isMcpRoute(path) && response.jsonrpc === '2.0' && typeof response.error === 'object') {
+      return true;
+    }
+
+    return false;
   }
 }

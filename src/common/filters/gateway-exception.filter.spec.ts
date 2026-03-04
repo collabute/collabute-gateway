@@ -183,6 +183,54 @@ describe('GatewayExceptionFilter', () => {
     });
   });
 
+  it('should passthrough OAuth error payloads for MCP main route', () => {
+    mockRequest.url = '/api/mcp';
+    const exception = new HttpException(
+      {
+        error: 'invalid_token',
+        error_description: 'Missing bearer token',
+      },
+      HttpStatus.UNAUTHORIZED,
+    );
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(401);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      error: 'invalid_token',
+      error_description: 'Missing bearer token',
+    });
+  });
+
+  it('should passthrough JSON-RPC envelopes for MCP main route', () => {
+    mockRequest.url = '/api/mcp';
+    const exception = new HttpException(
+      {
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32600,
+          message: 'Invalid JSON-RPC request',
+        },
+      },
+      HttpStatus.BAD_REQUEST,
+    );
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(400);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32600,
+        message: 'Invalid JSON-RPC request',
+      },
+    });
+  });
+
   it('should keep default wrapper for non-MCP OAuth routes', () => {
     mockRequest.url = '/api/not-mcp';
     const exception = new HttpException(
