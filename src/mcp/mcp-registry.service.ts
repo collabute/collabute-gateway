@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, gt, ilike, inArray, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/context-graph/services/memory-injector.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -10,7 +10,6 @@ import {
   meetingSummaries,
   members,
   slackMessageBuffer,
-  slackMessageThreads,
   slackSuggestions,
   slackWorkspaces,
   transcriptionSegments,
@@ -109,7 +108,13 @@ const integrationProposeActionArgsSchema = z.object({
   payload: z.record(z.string(), z.unknown()).optional(),
 });
 
-const meetingStatusSchema = z.enum(['SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED']);
+const meetingStatusSchema = z.enum([
+  'SCHEDULED',
+  'IN_PROGRESS',
+  'PROCESSING',
+  'COMPLETED',
+  'FAILED',
+]);
 const defaultRecentMeetingStatuses: Array<z.infer<typeof meetingStatusSchema>> = [
   'IN_PROGRESS',
   'PROCESSING',
@@ -281,330 +286,330 @@ export class McpRegistryService {
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
     const tools: McpToolDefinition[] = [
-        {
-          name: 'system.ping',
-          description:
-            'Health check for MCP connectivity and tenant resolution. Use first when troubleshooting MCP setup.',
-          inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-          annotations: {
-            title: 'System Ping',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
+      {
+        name: 'system.ping',
+        description:
+          'Health check for MCP connectivity and tenant resolution. Use first when troubleshooting MCP setup.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: {
+          title: 'System Ping',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
         },
-        {
-          name: 'memory.search',
-          description:
-            'Semantic memory retrieval across organization context. Best for broad historical context and decisions.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              query: { type: 'string' },
-              contextScope: { type: 'string', enum: ['home', 'meeting'] },
-              meetingId: { type: 'string' },
-              topK: { type: 'number' },
-            },
-            required: ['query'],
-            additionalProperties: false,
+      },
+      {
+        name: 'memory.search',
+        description:
+          'Semantic memory retrieval across organization context. Best for broad historical context and decisions.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            contextScope: { type: 'string', enum: ['home', 'meeting'] },
+            meetingId: { type: 'string' },
+            topK: { type: 'number' },
           },
-          annotations: {
-            title: 'Search Memory',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
+          required: ['query'],
+          additionalProperties: false,
         },
-        {
-          name: 'memory.get_bundle',
-          description:
-            'Build an intent-specific context bundle sized to token budget. Use after retrieval when preparing a grounded response.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              query: { type: 'string' },
-              intentType: { type: 'string' },
-              meetingId: { type: 'string' },
-              tokenBudget: { type: 'number' },
-            },
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Get Memory Bundle',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
+        annotations: {
+          title: 'Search Memory',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
         },
-        {
-          name: 'meeting.list_recent',
-          description:
-            'Deterministic recent-meeting discovery. Use before meeting.get for meeting-first workflows.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              limit: { type: 'number' },
-              since: { type: 'string', format: 'date-time' },
-              statuses: {
-                type: 'array',
-                items: {
-                  type: 'string',
-                  enum: ['SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED'],
-                },
+      },
+      {
+        name: 'memory.get_bundle',
+        description:
+          'Build an intent-specific context bundle sized to token budget. Use after retrieval when preparing a grounded response.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            intentType: { type: 'string' },
+            meetingId: { type: 'string' },
+            tokenBudget: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Memory Bundle',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'meeting.list_recent',
+        description:
+          'Deterministic recent-meeting discovery. Use before meeting.get for meeting-first workflows.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            limit: { type: 'number' },
+            since: { type: 'string', format: 'date-time' },
+            statuses: {
+              type: 'array',
+              items: {
+                type: 'string',
+                enum: ['SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED'],
               },
             },
-            additionalProperties: false,
           },
-          annotations: {
-            title: 'List Recent Meetings',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
+          additionalProperties: false,
         },
-        {
-          name: 'meeting.get',
-          description:
-            'Get one meeting with summary, embedding-ranked memory evidence, and cited transcript snippets.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              meetingId: { type: 'string' },
-              query: { type: 'string' },
-              evidenceLimit: { type: 'number' },
-              transcriptSnippetLimit: { type: 'number' },
+        annotations: {
+          title: 'List Recent Meetings',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'meeting.get',
+        description:
+          'Get one meeting with summary, embedding-ranked memory evidence, and cited transcript snippets.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            meetingId: { type: 'string' },
+            query: { type: 'string' },
+            evidenceLimit: { type: 'number' },
+            transcriptSnippetLimit: { type: 'number' },
+          },
+          required: ['meetingId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Meeting Context',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'meeting.get_transcript',
+        description:
+          'Explicit full transcript access with pagination. Use only when user requests full transcript text.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            meetingId: { type: 'string' },
+            offset: { type: 'number' },
+            limit: { type: 'number' },
+          },
+          required: ['meetingId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Meeting Transcript',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'linear.search_tasks',
+        description:
+          'Search normalized Linear tasks cached in Collabute. Use for project status and task lookup.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            status: { type: 'string' },
+            assigneeUserId: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search Linear Tasks',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'linear.get_task',
+        description: 'Get one normalized Linear task by external task id/key.',
+        inputSchema: {
+          type: 'object',
+          properties: { externalTaskId: { type: 'string' } },
+          required: ['externalTaskId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Linear Task',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'slack.search_threads',
+        description:
+          'Search Slack threads/messages indexed in Collabute. Use for conversation context and ownership clues.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            channelId: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          required: ['query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search Slack Threads',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'slack.list_suggestions',
+        description: 'List Slack suggestions generated by Collabute.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            status: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List Slack Suggestions',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'vercel.list_projects',
+        description: 'List projects from connected Vercel integration.',
+        inputSchema: {
+          type: 'object',
+          properties: { limit: { type: 'number' } },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List Vercel Projects',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'vercel.list_deployments',
+        description:
+          'List deployments from connected Vercel integration. Useful for release and incident triage.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string' },
+            state: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List Vercel Deployments',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'vercel.get_deployment',
+        description: 'Get one deployment by Vercel deployment id.',
+        inputSchema: {
+          type: 'object',
+          properties: { deploymentId: { type: 'string' } },
+          required: ['deploymentId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Vercel Deployment',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.propose_write',
+        description:
+          'Create a pending proposal to write memory data. This does not mutate data immediately.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            type: { type: 'string' },
+            content: { type: 'string' },
+            sourceRef: { type: 'string' },
+            confidence: { type: 'number' },
+          },
+          required: ['type', 'content'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Propose Memory Write',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'integration.propose_action',
+        description:
+          'Create a pending proposal for integration action (Linear/Slack/Vercel). No direct external mutation.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string', enum: ['linear', 'slack', 'vercel'] },
+            actionType: { type: 'string' },
+            payload: { type: 'object' },
+          },
+          required: ['provider', 'actionType'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Propose Integration Action',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'meeting.propose_task_from_meeting',
+        description:
+          'Create a pending proposal for creating a Linear task from meeting evidence with snippet citations.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            meetingId: { type: 'string' },
+            title: { type: 'string' },
+            description: { type: 'string' },
+            assigneeUserId: { type: 'string' },
+            dueDate: { type: 'string', format: 'date' },
+            priority: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] },
+            projectId: { type: 'string' },
+            sourceSnippetIds: {
+              type: 'array',
+              items: { type: 'string' },
             },
-            required: ['meetingId'],
-            additionalProperties: false,
           },
-          annotations: {
-            title: 'Get Meeting Context',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
+          required: ['meetingId', 'title'],
+          additionalProperties: false,
         },
-        {
-          name: 'meeting.get_transcript',
-          description:
-            'Explicit full transcript access with pagination. Use only when user requests full transcript text.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              meetingId: { type: 'string' },
-              offset: { type: 'number' },
-              limit: { type: 'number' },
-            },
-            required: ['meetingId'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Get Meeting Transcript',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
+        annotations: {
+          title: 'Propose Task From Meeting',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
         },
-        {
-          name: 'linear.search_tasks',
-          description:
-            'Search normalized Linear tasks cached in Collabute. Use for project status and task lookup.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              query: { type: 'string' },
-              status: { type: 'string' },
-              assigneeUserId: { type: 'string' },
-              limit: { type: 'number' },
-            },
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Search Linear Tasks',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'linear.get_task',
-          description: 'Get one normalized Linear task by external task id/key.',
-          inputSchema: {
-            type: 'object',
-            properties: { externalTaskId: { type: 'string' } },
-            required: ['externalTaskId'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Get Linear Task',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'slack.search_threads',
-          description:
-            'Search Slack threads/messages indexed in Collabute. Use for conversation context and ownership clues.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              query: { type: 'string' },
-              channelId: { type: 'string' },
-              limit: { type: 'number' },
-            },
-            required: ['query'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Search Slack Threads',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'slack.list_suggestions',
-          description: 'List Slack suggestions generated by Collabute.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              status: { type: 'string' },
-              limit: { type: 'number' },
-            },
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'List Slack Suggestions',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'vercel.list_projects',
-          description: 'List projects from connected Vercel integration.',
-          inputSchema: {
-            type: 'object',
-            properties: { limit: { type: 'number' } },
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'List Vercel Projects',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'vercel.list_deployments',
-          description:
-            'List deployments from connected Vercel integration. Useful for release and incident triage.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              projectId: { type: 'string' },
-              state: { type: 'string' },
-              limit: { type: 'number' },
-            },
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'List Vercel Deployments',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'vercel.get_deployment',
-          description: 'Get one deployment by Vercel deployment id.',
-          inputSchema: {
-            type: 'object',
-            properties: { deploymentId: { type: 'string' } },
-            required: ['deploymentId'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Get Vercel Deployment',
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-          },
-        },
-        {
-          name: 'memory.propose_write',
-          description:
-            'Create a pending proposal to write memory data. This does not mutate data immediately.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              type: { type: 'string' },
-              content: { type: 'string' },
-              sourceRef: { type: 'string' },
-              confidence: { type: 'number' },
-            },
-            required: ['type', 'content'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Propose Memory Write',
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-          },
-        },
-        {
-          name: 'integration.propose_action',
-          description:
-            'Create a pending proposal for integration action (Linear/Slack/Vercel). No direct external mutation.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              provider: { type: 'string', enum: ['linear', 'slack', 'vercel'] },
-              actionType: { type: 'string' },
-              payload: { type: 'object' },
-            },
-            required: ['provider', 'actionType'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Propose Integration Action',
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-          },
-        },
-        {
-          name: 'meeting.propose_task_from_meeting',
-          description:
-            'Create a pending proposal for creating a Linear task from meeting evidence with snippet citations.',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              meetingId: { type: 'string' },
-              title: { type: 'string' },
-              description: { type: 'string' },
-              assigneeUserId: { type: 'string' },
-              dueDate: { type: 'string', format: 'date' },
-              priority: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] },
-              projectId: { type: 'string' },
-              sourceSnippetIds: {
-                type: 'array',
-                items: { type: 'string' },
-              },
-            },
-            required: ['meetingId', 'title'],
-            additionalProperties: false,
-          },
-          annotations: {
-            title: 'Propose Task From Meeting',
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-          },
-        },
-      ];
+      },
+    ];
 
     if (!availableScopes || availableScopes.length === 0) {
       return { tools };
@@ -636,7 +641,9 @@ export class McpRegistryService {
           userId: input.auth.userId,
         });
       case 'memory.search':
-        return this.ok(await this.memorySearch(memorySearchArgsSchema.parse(input.args), input.auth));
+        return this.ok(
+          await this.memorySearch(memorySearchArgsSchema.parse(input.args), input.auth),
+        );
       case 'memory.get_bundle':
         return this.ok(
           await this.memoryGetBundle(memoryBundleArgsSchema.parse(input.args), input.auth),
@@ -659,14 +666,19 @@ export class McpRegistryService {
           await this.linearSearchTasks(linearSearchArgsSchema.parse(input.args), input.auth),
         );
       case 'linear.get_task':
-        return this.ok(await this.linearGetTask(linearGetTaskArgsSchema.parse(input.args), input.auth));
+        return this.ok(
+          await this.linearGetTask(linearGetTaskArgsSchema.parse(input.args), input.auth),
+        );
       case 'slack.search_threads':
         return this.ok(
           await this.slackSearchThreads(slackSearchThreadsArgsSchema.parse(input.args), input.auth),
         );
       case 'slack.list_suggestions':
         return this.ok(
-          await this.slackListSuggestions(slackListSuggestionsArgsSchema.parse(input.args), input.auth),
+          await this.slackListSuggestions(
+            slackListSuggestionsArgsSchema.parse(input.args),
+            input.auth,
+          ),
         );
       case 'vercel.list_projects':
         return this.ok(
@@ -681,7 +693,10 @@ export class McpRegistryService {
         );
       case 'vercel.get_deployment':
         return this.ok(
-          await this.vercelGetDeployment(vercelGetDeploymentArgsSchema.parse(input.args), input.auth),
+          await this.vercelGetDeployment(
+            vercelGetDeploymentArgsSchema.parse(input.args),
+            input.auth,
+          ),
         );
       case 'memory.propose_write':
         return this.ok(
@@ -766,8 +781,7 @@ export class McpRegistryService {
                 guidance: {
                   playbooks: playbookUri,
                   toolGuidance: toolGuidanceUri,
-                  hint:
-                    'When user asks to derive tasks from meetings, use meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting.',
+                  hint: 'When user asks to derive tasks from meetings, use meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting.',
                 },
               },
               null,
@@ -864,8 +878,7 @@ export class McpRegistryService {
       prompts: [
         {
           name: 'collabute.default',
-          description:
-            'Default guidance for when to use Collabute MCP in external AI assistants.',
+          description: 'Default guidance for when to use Collabute MCP in external AI assistants.',
           arguments: [
             {
               name: 'task',
@@ -888,8 +901,7 @@ export class McpRegistryService {
             role: 'system',
             content: {
               type: 'text',
-              text:
-                'Use Collabute MCP when requests are organization-specific, require recent org state, or need meeting/Slack/Linear/Vercel context. For requests like "recent meetings then create a task", follow: meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting. Use meeting.get_transcript only when full transcript text is explicitly requested.',
+              text: 'Use Collabute MCP when requests are organization-specific, require recent org state, or need meeting/Slack/Linear/Vercel context. For requests like "recent meetings then create a task", follow: meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting. Use meeting.get_transcript only when full transcript text is explicitly requested.',
             },
           },
           ...(task
@@ -1076,10 +1088,7 @@ export class McpRegistryService {
     await this.assertMeetingRead(auth);
 
     const statuses = args.statuses?.length ? args.statuses : defaultRecentMeetingStatuses;
-    const conditions = [
-      eq(meetings.organizationId, auth.organizationId),
-      inArray(meetings.status, statuses),
-    ];
+    const conditions = [this.buildMeetingAccessCondition(auth), inArray(meetings.status, statuses)];
 
     if (args.since) {
       conditions.push(gt(meetings.createdAt, new Date(args.since)));
@@ -1156,7 +1165,7 @@ export class McpRegistryService {
     const [meeting] = await this.drizzle.db
       .select()
       .from(meetings)
-      .where(and(eq(meetings.id, args.meetingId), eq(meetings.organizationId, auth.organizationId)))
+      .where(and(eq(meetings.id, args.meetingId), this.buildMeetingAccessCondition(auth)))
       .limit(1);
 
     if (!meeting) {
@@ -1318,7 +1327,7 @@ export class McpRegistryService {
     const [meeting] = await this.drizzle.db
       .select({ id: meetings.id })
       .from(meetings)
-      .where(and(eq(meetings.id, args.meetingId), eq(meetings.organizationId, auth.organizationId)))
+      .where(and(eq(meetings.id, args.meetingId), this.buildMeetingAccessCondition(auth)))
       .limit(1);
 
     if (!meeting) {
@@ -1395,7 +1404,7 @@ export class McpRegistryService {
     const [meeting] = await this.drizzle.db
       .select({ id: meetings.id })
       .from(meetings)
-      .where(and(eq(meetings.id, args.meetingId), eq(meetings.organizationId, auth.organizationId)))
+      .where(and(eq(meetings.id, args.meetingId), this.buildMeetingAccessCondition(auth)))
       .limit(1);
 
     if (!meeting) {
@@ -1468,11 +1477,20 @@ export class McpRegistryService {
   ): Promise<Record<string, unknown>> {
     await this.assertIntegrationUse(auth, 'linear');
 
-    const conditions = [eq(externalTasks.organizationId, auth.organizationId), eq(externalTasks.providerType, 'LINEAR')];
-    if (args.status) conditions.push(eq(externalTasks.status, args.status as typeof externalTasks.status._.data));
+    const conditions = [
+      eq(externalTasks.organizationId, auth.organizationId),
+      eq(externalTasks.providerType, 'LINEAR'),
+    ];
+    if (args.status)
+      conditions.push(eq(externalTasks.status, args.status as typeof externalTasks.status._.data));
     if (args.assigneeUserId) conditions.push(eq(externalTasks.assigneeUserId, args.assigneeUserId));
     if (args.query) {
-      conditions.push(or(ilike(externalTasks.title, `%${args.query}%`), ilike(externalTasks.description, `%${args.query}%`))!);
+      conditions.push(
+        or(
+          ilike(externalTasks.title, `%${args.query}%`),
+          ilike(externalTasks.description, `%${args.query}%`),
+        )!,
+      );
     }
 
     const rows = await this.drizzle.db
@@ -1800,7 +1818,9 @@ export class McpRegistryService {
             lastError = new Error(`Vercel API temporary failure (${response.status})`);
             continue;
           }
-          throw new Error(`Vercel API request failed (${response.status}): ${JSON.stringify(parsed)}`);
+          throw new Error(
+            `Vercel API request failed (${response.status}): ${JSON.stringify(parsed)}`,
+          );
         }
         return parsed;
       } catch (error) {
@@ -1900,6 +1920,37 @@ export class McpRegistryService {
     }
   }
 
+  private buildMeetingAccessCondition(auth: McpAuthContext) {
+    return sql<boolean>`
+      ${meetings.organizationId} = ${auth.organizationId}
+      and (
+        ${meetings.createdBy} = ${auth.userId}
+        or exists (
+          select 1
+          from meeting_participants mp
+          where mp.meeting_id = ${meetings.id}
+            and (
+              mp.matched_user_id = ${auth.userId}
+              or lower(mp.email) = (
+                select lower("email")
+                from "user"
+                where "id" = ${auth.userId}
+                limit 1
+              )
+            )
+        )
+        or exists (
+          select 1
+          from meeting_internal_shares mis
+          where mis.meeting_id = ${meetings.id}
+            and mis.organization_id = ${auth.organizationId}
+            and mis.recipient_user_id = ${auth.userId}
+            and mis.revoked_at is null
+        )
+      )
+    `;
+  }
+
   private tokenizeQuery(query: string): string[] {
     return Array.from(
       new Set(
@@ -1927,7 +1978,9 @@ export class McpRegistryService {
   private trimByBudget(text: string, tokenBudget: number): string {
     if (!text) return text;
     const estimatedChars = Math.max(200, tokenBudget * 4);
-    return text.length <= estimatedChars ? text : `${text.slice(0, estimatedChars)}\n\n...[trimmed]`;
+    return text.length <= estimatedChars
+      ? text
+      : `${text.slice(0, estimatedChars)}\n\n...[trimmed]`;
   }
 
   private ok(data: Record<string, unknown>): Record<string, unknown> {

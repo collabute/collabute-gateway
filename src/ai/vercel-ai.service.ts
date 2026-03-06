@@ -32,12 +32,9 @@ export class VercelAiService implements OnModuleDestroy {
 
   constructor(private readonly configService: ConfigService) {
     const apiKey = this.configService.get('AI_GATEWAY_API_KEY');
-    const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as
-      | string
-      | undefined;
+    const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as string | undefined;
     const posthogHost =
-      (this.configService.get('POSTHOG_HOST') as string | undefined) ??
-      'https://us.i.posthog.com';
+      (this.configService.get('POSTHOG_HOST') as string | undefined) ?? 'https://us.i.posthog.com';
 
     if (!apiKey) {
       this.logger.warn('AI_GATEWAY_API_KEY not configured - AI features disabled');
@@ -46,15 +43,10 @@ export class VercelAiService implements OnModuleDestroy {
       this.gateway = createGateway({ apiKey: apiKey as string });
     }
 
-    this.posthogClient = posthogApiKey
-      ? new PostHog(posthogApiKey, { host: posthogHost })
-      : null;
+    this.posthogClient = posthogApiKey ? new PostHog(posthogApiKey, { host: posthogHost }) : null;
   }
 
-  private withPosthogTracing<TModel>(
-    model: TModel,
-    analytics?: LlmAnalyticsContext,
-  ): TModel {
+  private withPosthogTracing<TModel>(model: TModel, analytics?: LlmAnalyticsContext): TModel {
     if (!this.posthogClient) return model;
     this.identifyForTracing(analytics);
     return withTracing(model as Parameters<typeof withTracing>[0], this.posthogClient, {
@@ -73,10 +65,7 @@ export class VercelAiService implements OnModuleDestroy {
     if (!this.gateway) {
       throw new Error('AI Gateway not configured');
     }
-    return this.withPosthogTracing(
-      this.gateway.languageModel(modelId),
-      analytics,
-    );
+    return this.withPosthogTracing(this.gateway.languageModel(modelId), analytics);
   }
 
   isAvailable(): boolean {
@@ -152,7 +141,7 @@ export class VercelAiService implements OnModuleDestroy {
     const { output } = await generateText({
       model,
       messages: request.messages,
-      // @ts-ignore - AI SDK generic depth exceeds TypeScript recursion limits
+      // @ts-expect-error - AI SDK generic depth exceeds TypeScript recursion limits
       output: Output.object({ schema: request.schema }),
       temperature: request.temperature,
     });
