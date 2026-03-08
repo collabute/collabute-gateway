@@ -1,12 +1,5 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
-import {
-  index,
-  jsonb,
-  pgTable,
-  text,
-  timestamp,
-  uniqueIndex,
-} from 'drizzle-orm/pg-core';
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { organization, user } from './auth';
 import { createId } from './utils';
 
@@ -68,7 +61,10 @@ export const vercelPendingLinks = pgTable(
       .notNull(),
   },
   (table) => ({
-    statusExpiresIdx: index('vercel_pending_links_status_expires_idx').on(table.status, table.expiresAt),
+    statusExpiresIdx: index('vercel_pending_links_status_expires_idx').on(
+      table.status,
+      table.expiresAt,
+    ),
     configurationIdx: index('vercel_pending_links_configuration_idx').on(table.configurationId),
   }),
 );

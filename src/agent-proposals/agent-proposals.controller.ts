@@ -54,12 +54,6 @@ export class AgentProposalsController {
       throw new BadRequestException(parsed.error.errors);
     }
 
-    return this.proposalsService.reject(
-      id,
-      user.activeOrganizationId,
-      user.id,
-      parsed.data.reason,
-    );
+    return this.proposalsService.reject(id, user.activeOrganizationId, user.id, parsed.data.reason);
   }
 }
-

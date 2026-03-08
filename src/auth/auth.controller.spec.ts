@@ -142,7 +142,9 @@ describe('AuthController (desktop org assignment)', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const membershipsApiMock = {
-      autoPagination: jest.fn().mockResolvedValue([{ organizationId: 'org-web', organizationName: 'Web Org' }]),
+      autoPagination: jest
+        .fn()
+        .mockResolvedValue([{ organizationId: 'org-web', organizationName: 'Web Org' }]),
     };
     const listMembershipsMock = jest.fn().mockResolvedValue(membershipsApiMock);
     (
@@ -169,7 +171,9 @@ describe('AuthController (desktop org assignment)', () => {
     const request = {
       query: { code: 'desktop-auth-code', state },
       headers: {},
-      get: jest.fn((name: string) => (name.toLowerCase() === 'host' ? 'localhost:8080' : undefined)),
+      get: jest.fn((name: string) =>
+        name.toLowerCase() === 'host' ? 'localhost:8080' : undefined,
+      ),
       protocol: 'http',
     } as unknown as Request;
 

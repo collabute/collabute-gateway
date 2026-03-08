@@ -22,15 +22,10 @@ export class EmbeddingService {
   ) {
     const apiKey = this.configService.get('OPENAI_API_KEY') as string | undefined;
     this.client = apiKey ? new OpenAI({ apiKey }) : null;
-    const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as
-      | string
-      | undefined;
+    const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as string | undefined;
     const posthogHost =
-      (this.configService.get('POSTHOG_HOST') as string | undefined) ??
-      'https://us.i.posthog.com';
-    this.posthogClient = posthogApiKey
-      ? new PostHog(posthogApiKey, { host: posthogHost })
-      : null;
+      (this.configService.get('POSTHOG_HOST') as string | undefined) ?? 'https://us.i.posthog.com';
+    this.posthogClient = posthogApiKey ? new PostHog(posthogApiKey, { host: posthogHost }) : null;
 
     if (!this.client) {
       this.logger.warn('OPENAI_API_KEY not configured - embedding service disabled');

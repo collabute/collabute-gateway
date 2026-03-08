@@ -110,7 +110,10 @@ export class AgentTokensService {
     };
   }
 
-  async listTokens(userId: string, organizationId: string | null | undefined): Promise<AgentTokenMetadata[]> {
+  async listTokens(
+    userId: string,
+    organizationId: string | null | undefined,
+  ): Promise<AgentTokenMetadata[]> {
     if (!organizationId) {
       throw new BadRequestException('User must belong to an organization');
     }
@@ -118,7 +121,12 @@ export class AgentTokensService {
     const rows = await this.drizzle.db
       .select()
       .from(agentAccessTokens)
-      .where(and(eq(agentAccessTokens.userId, userId), eq(agentAccessTokens.organizationId, organizationId)));
+      .where(
+        and(
+          eq(agentAccessTokens.userId, userId),
+          eq(agentAccessTokens.organizationId, organizationId),
+        ),
+      );
 
     return rows.map((row) => this.toMetadata(row));
   }

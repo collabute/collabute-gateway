@@ -207,19 +207,17 @@ export class VercelOAuthService {
         claimedOrganizationId: organizationId,
         claimedAt: claimTime,
       })
-      .where(
-        and(
-          eq(vercelPendingLinks.id, pendingId),
-          eq(vercelPendingLinks.status, 'pending'),
-        ),
-      )
+      .where(and(eq(vercelPendingLinks.id, pendingId), eq(vercelPendingLinks.status, 'pending')))
       .returning();
 
     if (!claimedRow) {
       const latest = await this.getPendingLinkOrThrow(pendingId);
       const resolvedLatest = await this.expirePendingLinkIfNeeded(latest);
 
-      if (resolvedLatest.status === 'claimed' && resolvedLatest.claimedOrganizationId === organizationId) {
+      if (
+        resolvedLatest.status === 'claimed' &&
+        resolvedLatest.claimedOrganizationId === organizationId
+      ) {
         return {
           status: 'claimed',
           pendingId,
@@ -363,9 +361,26 @@ export class VercelOAuthService {
       accountEmail: config.vercelAccountEmail,
       scope: scopes,
       capabilities: {
-        billingRead: this.hasScope(scopes, ['billing', 'billing.read', 'billing:read', 'account:read']),
-        runtimeLogsRead: this.hasScope(scopes, ['logs', 'log', 'runtime', 'runtime.read', 'logs:read']),
-        deploymentsRead: this.hasScope(scopes, ['deployment', 'deployments', 'project', 'projects', 'read']),
+        billingRead: this.hasScope(scopes, [
+          'billing',
+          'billing.read',
+          'billing:read',
+          'account:read',
+        ]),
+        runtimeLogsRead: this.hasScope(scopes, [
+          'logs',
+          'log',
+          'runtime',
+          'runtime.read',
+          'logs:read',
+        ]),
+        deploymentsRead: this.hasScope(scopes, [
+          'deployment',
+          'deployments',
+          'project',
+          'projects',
+          'read',
+        ]),
       },
       expiresAt: config.vercelExpiresAt ? new Date(config.vercelExpiresAt) : undefined,
       installedAt: settings.installedAt ?? undefined,
@@ -676,8 +691,9 @@ export class VercelOAuthService {
 
     let parsed: Partial<VercelOAuthState>;
     try {
-      parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf-8')) as
-        Partial<VercelOAuthState>;
+      parsed = JSON.parse(
+        Buffer.from(encodedPayload, 'base64url').toString('utf-8'),
+      ) as Partial<VercelOAuthState>;
     } catch {
       throw new BadRequestException('Invalid OAuth state payload');
     }

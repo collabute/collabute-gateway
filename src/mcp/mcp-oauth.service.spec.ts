@@ -33,15 +33,19 @@ describe('McpOAuthService redirect URI validation', () => {
 
   it('accepts native app redirect URIs used by Cursor', () => {
     const service = createService();
-    expect(
-      service.validateClientRedirect('cursor://anysphere.cursor-mcp/oauth/callback'),
-    ).toBe('cursor://anysphere.cursor-mcp/oauth/callback');
+    expect(service.validateClientRedirect('cursor://anysphere.cursor-mcp/oauth/callback')).toBe(
+      'cursor://anysphere.cursor-mcp/oauth/callback',
+    );
   });
 
   it('rejects unsafe script/file URI schemes', () => {
     const service = createService();
-    expect(() => service.validateClientRedirect('javascript:alert(1)')).toThrow(BadRequestException);
-    expect(() => service.validateClientRedirect('file:///tmp/callback')).toThrow(BadRequestException);
+    expect(() => service.validateClientRedirect('javascript:alert(1)')).toThrow(
+      BadRequestException,
+    );
+    expect(() => service.validateClientRedirect('file:///tmp/callback')).toThrow(
+      BadRequestException,
+    );
   });
 
   it('rejects non-localhost http redirect URIs', () => {

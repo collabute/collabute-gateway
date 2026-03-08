@@ -53,7 +53,9 @@ export class AgentProposalsService {
     const [existing] = await this.drizzle.db
       .select({ id: agentWriteProposals.id, status: agentWriteProposals.status })
       .from(agentWriteProposals)
-      .where(and(eq(agentWriteProposals.id, id), eq(agentWriteProposals.organizationId, organizationId)))
+      .where(
+        and(eq(agentWriteProposals.id, id), eq(agentWriteProposals.organizationId, organizationId)),
+      )
       .limit(1);
 
     if (!existing) throw new NotFoundException(`Proposal ${id} not found`);
@@ -78,7 +80,9 @@ export class AgentProposalsService {
     const [existing] = await this.drizzle.db
       .select({ id: agentWriteProposals.id, status: agentWriteProposals.status })
       .from(agentWriteProposals)
-      .where(and(eq(agentWriteProposals.id, id), eq(agentWriteProposals.organizationId, organizationId)))
+      .where(
+        and(eq(agentWriteProposals.id, id), eq(agentWriteProposals.organizationId, organizationId)),
+      )
       .limit(1);
 
     if (!existing) throw new NotFoundException(`Proposal ${id} not found`);
@@ -100,4 +104,3 @@ export class AgentProposalsService {
     return updated;
   }
 }
-

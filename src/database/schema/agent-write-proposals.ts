@@ -32,7 +32,10 @@ export const agentWriteProposals = pgTable(
       .references(() => user.id, { onDelete: 'cascade' }),
   },
   (table) => ({
-    orgStatusIdx: index('agent_write_proposals_org_status_idx').on(table.organizationId, table.status),
+    orgStatusIdx: index('agent_write_proposals_org_status_idx').on(
+      table.organizationId,
+      table.status,
+    ),
     userIdx: index('agent_write_proposals_user_idx').on(table.userId),
     providerIdx: index('agent_write_proposals_provider_idx').on(table.provider),
     createdIdx: index('agent_write_proposals_created_idx').on(table.createdAt),

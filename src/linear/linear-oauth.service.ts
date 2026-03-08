@@ -161,10 +161,7 @@ export class LinearOAuthService {
           .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id))
           .limit(1);
 
-        if (
-          existingWorkspace &&
-          existingWorkspace.organizationId !== state.organizationId
-        ) {
+        if (existingWorkspace && existingWorkspace.organizationId !== state.organizationId) {
           throw new BadRequestException(
             'Linear organization already connected to another organization',
           );
@@ -176,9 +173,7 @@ export class LinearOAuthService {
             .set({
               linearOrganizationName: linearOrg.name,
               accessToken: encryptedToken,
-              ...(encryptedRefreshToken
-                ? { refreshToken: encryptedRefreshToken }
-                : {}),
+              ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
               tokenExpiresAt,
             })
             .where(eq(linearWorkspaces.linearOrganizationId, linearOrg.id));
@@ -211,9 +206,7 @@ export class LinearOAuthService {
             .update(taskProviderConnections)
             .set({
               accessToken: encryptedToken,
-              ...(encryptedRefreshToken
-                ? { refreshToken: encryptedRefreshToken }
-                : {}),
+              ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
               tokenExpiresAt,
               providerWorkspaceId: linearOrg.id,
               providerWorkspaceName: linearOrg.name,

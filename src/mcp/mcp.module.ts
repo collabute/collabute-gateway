@@ -16,7 +16,12 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
 
 @Module({
   imports: [RetrievalModule, PermissionsModule, VercelModule, AgentProposalsModule],
-  controllers: [McpController, McpOAuthController, McpOAuthCompatController, McpWellKnownController],
+  controllers: [
+    McpController,
+    McpOAuthController,
+    McpOAuthCompatController,
+    McpWellKnownController,
+  ],
   providers: [
     McpRegistryService,
     McpAuthGuard,

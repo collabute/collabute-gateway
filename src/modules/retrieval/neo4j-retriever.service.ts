@@ -48,7 +48,11 @@ export class Neo4jRetrieverService {
 
     const meetingNeighborhood =
       input.contextScope === 'meeting' && input.meetingId
-        ? await this.meetingNeighborhoodCandidates(input.organizationId, input.userId, input.meetingId)
+        ? await this.meetingNeighborhoodCandidates(
+            input.organizationId,
+            input.userId,
+            input.meetingId,
+          )
         : [];
 
     const merged = this.dedupeCandidates([...vectorCandidates, ...meetingNeighborhood]);
@@ -280,8 +284,7 @@ export class Neo4jRetrieverService {
         date: String(record.get('date') ?? ''),
         semanticScore: Number(record.get('score') ?? 0),
         relationDistance: 2,
-        sourceConfidence:
-          String(record.get('memoryTier') ?? 'short') === 'long' ? 0.9 : 0.75,
+        sourceConfidence: String(record.get('memoryTier') ?? 'short') === 'long' ? 0.9 : 0.75,
         metadata: {
           memoryWeight: Number(record.get('memoryWeight') ?? 0.5),
           memoryTier: String(record.get('memoryTier') ?? 'short'),

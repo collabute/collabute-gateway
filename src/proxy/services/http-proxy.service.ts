@@ -517,8 +517,7 @@ export class HttpProxyService implements IBackendProxy {
       !this.shouldBypassWeakEvidenceGate(query) &&
       (retrievalWithNormalizedFallback.memory.items.length <
         RETRIEVAL_DEFAULTS.minItemsToSkipFallback ||
-        retrievalWithNormalizedFallback.memory.maxScore <
-          RETRIEVAL_DEFAULTS.minScoreToAnswer);
+        retrievalWithNormalizedFallback.memory.maxScore < RETRIEVAL_DEFAULTS.minScoreToAnswer);
 
     const sourcesUsed = Array.from(
       new Set([
@@ -695,8 +694,7 @@ export class HttpProxyService implements IBackendProxy {
     topK: number;
     context: ProxyContext;
   }): Promise<TaskEvidenceResponse | null> {
-    const taskServiceUrl =
-      this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
+    const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
     const response = await fetch(`${taskServiceUrl}/internal/recommendations/evidence`, {
       method: 'POST',
       headers: this.buildInternalHeaders(input.context, true),
@@ -806,14 +804,7 @@ interface MeetingEvidenceResponse {
   memory?: {
     items?: Array<{
       id: string;
-      type:
-        | 'meeting'
-        | 'decision'
-        | 'topic'
-        | 'task'
-        | 'outcome'
-        | 'feedback'
-        | 'insight';
+      type: 'meeting' | 'decision' | 'topic' | 'task' | 'outcome' | 'feedback' | 'insight';
       text: string;
       score: number;
       source: 'meeting_transcript' | 'neo4j_memory' | 'feedback_store' | 'task_service';

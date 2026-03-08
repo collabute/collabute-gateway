@@ -112,7 +112,9 @@ export class VercelController {
             role: 'owner',
           },
           {
-            action: parsed.data.state ? 'integration:connected' : 'integration:linked_from_marketplace',
+            action: parsed.data.state
+              ? 'integration:connected'
+              : 'integration:linked_from_marketplace',
             resourceType: 'integration',
             metadata: {
               integrationType: 'vercel',
@@ -162,7 +164,11 @@ export class VercelController {
       role: this.userRole(user),
     } as const;
 
-    const canManage = await this.permissionsService.canManageIntegration(context, 'vercel', 'connect');
+    const canManage = await this.permissionsService.canManageIntegration(
+      context,
+      'vercel',
+      'connect',
+    );
     if (!canManage) {
       throw new ForbiddenException('You do not have permission to link Vercel');
     }

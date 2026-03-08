@@ -18,10 +18,7 @@ import {
   RETRIEVAL_ERROR_CODES,
   type RetrievalSearchRequest,
 } from './retrieval.types';
-import {
-  retrievalConnectionsQuerySchema,
-  retrievalSearchRequestSchema,
-} from './retrieval.schemas';
+import { retrievalConnectionsQuerySchema, retrievalSearchRequestSchema } from './retrieval.schemas';
 import { AuthScopeService } from './auth-scope.service';
 
 @Controller('api/insights/memory')

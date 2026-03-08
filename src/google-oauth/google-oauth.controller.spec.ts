@@ -40,24 +40,15 @@ describe('GoogleOAuthController', () => {
     };
 
     googleOAuthMock.exchangeCode.mockResolvedValue(tokens);
-    googleOAuthMock.getUserInfo.mockRejectedValue(
-      new Error('Missing userinfo scope'),
-    );
+    googleOAuthMock.getUserInfo.mockRejectedValue(new Error('Missing userinfo scope'));
     googleOAuthMock.saveTokens.mockResolvedValue(undefined);
 
-    const result = await controller.handleCallback(
-      { id: 'user_1' } as never,
-      {
-        code: 'auth-code',
-        redirectUri: 'http://127.0.0.1:3000/callback',
-      },
-    );
+    const result = await controller.handleCallback({ id: 'user_1' } as never, {
+      code: 'auth-code',
+      redirectUri: 'http://127.0.0.1:3000/callback',
+    });
 
     expect(result).toEqual({ success: true, email: undefined });
-    expect(googleOAuthMock.saveTokens).toHaveBeenCalledWith(
-      'user_1',
-      tokens,
-      undefined,
-    );
+    expect(googleOAuthMock.saveTokens).toHaveBeenCalledWith('user_1', tokens, undefined);
   });
 });

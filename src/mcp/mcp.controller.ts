@@ -76,8 +76,7 @@ export class McpController {
     const id = parsed.data.id ?? null;
     if (!auth) {
       return this.error(id, MCP_ERROR_CODES.UNAUTHENTICATED, 'Unauthenticated', {
-        hint:
-          'Authenticate with OAuth before sending MCP requests. Start with /api/mcp/oauth/authorize or /api/mcp/oauth/device/start.',
+        hint: 'Authenticate with OAuth before sending MCP requests. Start with /api/mcp/oauth/authorize or /api/mcp/oauth/device/start.',
       });
     }
 
@@ -122,7 +121,8 @@ export class McpController {
     await this.audit.log({
       requestId,
       method: parsed.data.method,
-      toolName: parsed.data.method === 'tools/call' ? this.extractToolName(parsed.data.params) : undefined,
+      toolName:
+        parsed.data.method === 'tools/call' ? this.extractToolName(parsed.data.params) : undefined,
       clientId: auth.clientId,
       scopeSet: auth.scopes,
       authFlow: auth.authFlow,
@@ -188,11 +188,7 @@ export class McpController {
       case 'resources/read': {
         const parsed = resourcesReadParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
-          return this.error(
-            id,
-            MCP_ERROR_CODES.INVALID_PARAMS,
-            'Invalid resources/read params',
-          );
+          return this.error(id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid resources/read params');
         }
         return this.success(id, this.registry.readResource(parsed.data.uri));
       }
@@ -203,10 +199,7 @@ export class McpController {
         if (!parsed.success) {
           return this.error(id, MCP_ERROR_CODES.INVALID_PARAMS, 'Invalid prompts/get params');
         }
-        return this.success(
-          id,
-          this.registry.getPrompt(parsed.data.name, parsed.data.arguments),
-        );
+        return this.success(id, this.registry.getPrompt(parsed.data.name, parsed.data.arguments));
       }
       default:
         return this.error(id, MCP_ERROR_CODES.METHOD_NOT_FOUND, 'Method not found');
@@ -251,7 +244,9 @@ export class McpController {
     return typeof name === 'string' ? name : undefined;
   }
 
-  private summarizeArgs(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  private summarizeArgs(
+    params: Record<string, unknown> | undefined,
+  ): Record<string, unknown> | undefined {
     if (!params || typeof params !== 'object') return undefined;
     return this.redactSensitive(params) as Record<string, unknown>;
   }
@@ -259,10 +254,7 @@ export class McpController {
   private buildAuditMetadata(
     tokenId: string,
     params: Record<string, unknown> | undefined,
-    response:
-      | ReturnType<McpController['success']>
-      | ReturnType<McpController['error']>
-      | undefined,
+    response: ReturnType<McpController['success']> | ReturnType<McpController['error']> | undefined,
   ): Record<string, unknown> {
     const metadata: Record<string, unknown> = { tokenId };
     const toolInput = this.extractToolInputMetadata(params);
@@ -291,7 +283,9 @@ export class McpController {
     if (!toolName || !toolArgs) return undefined;
 
     const meetingId = typeof toolArgs['meetingId'] === 'string' ? toolArgs['meetingId'] : undefined;
-    const sourceSnippetIds = Array.isArray(toolArgs['sourceSnippetIds']) ? toolArgs['sourceSnippetIds'] : undefined;
+    const sourceSnippetIds = Array.isArray(toolArgs['sourceSnippetIds'])
+      ? toolArgs['sourceSnippetIds']
+      : undefined;
 
     return {
       meetingId,
@@ -301,10 +295,7 @@ export class McpController {
   }
 
   private extractToolResultMetadata(
-    response:
-      | ReturnType<McpController['success']>
-      | ReturnType<McpController['error']>
-      | undefined,
+    response: ReturnType<McpController['success']> | ReturnType<McpController['error']> | undefined,
   ): Record<string, unknown> | undefined {
     if (!response) return undefined;
     if (!('result' in response)) return undefined;
@@ -320,7 +311,8 @@ export class McpController {
     if (!diagnostics) return undefined;
 
     return {
-      meetingId: typeof diagnostics['meetingId'] === 'string' ? diagnostics['meetingId'] : undefined,
+      meetingId:
+        typeof diagnostics['meetingId'] === 'string' ? diagnostics['meetingId'] : undefined,
       snippetCount:
         typeof diagnostics['snippetCount'] === 'number' ? diagnostics['snippetCount'] : undefined,
       transcriptPagingUsed:
