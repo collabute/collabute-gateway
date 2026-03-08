@@ -197,6 +197,13 @@
       "when": 1772323200000,
       "tag": "0025_add_slack_proactive_durability",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1772803200000,
+      "tag": "0026_add_meeting_internal_shares",
+      "breakpoints": true
     }
   ]
 }
