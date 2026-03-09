@@ -1,6 +1,6 @@
 {
-  "id": "c65fdb52-5312-424f-9a6c-0df9b12d472b",
-  "prevId": "b198cdc0-a0b0-4ae8-9eb4-52e7a1d6b922",
+  "id": "ac348119-bcea-48cc-9f2b-0039176ed76f",
+  "prevId": "c65fdb52-5312-424f-9a6c-0df9b12d472b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3648,7 +3648,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "meetings_organization_external_id_unique": {
+          "name": "meetings_organization_external_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "external_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
