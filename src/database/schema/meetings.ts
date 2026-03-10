@@ -48,6 +48,9 @@ export const meetings = pgTable(
     organizationIdIdx: index('meetings_organization_id_idx').on(table.organizationId),
     externalIdIdx: index('meetings_external_id_idx').on(table.externalId),
     statusIdx: index('meetings_status_idx').on(table.status),
+    organizationExternalIdUnique: unique(
+      'meetings_organization_external_id_unique',
+    ).on(table.organizationId, table.externalId),
   }),
 );
 
