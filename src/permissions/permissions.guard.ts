@@ -91,10 +91,7 @@ export class PermissionsGuard implements CanActivate {
  * inviteMember() { ... }
  */
 export function RequirePermissions(...permissions: PermissionValue[]) {
-  return applyDecorators(
-    SetMetadata(PERMISSIONS_KEY, permissions),
-    UseGuards(PermissionsGuard),
-  );
+  return applyDecorators(SetMetadata(PERMISSIONS_KEY, permissions), UseGuards(PermissionsGuard));
 }
 
 /**

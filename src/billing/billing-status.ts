@@ -7,4 +7,3 @@ export function isPaidStatus(status: string | null | undefined): boolean {
 
   return PAID_STATUSES.has(status);
 }
-

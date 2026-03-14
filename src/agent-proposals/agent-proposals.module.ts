@@ -8,4 +8,3 @@ import { AgentProposalsService } from './agent-proposals.service';
   exports: [AgentProposalsService],
 })
 export class AgentProposalsModule {}
-

@@ -30,7 +30,10 @@ export const mcpAuditLogs = pgTable(
       .references(() => user.id, { onDelete: 'cascade' }),
   },
   (table) => ({
-    orgCreatedIdx: index('mcp_audit_logs_org_created_idx').on(table.organizationId, table.createdAt),
+    orgCreatedIdx: index('mcp_audit_logs_org_created_idx').on(
+      table.organizationId,
+      table.createdAt,
+    ),
     userCreatedIdx: index('mcp_audit_logs_user_created_idx').on(table.userId, table.createdAt),
     methodIdx: index('mcp_audit_logs_method_idx').on(table.method),
     clientIdx: index('mcp_audit_logs_client_idx').on(table.clientId),

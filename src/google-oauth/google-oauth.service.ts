@@ -24,9 +24,7 @@ export class GoogleOAuthService {
   private readonly logger = new Logger(GoogleOAuthService.name);
   private readonly clientId: string;
   private readonly clientSecret: string;
-  private readonly scopes = [
-    'https://www.googleapis.com/auth/calendar.events.readonly',
-  ];
+  private readonly scopes = ['https://www.googleapis.com/auth/calendar.events.readonly'];
 
   constructor(
     private readonly drizzle: DrizzleService,

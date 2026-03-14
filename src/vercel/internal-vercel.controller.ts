@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Headers,
-  HttpException,
-  HttpStatus,
-  Post,
-} from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpException, HttpStatus, Post } from '@nestjs/common';
 import { Public } from '@/common/decorators/public.decorator';
 import { ConfigService } from '@/config/config.service';
 import { VercelOAuthService } from './vercel-oauth.service';
@@ -60,9 +52,7 @@ export class InternalVercelController {
   }
 
   @Get('connections')
-  async listConnections(
-    @Headers('x-internal-key') internalKey: string | undefined,
-  ): Promise<{
+  async listConnections(@Headers('x-internal-key') internalKey: string | undefined): Promise<{
     organizations: Array<{
       organizationId: string;
       installedBy: string | null;

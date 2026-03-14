@@ -43,6 +43,7 @@ export interface VercelOAuthState {
   v?: 1;
   organizationId: string;
   userId: string;
+  appUrl?: string;
   timestamp: number;
   nonce: string;
 }

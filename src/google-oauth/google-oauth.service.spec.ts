@@ -12,10 +12,7 @@ describe('GoogleOAuthService', () => {
   };
 
   it('generates auth URL with calendar.events.readonly scope only', () => {
-    const service = new GoogleOAuthService(
-      drizzleMock as never,
-      configMock as never,
-    );
+    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
 
     const { url } = service.getAuthUrl('user_123', 'http://127.0.0.1:3000/callback');
     const params = new URL(url).searchParams;

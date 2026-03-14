@@ -30,14 +30,11 @@ export class RerankerService {
     const semantic = this.clamp(candidate.semanticScore);
     const recency = this.calculateRecencyScore(candidate.date);
     const relationProximity = this.calculateRelationProximity(candidate.relationDistance);
-    const sourceConfidence = this.clamp(candidate.sourceConfidence ?? this.defaultSourceConfidence(candidate.source));
-
-    return (
-      semantic * 0.55 +
-      recency * 0.2 +
-      relationProximity * 0.15 +
-      sourceConfidence * 0.1
+    const sourceConfidence = this.clamp(
+      candidate.sourceConfidence ?? this.defaultSourceConfidence(candidate.source),
     );
+
+    return semantic * 0.55 + recency * 0.2 + relationProximity * 0.15 + sourceConfidence * 0.1;
   }
 
   private calculateRecencyScore(rawDate?: string): number {

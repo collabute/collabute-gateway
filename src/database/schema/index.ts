@@ -24,6 +24,7 @@ export * from './agent-access-tokens';
 export * from './agent-write-proposals';
 export * from './mcp-audit-logs';
 export * from './mcp-oauth';
+export * from './meeting-internal-shares';
 export * from './feedback';
 export * from './feedback-integrations';
 export * from './product-insights';

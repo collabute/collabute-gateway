@@ -297,14 +297,20 @@ export class BillingService {
     return billing ?? null;
   }
 
-  private async findOrganizationIdByWorkosStripeCustomer(customerId: string): Promise<string | null> {
+  private async findOrganizationIdByWorkosStripeCustomer(
+    customerId: string,
+  ): Promise<string | null> {
     try {
       const orgs = await this.workos.organizations.listOrganizations({ limit: 100 });
       const allOrganizations = await orgs.autoPagination();
-      const matchedOrganization = allOrganizations.find((org) => org.stripeCustomerId === customerId);
+      const matchedOrganization = allOrganizations.find(
+        (org) => org.stripeCustomerId === customerId,
+      );
       return matchedOrganization?.id ?? null;
     } catch (error) {
-      this.logger.warn(`Failed WorkOS org lookup by stripe customer ${customerId}: ${String(error)}`);
+      this.logger.warn(
+        `Failed WorkOS org lookup by stripe customer ${customerId}: ${String(error)}`,
+      );
       return null;
     }
   }

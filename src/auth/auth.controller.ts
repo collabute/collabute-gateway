@@ -164,7 +164,9 @@ export class AuthController {
       params.set('organization_id', organizationId);
     }
 
-    const loginPath = params.size ? `/api/auth/desktop/login?${params.toString()}` : '/api/auth/desktop/login';
+    const loginPath = params.size
+      ? `/api/auth/desktop/login?${params.toString()}`
+      : '/api/auth/desktop/login';
     return response.redirect(loginPath);
   }
 
@@ -675,7 +677,9 @@ export class AuthController {
     if (!state) return null;
 
     try {
-      const parsed = JSON.parse(Buffer.from(state, 'base64url').toString('utf-8')) as LoginStatePayload;
+      const parsed = JSON.parse(
+        Buffer.from(state, 'base64url').toString('utf-8'),
+      ) as LoginStatePayload;
       if (!parsed || typeof parsed !== 'object') return null;
       return parsed;
     } catch {
@@ -683,10 +687,7 @@ export class AuthController {
     }
   }
 
-  private sanitizeReturnTo(
-    candidate: string | undefined,
-    request: Request,
-  ): string | undefined {
+  private sanitizeReturnTo(candidate: string | undefined, request: Request): string | undefined {
     if (!candidate) return undefined;
     const trimmed = candidate.trim();
     if (!trimmed) return undefined;
@@ -755,10 +756,7 @@ export class AuthController {
     return url.toString();
   }
 
-  private coerceQueryString(
-    value: unknown,
-    fallback?: string | undefined,
-  ): string | undefined {
+  private coerceQueryString(value: unknown, fallback?: string | undefined): string | undefined {
     if (typeof value === 'string') {
       const trimmed = value.trim();
       if (trimmed.length > 0) return trimmed;

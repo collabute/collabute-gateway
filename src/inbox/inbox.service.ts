@@ -81,10 +81,7 @@ export class InboxService {
         readAt: new Date(),
       })
       .where(
-        and(
-          eq(userNotifications.userId, userId),
-          inArray(userNotifications.id, notificationIds),
-        ),
+        and(eq(userNotifications.userId, userId), inArray(userNotifications.id, notificationIds)),
       );
 
     const count = result.rowCount ?? 0;

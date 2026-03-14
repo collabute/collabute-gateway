@@ -112,7 +112,9 @@ export class VercelController {
             role: 'owner',
           },
           {
-            action: parsed.data.state ? 'integration:connected' : 'integration:linked_from_marketplace',
+            action: parsed.data.state
+              ? 'integration:connected'
+              : 'integration:linked_from_marketplace',
             resourceType: 'integration',
             metadata: {
               integrationType: 'vercel',
@@ -125,7 +127,7 @@ export class VercelController {
 
       res.redirect(result.redirectUrl);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'OAuth callback failed';
+      const message = this.toPublicCallbackError(error);
       res.redirect(this.oauthService.resolveErrorRedirect(message));
     }
   }
@@ -162,7 +164,11 @@ export class VercelController {
       role: this.userRole(user),
     } as const;
 
-    const canManage = await this.permissionsService.canManageIntegration(context, 'vercel', 'connect');
+    const canManage = await this.permissionsService.canManageIntegration(
+      context,
+      'vercel',
+      'connect',
+    );
     if (!canManage) {
       throw new ForbiddenException('You do not have permission to link Vercel');
     }
@@ -250,6 +256,18 @@ export class VercelController {
     );
 
     return { success: true };
+  }
+
+  private toPublicCallbackError(error: unknown): string {
+    if (!(error instanceof Error)) {
+      return 'OAuth callback failed';
+    }
+
+    if (error.message.startsWith('Failed query:')) {
+      return 'Failed to save Vercel connection. Start the install flow again from this Collabute workspace.';
+    }
+
+    return error.message;
   }
 
   private userRole(user: RequestUser): 'member' | 'admin' | 'owner' {

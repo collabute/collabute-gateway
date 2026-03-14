@@ -14,11 +14,6 @@ import { ConfigModule } from '@/config/config.module';
     RecommendationsAiService,
     PosthogAnalyticsService,
   ],
-  exports: [
-    VercelAiService,
-    FeedbackAiService,
-    RecommendationsAiService,
-    PosthogAnalyticsService,
-  ],
+  exports: [VercelAiService, FeedbackAiService, RecommendationsAiService, PosthogAnalyticsService],
 })
 export class AiModule {}

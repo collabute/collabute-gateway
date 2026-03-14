@@ -128,7 +128,9 @@ export const mcpOauthDeviceCodes = pgTable(
     approvedAt: timestamp('approved_at', { withTimezone: true }),
     consumedAt: timestamp('consumed_at', { withTimezone: true }),
     grantId: text('grant_id').references(() => mcpOauthGrants.id, { onDelete: 'set null' }),
-    organizationId: text('organization_id').references(() => organization.id, { onDelete: 'set null' }),
+    organizationId: text('organization_id').references(() => organization.id, {
+      onDelete: 'set null',
+    }),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })

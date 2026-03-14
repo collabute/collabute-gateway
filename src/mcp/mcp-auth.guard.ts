@@ -23,7 +23,9 @@ export class McpAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<McpRequest>();
-    const response = context.switchToHttp().getResponse<{ setHeader: (name: string, value: string) => void }>();
+    const response = context
+      .switchToHttp()
+      .getResponse<{ setHeader: (name: string, value: string) => void }>();
     const authorization = request.headers.authorization;
 
     if (!authorization?.startsWith('Bearer ')) {
