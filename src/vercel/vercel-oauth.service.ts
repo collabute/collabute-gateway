@@ -4,7 +4,9 @@ import { createHmac, randomBytes } from 'crypto';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
+  organization,
   organizationIntegrationSettings,
+  user,
   vercelInstallations,
   vercelPendingLinks,
 } from '@/database/schema';
@@ -116,12 +118,14 @@ export class VercelOAuthService {
 
     if (state) {
       const parsedState = this.parseState(state);
+      await this.assertOrganizationExists(parsedState.organizationId);
+      const installerUserId = await this.resolveInstallerUserId(parsedState.userId);
       const token = await this.exchangeCodeForToken(code);
       const userInfo = await this.fetchUserInfo(token.access_token);
 
       await this.finalizeLink({
         organizationId: parsedState.organizationId,
-        installedBy: parsedState.userId,
+        installedBy: installerUserId,
         token,
         userInfo,
         metadata,
@@ -130,7 +134,7 @@ export class VercelOAuthService {
       return {
         status: 'linked',
         organizationId: parsedState.organizationId,
-        installedBy: parsedState.userId,
+        installedBy: installerUserId,
         redirectUrl: this.resolveSuccessRedirect(metadata.next),
         metadata,
       };
@@ -143,12 +147,13 @@ export class VercelOAuthService {
     if (metadata.configurationId) {
       const mapped = await this.findInstallationByConfigurationId(metadata.configurationId);
       if (mapped) {
+        const installerUserId = await this.resolveInstallerUserId(mapped.installedBy);
         const token = await this.exchangeCodeForToken(code);
         const userInfo = await this.fetchUserInfo(token.access_token);
 
         await this.finalizeLink({
           organizationId: mapped.organizationId,
-          installedBy: mapped.installedBy,
+          installedBy: installerUserId,
           token,
           userInfo,
           metadata,
@@ -157,7 +162,7 @@ export class VercelOAuthService {
         return {
           status: 'linked',
           organizationId: mapped.organizationId,
-          installedBy: mapped.installedBy,
+          installedBy: installerUserId,
           redirectUrl: this.resolveSuccessRedirect(metadata.next),
           metadata,
         };
@@ -240,10 +245,11 @@ export class VercelOAuthService {
       source: claimedRow.source ?? payload.metadata.source,
       next: claimedRow.nextUrl ?? payload.metadata.next,
     };
+    const installerUserId = await this.resolveInstallerUserId(actorUserId);
     try {
       await this.finalizeLink({
         organizationId,
-        installedBy: actorUserId,
+        installedBy: installerUserId,
         token: payload.token,
         userInfo: payload.userInfo,
         metadata: mergedMetadata,
@@ -669,6 +675,7 @@ export class VercelOAuthService {
       v: 1,
       organizationId,
       userId,
+      appUrl: this.appUrl,
       timestamp: Date.now(),
       nonce: randomBytes(12).toString('hex'),
     };
@@ -700,6 +707,16 @@ export class VercelOAuthService {
 
     if (!parsed.organizationId || !parsed.userId || !parsed.timestamp || !parsed.nonce) {
       throw new BadRequestException('Invalid OAuth state payload');
+    }
+
+    if (parsed.appUrl) {
+      const stateOrigin = this.getAppOrigin(parsed.appUrl);
+      const currentOrigin = this.getAppOrigin(this.appUrl);
+      if (!stateOrigin || !currentOrigin || stateOrigin !== currentOrigin) {
+        throw new BadRequestException(
+          'OAuth state does not match this environment. Start the Vercel connection again from this Collabute workspace.',
+        );
+      }
     }
 
     if (Date.now() - parsed.timestamp > 10 * 60 * 1000) {
@@ -935,5 +952,46 @@ export class VercelOAuthService {
       .limit(1);
 
     return row?.teamId ?? undefined;
+  }
+
+  private getAppOrigin(value: string): string | null {
+    try {
+      return new URL(value).origin.toLowerCase();
+    } catch {
+      return null;
+    }
+  }
+
+  private async assertOrganizationExists(organizationId: string): Promise<void> {
+    const [existing] = await this.drizzle.db
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .limit(1);
+
+    if (!existing) {
+      throw new BadRequestException(
+        'OAuth state does not match this environment. Start the Vercel connection again from this Collabute workspace.',
+      );
+    }
+  }
+
+  private async resolveInstallerUserId(userId: string | null): Promise<string | null> {
+    if (!userId) return null;
+
+    const [existing] = await this.drizzle.db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.id, userId))
+      .limit(1);
+
+    if (existing) {
+      return existing.id;
+    }
+
+    this.logger.warn(
+      `Installer user ${userId} was not found while linking Vercel integration; continuing without installed_by.`,
+    );
+    return null;
   }
 }
