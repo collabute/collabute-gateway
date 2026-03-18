@@ -620,7 +620,7 @@ export class McpOAuthService {
 
   getBearerAuthenticateHeader(): string {
     const base = this.issuer();
-    return `Bearer realm=\"collabute-mcp\", error=\"invalid_token\", authorization_uri=\"${base}/api/mcp/oauth/authorize\", token_uri=\"${base}/api/mcp/oauth/token\"`;
+    return `Bearer realm="collabute-mcp", error="invalid_token", authorization_uri="${base}/api/mcp/oauth/authorize", token_uri="${base}/api/mcp/oauth/token"`;
   }
 
   validateClientRedirect(redirectUri: string): string {
