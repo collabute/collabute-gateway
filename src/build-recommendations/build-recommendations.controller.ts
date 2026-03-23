@@ -1,4 +1,9 @@
 import { Controller, Get, Post, Param, Body, Query, BadRequestException } from '@nestjs/common';
+import { PosthogAnalyticsService } from '@/ai';
+import {
+  GATEWAY_ANALYTICS_EVENTS,
+  trackGatewayEvent,
+} from '@/analytics/collabute-analytics';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/session/types';
 import { BuildRecommendationsService } from './build-recommendations.service';
@@ -28,6 +33,7 @@ export class BuildRecommendationsController {
   constructor(
     private readonly recommendationsService: BuildRecommendationsService,
     private readonly taskServiceClient: TaskServiceClient,
+    private readonly analytics: PosthogAnalyticsService,
   ) {}
 
   @Get()
@@ -39,13 +45,27 @@ export class BuildRecommendationsController {
     if (!organizationId) {
       throw new BadRequestException('Organization required');
     }
-    return this.recommendationsService.getRecommendations(organizationId, {
+    const response = await this.recommendationsService.getRecommendations(organizationId, {
       organizationId,
       status: query.status,
       priority: query.priority,
       limit: query.limit ? Number(query.limit) : undefined,
       offset: query.offset ? Number(query.offset) : undefined,
     });
+
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.RECOMMENDATION_DISPLAYED,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        surface: 'recommendations_list',
+        total: response.total,
+        status: query.status,
+        priority: query.priority,
+      },
+    });
+
+    return response;
   }
 
   @Get(':id')
@@ -54,7 +74,19 @@ export class BuildRecommendationsController {
     if (!organizationId) {
       throw new BadRequestException('Organization required');
     }
-    return this.recommendationsService.getRecommendation(id, organizationId);
+    const recommendation = await this.recommendationsService.getRecommendation(id, organizationId);
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.RECOMMENDATION_DISPLAYED,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        surface: 'recommendation_detail',
+        recommendationId: id,
+        recommendationType: recommendation.recommendationType,
+        status: recommendation.status,
+      },
+    });
+    return recommendation;
   }
 
   @Post(':id/approve')
@@ -92,6 +124,27 @@ export class BuildRecommendationsController {
       }
     }
 
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.RECOMMENDATION_ACCEPTED,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        recommendationId: id,
+        createTask: Boolean(dto.createTask),
+        recommendationType: recommendation.recommendationType,
+      },
+    });
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.INSIGHT_ACTED_UPON,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        surface: 'recommendation_approval',
+        recommendationId: id,
+        action: 'approve',
+      },
+    });
+
     return recommendation;
   }
 
@@ -105,7 +158,35 @@ export class BuildRecommendationsController {
     if (!organizationId) {
       throw new BadRequestException('Organization required');
     }
-    return this.recommendationsService.reject(id, organizationId, user.id, dto.reason);
+    const recommendation = await this.recommendationsService.reject(
+      id,
+      organizationId,
+      user.id,
+      dto.reason,
+    );
+
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.RECOMMENDATION_REJECTED,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        recommendationId: id,
+        reason: dto.reason,
+        recommendationType: recommendation.recommendationType,
+      },
+    });
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.INSIGHT_ACTED_UPON,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        surface: 'recommendation_rejection',
+        recommendationId: id,
+        action: 'reject',
+      },
+    });
+
+    return recommendation;
   }
 
   @Post('generate')
@@ -114,6 +195,16 @@ export class BuildRecommendationsController {
     if (!organizationId) {
       throw new BadRequestException('Organization required');
     }
-    return this.recommendationsService.generateRecommendations(organizationId);
+    const recommendations = await this.recommendationsService.generateRecommendations(organizationId);
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.RECOMMENDATION_DISPLAYED,
+      distinctId: user.id,
+      organizationId,
+      properties: {
+        surface: 'recommendation_generate',
+        total: recommendations.length,
+      },
+    });
+    return recommendations;
   }
 }

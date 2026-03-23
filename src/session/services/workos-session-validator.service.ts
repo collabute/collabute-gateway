@@ -238,7 +238,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
             image: dbUser.image,
           };
         }
-      } catch (dbError) {
+      } catch (_dbError) {
         // Database might not have the table - fall through to WorkOS validation
         this.logger.debug('Database lookup failed, falling back to WorkOS API');
       }

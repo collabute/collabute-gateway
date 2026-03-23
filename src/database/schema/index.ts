@@ -32,4 +32,5 @@ export * from './build-recommendations';
 export * from './referrals';
 export * from './billing';
 export * from './vercel-integrations';
+export * from './early-bird';
 export { createId } from './utils';

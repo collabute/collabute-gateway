@@ -10,6 +10,11 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { WorkOS } from '@workos-inc/node';
+import { PosthogAnalyticsService } from '@/ai';
+import {
+  GATEWAY_ANALYTICS_EVENTS,
+  trackGatewayEvent,
+} from '@/analytics/collabute-analytics';
 import { Public } from '@/common/decorators/public.decorator';
 import { ConfigService } from '@/config/config.service';
 import { EmailDomainService } from './email-domain.service';
@@ -29,6 +34,7 @@ export class AuthActionsController {
   constructor(
     private readonly configService: ConfigService,
     private readonly emailDomainService: EmailDomainService,
+    private readonly analytics: PosthogAnalyticsService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
     this.actionsSecret = this.configService.get('WORKOS_ACTIONS_SECRET');
@@ -64,10 +70,37 @@ export class AuthActionsController {
 
     const { type, email } = this.resolveActionSubject(action);
     const blocked = this.emailDomainService.isBlockedDomain(email);
+    const normalizedEmail = email.trim().toLowerCase();
+    const emailDomain = normalizedEmail.includes('@') ? normalizedEmail.split('@').pop() : undefined;
 
     this.logger.log(`[AuthActions] ${type} for ${email} => ${blocked ? 'DENY' : 'ALLOW'}`);
 
+    if (type === 'user_registration') {
+      trackGatewayEvent(this.analytics, {
+        event: GATEWAY_ANALYTICS_EVENTS.SIGNUP_STARTED_EMAIL,
+        distinctId: normalizedEmail,
+        properties: {
+          email: normalizedEmail,
+          emailDomain,
+          source: 'workos_auth_action',
+        },
+      });
+    }
+
     if (blocked) {
+      if (type === 'user_registration') {
+        trackGatewayEvent(this.analytics, {
+          event: GATEWAY_ANALYTICS_EVENTS.SIGNUP_FAILED_INVALID_EMAIL,
+          distinctId: normalizedEmail,
+          properties: {
+            email: normalizedEmail,
+            emailDomain,
+            source: 'workos_auth_action',
+            reason: this.isMalformedEmail(normalizedEmail) ? 'invalid_email_format' : 'blocked_domain',
+          },
+        });
+      }
+
       return this.workos.actions.signResponse(
         {
           type,
@@ -100,5 +133,10 @@ export class AuthActionsController {
     }
 
     throw new BadRequestException('Unsupported action context payload');
+  }
+
+  private isMalformedEmail(email: string): boolean {
+    const atIndex = email.lastIndexOf('@');
+    return atIndex <= 0 || atIndex === email.length - 1;
   }
 }

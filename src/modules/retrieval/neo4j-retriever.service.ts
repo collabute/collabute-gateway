@@ -402,7 +402,7 @@ export class Neo4jRetrieverService {
           whySelected: 'Lexical full-text fallback match',
         };
       });
-    } catch (error) {
+    } catch (_error) {
       // Fallback when full-text index is unavailable.
       const fallback = await this.neo4jService.runQuery(
         `

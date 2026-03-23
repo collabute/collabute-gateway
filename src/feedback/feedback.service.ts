@@ -448,7 +448,7 @@ export class FeedbackService {
     let queryEmbedding: number[];
     try {
       queryEmbedding = await this.feedbackAiService.generateEmbedding(query);
-    } catch (error) {
+    } catch (_error) {
       this.logger.warn('Failed to generate query embedding, falling back to text search');
       return this.listFeedback({
         organizationId,

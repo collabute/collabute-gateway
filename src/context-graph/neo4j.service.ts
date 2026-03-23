@@ -164,7 +164,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       for (const constraint of constraints) {
         try {
           await session.run(constraint);
-        } catch (error) {
+        } catch (_error) {
           this.logger.debug(`Constraint may already exist: ${constraint}`);
         }
       }
@@ -172,7 +172,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       for (const index of indexes) {
         try {
           await session.run(index);
-        } catch (error) {
+        } catch (_error) {
           this.logger.debug(`Index may already exist: ${index}`);
         }
       }
@@ -180,7 +180,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       for (const vectorIndex of vectorIndexes) {
         try {
           await session.run(vectorIndex);
-        } catch (error) {
+        } catch (_error) {
           this.logger.debug(`Vector index may already exist or not supported`);
         }
       }

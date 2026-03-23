@@ -1,10 +1,11 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from '@/ai/ai.module';
 import { ProductInsightsController } from './product-insights.controller';
 import { ProductInsightsService } from './product-insights.service';
 import { DatabaseModule } from '@/database/database.module';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, AiModule],
   controllers: [ProductInsightsController],
   providers: [ProductInsightsService],
   exports: [ProductInsightsService],

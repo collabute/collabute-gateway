@@ -7,10 +7,12 @@ describe('GatewayExceptionFilter', () => {
   let mockResponse: {
     status: jest.Mock;
     json: jest.Mock;
+    setHeader: jest.Mock;
   };
   let mockRequest: {
     url: string;
     method: string;
+    headers: Record<string, string>;
   };
 
   beforeEach(() => {
@@ -18,10 +20,14 @@ describe('GatewayExceptionFilter', () => {
     mockResponse = {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
+      setHeader: jest.fn(),
     };
     mockRequest = {
       url: '/api/test',
       method: 'GET',
+      headers: {
+        'x-request-id': 'req_test_123',
+      },
     };
   });
 
@@ -50,6 +56,7 @@ describe('GatewayExceptionFilter', () => {
         code: 'NOT_FOUND',
         message: 'Resource not found',
       },
+      requestId: 'req_test_123',
       timestamp: expect.any(String),
       path: '/api/test',
     });
@@ -68,6 +75,7 @@ describe('GatewayExceptionFilter', () => {
         code: 'BAD_REQUEST',
         message: 'Invalid input',
       },
+      requestId: 'req_test_123',
       timestamp: expect.any(String),
       path: '/api/test',
     });
@@ -86,6 +94,7 @@ describe('GatewayExceptionFilter', () => {
         code: 'INTERNAL_SERVER_ERROR',
         message: 'Something went wrong',
       },
+      requestId: 'req_test_123',
       timestamp: expect.any(String),
       path: '/api/test',
     });
@@ -104,6 +113,7 @@ describe('GatewayExceptionFilter', () => {
         code: 'INTERNAL_SERVER_ERROR',
         message: 'An unexpected error occurred',
       },
+      requestId: 'req_test_123',
       timestamp: expect.any(String),
       path: '/api/test',
     });
@@ -128,6 +138,7 @@ describe('GatewayExceptionFilter', () => {
         message: 'Validation failed',
         details: { field: ['error1', 'error2'] },
       },
+      requestId: 'req_test_123',
       timestamp: expect.any(String),
       path: '/api/test',
     });

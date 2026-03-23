@@ -173,23 +173,27 @@ export class HttpProxyService implements IBackendProxy {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         this.logger.error(`Request timeout for ${request.url}`);
+        response.setHeader('x-request-id', requestId);
         response.status(504).json({
           success: false,
           error: {
             code: 'GATEWAY_TIMEOUT',
             message: 'Backend service timeout',
           },
+          requestId,
           timestamp: new Date().toISOString(),
           path: request.url,
         });
       } else {
         this.logger.error(`Proxy error for ${request.url}:`, error);
+        response.setHeader('x-request-id', requestId);
         response.status(502).json({
           success: false,
           error: {
             code: 'BAD_GATEWAY',
             message: 'Failed to connect to backend service',
           },
+          requestId,
           timestamp: new Date().toISOString(),
           path: request.url,
         });
