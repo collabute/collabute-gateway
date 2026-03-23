@@ -606,7 +606,7 @@ export class GraphRAGService {
             action:
               modifications.length > 0
                 ? ('modified' as const)
-                : (o.action as 'approved' | 'rejected') || 'approved',
+                : (o.action as 'approved' | 'rejected' | 'modified') || 'approved',
             modifications: modifications.length > 0 ? modifications : undefined,
           };
         }),
