@@ -426,10 +426,14 @@ type SuggestionType =
 ```
 # Suggestions
 GET    /suggestions              # List suggestions
+GET    /suggestions/pending-count # Get pending suggestion count
+GET    /suggestions/:id          # Get suggestion detail
 POST   /suggestions/generate     # Generate from meeting
-PATCH  /suggestions/:id          # Update suggestion
-POST   /suggestions/:id/accept   # Accept and create task
-POST   /suggestions/:id/dismiss  # Dismiss suggestion
+PATCH  /suggestions/:id/modify   # AI-edit a pending suggestion
+PATCH  /suggestions/:id          # Alias for suggestion modify
+POST   /suggestions/:id/approve  # Accept and create task
+POST   /suggestions/:id/reject   # Dismiss suggestion
+PATCH  /suggestions/:id/transform # Convert create-task suggestion to update-task
 
 # External Tasks
 GET    /external-tasks           # List synced tasks

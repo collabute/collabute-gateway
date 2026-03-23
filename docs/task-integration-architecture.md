@@ -193,8 +193,11 @@ LINEAR_WEBHOOK_SECRET=your-webhook-signing-secret
 | GET | `/api/suggestions/pending-count` | Get pending count |
 | GET | `/api/suggestions/:id` | Get suggestion details |
 | POST | `/api/suggestions/generate` | Manual generation trigger |
+| PATCH | `/api/suggestions/:id/modify` | AI-edit a pending suggestion |
+| PATCH | `/api/suggestions/:id` | Alias for suggestion modify |
 | POST | `/api/suggestions/:id/approve` | Approve and execute |
 | POST | `/api/suggestions/:id/reject` | Reject suggestion |
+| PATCH | `/api/suggestions/:id/transform` | Convert create-task suggestion to update-task |
 
 ### Webhooks
 
@@ -272,6 +275,10 @@ GET /api/suggestions/pending-count?organizationId=xxx&userId=xxx
 
 // List pending suggestions
 GET /api/suggestions?organizationId=xxx&status=PENDING
+
+// AI-edit a pending suggestion
+PATCH /api/suggestions/:id/modify
+Body: { userId?: string, prompt: string }
 
 // Approve suggestion
 POST /api/suggestions/:id/approve
