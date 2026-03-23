@@ -10,6 +10,11 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { randomUUID } from 'crypto';
+import { PosthogAnalyticsService } from '@/ai';
+import {
+  GATEWAY_ANALYTICS_EVENTS,
+  trackGatewayEvent,
+} from '@/analytics/collabute-analytics';
 import { Public } from '@/common/decorators/public.decorator';
 import {
   initializeParamsSchema,
@@ -33,6 +38,7 @@ export class McpController {
   constructor(
     private readonly registry: McpRegistryService,
     private readonly audit: McpAuditService,
+    private readonly analytics: PosthogAnalyticsService,
   ) {}
 
   @Get()
@@ -61,6 +67,16 @@ export class McpController {
 
     const parsed = mcpJsonRpcRequestSchema.safeParse(body);
     if (!parsed.success) {
+      trackGatewayEvent(this.analytics, {
+        event: GATEWAY_ANALYTICS_EVENTS.API_REQUEST_FAILED,
+        distinctId: requestId,
+        properties: {
+          requestId,
+          method: 'invalid_request',
+          status: 'invalid_request',
+          latencyMs: Date.now() - startedAt,
+        },
+      });
       throw new BadRequestException({
         jsonrpc: '2.0',
         id: null,
@@ -71,6 +87,11 @@ export class McpController {
         },
       });
     }
+    const method = parsed.data.method;
+    const toolName =
+      parsed.data.method === 'tools/call'
+        ? this.extractToolName(parsed.data.params)
+        : undefined;
 
     const auth = request.mcpAuth;
     const id = parsed.data.id ?? null;
@@ -120,9 +141,8 @@ export class McpController {
 
     await this.audit.log({
       requestId,
-      method: parsed.data.method,
-      toolName:
-        parsed.data.method === 'tools/call' ? this.extractToolName(parsed.data.params) : undefined,
+      method,
+      toolName,
       clientId: auth.clientId,
       scopeSet: auth.scopes,
       authFlow: auth.authFlow,
@@ -134,6 +154,25 @@ export class McpController {
       organizationId: auth.organizationId,
       userId: auth.userId,
       metadata: this.buildAuditMetadata(auth.tokenId, parsed.data.params, response),
+    });
+
+    trackGatewayEvent(this.analytics, {
+      event:
+        response && 'error' in response
+          ? GATEWAY_ANALYTICS_EVENTS.API_REQUEST_FAILED
+          : GATEWAY_ANALYTICS_EVENTS.API_REQUEST_MADE,
+      distinctId: auth.userId || requestId,
+      organizationId: auth.organizationId,
+      properties: {
+        requestId,
+        method,
+        toolName,
+        authFlow: auth.authFlow,
+        clientId: auth.clientId,
+        latencyMs: Date.now() - startedAt,
+        status: response && 'error' in response ? 'error' : 'success',
+        errorCode: response && 'error' in response ? response.error.code : undefined,
+      },
     });
 
     return response;

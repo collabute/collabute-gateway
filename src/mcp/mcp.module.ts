@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from '@/ai/ai.module';
 import { RetrievalModule } from '@/modules/retrieval/retrieval.module';
 import { PermissionsModule } from '@/permissions/permissions.module';
 import { VercelModule } from '@/vercel/vercel.module';
@@ -15,7 +16,7 @@ import { McpOAuthService } from './mcp-oauth.service';
 import { McpMaintenanceService } from './mcp-maintenance.service';
 
 @Module({
-  imports: [RetrievalModule, PermissionsModule, VercelModule, AgentProposalsModule],
+  imports: [RetrievalModule, PermissionsModule, VercelModule, AgentProposalsModule, AiModule],
   controllers: [
     McpController,
     McpOAuthController,

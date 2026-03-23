@@ -1,5 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
+import { PosthogAnalyticsService } from '@/ai';
+import {
+  GATEWAY_ANALYTICS_EVENTS,
+  hasMeaningfulPreferences,
+  trackGatewayEvent,
+} from '@/analytics/collabute-analytics';
 import { Neo4jService } from '../neo4j.service';
 import { RedisService } from '@/redis/redis.service';
 import { OrgContextService, type OrganizationContextData } from './org-context.service';
@@ -19,6 +25,7 @@ import type {
   MemoryTrace,
   UserPatternData,
 } from '../interfaces/memory-injection.interface';
+import type { UserPreferenceData } from '../interfaces/user-preference.interface';
 
 /** Cache TTLs in seconds */
 const ORG_CONTEXT_TTL = 60;
@@ -35,6 +42,7 @@ export class MemoryInjectorService {
     private readonly embeddingService: EmbeddingService,
     private readonly graphRAG: GraphRAGService,
     private readonly userPreference: UserPreferenceService,
+    private readonly analytics: PosthogAnalyticsService,
   ) {}
 
   async inject(request: MemoryInjectionRequest): Promise<MemoryInjectionResponse> {
@@ -345,6 +353,8 @@ export class MemoryInjectorService {
       userPatterns: enrichedPatterns,
     };
 
+    this.trackPreferenceApplied(ctx.userId, ctx.organizationId, 'suggestion_ai', preferences);
+
     return {
       systemPromptAddendum:
         sections.length > 0 ? `# Suggestion Context\n\n${sections.join('\n\n')}` : '',
@@ -394,6 +404,13 @@ export class MemoryInjectorService {
       recentDecisions: decisions,
       userPatterns: enrichedPatterns,
     };
+
+    this.trackPreferenceApplied(
+      ctx.userId,
+      ctx.organizationId,
+      'suggestion_generation',
+      preferences,
+    );
 
     return {
       systemPromptAddendum:
@@ -1059,6 +1076,32 @@ export class MemoryInjectorService {
       sources: [],
       traces: [],
     };
+  }
+
+  private trackPreferenceApplied(
+    userId: string,
+    organizationId: string,
+    intentType: 'suggestion_ai' | 'suggestion_generation',
+    preferences: UserPreferenceData | null,
+  ): void {
+    if (!preferences || !hasMeaningfulPreferences(preferences)) {
+      return;
+    }
+
+    const appliedPreferences = preferences;
+
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.PERSONALIZATION_PREFERENCE_APPLIED,
+      distinctId: userId,
+      organizationId,
+      properties: {
+        userId,
+        intentType,
+        suppressedRulesCount: appliedPreferences.suppressedRules.length,
+        boostedRulesCount: appliedPreferences.boostedRules.length,
+        learnedRulesCount: Object.keys(appliedPreferences.acceptanceRateByRule).length,
+      },
+    });
   }
 }
 

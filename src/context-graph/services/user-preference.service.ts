@@ -1,4 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { PosthogAnalyticsService } from '@/ai';
+import {
+  GATEWAY_ANALYTICS_EVENTS,
+  buildPreferenceAnalyticsSignature,
+  hasMeaningfulPreferences,
+  trackGatewayEvent,
+} from '@/analytics/collabute-analytics';
 import { Neo4jService } from '../neo4j.service';
 import { RedisService } from '@/redis/redis.service';
 import type { UserPreferenceData } from '../interfaces/user-preference.interface';
@@ -7,6 +14,7 @@ const PREFERENCE_CACHE_TTL = 60;
 const MIN_VOLUME_FOR_SUPPRESSION = 5;
 const SUPPRESSION_THRESHOLD = 0.15;
 const BOOST_THRESHOLD = 0.85;
+const PREFERENCE_ANALYTICS_TTL = 30 * 24 * 60 * 60;
 
 @Injectable()
 export class UserPreferenceService {
@@ -15,6 +23,7 @@ export class UserPreferenceService {
   constructor(
     private readonly neo4j: Neo4jService,
     private readonly redis: RedisService,
+    private readonly analytics: PosthogAnalyticsService,
   ) {}
 
   async getPreferences(userId: string, organizationId: string): Promise<UserPreferenceData | null> {
@@ -50,6 +59,8 @@ export class UserPreferenceService {
       if (this.redis.isAvailable()) {
         void this.redis.setJSON(cacheKey, preferences, PREFERENCE_CACHE_TTL);
       }
+
+      await this.captureBehaviorLearned(userId, organizationId, preferences);
 
       return preferences;
     } catch (error) {
@@ -108,5 +119,45 @@ export class UserPreferenceService {
       suppressedRules,
       boostedRules,
     };
+  }
+
+  private async captureBehaviorLearned(
+    userId: string,
+    organizationId: string,
+    preferences: UserPreferenceData,
+  ): Promise<void> {
+    if (!hasMeaningfulPreferences(preferences)) {
+      return;
+    }
+
+    const signature = buildPreferenceAnalyticsSignature(preferences);
+    const signatureKey = `analytics:preferences:${userId}:${organizationId}`;
+
+    if (this.redis.isAvailable()) {
+      try {
+        const previousSignature = await this.redis.get(signatureKey);
+        if (previousSignature === signature) {
+          return;
+        }
+
+        await this.redis.set(signatureKey, signature, PREFERENCE_ANALYTICS_TTL);
+      } catch (error) {
+        this.logger.warn('Failed to read/write preference analytics signature', error);
+      }
+    }
+
+    trackGatewayEvent(this.analytics, {
+      event: GATEWAY_ANALYTICS_EVENTS.PERSONALIZATION_BEHAVIOR_LEARNED,
+      distinctId: userId,
+      organizationId,
+      properties: {
+        userId,
+        learnedRulesCount: Object.keys(preferences.acceptanceRateByRule).length,
+        suppressedRulesCount: preferences.suppressedRules.length,
+        boostedRulesCount: preferences.boostedRules.length,
+        totalSends: preferences.totalSends,
+        totalSkips: preferences.totalSkips,
+      },
+    });
   }
 }

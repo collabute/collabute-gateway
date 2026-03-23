@@ -15,6 +15,7 @@ interface ErrorResponse {
     message: string;
     details?: unknown;
   };
+  requestId: string;
   timestamp: string;
   path: string;
 }
@@ -27,6 +28,9 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
+    const requestId = this.getRequestId(request);
+
+    response.setHeader('x-request-id', requestId);
 
     const status =
       exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -40,11 +44,11 @@ export class GatewayExceptionFilter implements ExceptionFilter {
       ) {
         if (status >= 500) {
           this.logger.error(
-            `${request.method} ${request.url} - ${status}`,
+            `${request.method} ${request.url} [${requestId}] - ${status}`,
             exception instanceof Error ? exception.stack : exception,
           );
         } else {
-          this.logger.warn(`${request.method} ${request.url} - ${status}`);
+          this.logger.warn(`${request.method} ${request.url} [${requestId}] - ${status}`);
         }
 
         response.status(status).json(exceptionResponse);
@@ -55,17 +59,18 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     const errorResponse: ErrorResponse = {
       success: false,
       error: this.getErrorObject(exception, status),
+      requestId,
       timestamp: new Date().toISOString(),
       path: request.url,
     };
 
     if (status >= 500) {
       this.logger.error(
-        `${request.method} ${request.url} - ${status}`,
+        `${request.method} ${request.url} [${requestId}] - ${status}`,
         exception instanceof Error ? exception.stack : exception,
       );
     } else {
-      this.logger.warn(`${request.method} ${request.url} - ${status}`);
+      this.logger.warn(`${request.method} ${request.url} [${requestId}] - ${status}`);
     }
 
     response.status(status).json(errorResponse);
@@ -77,11 +82,27 @@ export class GatewayExceptionFilter implements ExceptionFilter {
 
       if (typeof exceptionResponse === 'object' && exceptionResponse !== null) {
         const response = exceptionResponse as Record<string, unknown>;
+        const nestedError =
+          response.error && typeof response.error === 'object'
+            ? (response.error as Record<string, unknown>)
+            : null;
 
         return {
-          code: this.getErrorCode(status),
-          message: typeof response.message === 'string' ? response.message : exception.message,
-          details: response.details,
+          code:
+            (typeof response.code === 'string'
+              ? response.code
+              : typeof nestedError?.code === 'string'
+                ? nestedError.code
+                : this.getErrorCode(status)) || this.getErrorCode(status),
+          message:
+            (typeof response.message === 'string'
+              ? response.message
+              : typeof nestedError?.message === 'string'
+                ? nestedError.message
+                : exception.message) || exception.message,
+          details:
+            response.details ??
+            (nestedError && 'details' in nestedError ? nestedError.details : undefined),
         };
       }
 
@@ -119,6 +140,13 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     };
 
     return codes[status] || 'UNKNOWN_ERROR';
+  }
+
+  private getRequestId(request: Request): string {
+    const incoming = request.headers['x-request-id'];
+    return typeof incoming === 'string' && incoming.trim().length > 0
+      ? incoming
+      : 'unknown-request';
   }
 
   private isMcpOAuthRoute(path: string): boolean {

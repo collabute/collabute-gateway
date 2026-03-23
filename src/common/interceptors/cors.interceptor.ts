@@ -12,6 +12,7 @@ export class CorsInterceptor implements NestInterceptor {
 
     const frontendUrl = this.configService.get('FRONTEND_URL');
     const appUrl = this.configService.get('APP_URL');
+    const landingUrl = this.configService.get('LANDING_URL');
 
     if (frontendUrl) {
       origins.push(frontendUrl);
@@ -19,6 +20,10 @@ export class CorsInterceptor implements NestInterceptor {
 
     if (appUrl) {
       origins.push(appUrl);
+    }
+
+    if (landingUrl) {
+      origins.push(landingUrl);
     }
 
     if (this.configService.isDevelopment) {

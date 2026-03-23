@@ -6,6 +6,7 @@ import { UserActionService } from '@/context-graph/services/user-action.service'
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 import { ReferralService } from '@/referral/referral.service';
 import { PosthogAnalyticsService } from '@/ai';
+import { GATEWAY_ANALYTICS_EVENTS } from '@/analytics/collabute-analytics';
 import { user, organization, member, createId } from '@/database/schema';
 import { eq, and, sql } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
@@ -128,7 +129,7 @@ export class OnboardingService {
 
     this.logger.log(`Onboarding completed for user ${userId}`);
     this.posthogAnalytics.capture({
-      event: 'User_Signed_Up',
+      event: GATEWAY_ANALYTICS_EVENTS.SIGNUP_COMPLETED_PROFILE,
       distinctId: updatedUser.id,
       groups: { organization: orgData.id },
       properties: {
@@ -194,7 +195,7 @@ export class OnboardingService {
 
     this.logger.log(`Personal onboarding completed for user ${userId}`);
     this.posthogAnalytics.capture({
-      event: 'User_Signed_Up',
+      event: GATEWAY_ANALYTICS_EVENTS.SIGNUP_COMPLETED_PROFILE,
       distinctId: updatedUser.id,
       groups: { organization: organizationId },
       properties: {

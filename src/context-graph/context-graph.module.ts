@@ -1,5 +1,6 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Module, forwardRef } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
+import { AiModule } from '@/ai/ai.module';
 import { Neo4jService } from './neo4j.service';
 import { ContextPublisherService } from './services/context-publisher.service';
 import { ContextGraphConsumerService } from './services/context-graph-consumer.service';
@@ -15,7 +16,7 @@ import { InternalContextController } from './internal-context.controller';
 
 @Global()
 @Module({
-  imports: [ScheduleModule.forRoot()],
+  imports: [ScheduleModule.forRoot(), forwardRef(() => AiModule)],
   controllers: [InternalContextController],
   providers: [
     Neo4jService,

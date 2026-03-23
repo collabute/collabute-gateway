@@ -31,6 +31,7 @@ import { VercelModule } from './vercel/vercel.module';
 import { AgentTokensModule } from './agent-tokens/agent-tokens.module';
 import { McpModule } from './mcp/mcp.module';
 import { AgentProposalsModule } from './agent-proposals/agent-proposals.module';
+import { EarlyBirdModule } from './early-bird/early-bird.module';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { AgentProposalsModule } from './agent-proposals/agent-proposals.module';
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     McpModule, // MCP transport and capability registry for external AI agents
+    EarlyBirdModule, // Public landing capture for Windows early access
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })
