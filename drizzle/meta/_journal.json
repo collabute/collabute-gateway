@@ -218,6 +218,13 @@
       "when": 1774137600000,
       "tag": "0028_add_early_bird_signups",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1774273282780,
+      "tag": "0029_add_suggestion_revision_metadata",
+      "breakpoints": true
     }
   ]
 }

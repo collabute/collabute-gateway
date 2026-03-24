@@ -85,7 +85,7 @@ describe('StaticRouteRegistryService', () => {
       expect(match.isPublic).toBe(false);
       expect(match.handlerType).toBe('standard');
       expect(match.service).toBe('communication');
-      expect(match.backendUrl).toBe('http://localhost:3002');
+      expect(match.backendUrl).toBe('http://localhost:3003');
     });
 
     it('should return websocket handler type for meeting service', () => {
