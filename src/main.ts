@@ -96,7 +96,7 @@ async function bootstrap() {
   const meetingUrl = configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
   const taskUrl = configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
   const communicationUrl =
-    configService.get('COMMUNICATION_SERVICE_URL') ?? 'http://localhost:3002';
+    configService.get('COMMUNICATION_SERVICE_URL') ?? 'http://localhost:3003';
 
   logger.log(`Gateway running on port ${port} in ${env} mode`);
   logger.log(`WebSocket proxy enabled for configured routes`);

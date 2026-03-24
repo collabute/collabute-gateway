@@ -20,7 +20,7 @@ describe('HealthController', () => {
       get: jest.fn((key: string) => {
         if (key === 'MEETING_SERVICE_URL') return 'http://localhost:3001';
         if (key === 'TASK_SERVICE_URL') return 'http://localhost:3004';
-        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://localhost:3002';
+        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://localhost:3003';
         return '';
       }),
     };

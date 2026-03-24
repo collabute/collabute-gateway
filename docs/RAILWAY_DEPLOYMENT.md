@@ -30,7 +30,7 @@ Internet
 │                                                         │
 │  ┌─────────────────┐  ┌─────────────────┐              │
 │  │ Communication   │  │ PostgreSQL      │              │
-│  │ Service :3002   │  │ (Railway)       │              │
+│  │ Service :3003   │  │ (Railway)       │              │
 │  │ /api/slack/*    │  │                 │              │
 │  │ /api/notif/*    │  │                 │              │
 │  │ /ws/notif/*     │  │                 │              │
@@ -109,7 +109,7 @@ WORKOS_WEBHOOK_SECRET=whsec_your_workos_webhook_secret
 # Backend Services (Railway Private Network)
 MEETING_SERVICE_URL=http://collabute-meeting-service.railway.internal:3001
 TASK_SERVICE_URL=http://collabute-task-service.railway.internal:3004
-COMMUNICATION_SERVICE_URL=http://collabute-communication-service.railway.internal:3002
+COMMUNICATION_SERVICE_URL=http://collabute-communication-service.railway.internal:3003
 
 # Application URLs
 FRONTEND_URL=https://app.collabute.com
