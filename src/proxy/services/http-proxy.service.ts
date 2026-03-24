@@ -155,6 +155,7 @@ export class HttpProxyService implements IBackendProxy {
         method: request.method,
         headers,
         body: this.shouldIncludeBody(request.method) ? requestBody : undefined,
+        redirect: 'manual',
         signal: controller.signal,
       });
 
