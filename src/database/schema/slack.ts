@@ -10,6 +10,10 @@ export const slackWorkspaces = pgTable(
     teamId: text('team_id').notNull().unique(),
     teamName: text('team_name').notNull(),
     accessToken: text('access_token').notNull(),
+    grantedBotScopes: text('granted_bot_scopes').array(),
+    canReadPublicChannels: boolean('can_read_public_channels'),
+    canReadPrivateChannels: boolean('can_read_private_channels'),
+    capabilitiesSyncedAt: timestamp('capabilities_synced_at', { withTimezone: true }),
 
     botUserId: text('bot_user_id').notNull(),
     installerUserId: text('installer_user_id'),
