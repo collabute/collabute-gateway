@@ -183,11 +183,17 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           startTime: seg.startTime,
           endTime: seg.endTime,
           speakerLabel: seg.speakerLabel,
+          speakerId: seg.speakerId,
           memoryWeight: 0.3,
           memoryTier: 'short',
           expiresAt: datetime() + duration('${SHORT_TTL}')
         })
         CREATE (m)-[:HAS_SEGMENT]->(s)
+        WITH s, seg
+        FOREACH (_ IN CASE WHEN seg.speakerId IS NULL THEN [] ELSE [1] END |
+          MERGE (u:User {id: seg.speakerId})
+          MERGE (u)-[:SPOKE]->(s)
+        )
         `,
         {
           meetingId,
@@ -197,6 +203,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
             startTime: s.startTime,
             endTime: s.endTime,
             speakerLabel: s.speakerLabel || null,
+            speakerId: s.speakerId || null,
           })),
         },
       );
