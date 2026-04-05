@@ -295,6 +295,11 @@ export class JiraOAuthService {
       }
     }
 
+    // Validate project key to prevent JQL injection
+    if (!/^[A-Z][A-Z0-9_]+$/.test(projectKey)) {
+      throw new BadRequestException('Invalid Jira project key format');
+    }
+
     // Create new webhook scoped to project
     try {
       const result = await this.webhookRegistration.registerJiraWebhook(decryptedToken, cloudId, {
