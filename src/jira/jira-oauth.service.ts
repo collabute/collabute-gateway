@@ -421,12 +421,12 @@ export class JiraOAuthService {
   }
 
   private encodeState(state: JiraOAuthState): string {
-    return Buffer.from(JSON.stringify(state)).toString('base64');
+    return Buffer.from(JSON.stringify(state)).toString('base64url');
   }
 
   private parseOAuthState(stateParam: string): JiraOAuthState {
     try {
-      const decoded = Buffer.from(stateParam, 'base64').toString('utf-8');
+      const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
       const state = JSON.parse(decoded) as JiraOAuthState;
 
       if (!state.organizationId || !state.nonce || !state.signature) {
