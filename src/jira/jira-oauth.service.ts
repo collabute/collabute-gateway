@@ -38,7 +38,11 @@ export class JiraOAuthService {
   ) {
     this.clientId = this.configService.get('JIRA_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('JIRA_CLIENT_SECRET') ?? '';
-    this.hmacSecret = this.configService.get('INTERNAL_SERVICE_KEY') ?? 'default-hmac-secret';
+    const key = this.configService.get('INTERNAL_SERVICE_KEY');
+    if (!key) {
+      throw new Error('INTERNAL_SERVICE_KEY must be configured for Jira OAuth');
+    }
+    this.hmacSecret = key;
     this.appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
   }
 
