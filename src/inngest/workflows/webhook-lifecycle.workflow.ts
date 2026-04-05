@@ -117,6 +117,10 @@ export function createWebhookRegistrationRetryWorkflow(deps: WebhookLifecycleDep
         return { success: true, reason: 'Webhook already exists' };
       }
 
+      if (providerType === 'JIRA' && !connection.providerWorkspaceId) {
+        return { success: false, reason: 'No Jira cloud ID on connection' };
+      }
+
       const result = await step.run('register-webhook', async () => {
         const token = deps.tokenEncryption.decrypt(connection.accessToken!);
         const webhookUrl = `${deps.appUrl}/api/webhooks/${providerType.toLowerCase()}`;
