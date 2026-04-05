@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { createHmac, randomBytes } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { eq, and } from 'drizzle-orm';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -436,7 +436,9 @@ export class JiraOAuthService {
       const payload = `jira:${state.organizationId}:${state.userId || ''}:${state.nonce}`;
       const expected = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
 
-      if (state.signature !== expected) {
+      const sigBuffer = Buffer.from(state.signature, 'hex');
+      const expectedBuffer = Buffer.from(expected, 'hex');
+      if (sigBuffer.length !== expectedBuffer.length || !timingSafeEqual(sigBuffer, expectedBuffer)) {
         throw new BadRequestException('Invalid Jira OAuth state signature');
       }
 

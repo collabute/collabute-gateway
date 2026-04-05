@@ -43,7 +43,11 @@ export class LinearOAuthService {
   ) {
     this.clientId = this.configService.get('LINEAR_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('LINEAR_CLIENT_SECRET') ?? '';
-    this.hmacSecret = this.configService.get('INTERNAL_SERVICE_KEY') ?? 'default-hmac-secret';
+    const key = this.configService.get('INTERNAL_SERVICE_KEY');
+    if (!key) {
+      throw new Error('INTERNAL_SERVICE_KEY must be configured for Linear OAuth');
+    }
+    this.hmacSecret = key;
     this.appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
   }
 
@@ -544,12 +548,12 @@ export class LinearOAuthService {
   }
 
   private encodeState(state: OAuthState): string {
-    return Buffer.from(JSON.stringify(state)).toString('base64');
+    return Buffer.from(JSON.stringify(state)).toString('base64url');
   }
 
   private parseOAuthState(stateParam: string): OAuthState {
     try {
-      const decoded = Buffer.from(stateParam, 'base64').toString('utf-8');
+      const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
       const state = JSON.parse(decoded);
 
       // Handle both new unified format and legacy formats
