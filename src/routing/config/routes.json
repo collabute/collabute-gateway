@@ -26,8 +26,10 @@
     "/api/linear/oauth/callback",
     "/api/linear/agent/oauth/callback",
     "/api/linear/agent/webhook",
+    "/api/jira/oauth/callback",
     "/api/inngest",
     "/api/webhooks/linear",
+    "/api/webhooks/jira",
     "/api/webhooks/workos",
     "/api/webhooks/stripe",
     "/api/share/*"
@@ -96,6 +98,10 @@
       "service": "task"
     },
     {
+      "pattern": "/api/webhooks/jira",
+      "service": "task"
+    },
+    {
       "pattern": "/api/linear/teams*",
       "service": "task"
     },
@@ -109,6 +115,26 @@
     },
     {
       "pattern": "/internal/linear*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/jira/projects*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/jira/members",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/jira/sync-users",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/jira/default-project",
+      "service": "task"
+    },
+    {
+      "pattern": "/internal/jira*",
       "service": "task"
     },
     {
@@ -132,6 +158,7 @@
   "specialHandlers": {
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
+    "/api/webhooks/jira": "webhook",
     "/api/linear/agent/webhook": "webhook",
     "/api/slack/events": "webhook",
     "/api/slack/commands": "webhook",
@@ -142,6 +169,8 @@
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse",
-    "/api/chat/agent-stream": "sse"
+    "/api/chat/agent-stream": "sse",
+    "/api/tasks/*/ai/stream": "sse",
+    "/api/tasks/ai/stream": "sse"
   }
 }

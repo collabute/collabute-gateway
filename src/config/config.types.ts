@@ -80,6 +80,10 @@ export const ConfigSchema = z.object({
   LINEAR_CLIENT_ID: z.string().optional(),
   LINEAR_CLIENT_SECRET: z.string().optional(),
 
+  // Jira OAuth (Atlassian Cloud)
+  JIRA_CLIENT_ID: z.string().optional(),
+  JIRA_CLIENT_SECRET: z.string().optional(),
+
   // Vercel OAuth (org-level integration)
   VERCEL_CLIENT_ID: z.string().optional(),
   VERCEL_CLIENT_SECRET: z.string().optional(),

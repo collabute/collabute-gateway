@@ -50,3 +50,8 @@ export type InsightsAggregateEventData = {
   feedbackId: string;
   organizationId: string;
 };
+
+export type WebhookRegistrationRetryEventData = {
+  organizationId: string;
+  providerType: 'LINEAR' | 'JIRA';
+};

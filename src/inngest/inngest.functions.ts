@@ -18,6 +18,11 @@ import {
   createIntegrationSyncWorkflow,
   createScheduledIntegrationSyncWorkflow,
 } from './workflows/integration-sync.workflow';
+import {
+  createJiraWebhookRefreshWorkflow,
+  createWebhookRegistrationRetryWorkflow,
+  type WebhookLifecycleDependencies,
+} from './workflows/webhook-lifecycle.workflow';
 
 export interface InngestProductDependencies {
   feedbackService: FeedbackService;
@@ -27,6 +32,7 @@ export interface InngestProductDependencies {
   contextPublisher: ContextPublisherService;
   cannyProvider: CannyProvider;
   intercomProvider: IntercomProvider;
+  webhook?: WebhookLifecycleDependencies;
 }
 
 export function createInngestFunctions(deps: InngestProductDependencies) {
@@ -66,5 +72,13 @@ export function createInngestFunctions(deps: InngestProductDependencies) {
       cannyProvider: deps.cannyProvider,
       intercomProvider: deps.intercomProvider,
     }),
+
+    // Webhook lifecycle workflows (only if deps provided)
+    ...(deps.webhook
+      ? [
+          createJiraWebhookRefreshWorkflow(deps.webhook),
+          createWebhookRegistrationRetryWorkflow(deps.webhook),
+        ]
+      : []),
   ];
 }
