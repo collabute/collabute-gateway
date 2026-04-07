@@ -11,6 +11,7 @@
     "start:dev": "nest start",
     "start:debug": "nest start --debug --watch",
     "start:prod": "sh scripts/start.sh",
+    "migrate:deploy": "bun run scripts/migrate.ts",
     "local:dev": "ENV_FILE=.env.development NODE_ENV=development bun run start:dev",
     "local:dev:alt": "PORT=8081 ENV_FILE=.env.development NODE_ENV=development bun run start:dev",
     "local:staging": "ENV_FILE=.env.staging NODE_ENV=production bun run start:dev",

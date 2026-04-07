@@ -1,6 +1,5 @@
 #!/bin/sh
-# Bootstrap script: run migrations then start the app.
-# Using exec ensures the app becomes PID 1, so Railway/Docker capture logs correctly.
+# Production startup script.
+# Keep app boot separate from migrations so the web service can become healthy quickly.
 set -e
-bun run scripts/migrate.ts
 exec bun dist/main.js
