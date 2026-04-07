@@ -19,7 +19,7 @@ services:
       - MEETING_SERVICE_URL=http://meeting:3001
       - TASK_SERVICE_URL=http://task:3004
       - COMMUNICATION_SERVICE_URL=http://communication:3002
-      - APP_URL=http://localhost:8080
+      - APP_URL=${APP_URL:-http://127.0.0.1:8080}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:-ku5UgPXUzn8PLVJ2zYogClsHEaQnKDwZBckDG/KTqJo=}
       # Set in .env or .env.development (min 32 chars)
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
@@ -89,7 +89,6 @@ services:
       - NODE_ENV=development
       - PORT=3001
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
-      - API_GATEWAY_URL=http://gateway:8080
       - TASK_SERVICE_URL=http://task:3004
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
@@ -120,7 +119,7 @@ services:
       - NODE_ENV=development
       - PORT=3004
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
-      - APP_URL=http://localhost:8080
+      - APP_URL=${APP_URL:-http://127.0.0.1:8080}
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288

@@ -246,6 +246,41 @@ export class GoogleOAuthService {
   }
 
   /**
+   * Notify meeting-service to initialize calendar sync + watch state for this user
+   */
+  async activateMeetingServiceCalendar(userId: string, organizationId?: string): Promise<void> {
+    const meetingServiceUrl = this.config.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (internalKey) {
+        headers['x-internal-service-key'] = internalKey;
+      }
+
+      const response = await fetch(`${meetingServiceUrl}/calendar/internal/register-watch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          userId,
+          organizationId,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        this.logger.warn(
+          `Meeting-service calendar activation failed for user ${userId}: ${response.status} - ${errorText}`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to activate meeting-service calendar for user ${userId}:`, error);
+    }
+  }
+
+  /**
    * Disconnect (remove tokens) and clean up calendar data in meeting-service
    */
   async disconnect(userId: string): Promise<void> {

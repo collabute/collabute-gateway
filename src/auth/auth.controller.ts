@@ -27,6 +27,14 @@ export class AuthController {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
 
+  private getDesktopAuthBaseUrl(): string {
+    return (
+      this.configService.get('DESKTOP_AUTH_CALLBACK_BASE_URL') ??
+      this.configService.get('APP_URL') ??
+      'http://localhost:8080'
+    );
+  }
+
   @Get('session')
   @Public()
   async getSession(@Req() request: Request, @Res() response: Response) {
@@ -180,8 +188,8 @@ export class AuthController {
   @Public()
   async desktopLogin(@Req() request: Request, @Res() response: Response) {
     const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
-    const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
-    const redirectUri = `${appUrl}/api/auth/desktop/callback`;
+    const desktopAuthBaseUrl = this.getDesktopAuthBaseUrl();
+    const redirectUri = `${desktopAuthBaseUrl}/api/auth/desktop/callback`;
     const organizationId = this.coerceQueryString(request.query.organization_id);
     const requestedReturnTo = this.coerceQueryString(
       request.query.return_to,
@@ -251,8 +259,8 @@ export class AuthController {
     try {
       const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
       const workosApiKey = this.configService.get('WORKOS_API_KEY');
-      const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
-      const redirectUri = `${appUrl}/api/auth/desktop/callback`;
+      const desktopAuthBaseUrl = this.getDesktopAuthBaseUrl();
+      const redirectUri = `${desktopAuthBaseUrl}/api/auth/desktop/callback`;
 
       const tokenResponse = await fetch('https://api.workos.com/user_management/authenticate', {
         method: 'POST',
@@ -323,7 +331,7 @@ export class AuthController {
 
           // If user has an org but token doesn't have org_id, redirect to re-auth
           if (!tokenHasOrgId) {
-            const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo);
+            const reAuthUrl = this.buildReAuthUrl(desktopAuthBaseUrl, organizationId, returnTo);
             return response.redirect(reAuthUrl);
           }
         } else {
@@ -349,7 +357,7 @@ export class AuthController {
 
             // Membership was created after token issuance, so request an org-scoped token.
             if (!tokenHasOrgId) {
-              const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo);
+              const reAuthUrl = this.buildReAuthUrl(desktopAuthBaseUrl, organizationId, returnTo);
               return response.redirect(reAuthUrl);
             }
           }

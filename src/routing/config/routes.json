@@ -13,6 +13,7 @@
     "/api/auth/desktop/callback",
     "/api/auth/actions",
     "/api/auth/google/desktop/callback",
+    "/api/calendar/webhooks/google",
     "/api/integrations/google-calendar/connect",
     "/api/integrations/google-calendar/callback",
     "/api/slack/oauth/callback",
