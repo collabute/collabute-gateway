@@ -4,6 +4,7 @@ import { DatabaseModule } from '@/database/database.module';
 import { SessionModule } from '@/session/session.module';
 import { RoutingModule } from '@/routing/routing.module';
 import { TokenEncryptionService } from '@/common/services/token-encryption.service';
+import { WebhookRegistrationService } from '@/common/services/webhook-registration.service';
 import { LinearController } from './linear.controller';
 import { InternalLinearController } from './internal-linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
@@ -26,6 +27,7 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
   controllers: [LinearController, InternalLinearController],
   providers: [
     TokenEncryptionService,
+    WebhookRegistrationService,
     LinearOAuthService,
     LinearAgentService,
     LinearAgentActivityService,

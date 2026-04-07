@@ -73,6 +73,12 @@ function makeIdempotent(sql: string): string {
       `CREATE ${uniqueGroup ?? ''}INDEX IF NOT EXISTS `,
   );
 
+  // ALTER TABLE "x" ADD COLUMN "y" -> ALTER TABLE "x" ADD COLUMN IF NOT EXISTS "y"
+  next = next.replace(
+    /^ALTER TABLE\s+"([^"]+)"\s+ADD COLUMN(?!\s+IF NOT EXISTS)\s+/gim,
+    'ALTER TABLE "$1" ADD COLUMN IF NOT EXISTS ',
+  );
+
   // Wrap only top-level FK statements emitted directly by drizzle.
   next = next.replace(
     /^ALTER TABLE\s+"[^"]+"\s+ADD CONSTRAINT\s+"[^"]+"\s+FOREIGN KEY\s+\([^)]+\)\s+REFERENCES\s+"[^"]+"\."[^"]+"\([^)]+\)[^;]*;$/gim,

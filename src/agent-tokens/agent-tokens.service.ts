@@ -18,6 +18,7 @@ export const AGENT_TOKEN_SCOPES = [
   'memory:read',
   'meeting:read',
   'linear:read',
+  'jira:read',
   'slack:read',
   'vercel:read',
   'write:propose',

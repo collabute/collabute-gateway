@@ -232,6 +232,13 @@
       "when": 1774599141000,
       "tag": "0030_add_slack_workspace_channel_access_caps",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1775594658621,
+      "tag": "0030_crazy_sentry",
+      "breakpoints": true
     }
   ]
 }

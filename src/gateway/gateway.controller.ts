@@ -32,6 +32,7 @@ export class GatewayController {
   private isPremiumPath(path: string): boolean {
     return (
       /^\/api\/linear(?:\/|$)/i.test(path) ||
+      /^\/api\/jira(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
       /^\/api\/vercel(?:\/|$)/i.test(path) ||
       /^\/api\/suggestions(?:\/|$)/i.test(path) ||
@@ -67,7 +68,7 @@ export class GatewayController {
   private isAiUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
     return (
-      /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path)
+      /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path) || /^\/api\/tasks\/([^/]+\/)?ai\/stream$/i.test(path)
     );
   }
 

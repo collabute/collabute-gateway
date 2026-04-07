@@ -141,6 +141,7 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
  */
 export const IntegrationType = {
   LINEAR: 'linear',
+  JIRA: 'jira',
   SLACK: 'slack',
   GOOGLE_CALENDAR: 'google_calendar',
   GMAIL: 'gmail',
@@ -157,6 +158,7 @@ export type IntegrationTypeValue = (typeof IntegrationType)[IntegrationTypeKey];
  */
 export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> = {
   [IntegrationType.LINEAR]: 'org',
+  [IntegrationType.JIRA]: 'org',
   [IntegrationType.SLACK]: 'org',
   [IntegrationType.GOOGLE_CALENDAR]: 'user',
   [IntegrationType.GMAIL]: 'user',

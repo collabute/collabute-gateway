@@ -13,6 +13,7 @@ import {
   taskProviderConnections,
 } from '@/database/schema';
 import { TokenEncryptionService } from '@/common/services/token-encryption.service';
+import { WebhookRegistrationService } from '@/common/services/webhook-registration.service';
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
@@ -38,10 +39,15 @@ export class LinearOAuthService {
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
     private readonly tokenEncryption: TokenEncryptionService,
+    private readonly webhookRegistration: WebhookRegistrationService,
   ) {
     this.clientId = this.configService.get('LINEAR_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('LINEAR_CLIENT_SECRET') ?? '';
-    this.hmacSecret = this.configService.get('INTERNAL_SERVICE_KEY') ?? 'default-hmac-secret';
+    const key = this.configService.get('INTERNAL_SERVICE_KEY');
+    if (!key) {
+      throw new Error('INTERNAL_SERVICE_KEY must be configured for Linear OAuth');
+    }
+    this.hmacSecret = key;
     this.appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
   }
 
@@ -244,6 +250,13 @@ export class LinearOAuthService {
       await this.createOrUpdateUserMapping(state.userId, connectionId, viewer);
     }
 
+    // Register webhook for real-time task sync (non-blocking)
+    await this.registerWebhookForConnection(
+      tokenData.access_token,
+      connectionId,
+      state.organizationId,
+    );
+
     this.logger.log(
       `Linear workspace ${linearOrg.name} connected to org ${state.organizationId} (flow=user, connectionId=${connectionId})`,
     );
@@ -357,6 +370,9 @@ export class LinearOAuthService {
       throw new BadRequestException('No Linear workspace connected');
     }
 
+    // Delete webhook from Linear before cleaning up local data
+    await this.deleteWebhookForOrganization(organizationId);
+
     // Clean up cached data in task-service before deleting connections
     await this.cleanupTaskServiceData(organizationId);
 
@@ -391,9 +407,133 @@ export class LinearOAuthService {
     this.logger.log(`Linear Agent disconnected for org ${organizationId}`);
   }
 
+  /**
+   * Update webhook scope when default team changes.
+   * Deletes the old webhook and creates a new one scoped to the team.
+   */
+  async updateWebhookScope(organizationId: string, teamId: string): Promise<void> {
+    const [connection] = await this.drizzle.db
+      .select()
+      .from(taskProviderConnections)
+      .where(
+        and(
+          eq(taskProviderConnections.organizationId, organizationId),
+          eq(taskProviderConnections.providerType, 'LINEAR'),
+        ),
+      )
+      .limit(1);
+
+    if (!connection?.accessToken) {
+      this.logger.warn(`No Linear connection found for org ${organizationId}, skipping webhook scope update`);
+      return;
+    }
+
+    const decryptedToken = this.tokenEncryption.decrypt(connection.accessToken);
+    const webhookUrl = `${this.appUrl}/api/webhooks/linear`;
+
+    // Delete old webhook if exists
+    if (connection.webhookId) {
+      try {
+        await this.webhookRegistration.deleteLinearWebhook(decryptedToken, connection.webhookId);
+      } catch (error) {
+        this.logger.warn(`Failed to delete old Linear webhook ${connection.webhookId}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    // Create new webhook scoped to team
+    try {
+      const result = await this.webhookRegistration.registerLinearWebhook(decryptedToken, {
+        webhookUrl,
+        teamId,
+        resourceTypes: ['Issue', 'Comment'],
+      });
+
+      await this.drizzle.db
+        .update(taskProviderConnections)
+        .set({ webhookId: result.webhookId, webhookSecret: result.secret })
+        .where(eq(taskProviderConnections.id, connection.id));
+
+      this.logger.log(`Linear webhook re-scoped to team ${teamId} for org ${organizationId}`);
+    } catch (error) {
+      this.logger.error(`Failed to register scoped Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   // ============================================================================
   // Private Helper Methods
   // ============================================================================
+
+  /**
+   * Register a webhook after OAuth connect. Non-blocking — failure does not break OAuth.
+   */
+  private async registerWebhookForConnection(
+    rawAccessToken: string,
+    connectionId: string,
+    organizationId: string,
+  ): Promise<void> {
+    try {
+      const webhookUrl = `${this.appUrl}/api/webhooks/linear`;
+
+      // Check for existing webhook (reconnect case) and delete it
+      const [existingConnection] = await this.drizzle.db
+        .select({ webhookId: taskProviderConnections.webhookId })
+        .from(taskProviderConnections)
+        .where(eq(taskProviderConnections.id, connectionId))
+        .limit(1);
+
+      if (existingConnection?.webhookId) {
+        try {
+          await this.webhookRegistration.deleteLinearWebhook(rawAccessToken, existingConnection.webhookId);
+        } catch (error) {
+          this.logger.warn(`Failed to delete old Linear webhook on reconnect: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+
+      const result = await this.webhookRegistration.registerLinearWebhook(rawAccessToken, {
+        webhookUrl,
+        allPublicTeams: true,
+        resourceTypes: ['Issue', 'Comment'],
+      });
+
+      await this.drizzle.db
+        .update(taskProviderConnections)
+        .set({ webhookId: result.webhookId, webhookSecret: result.secret })
+        .where(eq(taskProviderConnections.id, connectionId));
+
+      this.logger.log(`Linear webhook registered for org ${organizationId}: ${result.webhookId}`);
+    } catch (error) {
+      this.logger.error(`Failed to register Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Delete webhook from Linear on disconnect. Non-blocking — failure does not break disconnect.
+   */
+  private async deleteWebhookForOrganization(organizationId: string): Promise<void> {
+    const [connection] = await this.drizzle.db
+      .select({
+        webhookId: taskProviderConnections.webhookId,
+        accessToken: taskProviderConnections.accessToken,
+      })
+      .from(taskProviderConnections)
+      .where(
+        and(
+          eq(taskProviderConnections.organizationId, organizationId),
+          eq(taskProviderConnections.providerType, 'LINEAR'),
+        ),
+      )
+      .limit(1);
+
+    if (!connection?.webhookId || !connection.accessToken) return;
+
+    try {
+      const decryptedToken = this.tokenEncryption.decrypt(connection.accessToken);
+      await this.webhookRegistration.deleteLinearWebhook(decryptedToken, connection.webhookId);
+      this.logger.log(`Linear webhook ${connection.webhookId} deleted on disconnect for org ${organizationId}`);
+    } catch (error) {
+      this.logger.warn(`Failed to delete Linear webhook on disconnect for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   private createOAuthState(
     type: 'user' | 'agent',
@@ -408,12 +548,12 @@ export class LinearOAuthService {
   }
 
   private encodeState(state: OAuthState): string {
-    return Buffer.from(JSON.stringify(state)).toString('base64');
+    return Buffer.from(JSON.stringify(state)).toString('base64url');
   }
 
   private parseOAuthState(stateParam: string): OAuthState {
     try {
-      const decoded = Buffer.from(stateParam, 'base64').toString('utf-8');
+      const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
       const state = JSON.parse(decoded);
 
       // Handle both new unified format and legacy formats
@@ -558,11 +698,11 @@ export class LinearOAuthService {
       });
 
       if (!response.ok) {
-        this.logger.warn(`Task-service Linear cleanup failed: ${response.status}`);
+        this.logger.error(`Task-service Linear cleanup failed: ${response.status}`);
       }
     } catch (error) {
-      // Non-critical: log but don't fail the disconnect
-      this.logger.warn(`Failed to clean up task-service data for org ${organizationId}:`, error);
+      this.logger.error(`Failed to clean up task-service data for org ${organizationId}:`, error);
+      // Don't re-throw: cleanup failure should not block disconnect
     }
   }
 }

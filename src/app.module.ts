@@ -24,6 +24,7 @@ import { FeedbackModule } from './feedback/feedback.module';
 import { ProductInsightsModule } from './product-insights/product-insights.module';
 import { BuildRecommendationsModule } from './build-recommendations/build-recommendations.module';
 import { LinearModule } from './linear/linear.module';
+import { JiraModule } from './jira/jira.module';
 import { ReferralModule } from './referral/referral.module';
 import { BillingModule } from './billing/billing.module';
 import { RetrievalModule } from './modules/retrieval/retrieval.module';
@@ -59,6 +60,7 @@ import { EarlyBirdModule } from './early-bird/early-bird.module';
     ProductInsightsModule, // Product insights dashboard, pain points, feature requests, trends
     BuildRecommendationsModule, // Build recommendations generation and management
     LinearModule, // Unified Linear OAuth (user + agent) and webhook handler
+    JiraModule, // Jira OAuth (Atlassian Cloud) and integration endpoints
     ReferralModule, // Referral program and credits
     BillingModule, // Stripe subscriptions per organization
     RetrievalModule, // Memory-first retrieval endpoints and orchestration

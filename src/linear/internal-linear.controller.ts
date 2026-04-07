@@ -1,11 +1,10 @@
-import { Controller, Get, Headers, HttpException, HttpStatus } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpException, HttpStatus, Post } from '@nestjs/common';
 import { Public } from '@/common/decorators/public.decorator';
 import { ConfigService } from '@/config/config.service';
 import { LinearOAuthService } from './linear-oauth.service';
 
 /**
- * Internal Linear status endpoint for service-to-service calls.
- * Meeting service uses this to check if Linear is connected before showing task preview.
+ * Internal Linear endpoints for service-to-service calls.
  * Uses gateway's database (source of truth for OAuth) instead of task service.
  */
 @Controller('internal/linear')
@@ -21,15 +20,33 @@ export class InternalLinearController {
     @Headers('x-internal-key') internalKey: string | undefined,
     @Headers('x-organization-id') organizationId: string | undefined,
   ): Promise<{ isConnected: boolean }> {
-    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
-    if (!expectedKey || internalKey !== expectedKey) {
-      throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
-    }
+    this.validateInternalKey(internalKey);
     if (!organizationId) {
       throw new HttpException('Organization ID required', HttpStatus.BAD_REQUEST);
     }
 
     const status = await this.oauthService.getWorkspaceStatus(organizationId);
     return { isConnected: status.isConnected };
+  }
+
+  @Post('webhook/update-scope')
+  async updateWebhookScope(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: { organizationId: string; teamId: string },
+  ): Promise<{ success: boolean }> {
+    this.validateInternalKey(internalKey);
+    if (!body.organizationId || !body.teamId) {
+      throw new HttpException('organizationId and teamId required', HttpStatus.BAD_REQUEST);
+    }
+
+    await this.oauthService.updateWebhookScope(body.organizationId, body.teamId);
+    return { success: true };
+  }
+
+  private validateInternalKey(internalKey: string | undefined): void {
+    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
+    if (!expectedKey || internalKey !== expectedKey) {
+      throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
+    }
   }
 }
