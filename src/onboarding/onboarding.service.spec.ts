@@ -5,6 +5,8 @@ import { ConfigService } from '@/config/config.service';
 import { UserActionService } from '@/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 import { ReferralService } from '@/referral/referral.service';
+import { PosthogAnalyticsService } from '@/ai';
+import { EmailDomainService } from '@/auth/email-domain.service';
 
 describe('OnboardingService (domain org reuse)', () => {
   let service: OnboardingService;
@@ -34,10 +36,21 @@ describe('OnboardingService (domain org reuse)', () => {
       providers: [
         OnboardingService,
         { provide: DrizzleService, useValue: drizzleServiceMock },
-        { provide: ConfigService, useValue: { get: jest.fn(() => 'test-api-key') } },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'WORKOS_API_KEY') return 'test-api-key';
+              if (key === 'BLOCKED_EMAIL_DOMAINS') return 'gmail.com,googlemail.com';
+              return '';
+            }),
+          },
+        },
         { provide: UserActionService, useValue: {} },
         { provide: JITProvisioningService, useValue: jitProvisioningMock },
         { provide: ReferralService, useValue: {} },
+        { provide: PosthogAnalyticsService, useValue: { capture: jest.fn() } },
+        EmailDomainService,
       ],
     }).compile();
 
@@ -111,6 +124,36 @@ describe('OnboardingService (domain org reuse)', () => {
       organizationId: 'org-existing',
       organizationName: 'Existing Org',
     });
+    expect(jitProvisioningMock.provisionUser).not.toHaveBeenCalled();
+    expect(findOrganizationByDomainSpy).not.toHaveBeenCalled();
+  });
+
+  it('tryAddUserToOrgByDomain ignores blocked public email domains', async () => {
+    const membershipsApiMock = {
+      autoPagination: jest.fn().mockResolvedValue([]),
+    };
+    const listMembershipsMock = jest.fn().mockResolvedValue(membershipsApiMock);
+    (
+      service as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships = listMembershipsMock;
+
+    const serviceWithFindMethod = service as unknown as {
+      findOrganizationByDomain: (domain: string) => Promise<string | null>;
+    };
+    const findOrganizationByDomainSpy = jest.spyOn(
+      serviceWithFindMethod,
+      'findOrganizationByDomain',
+    );
+
+    const result = await service.tryAddUserToOrgByDomain('workos-user-3', {
+      email: 'person@gmail.com',
+      name: 'Personal User',
+      image: null,
+    });
+
+    expect(result).toBeNull();
     expect(jitProvisioningMock.provisionUser).not.toHaveBeenCalled();
     expect(findOrganizationByDomainSpy).not.toHaveBeenCalled();
   });
