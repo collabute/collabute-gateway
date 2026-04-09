@@ -97,6 +97,7 @@ export class EntitlementService {
       usage.aiActionsUsed >= FREE_QUOTA.aiActionsLimit;
 
     const requiresSubscription = !subscribed && (meetsTeamTrigger || meetsUsageTrigger);
+    const usageRestricted = !subscribed && meetsUsageTrigger;
 
     const reason = requiresSubscription
       ? meetsTeamTrigger
@@ -120,10 +121,10 @@ export class EntitlementService {
         aiActionsUsed: usage.aiActionsUsed,
       },
       gates: {
-        canRecord: !requiresSubscription,
-        canUseAI: !requiresSubscription,
+        canRecord: !usageRestricted,
+        canUseAI: !usageRestricted,
         canUsePremiumIntegrations: subscribed,
-        reason,
+        reason: usageRestricted ? 'FREE_QUOTA_EXCEEDED' : undefined,
       },
       requiresSubscription,
     };
