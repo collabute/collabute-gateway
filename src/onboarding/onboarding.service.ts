@@ -8,6 +8,7 @@ import { ReferralService } from '@/referral/referral.service';
 import { PosthogAnalyticsService } from '@/ai';
 import { GATEWAY_ANALYTICS_EVENTS } from '@/analytics/collabute-analytics';
 import { user, organization, member, createId } from '@/database/schema';
+import { EmailDomainService } from '@/auth/email-domain.service';
 import { eq, and, sql } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
 import type { CompletePersonalOnboardingDto } from './dto/complete-personal-onboarding.dto';
@@ -44,6 +45,7 @@ export class OnboardingService {
     private readonly jitProvisioning: JITProvisioningService,
     private readonly referralService: ReferralService,
     private readonly posthogAnalytics: PosthogAnalyticsService,
+    private readonly emailDomainService: EmailDomainService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -68,7 +70,7 @@ export class OnboardingService {
         undefined,
       );
       resolvedUserId = provisioned.id;
-      const domain = this.extractEmailDomain(userInfo.email);
+      const domain = this.getAutoJoinableDomain(userInfo.email);
       const existingOrgId = domain ? await this.findOrganizationByDomain(domain) : null;
       if (existingOrgId) {
         orgId = await this.addUserToExistingOrganization(userId, resolvedUserId, existingOrgId);
@@ -230,9 +232,9 @@ export class OnboardingService {
       };
     }
 
-    // Policy: auto-join is allowed for every domain (including public providers),
-    // so users on the same domain always converge into the same organization.
-    const domain = this.extractEmailDomain(userInfo.email);
+    // Only private/company domains are eligible for automatic org reuse.
+    // Public mailbox providers must never cause unrelated users to converge.
+    const domain = this.getAutoJoinableDomain(userInfo.email);
     if (!domain) return null;
 
     const organizationId = await this.findOrganizationByDomain(domain);
@@ -265,6 +267,15 @@ export class OnboardingService {
     const atIndex = normalized.lastIndexOf('@');
     if (atIndex <= 0 || atIndex === normalized.length - 1) return null;
     return normalized.slice(atIndex + 1);
+  }
+
+  private getAutoJoinableDomain(email: string): string | null {
+    const domain = this.extractEmailDomain(email);
+    if (!domain) return null;
+    if (this.emailDomainService.isBlockedDomain(email)) {
+      return null;
+    }
+    return domain;
   }
 
   private async findOrganizationByDomain(domain: string): Promise<string | null> {
@@ -322,7 +333,7 @@ export class OnboardingService {
       .replace(/^-|-$/g, '')
       .substring(0, 43);
     const slug = `${baseSlug}-${createId().slice(0, 6)}`;
-    const primaryDomain = this.extractEmailDomain(creatorEmail);
+    const primaryDomain = this.getAutoJoinableDomain(creatorEmail);
 
     const workosOrg = await this.workos.organizations.createOrganization({ name: companyName });
     this.logger.log(`Created WorkOS org ${workosOrg.id} (${companyName})`);
