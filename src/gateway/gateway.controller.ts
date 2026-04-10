@@ -41,19 +41,6 @@ export class GatewayController {
     );
   }
 
-  /**
-   * Temporary bypass: Linear integration setup + task sync paths should not be
-   * blocked by subscription paywall while rollout is in progress.
-   */
-  private isLinearSubscriptionBypassPath(path: string): boolean {
-    return (
-      /^\/api\/linear(?:\/|$)/i.test(path) ||
-      /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
-      /^\/api\/tasks(?:\/|$)/i.test(path) ||
-      /^\/api\/suggestions(?:\/|$)/i.test(path)
-    );
-  }
-
   private isMeetingUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
     return /^\/api\/meetings\/quick-start$/i.test(path) || /^\/api\/meetings$/i.test(path);
@@ -101,26 +88,39 @@ export class GatewayController {
 
         if (
           this.isPremiumPath(path) &&
-          !this.isLinearSubscriptionBypassPath(path) &&
           !entitlement.gates.canUsePremiumIntegrations
         ) {
           this.throwSubscriptionForbidden(
-            'PREMIUM_FEATURE_REQUIRES_SUBSCRIPTION',
-            'This feature is part of paid plans. Start your free trial to continue.',
+            entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN',
+            entitlement.gates.reason === 'PAST_DUE'
+              ? 'Your workspace billing is past due. Update payment to keep using premium integrations.'
+              : 'This feature requires a paid team plan. Upgrade to Small Teams to continue.',
           );
         }
 
         if (this.isMeetingUsagePath(method, path) && !entitlement.gates.canRecord) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
-            'Recording is locked until your organization starts a subscription.',
+            entitlement.gates.reason === 'BIG_TEAMS_PLAN_REQUIRED'
+              ? 'Recording is locked until your workspace upgrades to Big Teams.'
+              : entitlement.gates.reason === 'SMALL_TEAMS_PLAN_REQUIRED'
+                ? 'Recording is locked until your workspace upgrades to Small Teams.'
+                : entitlement.gates.reason === 'PAST_DUE'
+                  ? 'Recording is locked until your billing payment is updated.'
+                  : 'Recording is locked until your workspace upgrades from the free tier.',
           );
         }
 
         if (this.isAiUsagePath(method, path) && !entitlement.gates.canUseAI) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
-            'AI actions are locked until your organization starts a subscription.',
+            entitlement.gates.reason === 'BIG_TEAMS_PLAN_REQUIRED'
+              ? 'AI actions are locked until your workspace upgrades to Big Teams.'
+              : entitlement.gates.reason === 'SMALL_TEAMS_PLAN_REQUIRED'
+                ? 'AI actions are locked until your workspace upgrades to Small Teams.'
+                : entitlement.gates.reason === 'PAST_DUE'
+                  ? 'AI actions are locked until your billing payment is updated.'
+                  : 'AI actions are locked until your workspace upgrades from the free tier.',
           );
         }
       }

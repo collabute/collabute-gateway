@@ -50,6 +50,13 @@ export interface TeamInvitationResponse {
   inviterName: string | null;
 }
 
+export interface TeamBillingErrorResponse {
+  code: 'PLAN_UPGRADE_REQUIRED';
+  message: string;
+  requiredTier: 'free' | 'small_teams' | 'big_teams';
+  billingTeamSize: number;
+}
+
 export interface OrgSettingsResponse {
   id: string;
   organizationId: string;

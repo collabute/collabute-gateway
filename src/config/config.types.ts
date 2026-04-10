@@ -105,6 +105,10 @@ export const ConfigSchema = z.object({
   STRIPE_SECRET_KEY: z.string().min(1).optional(),
   STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
   STRIPE_PRICE_ID: z.string().min(1).optional(),
+  STRIPE_SMALL_TEAMS_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+  STRIPE_SMALL_TEAMS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
+  STRIPE_BIG_TEAMS_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+  STRIPE_BIG_TEAMS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 });
