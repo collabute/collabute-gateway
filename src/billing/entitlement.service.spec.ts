@@ -57,7 +57,7 @@ describe('EntitlementService', () => {
     drizzleServiceMock.db.select.mockReturnValue(selectChain);
   }
 
-  it('requires Small Teams as soon as reserved team size reaches 2', async () => {
+  it('requires Pro as soon as reserved team size reaches 2', async () => {
     billingServiceMock.getStatus.mockResolvedValue({
       subscribed: false,
       currentTier: 'free',
@@ -78,7 +78,7 @@ describe('EntitlementService', () => {
     expect(result.gates.reason).toBe('SMALL_TEAMS_PLAN_REQUIRED');
   });
 
-  it('requires Big Teams when reserved team size reaches 5', async () => {
+  it('requires Business when reserved team size reaches 5', async () => {
     billingServiceMock.getStatus.mockResolvedValue({
       subscribed: true,
       status: 'active',

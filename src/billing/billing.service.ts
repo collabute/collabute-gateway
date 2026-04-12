@@ -50,31 +50,25 @@ export class BillingService {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
       | undefined;
-    const legacyPriceId = this.configService.get('STRIPE_PRICE_ID' as keyof Config) as
-      | string
-      | undefined;
     this.stripe = secretKey
       ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' })
       : null;
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
     this.priceMatrix = {
       small_teams: {
-        monthly:
-          (this.configService.get(
-            'STRIPE_SMALL_TEAMS_MONTHLY_PRICE_ID' as keyof Config,
-          ) as string | undefined) ??
-          legacyPriceId ??
-          undefined,
+        monthly: this.configService.get('STRIPE_PRO_MONTHLY_PRICE_ID' as keyof Config) as
+          | string
+          | undefined,
         annual: this.configService.get(
-          'STRIPE_SMALL_TEAMS_ANNUAL_PRICE_ID' as keyof Config,
+          'STRIPE_PRO_ANNUAL_PRICE_ID' as keyof Config,
         ) as string | undefined,
       },
       big_teams: {
         monthly: this.configService.get(
-          'STRIPE_BIG_TEAMS_MONTHLY_PRICE_ID' as keyof Config,
+          'STRIPE_BUSINESS_MONTHLY_PRICE_ID' as keyof Config,
         ) as string | undefined,
         annual: this.configService.get(
-          'STRIPE_BIG_TEAMS_ANNUAL_PRICE_ID' as keyof Config,
+          'STRIPE_BUSINESS_ANNUAL_PRICE_ID' as keyof Config,
         ) as string | undefined,
       },
     };
@@ -152,7 +146,7 @@ export class BillingService {
     input: CreateCheckoutDto,
   ): Promise<{ url: string }> {
     const parsed = createCheckoutSchema.parse(input);
-    const existingBilling = await this.getBillingRow(organizationId);
+    const existingBilling = await this.getReconciledBillingRow(organizationId);
 
     if (existingBilling?.stripeSubscriptionId && isPaidStatus(existingBilling.status)) {
       throw new ForbiddenException('This workspace already has paid billing. Use the billing portal.');
@@ -262,7 +256,7 @@ export class BillingService {
   async getStatus(organizationId: string): Promise<BillingStatus> {
     await this.applyPendingBillingChangeIfDue(organizationId);
 
-    let billing = await this.getBillingRow(organizationId);
+    let billing = await this.getReconciledBillingRow(organizationId);
     if (!billing) {
       return {
         subscribed: false,
@@ -272,7 +266,7 @@ export class BillingService {
     }
 
     await this.syncPendingTierChangeFromTeamSize(organizationId, billing);
-    billing = await this.getBillingRow(organizationId);
+    billing = await this.getReconciledBillingRow(organizationId);
 
     if (!billing?.stripeSubscriptionId || !billing.status) {
       return {
@@ -800,6 +794,67 @@ export class BillingService {
     return billing ?? null;
   }
 
+  private async getReconciledBillingRow(organizationId: string): Promise<OrganizationBilling | null> {
+    const billing = await this.getBillingRow(organizationId);
+    if (!billing) {
+      return null;
+    }
+
+    const hasPaidStatus = isPaidStatus(billing.status);
+    const currentTier = normalizeBillingTier(billing.currentTier) ?? 'free';
+
+    if (!billing.stripeSubscriptionId || !hasPaidStatus || currentTier !== 'free') {
+      return billing;
+    }
+
+    try {
+      const subscription = await this.getStripe().subscriptions.retrieve(billing.stripeSubscriptionId);
+      const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
+      await this.upsertFromSubscription(organizationId, customerId, subscription, billing);
+      return await this.getBillingRow(organizationId);
+    } catch (error) {
+      if (!this.isMissingStripeSubscriptionError(error)) {
+        this.logger.warn(
+          `Failed to reconcile billing row for org ${organizationId}: ${String(error)}`,
+        );
+        return billing;
+      }
+
+      this.logger.warn(
+        `Clearing stale paid billing row for org ${organizationId}; subscription ${billing.stripeSubscriptionId} was not found in Stripe.`,
+      );
+
+      await this.upsertOrganizationBillingRecord({
+        organizationId,
+        stripeCustomerId: billing.stripeCustomerId,
+        stripeSubscriptionId: null,
+        status: 'canceled',
+        currentTier: 'free',
+        billingInterval: normalizeBillingInterval(billing.billingInterval) ?? undefined,
+        currentPeriodEnd: null,
+        pendingTier: null,
+        pendingInterval: null,
+        pendingEffectiveAt: null,
+      });
+
+      return await this.getBillingRow(organizationId);
+    }
+  }
+
+  private isMissingStripeSubscriptionError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') {
+      return false;
+    }
+
+    const maybeStripeError = error as { code?: unknown; param?: unknown; message?: unknown };
+    return (
+      maybeStripeError.code === 'resource_missing' &&
+      maybeStripeError.param === 'id' &&
+      typeof maybeStripeError.message === 'string' &&
+      maybeStripeError.message.includes('No such subscription')
+    );
+  }
+
   private async requireBillingRow(organizationId: string): Promise<OrganizationBilling> {
     const billing = await this.getBillingRow(organizationId);
     if (!billing) {
@@ -933,11 +988,11 @@ export class BillingService {
 
   private getPlanUpgradeMessage(requiredTier: BillingTier, billingTeamSize: number): string {
     if (requiredTier === 'big_teams') {
-      return `Big Teams billing is required for ${billingTeamSize} reserved members.`;
+      return `Business billing is required for ${billingTeamSize} reserved members.`;
     }
 
     if (requiredTier === 'small_teams') {
-      return `Small Teams billing is required for ${billingTeamSize} reserved members.`;
+      return `Pro billing is required for ${billingTeamSize} reserved members.`;
     }
 
     return `A plan update is required for ${billingTeamSize} reserved members.`;
