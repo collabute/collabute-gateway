@@ -16,7 +16,12 @@ export const organizationBilling = pgTable(
     stripeCustomerId: text('stripe_customer_id'),
     stripeSubscriptionId: text('stripe_subscription_id'),
     status: text('status'),
+    currentTier: text('current_tier').notNull().default('free'),
+    billingInterval: text('billing_interval'),
     currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+    pendingTier: text('pending_tier'),
+    pendingInterval: text('pending_interval'),
+    pendingEffectiveAt: timestamp('pending_effective_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .defaultNow()

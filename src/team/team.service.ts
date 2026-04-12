@@ -15,7 +15,7 @@ import {
   organizationIntegrationSettings,
   organizationActivityLog,
 } from '@/database/schema/organization-settings';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, inArray } from 'drizzle-orm';
 import type {
   SendInvitationDto,
   TeamMemberResponse,
@@ -27,6 +27,7 @@ import type {
   UpdateIntegrationSettingsDto,
 } from './team.types';
 import { RoleValue, isRoleAtLeast } from '@/permissions/permissions.constants';
+import { BillingService } from '@/billing/billing.service';
 
 @Injectable()
 export class TeamService {
@@ -36,6 +37,7 @@ export class TeamService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly billingService: BillingService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -87,6 +89,12 @@ export class TeamService {
     if (!settings.allowMemberInvites && !isAdminOrOwner) {
       throw new ForbiddenException('Member invites are disabled. Ask an admin to invite.');
     }
+
+    const currentCounts = await this.billingService.getReservedTeamCounts(organizationId);
+    await this.billingService.assertPlanAllowsReservedTeamSize(
+      organizationId,
+      currentCounts.billingTeamSize + 1,
+    );
 
     // Determine if approval is required
     const needsApproval = settings.requireAdminApproval && !isAdminOrOwner;
@@ -221,7 +229,12 @@ export class TeamService {
       })
       .from(invitation)
       .innerJoin(user, eq(user.id, invitation.inviterId))
-      .where(and(eq(invitation.organizationId, organizationId), eq(invitation.status, 'pending')));
+      .where(
+        and(
+          eq(invitation.organizationId, organizationId),
+          inArray(invitation.status, ['pending', 'pending_approval']),
+        ),
+      );
 
     return invitations.map((inv) => ({
       id: inv.id,
@@ -245,6 +258,7 @@ export class TeamService {
         id: invitation.id,
         organizationId: invitation.organizationId,
         email: invitation.email,
+        status: invitation.status,
       })
       .from(invitation)
       .where(and(eq(invitation.id, invitationId), eq(invitation.organizationId, organizationId)))
@@ -254,8 +268,9 @@ export class TeamService {
       throw new NotFoundException('Invitation not found');
     }
 
-    // Revoke in WorkOS
-    await this.workos.userManagement.revokeInvitation(invitationId);
+    if (inv.status === 'pending') {
+      await this.workos.userManagement.revokeInvitation(invitationId);
+    }
 
     // Update local status
     await this.drizzle.db
@@ -276,6 +291,7 @@ export class TeamService {
     );
 
     this.logger.log(`Invitation ${invitationId} revoked`);
+    await this.billingService.getStatus(organizationId);
   }
 
   async approveInvitation(
@@ -298,6 +314,12 @@ export class TeamService {
     if (!inv) {
       throw new NotFoundException('Pending approval request not found');
     }
+
+    const currentCounts = await this.billingService.getReservedTeamCounts(organizationId);
+    await this.billingService.assertPlanAllowsReservedTeamSize(
+      organizationId,
+      currentCounts.billingTeamSize,
+    );
 
     // Send via WorkOS now
     const workosInvitation = await this.workos.userManagement.sendInvitation({
@@ -393,6 +415,7 @@ export class TeamService {
     );
 
     this.logger.log(`Invitation request ${invitationId} rejected by ${actorId}`);
+    await this.billingService.getStatus(organizationId);
   }
 
   // ─── Organization Settings ─────────────────────────────────────────────
@@ -583,6 +606,7 @@ export class TeamService {
     });
 
     this.logger.log(`Member ${memberId} removed from org ${organizationId}`);
+    await this.billingService.getStatus(organizationId);
   }
 
   // ─── Integration Settings ──────────────────────────────────────────────

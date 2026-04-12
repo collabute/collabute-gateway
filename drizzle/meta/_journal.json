@@ -239,6 +239,13 @@
       "when": 1775594658621,
       "tag": "0030_crazy_sentry",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1775805174038,
+      "tag": "0031_lush_sumo",
+      "breakpoints": true
     }
   ]
 }

@@ -15,6 +15,12 @@ import { EntitlementService } from './entitlement.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organization } from '@/database/schema';
 import { eq } from 'drizzle-orm';
+import {
+  createCheckoutSchema,
+  createPortalSchema,
+  type CreateCheckoutDto,
+  type CreatePortalDto,
+} from './billing.types';
 
 @Controller('api/billing')
 export class BillingController {
@@ -26,7 +32,12 @@ export class BillingController {
 
   @Post('checkout')
   @RequirePermissions(Permission.ORG_UPDATE)
-  async createCheckout(@CurrentUser() user: RequestUser) {
+  async createCheckout(@CurrentUser() user: RequestUser, @Body() body: CreateCheckoutDto) {
+    const parsed = createCheckoutSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+
     const organizationId = this.requireOrganization(user);
 
     const [org] = await this.drizzle.db
@@ -39,18 +50,31 @@ export class BillingController {
       throw new BadRequestException('Organization not found');
     }
 
-    return this.billingService.createCheckoutSession(organizationId, user.email, org.name);
+    return this.billingService.createCheckoutSession(
+      organizationId,
+      user.email,
+      org.name,
+      parsed.data,
+    );
   }
 
   @Post('portal')
   @RequirePermissions(Permission.ORG_UPDATE)
   async createPortalSession(
     @CurrentUser() user: RequestUser,
-    @Body() body: { returnUrl?: string },
+    @Body() body: CreatePortalDto,
   ) {
+    const parsed = createPortalSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+
     const organizationId = this.requireOrganization(user);
-    const returnUrl = body.returnUrl ?? 'collabute://billing/success';
-    return this.billingService.createPortalSession(organizationId, returnUrl);
+    return this.billingService.createPortalSession(organizationId, {
+      returnUrl: parsed.data.returnUrl ?? 'collabute://billing/success',
+      targetTier: parsed.data.targetTier,
+      billingInterval: parsed.data.billingInterval,
+    });
   }
 
   @Get('status')
