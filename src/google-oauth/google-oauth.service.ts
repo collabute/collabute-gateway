@@ -24,7 +24,10 @@ export class GoogleOAuthService {
   private readonly logger = new Logger(GoogleOAuthService.name);
   private readonly clientId: string;
   private readonly clientSecret: string;
-  private readonly scopes = ['https://www.googleapis.com/auth/calendar.events.readonly'];
+  private readonly scopes = [
+    'https://www.googleapis.com/auth/calendar.events.readonly',
+    'https://www.googleapis.com/auth/userinfo.email',
+  ];
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -242,6 +245,13 @@ export class GoogleOAuthService {
       return { connected: false };
     }
 
+    if (!record.email) {
+      const recoveredEmail = await this.recoverMissingEmail(userId);
+      if (recoveredEmail) {
+        return { connected: true, email: recoveredEmail };
+      }
+    }
+
     return { connected: true, email: record.email ?? undefined };
   }
 
@@ -253,8 +263,8 @@ export class GoogleOAuthService {
 
     await db.delete(googleOAuthTokens).where(eq(googleOAuthTokens.userId, userId));
 
-    // Clean up calendar data in meeting-service
-    await this.cleanupMeetingServiceData(userId);
+    // Calendar cleanup is non-critical and should not block disconnect UX.
+    void this.cleanupMeetingServiceData(userId);
 
     this.logger.log(`Disconnected Google account for user ${userId}`);
   }
@@ -305,5 +315,32 @@ export class GoogleOAuthService {
       .limit(1);
 
     return record ?? null;
+  }
+
+  private async recoverMissingEmail(userId: string): Promise<string | null> {
+    const accessToken = await this.getAccessToken(userId);
+    if (!accessToken) {
+      return null;
+    }
+
+    try {
+      const userInfo = await this.getUserInfo(accessToken);
+      if (!userInfo.email) {
+        return null;
+      }
+
+      await this.drizzle.db
+        .update(googleOAuthTokens)
+        .set({ email: userInfo.email })
+        .where(eq(googleOAuthTokens.userId, userId));
+
+      this.logger.log(`Recovered missing Google email for user ${userId}`);
+      return userInfo.email;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to recover Google email for user ${userId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
   }
 }

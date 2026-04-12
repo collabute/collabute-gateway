@@ -99,12 +99,12 @@ async function main() {
   const db = drizzle(sql);
   const priceMatrix: BillingPriceMatrix = {
     small_teams: {
-      monthly: process.env.STRIPE_SMALL_TEAMS_MONTHLY_PRICE_ID ?? process.env.STRIPE_PRICE_ID,
-      annual: process.env.STRIPE_SMALL_TEAMS_ANNUAL_PRICE_ID,
+      monthly: process.env.STRIPE_PRO_MONTHLY_PRICE_ID,
+      annual: process.env.STRIPE_PRO_ANNUAL_PRICE_ID,
     },
     big_teams: {
-      monthly: process.env.STRIPE_BIG_TEAMS_MONTHLY_PRICE_ID,
-      annual: process.env.STRIPE_BIG_TEAMS_ANNUAL_PRICE_ID,
+      monthly: process.env.STRIPE_BUSINESS_MONTHLY_PRICE_ID,
+      annual: process.env.STRIPE_BUSINESS_ANNUAL_PRICE_ID,
     },
   };
 
