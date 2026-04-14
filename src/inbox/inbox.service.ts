@@ -9,35 +9,60 @@ import type {
 } from './inbox.types';
 import { formatNotificationResponse } from './inbox.types';
 
+const PG_FK_VIOLATION = '23503';
+
 @Injectable()
 export class InboxService {
   private readonly logger = new Logger(InboxService.name);
 
   constructor(private readonly drizzle: DrizzleService) {}
 
-  async create(input: CreateNotificationInput): Promise<InboxNotificationResponse> {
+  private extractPgErrorCode(error: unknown): string | undefined {
+    let current: unknown = error;
+    while (current) {
+      const err = current as { code?: string; cause?: unknown };
+      if (typeof err?.code === 'string') return err.code;
+      current = err?.cause;
+    }
+    return undefined;
+  }
+
+  async create(
+    input: CreateNotificationInput,
+  ): Promise<InboxNotificationResponse | null> {
     const db = this.drizzle.db;
 
-    const [notification] = await db
-      .insert(userNotifications)
-      .values({
-        userId: input.userId,
-        organizationId: input.organizationId,
-        type: input.type,
-        title: input.title,
-        description: input.description ?? null,
-        sourceType: input.sourceType ?? null,
-        sourceId: input.sourceId ?? null,
-        actionUrl: input.actionUrl ?? null,
-        metadata: input.metadata ?? null,
-      })
-      .returning();
+    try {
+      const [notification] = await db
+        .insert(userNotifications)
+        .values({
+          userId: input.userId,
+          organizationId: input.organizationId,
+          type: input.type,
+          title: input.title,
+          description: input.description ?? null,
+          sourceType: input.sourceType ?? null,
+          sourceId: input.sourceId ?? null,
+          actionUrl: input.actionUrl ?? null,
+          metadata: input.metadata ?? null,
+        })
+        .returning();
 
-    this.logger.log(
-      `Created notification ${notification.id} for user ${input.userId}: ${input.type}`,
-    );
+      this.logger.log(
+        `Created notification ${notification.id} for user ${input.userId}: ${input.type}`,
+      );
 
-    return formatNotificationResponse(notification);
+      return formatNotificationResponse(notification);
+    } catch (error: unknown) {
+      const pgCode = this.extractPgErrorCode(error);
+      if (pgCode === PG_FK_VIOLATION) {
+        this.logger.warn(
+          `Skipping notification for non-existent user/org: userId=${input.userId}, orgId=${input.organizationId}`,
+        );
+        return null;
+      }
+      throw error;
+    }
   }
 
   async list(input: ListNotificationsInput): Promise<InboxNotificationResponse[]> {
