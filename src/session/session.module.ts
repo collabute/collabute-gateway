@@ -6,9 +6,10 @@ import { JITProvisioningService } from './services/jit-provisioning.service';
 import { SESSION_VALIDATOR, SESSION_ENRICHER } from './interfaces/session-validator.interface';
 import { DatabaseModule } from '@/database/database.module';
 import { ConfigModule } from '@/config/config.module';
+import { ResendModule } from '@/resend/resend.module';
 
 @Module({
-  imports: [ConfigModule, DatabaseModule],
+  imports: [ConfigModule, DatabaseModule, ResendModule],
   providers: [
     SessionExtractionService,
     JITProvisioningService,

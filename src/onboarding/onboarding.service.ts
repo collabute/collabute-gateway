@@ -12,6 +12,7 @@ import { EmailDomainService } from '@/auth/email-domain.service';
 import { eq, and, sql } from 'drizzle-orm';
 import { CompleteOnboardingDto } from './dto/complete-onboarding.dto';
 import type { CompletePersonalOnboardingDto } from './dto/complete-personal-onboarding.dto';
+import { ResendAudienceService } from '@/resend/resend-audience.service';
 
 export interface OnboardingUserInfo {
   email: string;
@@ -46,6 +47,7 @@ export class OnboardingService {
     private readonly referralService: ReferralService,
     private readonly posthogAnalytics: PosthogAnalyticsService,
     private readonly emailDomainService: EmailDomainService,
+    private readonly resendAudience: ResendAudienceService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -113,6 +115,8 @@ export class OnboardingService {
     if (!orgData) {
       throw new NotFoundException(`Organization ${orgId} not found`);
     }
+
+    await this.syncResendUser(updatedUser.email, updatedUser.name, 'onboarding');
 
     // Create Neo4j nodes
     await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
@@ -188,6 +192,7 @@ export class OnboardingService {
     if (orgData) {
       await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
     }
+    await this.syncResendUser(updatedUser.email, updatedUser.name, 'onboarding');
     await this.userActionService.ensureUserNode(
       userId,
       updatedUser.email,
@@ -410,5 +415,17 @@ export class OnboardingService {
 
     this.logger.log(`Onboarding skipped for user ${userId} in org ${organizationId}`);
     return { success: true };
+  }
+
+  private async syncResendUser(
+    email: string,
+    name: string | null,
+    source: 'onboarding',
+  ): Promise<void> {
+    try {
+      await this.resendAudience.syncUser({ email, name, source });
+    } catch (error) {
+      this.logger.warn(`Resend audience sync failed for ${email}: ${error}`);
+    }
   }
 }

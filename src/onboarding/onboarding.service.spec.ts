@@ -7,6 +7,7 @@ import { JITProvisioningService } from '@/session/services/jit-provisioning.serv
 import { ReferralService } from '@/referral/referral.service';
 import { PosthogAnalyticsService } from '@/ai';
 import { EmailDomainService } from '@/auth/email-domain.service';
+import { ResendAudienceService } from '@/resend/resend-audience.service';
 
 describe('OnboardingService (domain org reuse)', () => {
   let service: OnboardingService;
@@ -50,6 +51,7 @@ describe('OnboardingService (domain org reuse)', () => {
         { provide: JITProvisioningService, useValue: jitProvisioningMock },
         { provide: ReferralService, useValue: {} },
         { provide: PosthogAnalyticsService, useValue: { capture: jest.fn() } },
+        { provide: ResendAudienceService, useValue: { syncUser: jest.fn() } },
         EmailDomainService,
       ],
     }).compile();

@@ -30,6 +30,11 @@ export const ConfigSchema = z.object({
   APP_URL: z.string().url().optional(),
   LANDING_URL: z.string().url().default('https://collabute.ai'),
 
+  // Resend Contacts / Segments
+  RESEND_API_KEY: z.string().min(1).optional(),
+  RESEND_USER_SEGMENT_ID: z.string().min(1).optional(),
+  RESEND_AUDIENCE_ID: z.string().min(1).optional(),
+
   // Internal service authentication (for service-to-service calls)
   INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
 

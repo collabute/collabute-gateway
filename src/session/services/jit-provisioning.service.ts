@@ -3,6 +3,7 @@ import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { user, organization, member, account, createId } from '@/database/schema';
 import { eq, and } from 'drizzle-orm';
+import { ResendAudienceService } from '@/resend/resend-audience.service';
 
 interface WorkOSOrganization {
   id: string;
@@ -46,6 +47,7 @@ export class JITProvisioningService {
   constructor(
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
+    private readonly resendAudience: ResendAudienceService,
   ) {
     this.apiKey = this.configService.get('WORKOS_API_KEY');
   }
@@ -155,6 +157,7 @@ export class JITProvisioningService {
         image,
         emailVerified: true,
       });
+      await this.syncResendUser(email, name, 'jit_provisioning');
       return userId;
     } catch (error) {
       const pgCode = this.extractPgErrorCode(error);
@@ -173,6 +176,18 @@ export class JITProvisioningService {
         }
       }
       throw error;
+    }
+  }
+
+  private async syncResendUser(
+    email: string,
+    name: string | null,
+    source: 'jit_provisioning' | 'onboarding' | 'backfill',
+  ): Promise<void> {
+    try {
+      await this.resendAudience.syncUser({ email, name, source });
+    } catch (error) {
+      this.logger.warn(`Resend audience sync failed for ${email}: ${error}`);
     }
   }
 
