@@ -1,6 +1,20 @@
 # Run from collabute-gateway: docker compose -f docker-compose.local.yml up --build
 # Requires INTERNAL_SERVICE_KEY in .env (min 32 chars) for service-to-service auth
 services:
+  db-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: collabute-db-migrate-local
+    env_file:
+      - .env.development
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
+    networks:
+      - collabute-local
+    command: ["bun", "run", "scripts/migrate.ts"]
+
   gateway:
     build:
       context: .
@@ -45,6 +59,8 @@ services:
     networks:
       - collabute-local
     depends_on:
+      db-migrate:
+        condition: service_completed_successfully
       meeting:
         condition: service_started
       task:
@@ -100,6 +116,8 @@ services:
     networks:
       - collabute-local
     depends_on:
+      db-migrate:
+        condition: service_completed_successfully
       inngest:
         condition: service_started
     healthcheck:
@@ -129,6 +147,8 @@ services:
     networks:
       - collabute-local
     depends_on:
+      db-migrate:
+        condition: service_completed_successfully
       inngest:
         condition: service_started
     healthcheck:
@@ -154,6 +174,9 @@ services:
       - ../collabute-communication-service/.env
     networks:
       - collabute-local
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3002/healthz"]
       interval: 30s

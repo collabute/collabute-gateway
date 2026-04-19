@@ -27,6 +27,7 @@
     "/api/linear/agent/oauth/callback",
     "/api/linear/agent/webhook",
     "/api/inngest",
+    "/api/calendar/webhooks/google",
     "/api/webhooks/linear",
     "/api/webhooks/workos",
     "/api/webhooks/stripe",

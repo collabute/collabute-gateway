@@ -225,6 +225,13 @@
       "when": 1774273282780,
       "tag": "0029_add_suggestion_revision_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1776615200000,
+      "tag": "0030_add_calendar_watch_state",
+      "breakpoints": true
     }
   ]
 }

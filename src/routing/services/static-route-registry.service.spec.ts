@@ -8,8 +8,9 @@ describe('StaticRouteRegistryService', () => {
   beforeEach(async () => {
     const mockConfigService = {
       get: jest.fn((key: string) => {
-        if (key === 'BACKEND_URL') return 'http://localhost:3000';
-        if (key === 'BACKEND_TIMEOUT') return 30000;
+        if (key === 'MEETING_SERVICE_URL') return 'http://localhost:3001';
+        if (key === 'TASK_SERVICE_URL') return 'http://localhost:3004';
+        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://localhost:3002';
         return '';
       }),
     };
@@ -39,6 +40,7 @@ describe('StaticRouteRegistryService', () => {
       expect(service.isPublicRoute('/gateway-health')).toBe(true);
       expect(service.isPublicRoute('/api/auth/login')).toBe(true);
       expect(service.isPublicRoute('/api/auth/callback')).toBe(true);
+      expect(service.isPublicRoute('/api/calendar/webhooks/google')).toBe(true);
     });
 
     it('should return false for protected routes', () => {
@@ -104,6 +106,14 @@ describe('StaticRouteRegistryService', () => {
       const match = service.getRouteMatch('/api/inngest');
       expect(match.isPublic).toBe(true);
       expect(match.handlerType).toBe('webhook');
+    });
+
+    it('should treat Google Calendar webhook as a public standard route to meeting service', () => {
+      const match = service.getRouteMatch('/api/calendar/webhooks/google');
+      expect(match.isPublic).toBe(true);
+      expect(match.handlerType).toBe('standard');
+      expect(match.service).toBe('meeting');
+      expect(match.backendUrl).toBe('http://localhost:3001');
     });
 
     it('should return file-upload handler type for pattern match', () => {
