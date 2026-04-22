@@ -1,41 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
-import { member } from '@/database/schema/auth';
 import { organizationUsageCounters } from '@/database/schema/billing';
 import { BillingService } from './billing.service';
+import {
+  getBillingTierForTeamSize,
+  getRequiredTierReason,
+  isBillingTierSufficient,
+  isPaymentBlockedStatus,
+  type BillingEntitlement,
+} from './billing.types';
 
 const FREE_QUOTA = {
   meetingsLimit: 10,
   aiActionsLimit: 100,
 } as const;
-
-export interface BillingEntitlement {
-  subscribed: boolean;
-  memberCount: number;
-  usagePeriod: {
-    periodStart: string;
-    periodEnd: string;
-  };
-  freeQuota: {
-    meetingsLimit: number;
-    aiActionsLimit: number;
-  };
-  usage: {
-    meetingsUsed: number;
-    aiActionsUsed: number;
-  };
-  gates: {
-    canRecord: boolean;
-    canUseAI: boolean;
-    canUsePremiumIntegrations: boolean;
-    reason?:
-      | 'TEAM_SIZE_REQUIRES_SUBSCRIPTION'
-      | 'FREE_QUOTA_EXCEEDED'
-      | 'PREMIUM_FEATURE_REQUIRES_SUBSCRIPTION';
-  };
-  requiresSubscription: boolean;
-}
 
 @Injectable()
 export class EntitlementService {
@@ -47,15 +26,28 @@ export class EntitlementService {
   ) {}
 
   async getEntitlement(organizationId: string): Promise<BillingEntitlement> {
-    const [billingResult, memberCountResult, usageResult] = await Promise.allSettled([
+    const [billingResult, countsResult, usageResult] = await Promise.allSettled([
       this.billingService.getStatus(organizationId),
-      this.getMemberCount(organizationId),
+      this.billingService.getReservedTeamCounts(organizationId),
       this.getUsageCounter(organizationId),
     ]);
 
     const billing =
-      billingResult.status === 'fulfilled' ? billingResult.value : { subscribed: false };
-    const memberCount = memberCountResult.status === 'fulfilled' ? memberCountResult.value : 0;
+      billingResult.status === 'fulfilled'
+        ? billingResult.value
+        : {
+            subscribed: false,
+            currentTier: 'free' as const,
+            pendingTierChange: null,
+          };
+    const counts =
+      countsResult.status === 'fulfilled'
+        ? countsResult.value
+        : {
+            acceptedMemberCount: 0,
+            pendingInviteCount: 0,
+            billingTeamSize: 0,
+          };
     const now = new Date();
     const defaultUsageWindow = this.getPeriodBounds(now);
     const usage =
@@ -70,15 +62,15 @@ export class EntitlementService {
 
     if (billingResult.status === 'rejected') {
       this.logger.warn(
-        `Billing status unavailable for org ${organizationId}; using unsubscribed fallback: ${String(
+        `Billing status unavailable for org ${organizationId}; using free fallback: ${String(
           billingResult.reason,
         )}`,
       );
     }
-    if (memberCountResult.status === 'rejected') {
+    if (countsResult.status === 'rejected') {
       this.logger.warn(
-        `Member count unavailable for org ${organizationId}; using 0 fallback: ${String(
-          memberCountResult.reason,
+        `Billing team counts unavailable for org ${organizationId}; using zero fallback: ${String(
+          countsResult.reason,
         )}`,
       );
     }
@@ -90,24 +82,30 @@ export class EntitlementService {
       );
     }
 
-    const subscribed = billing.subscribed;
-    const meetsTeamTrigger = memberCount >= 2;
-    const meetsUsageTrigger =
-      usage.meetingsUsed >= FREE_QUOTA.meetingsLimit ||
-      usage.aiActionsUsed >= FREE_QUOTA.aiActionsLimit;
-
-    const requiresSubscription = !subscribed && (meetsTeamTrigger || meetsUsageTrigger);
-    const usageRestricted = !subscribed && meetsUsageTrigger;
-
-    const reason = requiresSubscription
-      ? meetsTeamTrigger
-        ? 'TEAM_SIZE_REQUIRES_SUBSCRIPTION'
-        : 'FREE_QUOTA_EXCEEDED'
-      : undefined;
+    const requiredTier = getBillingTierForTeamSize(counts.billingTeamSize);
+    const teamPlanRestricted = !isBillingTierSufficient(billing.currentTier, requiredTier);
+    const paymentRestricted = isPaymentBlockedStatus(billing.status);
+    const usageRestricted =
+      billing.currentTier === 'free' &&
+      (usage.meetingsUsed >= FREE_QUOTA.meetingsLimit ||
+        usage.aiActionsUsed >= FREE_QUOTA.aiActionsLimit);
+    const reason = paymentRestricted
+      ? 'PAST_DUE'
+      : teamPlanRestricted
+        ? getRequiredTierReason(requiredTier)
+        : usageRestricted
+          ? 'FREE_QUOTA_EXCEEDED'
+          : undefined;
+    const canUseCoreProduct = !paymentRestricted && !teamPlanRestricted && !usageRestricted;
 
     return {
-      subscribed,
-      memberCount,
+      subscribed: billing.subscribed,
+      currentTier: billing.currentTier,
+      requiredTier,
+      memberCount: counts.acceptedMemberCount,
+      billingTeamSize: counts.billingTeamSize,
+      acceptedMemberCount: counts.acceptedMemberCount,
+      pendingInviteCount: counts.pendingInviteCount,
       usagePeriod: {
         periodStart: usage.periodStart.toISOString(),
         periodEnd: usage.periodEnd.toISOString(),
@@ -121,12 +119,18 @@ export class EntitlementService {
         aiActionsUsed: usage.aiActionsUsed,
       },
       gates: {
-        canRecord: !usageRestricted,
-        canUseAI: !usageRestricted,
-        canUsePremiumIntegrations: subscribed,
-        reason: usageRestricted ? 'FREE_QUOTA_EXCEEDED' : undefined,
+        canRecord: canUseCoreProduct,
+        canUseAI: canUseCoreProduct,
+        canUsePremiumIntegrations:
+          !paymentRestricted && isBillingTierSufficient(billing.currentTier, 'small_teams'),
+        reason:
+          reason ??
+          (!paymentRestricted && !isBillingTierSufficient(billing.currentTier, 'small_teams')
+            ? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN'
+            : undefined),
       },
-      requiresSubscription,
+      requiresPlanUpgrade: paymentRestricted || teamPlanRestricted || usageRestricted,
+      requiresSubscription: paymentRestricted || teamPlanRestricted || usageRestricted,
     };
   }
 
@@ -136,15 +140,6 @@ export class EntitlementService {
 
   async incrementAiActionsUsed(organizationId: string): Promise<void> {
     await this.incrementUsageCounter(organizationId, 'aiActions');
-  }
-
-  private async getMemberCount(organizationId: string): Promise<number> {
-    const [row] = await this.drizzle.db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(member)
-      .where(eq(member.organizationId, organizationId));
-
-    return row?.count ?? 0;
   }
 
   private getPeriodBounds(now: Date): { periodStart: Date; periodEnd: Date } {
@@ -172,25 +167,25 @@ export class EntitlementService {
     await this.drizzle.db
       .update(organizationUsageCounters)
       .set({
-        meetingsUsed: sql<number>`
+        meetingsUsed: sqlOrNumber`
           CASE
             WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${meetingResetValue}
             ELSE ${organizationUsageCounters.meetingsUsed} + ${meetingsIncrement}
           END
         `,
-        aiActionsUsed: sql<number>`
+        aiActionsUsed: sqlOrNumber`
           CASE
             WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${aiResetValue}
             ELSE ${organizationUsageCounters.aiActionsUsed} + ${aiIncrement}
           END
         `,
-        periodStart: sql<Date>`
+        periodStart: sqlOrDate`
           CASE
             WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${periodStart}
             ELSE ${organizationUsageCounters.periodStart}
           END
         `,
-        periodEnd: sql<Date>`
+        periodEnd: sqlOrDate`
           CASE
             WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${periodEnd}
             ELSE ${organizationUsageCounters.periodEnd}
@@ -235,7 +230,7 @@ export class EntitlementService {
         updatedAt: now,
       })
       .where(
-        sql`${organizationUsageCounters.organizationId} = ${organizationId} AND ${organizationUsageCounters.periodEnd} <= ${now}`,
+        sqlOrBoolean`${organizationUsageCounters.organizationId} = ${organizationId} AND ${organizationUsageCounters.periodEnd} <= ${now}`,
       );
   }
 
@@ -267,3 +262,7 @@ export class EntitlementService {
     };
   }
 }
+
+const sqlOrNumber = sql<number>;
+const sqlOrDate = sql<Date>;
+const sqlOrBoolean = sql<boolean>;

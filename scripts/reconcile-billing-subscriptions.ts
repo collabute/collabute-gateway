@@ -4,12 +4,22 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { organizationBilling } from '../src/database/schema/billing';
 import { isPaidStatus } from '../src/billing/billing-status';
+import {
+  findBillingPlanForPriceId,
+  normalizeBillingInterval,
+  normalizeBillingTier,
+  type BillingInterval,
+  type BillingPriceMatrix,
+  type BillingTier,
+} from '../src/billing/billing.types';
 
 interface BillingRow {
   organizationId: string;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
   status: string | null;
+  currentTier: string | null;
+  billingInterval: string | null;
   currentPeriodEnd: Date | null;
 }
 
@@ -43,6 +53,23 @@ function pickCanonicalSubscription(subscriptions: Stripe.Subscription[]): Stripe
   return nonCanceled ?? byCreatedDesc[0] ?? null;
 }
 
+function getSubscriptionInterval(subscription: Stripe.Subscription): BillingInterval | null {
+  const recurring = subscription.items.data[0]?.price?.recurring;
+  if (!recurring) {
+    return null;
+  }
+
+  if (recurring.interval === 'year' || recurring.interval_count === 12) {
+    return 'annual';
+  }
+
+  if (recurring.interval === 'month') {
+    return 'monthly';
+  }
+
+  return null;
+}
+
 function sameInstant(a: Date | null, b: Date | null): boolean {
   if (!a && !b) {
     return true;
@@ -70,6 +97,16 @@ async function main() {
   const workos = new WorkOS(workosApiKey);
   const sql = postgres(databaseUrl, { max: 1 });
   const db = drizzle(sql);
+  const priceMatrix: BillingPriceMatrix = {
+    small_teams: {
+      monthly: process.env.STRIPE_PRO_MONTHLY_PRICE_ID,
+      annual: process.env.STRIPE_PRO_ANNUAL_PRICE_ID,
+    },
+    big_teams: {
+      monthly: process.env.STRIPE_BUSINESS_MONTHLY_PRICE_ID,
+      annual: process.env.STRIPE_BUSINESS_ANNUAL_PRICE_ID,
+    },
+  };
 
   console.log(`[billing:reconcile] Mode: ${applyChanges ? 'apply' : 'dry-run'}`);
 
@@ -85,6 +122,8 @@ async function main() {
           stripeCustomerId: organizationBilling.stripeCustomerId,
           stripeSubscriptionId: organizationBilling.stripeSubscriptionId,
           status: organizationBilling.status,
+          currentTier: organizationBilling.currentTier,
+          billingInterval: organizationBilling.billingInterval,
           currentPeriodEnd: organizationBilling.currentPeriodEnd,
         })
         .from(organizationBilling),
@@ -148,11 +187,27 @@ async function main() {
         const nextSubscriptionId = canonical?.id ?? null;
         const nextPeriodEnd = canonical ? getCurrentPeriodEnd(canonical) : null;
         const current = existingByOrg.get(target.organizationId);
+        const nextPlan =
+          canonical && canonical.items.data[0]?.price?.id
+            ? findBillingPlanForPriceId(priceMatrix, canonical.items.data[0]?.price?.id)
+            : null;
+        const nextTier: BillingTier =
+          nextStatus === 'canceled'
+            ? 'free'
+            : nextPlan?.tier ??
+              normalizeBillingTier(current?.currentTier) ??
+              (isPaidStatus(nextStatus) ? 'small_teams' : 'free');
+        const nextInterval: BillingInterval | null =
+          nextPlan?.billingInterval ??
+          (canonical ? getSubscriptionInterval(canonical) : null) ??
+          normalizeBillingInterval(current?.billingInterval);
 
         const hasChange =
           current?.stripeCustomerId !== target.stripeCustomerId ||
           current?.stripeSubscriptionId !== nextSubscriptionId ||
           (current?.status ?? null) !== nextStatus ||
+          (current?.currentTier ?? null) !== nextTier ||
+          (current?.billingInterval ?? null) !== nextInterval ||
           !sameInstant(current?.currentPeriodEnd ?? null, nextPeriodEnd);
 
         if (!hasChange) {
@@ -177,6 +232,8 @@ async function main() {
             stripeCustomerId: target.stripeCustomerId,
             stripeSubscriptionId: nextSubscriptionId,
             status: nextStatus,
+            currentTier: nextTier,
+            billingInterval: nextInterval,
             currentPeriodEnd: nextPeriodEnd,
           })
           .onConflictDoUpdate({
@@ -185,6 +242,8 @@ async function main() {
               stripeCustomerId: target.stripeCustomerId,
               stripeSubscriptionId: nextSubscriptionId,
               status: nextStatus,
+              currentTier: nextTier,
+              billingInterval: nextInterval,
               currentPeriodEnd: nextPeriodEnd,
               updatedAt: new Date(),
             },
@@ -210,4 +269,3 @@ main().catch((error) => {
   console.error('[billing:reconcile] Fatal error:', error);
   process.exit(1);
 });
-
