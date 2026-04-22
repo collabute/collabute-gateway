@@ -58,16 +58,23 @@ export class InboxService {
         `Created notification ${notification.id} for user ${input.userId}: ${input.type}`,
       );
 
+      // Fire-and-forget APNs fan-out. A push failure must never fail the inbox write.
+      this.fanOutPush(notification.id, input).catch((err) => {
+        this.logger.error(
+          `Push fan-out failed for notification ${notification.id}: ${(err as Error).message}`,
+        );
+      });
 
-    // Fire-and-forget APNs fan-out. A push failure must never fail the inbox write.
-    this.fanOutPush(notification.id, input).catch((err) => {
-      this.logger.error(
-        `Push fan-out failed for notification ${notification.id}: ${(err as Error).message}`,
-      );
-    });
-
-    return formatNotificationResponse(notification);
-
+      return formatNotificationResponse(notification);
+    } catch (error) {
+      if (this.extractPgErrorCode(error) === PG_FK_VIOLATION) {
+        this.logger.warn(
+          `Skipped inbox notification for user ${input.userId}: FK violation (user or organization no longer exists)`,
+        );
+        return null;
+      }
+      throw error;
+    }
   }
 
   private async fanOutPush(
