@@ -164,7 +164,7 @@ export class BillingService {
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       customer: stripeCustomerId,
-      line_items: [{ price: priceId }],
+      line_items: [{ price: priceId, quantity: 1 }],
       subscription_data: {
         trial_period_days: 30,
         metadata: this.buildSubscriptionMetadata(
