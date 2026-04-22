@@ -5,6 +5,7 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
+    "preDeployCommand": "bun run migrate:deploy",
     "startCommand": "bun run start:prod",
     "healthcheckPath": "/healthz",
     "healthcheckTimeout": 120,
