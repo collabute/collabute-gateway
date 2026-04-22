@@ -246,6 +246,20 @@
       "when": 1775805174038,
       "tag": "0031_lush_sumo",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1776509660824,
+      "tag": "0032_chunky_tinkerer",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1776760251915,
+      "tag": "0033_dizzy_saracen",
+      "breakpoints": true
     }
   ]
 }

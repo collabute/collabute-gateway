@@ -1,17 +1,66 @@
 import { Controller, Get, Post, Body, Req, Res, Logger, HttpStatus } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { WorkOS } from '@workos-inc/node';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
 import { DrizzleService } from '@/database/drizzle.service';
-import { organization, member, user as userTable } from '@/database/schema';
-import { eq, count, and } from 'drizzle-orm';
+import {
+  organization,
+  member,
+  user as userTable,
+  organizationBilling,
+  mobileAuthExchangeCodes,
+} from '@/database/schema';
+import { eq, count, and, lt } from 'drizzle-orm';
 import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
 import { OnboardingService } from '@/onboarding/onboarding.service';
 
 interface LoginStatePayload {
   return_to?: string;
+  /** Which client kicked off the OAuth flow. Drives the final deep-link scheme. */
+  client?: ClientKind;
+  /** PKCE code challenge (base64url SHA-256 of verifier). Only set for mobile. */
+  code_challenge?: string;
+  /** Method used to derive the challenge. Only 'S256' is accepted. */
+  code_challenge_method?: string;
+  /** Client-generated nonce echoed back to the mobile app for CSRF protection. */
+  mobile_state?: string;
 }
+
+/** Window during which the mobile app must redeem an exchange_code. */
+const EXCHANGE_CODE_TTL_MS = 60_000;
+
+/**
+ * OAuth flow variants. Controls the WorkOS callback path and the final
+ * deep-link scheme used to return tokens to the native app.
+ *
+ * - `desktop` → `/api/auth/desktop/callback` → `collabute://auth/callback`
+ * - `mobile`  → `/api/auth/mobile/callback`  → `collabute-mobile://auth/callback`
+ */
+type ClientKind = 'desktop' | 'mobile';
+
+interface ClientFlowConfig {
+  /** WorkOS `redirect_uri` path; also the public callback route. */
+  callbackPath: string;
+  /** Public login route (used when we need to re-prompt auth mid-flow). */
+  loginPath: string;
+  /** Custom URL scheme used to return tokens to the native app. */
+  scheme: string;
+}
+
+const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
+  desktop: {
+    callbackPath: '/api/auth/desktop/callback',
+    loginPath: '/api/auth/desktop/login',
+    scheme: 'collabute',
+  },
+  mobile: {
+    callbackPath: '/api/auth/mobile/callback',
+    loginPath: '/api/auth/mobile/login',
+    scheme: 'collabute-mobile',
+  },
+};
 
 @Controller('api/auth')
 export class AuthController {
@@ -121,6 +170,36 @@ export class AuthController {
         userInfo,
       );
 
+      // Fetch user's role in their organization
+      let userRole: string | null = null;
+      if (organizationId) {
+        try {
+          const [memberRecord] = await this.drizzle.db
+            .select({ role: member.role })
+            .from(member)
+            .where(and(eq(member.organizationId, organizationId), eq(member.userId, user.id)))
+            .limit(1);
+          userRole = memberRecord?.role ?? null;
+        } catch {
+          // Ignore role fetch errors
+        }
+      }
+
+      // Fetch organization's plan tier
+      let planTier: string | null = null;
+      if (organizationId) {
+        try {
+          const [billingRecord] = await this.drizzle.db
+            .select({ currentTier: organizationBilling.currentTier })
+            .from(organizationBilling)
+            .where(eq(organizationBilling.organizationId, organizationId))
+            .limit(1);
+          planTier = billingRecord?.currentTier ?? null;
+        } catch {
+          // Ignore billing fetch errors
+        }
+      }
+
       return response.json({
         user: {
           id: user.id,
@@ -130,6 +209,8 @@ export class AuthController {
           organizationName,
           needsOnboarding,
           needsPersonalOnboarding,
+          role: userRole,
+          plan: planTier,
         },
       });
     } catch (error) {
@@ -179,9 +260,36 @@ export class AuthController {
   @Get('desktop/login')
   @Public()
   async desktopLogin(@Req() request: Request, @Res() response: Response) {
+    return this.beginWorkOSLogin(request, response, 'desktop');
+  }
+
+  @Get('desktop/callback')
+  @Public()
+  async desktopCallback(@Req() request: Request, @Res() response: Response) {
+    return this.completeWorkOSLogin(request, response, 'desktop');
+  }
+
+  @Get('mobile/login')
+  @Public()
+  async mobileLogin(@Req() request: Request, @Res() response: Response) {
+    return this.beginWorkOSLogin(request, response, 'mobile');
+  }
+
+  @Get('mobile/callback')
+  @Public()
+  async mobileCallback(@Req() request: Request, @Res() response: Response) {
+    return this.completeWorkOSLogin(request, response, 'mobile');
+  }
+
+  private async beginWorkOSLogin(
+    request: Request,
+    response: Response,
+    client: ClientKind,
+  ) {
+    const flow = CLIENT_FLOWS[client];
     const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
     const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
-    const redirectUri = `${appUrl}/api/auth/desktop/callback`;
+    const redirectUri = `${appUrl}${flow.callbackPath}`;
     const organizationId = this.coerceQueryString(request.query.organization_id);
     const requestedReturnTo = this.coerceQueryString(
       request.query.return_to,
@@ -207,23 +315,43 @@ export class AuthController {
       authUrl.searchParams.set('organization_id', organizationId);
     }
 
-    if (sanitizedReturnTo) {
-      authUrl.searchParams.set('state', this.encodeLoginState({ return_to: sanitizedReturnTo }));
+    const mobilePkce =
+      client === 'mobile' ? this.extractMobilePkce(request) : undefined;
+    if (client === 'mobile' && !mobilePkce) {
+      this.logger.warn('Mobile login rejected: missing or invalid PKCE challenge');
+      return response.status(HttpStatus.BAD_REQUEST).json({
+        error: 'Bad Request',
+        message: 'code_challenge (S256) and state are required for mobile login',
+      });
+    }
+
+    if (sanitizedReturnTo || client !== 'desktop' || mobilePkce) {
+      authUrl.searchParams.set(
+        'state',
+        this.encodeLoginState({
+          ...(sanitizedReturnTo ? { return_to: sanitizedReturnTo } : {}),
+          ...(client !== 'desktop' ? { client } : {}),
+          ...(mobilePkce ?? {}),
+        }),
+      );
     }
 
     return response.redirect(authUrl.toString());
   }
 
-  @Get('desktop/callback')
-  @Public()
-  async desktopCallback(@Req() request: Request, @Res() response: Response) {
+  private async completeWorkOSLogin(
+    request: Request,
+    response: Response,
+    client: ClientKind,
+  ) {
+    const flow = CLIENT_FLOWS[client];
     const { code, error, error_description } = request.query;
     const state = this.coerceQueryString(request.query.state);
     const loginState = this.decodeLoginState(state);
     const returnTo = this.sanitizeReturnTo(loginState?.return_to, request);
 
     if (error) {
-      this.logger.error(`Desktop auth error: ${error} - ${error_description}`);
+      this.logger.error(`${client} auth error: ${error} - ${error_description}`);
       if (returnTo) {
         const redirectUrl = this.withQuery(returnTo, {
           auth_error: String(error),
@@ -231,7 +359,7 @@ export class AuthController {
         });
         return response.redirect(redirectUrl);
       }
-      const errorUrl = `collabute://auth/callback?error=${error}&message=${encodeURIComponent(String(error_description || 'Authentication failed'))}`;
+      const errorUrl = `${flow.scheme}://auth/callback?error=${error}&message=${encodeURIComponent(String(error_description || 'Authentication failed'))}`;
       return response.redirect(errorUrl);
     }
 
@@ -244,7 +372,7 @@ export class AuthController {
         return response.redirect(redirectUrl);
       }
       const errorUrl =
-        'collabute://auth/callback?error=no_code&message=No authorization code received';
+        `${flow.scheme}://auth/callback?error=no_code&message=No authorization code received`;
       return response.redirect(errorUrl);
     }
 
@@ -252,7 +380,7 @@ export class AuthController {
       const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
       const workosApiKey = this.configService.get('WORKOS_API_KEY');
       const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
-      const redirectUri = `${appUrl}/api/auth/desktop/callback`;
+      const redirectUri = `${appUrl}${flow.callbackPath}`;
 
       const tokenResponse = await fetch('https://api.workos.com/user_management/authenticate', {
         method: 'POST',
@@ -279,7 +407,7 @@ export class AuthController {
           return response.redirect(redirectUrl);
         }
         const errorUrl =
-          'collabute://auth/callback?error=token_exchange_failed&message=Failed to authenticate';
+          `${flow.scheme}://auth/callback?error=token_exchange_failed&message=Failed to authenticate`;
         return response.redirect(errorUrl);
       }
 
@@ -323,7 +451,7 @@ export class AuthController {
 
           // If user has an org but token doesn't have org_id, redirect to re-auth
           if (!tokenHasOrgId) {
-            const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo);
+            const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo, client);
             return response.redirect(reAuthUrl);
           }
         } else {
@@ -349,7 +477,7 @@ export class AuthController {
 
             // Membership was created after token issuance, so request an org-scoped token.
             if (!tokenHasOrgId) {
-              const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo);
+              const reAuthUrl = this.buildReAuthUrl(appUrl, organizationId, returnTo, client);
               return response.redirect(reAuthUrl);
             }
           }
@@ -403,19 +531,50 @@ export class AuthController {
         return response.redirect(returnTo);
       }
 
+      if (client === 'mobile') {
+        if (!loginState?.code_challenge || loginState.code_challenge_method !== 'S256') {
+          this.logger.error('Mobile callback is missing PKCE state — refusing to ship tokens');
+          const errorUrl = `${flow.scheme}://auth/callback?error=pkce_missing&message=Authentication state was invalid`;
+          return response.redirect(errorUrl);
+        }
+        const exchangeCode = this.generateExchangeCode();
+        // Don't set userId — the WorkOS id may not yet exist in the local user
+        // table if JIT provisioning is lagging; the FK isn't needed for the
+        // one-shot exchange.
+        await this.drizzle.db.insert(mobileAuthExchangeCodes).values({
+          codeHash: this.hashExchangeCode(exchangeCode),
+          codeChallenge: loginState.code_challenge,
+          codeChallengeMethod: 'S256',
+          accessToken: tokenData.access_token,
+          refreshToken: tokenData.refresh_token ?? null,
+          userPayload: JSON.stringify(sessionUserInfo),
+          expiresAt: new Date(Date.now() + EXCHANGE_CODE_TTL_MS),
+        });
+
+        const mobileState = loginState.mobile_state ?? '';
+        const successUrl =
+          `${flow.scheme}://auth/callback?exchange_code=${encodeURIComponent(exchangeCode)}` +
+          (mobileState ? `&state=${encodeURIComponent(mobileState)}` : '');
+
+        this.logger.log(
+          `Mobile auth staged for ${sessionUserInfo.email} (hasRefreshToken: ${!!tokenData.refresh_token})`,
+        );
+        return response.redirect(successUrl);
+      }
+
       // URL-encode tokens to prevent deep link parsing issues
-      let successUrl = `collabute://auth/callback?token=${encodeURIComponent(tokenData.access_token)}&user=${encodedUser}`;
+      let successUrl = `${flow.scheme}://auth/callback?token=${encodeURIComponent(tokenData.access_token)}&user=${encodedUser}`;
 
       if (tokenData.refresh_token) {
         successUrl += `&refresh_token=${encodeURIComponent(tokenData.refresh_token)}`;
       }
 
       this.logger.log(
-        `Auth success: ${sessionUserInfo.email}, hasRefreshToken: ${!!tokenData.refresh_token}, needsOnboarding: ${needsOnboarding}`,
+        `Auth success (${client}): ${sessionUserInfo.email}, hasRefreshToken: ${!!tokenData.refresh_token}, needsOnboarding: ${needsOnboarding}`,
       );
       return response.redirect(successUrl);
     } catch (err) {
-      this.logger.error('Desktop callback error:', err);
+      this.logger.error(`${client} callback error:`, err);
       if (returnTo) {
         const redirectUrl = this.withQuery(returnTo, {
           auth_error: 'callback_failed',
@@ -424,7 +583,7 @@ export class AuthController {
         return response.redirect(redirectUrl);
       }
       const errorUrl =
-        'collabute://auth/callback?error=callback_failed&message=Authentication callback failed';
+        `${flow.scheme}://auth/callback?error=callback_failed&message=Authentication callback failed`;
       return response.redirect(errorUrl);
     }
   }
@@ -561,6 +720,84 @@ export class AuthController {
     return { needsOnboarding, needsPersonalOnboarding };
   }
 
+  @Post('mobile/exchange')
+  @Public()
+  async exchangeMobileCode(
+    @Body() body: { exchange_code?: string; code_verifier?: string },
+    @Res() response: Response,
+  ) {
+    const exchangeCode = typeof body?.exchange_code === 'string' ? body.exchange_code : '';
+    const codeVerifier = typeof body?.code_verifier === 'string' ? body.code_verifier : '';
+
+    if (!exchangeCode || !codeVerifier) {
+      return response.status(HttpStatus.BAD_REQUEST).json({
+        error: 'Bad Request',
+        message: 'exchange_code and code_verifier are required',
+      });
+    }
+
+    // Spec: verifier must be 43-128 URL-safe chars.
+    if (codeVerifier.length < 43 || codeVerifier.length > 128 || !/^[A-Za-z0-9_\-.~]+$/.test(codeVerifier)) {
+      return response.status(HttpStatus.BAD_REQUEST).json({
+        error: 'Bad Request',
+        message: 'code_verifier is malformed',
+      });
+    }
+
+    const codeHash = this.hashExchangeCode(exchangeCode);
+    const [record] = await this.drizzle.db
+      .select()
+      .from(mobileAuthExchangeCodes)
+      .where(eq(mobileAuthExchangeCodes.codeHash, codeHash))
+      .limit(1);
+
+    if (!record || record.consumedAt || record.expiresAt.getTime() < Date.now()) {
+      if (record) {
+        // Consume even on failure so brute-forcing verifiers is bounded to one
+        // attempt per exchange_code.
+        await this.drizzle.db
+          .delete(mobileAuthExchangeCodes)
+          .where(eq(mobileAuthExchangeCodes.id, record.id));
+      }
+      return response.status(HttpStatus.UNAUTHORIZED).json({
+        error: 'Unauthorized',
+        message: 'exchange_code is invalid or expired',
+      });
+    }
+
+    const computedChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    const expected = Buffer.from(record.codeChallenge, 'utf8');
+    const actual = Buffer.from(computedChallenge, 'utf8');
+    const challengeMatches =
+      expected.length === actual.length && timingSafeEqual(expected, actual);
+
+    // One-shot: delete before returning tokens so a replay cannot reuse the code.
+    await this.drizzle.db
+      .delete(mobileAuthExchangeCodes)
+      .where(eq(mobileAuthExchangeCodes.id, record.id));
+
+    if (!challengeMatches) {
+      this.logger.warn('PKCE verifier mismatch on mobile exchange');
+      return response.status(HttpStatus.UNAUTHORIZED).json({
+        error: 'Unauthorized',
+        message: 'code_verifier did not match code_challenge',
+      });
+    }
+
+    let user: unknown = {};
+    try {
+      user = JSON.parse(record.userPayload);
+    } catch {
+      this.logger.warn('Stored user_payload was not JSON — returning empty user');
+    }
+
+    return response.json({
+      token: record.accessToken,
+      refreshToken: record.refreshToken,
+      user,
+    });
+  }
+
   @Post('token/refresh')
   @Public()
   async refreshToken(@Body() body: { refreshToken: string }, @Res() response: Response) {
@@ -630,12 +867,17 @@ export class AuthController {
     }
   }
 
-  private buildReAuthUrl(appUrl: string, organizationId: string, returnTo?: string): string {
+  private buildReAuthUrl(
+    appUrl: string,
+    organizationId: string,
+    returnTo?: string,
+    client: ClientKind = 'desktop',
+  ): string {
     const query = new URLSearchParams({ organization_id: organizationId });
     if (returnTo) {
       query.set('return_to', returnTo);
     }
-    return `${appUrl}/api/auth/desktop/login?${query.toString()}`;
+    return `${appUrl}${CLIENT_FLOWS[client].loginPath}?${query.toString()}`;
   }
 
   private setSessionCookie(response: Response, accessToken: string): void {
@@ -667,6 +909,42 @@ export class AuthController {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Pulls PKCE fields from the mobile login request. Requires both a challenge
+   * and a state nonce; rejects any method other than S256. Returns undefined if
+   * anything is missing or malformed so the caller can short-circuit.
+   */
+  private extractMobilePkce(request: Request):
+    | {
+        code_challenge: string;
+        code_challenge_method: 'S256';
+        mobile_state: string;
+      }
+    | undefined {
+    const challenge = this.coerceQueryString(request.query.code_challenge);
+    const method = this.coerceQueryString(request.query.code_challenge_method) ?? 'S256';
+    const mobileState = this.coerceQueryString(request.query.state);
+
+    if (!challenge || !mobileState || method !== 'S256') return undefined;
+
+    // base64url alphabet, 43 chars = 256 bits (SHA-256 output) — the only length
+    // we accept under S256.
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return undefined;
+    // Keep state compact but unguessable. 22-128 chars is plenty.
+    if (mobileState.length < 22 || mobileState.length > 128) return undefined;
+
+    return { code_challenge: challenge, code_challenge_method: 'S256', mobile_state: mobileState };
+  }
+
+  /** Fresh opaque code handed to the mobile app; never stored in plaintext. */
+  private generateExchangeCode(): string {
+    return randomBytes(32).toString('base64url');
+  }
+
+  private hashExchangeCode(code: string): string {
+    return createHash('sha256').update(code).digest('base64url');
   }
 
   private encodeLoginState(payload: LoginStatePayload): string {

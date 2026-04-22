@@ -12,7 +12,7 @@ import {
 } from './billing.types';
 
 const FREE_QUOTA = {
-  meetingsLimit: 10,
+  meetingsLimit: 30,
   aiActionsLimit: 100,
 } as const;
 
