@@ -126,6 +126,10 @@ export class InboxController {
       metadata: parsed.data.metadata,
     });
 
+    if (!notification) {
+      return { skipped: true, reason: 'referenced_user_or_org_not_found' };
+    }
+
     return { notification };
   }
 }
