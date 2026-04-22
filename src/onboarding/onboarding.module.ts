@@ -5,9 +5,10 @@ import { SessionModule } from '@/session/session.module';
 import { ReferralModule } from '@/referral/referral.module';
 import { AiModule } from '@/ai/ai.module';
 import { EmailDomainService } from '@/auth/email-domain.service';
+import { ResendModule } from '@/resend/resend.module';
 
 @Module({
-  imports: [SessionModule, ReferralModule, AiModule],
+  imports: [SessionModule, ReferralModule, AiModule, ResendModule],
   controllers: [OnboardingController],
   providers: [OnboardingService, EmailDomainService],
   exports: [OnboardingService],

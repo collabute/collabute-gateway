@@ -80,8 +80,10 @@ function makeIdempotent(sql: string): string {
   );
 
   // Wrap only top-level FK statements emitted directly by drizzle.
+  // Drizzle writes `;--> statement-breakpoint` on the same line, so we do
+  // not anchor to end-of-line — we stop at the first `;`.
   next = next.replace(
-    /^ALTER TABLE\s+"[^"]+"\s+ADD CONSTRAINT\s+"[^"]+"\s+FOREIGN KEY\s+\([^)]+\)\s+REFERENCES\s+"[^"]+"\."[^"]+"\([^)]+\)[^;]*;$/gim,
+    /^ALTER TABLE\s+"[^"]+"\s+ADD CONSTRAINT\s+"[^"]+"\s+FOREIGN KEY\s+\([^)]+\)\s+REFERENCES\s+"[^"]+"\."[^"]+"\([^)]+\)[^;]*;/gim,
     (statement) => wrapForeignKeyConstraint(statement),
   );
 

@@ -30,6 +30,11 @@ export const ConfigSchema = z.object({
   APP_URL: z.string().url().optional(),
   LANDING_URL: z.string().url().default('https://collabute.ai'),
 
+  // Resend Contacts / Segments
+  RESEND_API_KEY: z.string().min(1).optional(),
+  RESEND_USER_SEGMENT_ID: z.string().min(1).optional(),
+  RESEND_AUDIENCE_ID: z.string().min(1).optional(),
+
   // Internal service authentication (for service-to-service calls)
   INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
 
@@ -110,6 +115,18 @@ export const ConfigSchema = z.object({
   STRIPE_BUSINESS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+
+  // APNs (iOS push) — token-based auth with a .p8 key. All four must be set
+  // for push delivery to be enabled; otherwise the producer silently no-ops.
+  APNS_TEAM_ID: z.string().min(1).optional(),
+  APNS_KEY_ID: z.string().min(1).optional(),
+  /** PEM content of the .p8 file. Multiline OR `\n`-escaped single line is accepted. */
+  APNS_KEY_PEM: z.string().min(1).optional(),
+  APNS_BUNDLE_ID: z.string().min(1).optional(),
+  /** `api.push.apple.com` for production; defaults to sandbox. */
+  APNS_HOST: z
+    .enum(['api.push.apple.com', 'api.sandbox.push.apple.com'])
+    .default('api.sandbox.push.apple.com'),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

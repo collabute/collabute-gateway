@@ -111,6 +111,8 @@ export const meetingQualityScoreEnum = pgEnum('MeetingQualityScore', [
   'needs-attention',
 ]);
 
+export const meetingModeEnum = pgEnum('MeetingMode', ['STANDARD', 'MEETING_ROOM']);
+
 export const triageTierEnum = pgEnum('TriageTier', ['critical', 'should-do', 'nice-to-have']);
 
 export const referralStatusEnum = pgEnum('ReferralStatus', [
@@ -146,6 +148,7 @@ export type SuggestionStatus = (typeof suggestionStatusEnum.enumValues)[number];
 export type UserNotificationType = (typeof userNotificationTypeEnum.enumValues)[number];
 export type NotificationSourceType = (typeof notificationSourceTypeEnum.enumValues)[number];
 export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[number];
+export type MeetingMode = (typeof meetingModeEnum.enumValues)[number];
 export type TriageTier = (typeof triageTierEnum.enumValues)[number];
 export type ReferralStatus = (typeof referralStatusEnum.enumValues)[number];
 export type CreditTransactionType = (typeof creditTransactionTypeEnum.enumValues)[number];

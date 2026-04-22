@@ -112,7 +112,7 @@ describe('EntitlementService', () => {
       pendingInviteCount: 0,
       billingTeamSize: 1,
     });
-    mockUsageCounter({ meetingsUsed: 10, aiActionsUsed: 100 });
+    mockUsageCounter({ meetingsUsed: 30, aiActionsUsed: 100 });
 
     const result = await service.getEntitlement('org-free');
 

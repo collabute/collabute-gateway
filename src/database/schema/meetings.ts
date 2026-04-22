@@ -1,7 +1,12 @@
 import { pgTable, text, timestamp, index, real, unique, jsonb } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createId } from './utils';
-import { meetingSourceEnum, meetingStatusEnum, meetingQualityScoreEnum } from './enums';
+import {
+  meetingSourceEnum,
+  meetingStatusEnum,
+  meetingQualityScoreEnum,
+  meetingModeEnum,
+} from './enums';
 import { organizations, users } from './auth';
 
 export interface QualitySignal {
@@ -43,6 +48,9 @@ export const meetings = pgTable(
     // Meeting quality signals (populated by post-meeting analysis)
     qualityScore: meetingQualityScoreEnum('quality_score'),
     qualitySignals: jsonb('quality_signals').$type<QualitySignal[]>(),
+
+    // Capture mode — STANDARD (system + mic), MEETING_ROOM (mic only, no speaker labels)
+    mode: meetingModeEnum('mode').notNull().default('STANDARD'),
   },
   (table) => ({
     organizationIdIdx: index('meetings_organization_id_idx').on(table.organizationId),

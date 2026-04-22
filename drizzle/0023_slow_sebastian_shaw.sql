@@ -130,28 +130,270 @@ CREATE TABLE IF NOT EXISTS "mcp_oauth_refresh_tokens" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "agent_access_tokens" ADD CONSTRAINT "agent_access_tokens_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_access_tokens" ADD CONSTRAINT "agent_access_tokens_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_write_proposals" ADD CONSTRAINT "agent_write_proposals_approved_by_user_id_fk" FOREIGN KEY ("approved_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_write_proposals" ADD CONSTRAINT "agent_write_proposals_rejected_by_user_id_fk" FOREIGN KEY ("rejected_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_write_proposals" ADD CONSTRAINT "agent_write_proposals_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_write_proposals" ADD CONSTRAINT "agent_write_proposals_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_audit_logs" ADD CONSTRAINT "mcp_audit_logs_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_audit_logs" ADD CONSTRAINT "mcp_audit_logs_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_access_tokens" ADD CONSTRAINT "mcp_oauth_access_tokens_grant_id_mcp_oauth_grants_id_fk" FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_access_tokens" ADD CONSTRAINT "mcp_oauth_access_tokens_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_access_tokens" ADD CONSTRAINT "mcp_oauth_access_tokens_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_auth_codes" ADD CONSTRAINT "mcp_oauth_auth_codes_grant_id_mcp_oauth_grants_id_fk" FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_auth_codes" ADD CONSTRAINT "mcp_oauth_auth_codes_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_auth_codes" ADD CONSTRAINT "mcp_oauth_auth_codes_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_device_codes" ADD CONSTRAINT "mcp_oauth_device_codes_grant_id_mcp_oauth_grants_id_fk" FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_device_codes" ADD CONSTRAINT "mcp_oauth_device_codes_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_device_codes" ADD CONSTRAINT "mcp_oauth_device_codes_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_grants" ADD CONSTRAINT "mcp_oauth_grants_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_grants" ADD CONSTRAINT "mcp_oauth_grants_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_refresh_tokens" ADD CONSTRAINT "mcp_oauth_refresh_tokens_grant_id_mcp_oauth_grants_id_fk" FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_refresh_tokens" ADD CONSTRAINT "mcp_oauth_refresh_tokens_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "mcp_oauth_refresh_tokens" ADD CONSTRAINT "mcp_oauth_refresh_tokens_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'agent_access_tokens_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "agent_access_tokens"
+      ADD CONSTRAINT "agent_access_tokens_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'agent_access_tokens_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "agent_access_tokens"
+      ADD CONSTRAINT "agent_access_tokens_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'agent_write_proposals_approved_by_user_id_fk'
+  ) THEN
+    ALTER TABLE "agent_write_proposals"
+      ADD CONSTRAINT "agent_write_proposals_approved_by_user_id_fk"
+      FOREIGN KEY ("approved_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'agent_write_proposals_rejected_by_user_id_fk'
+  ) THEN
+    ALTER TABLE "agent_write_proposals"
+      ADD CONSTRAINT "agent_write_proposals_rejected_by_user_id_fk"
+      FOREIGN KEY ("rejected_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'agent_write_proposals_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "agent_write_proposals"
+      ADD CONSTRAINT "agent_write_proposals_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'agent_write_proposals_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "agent_write_proposals"
+      ADD CONSTRAINT "agent_write_proposals_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_audit_logs_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_audit_logs"
+      ADD CONSTRAINT "mcp_audit_logs_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_audit_logs_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_audit_logs"
+      ADD CONSTRAINT "mcp_audit_logs_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_access_tokens_grant_id_mcp_oauth_grants_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_access_tokens"
+      ADD CONSTRAINT "mcp_oauth_access_tokens_grant_id_mcp_oauth_grants_id_fk"
+      FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_access_tokens_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_access_tokens"
+      ADD CONSTRAINT "mcp_oauth_access_tokens_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_access_tokens_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_access_tokens"
+      ADD CONSTRAINT "mcp_oauth_access_tokens_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_auth_codes_grant_id_mcp_oauth_grants_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_auth_codes"
+      ADD CONSTRAINT "mcp_oauth_auth_codes_grant_id_mcp_oauth_grants_id_fk"
+      FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_auth_codes_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_auth_codes"
+      ADD CONSTRAINT "mcp_oauth_auth_codes_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_auth_codes_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_auth_codes"
+      ADD CONSTRAINT "mcp_oauth_auth_codes_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_device_codes_grant_id_mcp_oauth_grants_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_device_codes"
+      ADD CONSTRAINT "mcp_oauth_device_codes_grant_id_mcp_oauth_grants_id_fk"
+      FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE set null ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_device_codes_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_device_codes"
+      ADD CONSTRAINT "mcp_oauth_device_codes_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE set null ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_device_codes_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_device_codes"
+      ADD CONSTRAINT "mcp_oauth_device_codes_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_grants_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_grants"
+      ADD CONSTRAINT "mcp_oauth_grants_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_grants_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_grants"
+      ADD CONSTRAINT "mcp_oauth_grants_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_refresh_tokens_grant_id_mcp_oauth_grants_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_refresh_tokens"
+      ADD CONSTRAINT "mcp_oauth_refresh_tokens_grant_id_mcp_oauth_grants_id_fk"
+      FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE set null ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_refresh_tokens_organization_id_organization_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_refresh_tokens"
+      ADD CONSTRAINT "mcp_oauth_refresh_tokens_organization_id_organization_id_fk"
+      FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'mcp_oauth_refresh_tokens_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "mcp_oauth_refresh_tokens"
+      ADD CONSTRAINT "mcp_oauth_refresh_tokens_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "agent_access_tokens_token_prefix_uidx" ON "agent_access_tokens" USING btree ("token_prefix");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "agent_access_tokens_org_idx" ON "agent_access_tokens" USING btree ("organization_id");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "agent_access_tokens_user_idx" ON "agent_access_tokens" USING btree ("user_id");--> statement-breakpoint

@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { count, eq, and, desc, inArray } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { userNotifications } from '@/database/schema';
+import { PushProducerService } from '@/push-producer/push-producer.service';
 import type {
   CreateNotificationInput,
   ListNotificationsInput,
@@ -15,7 +16,12 @@ const PG_FK_VIOLATION = '23503';
 export class InboxService {
   private readonly logger = new Logger(InboxService.name);
 
-  constructor(private readonly drizzle: DrizzleService) {}
+  constructor(
+    private readonly drizzle: DrizzleService,
+    // Optional so tests don't have to wire PushProducer; when unavailable the
+    // fan-out is silently skipped.
+    @Optional() private readonly pushProducer?: PushProducerService,
+  ) {}
 
   private extractPgErrorCode(error: unknown): string | undefined {
     let current: unknown = error;
@@ -52,17 +58,43 @@ export class InboxService {
         `Created notification ${notification.id} for user ${input.userId}: ${input.type}`,
       );
 
-      return formatNotificationResponse(notification);
-    } catch (error: unknown) {
-      const pgCode = this.extractPgErrorCode(error);
-      if (pgCode === PG_FK_VIOLATION) {
-        this.logger.warn(
-          `Skipping notification for non-existent user/org: userId=${input.userId}, orgId=${input.organizationId}`,
-        );
-        return null;
-      }
-      throw error;
+
+    // Fire-and-forget APNs fan-out. A push failure must never fail the inbox write.
+    this.fanOutPush(notification.id, input).catch((err) => {
+      this.logger.error(
+        `Push fan-out failed for notification ${notification.id}: ${(err as Error).message}`,
+      );
+    });
+
+    return formatNotificationResponse(notification);
+
+  }
+
+  private async fanOutPush(
+    notificationId: string,
+    input: CreateNotificationInput,
+  ): Promise<void> {
+    if (!this.pushProducer) return;
+
+    const userInfo: Record<string, string | number | boolean | null> = {};
+    userInfo.notificationId = notificationId;
+    if (input.sourceType) userInfo.sourceType = input.sourceType;
+    if (input.sourceId) {
+      if (input.sourceType === 'EXTERNAL_TASK') userInfo.taskId = input.sourceId;
+      else if (input.sourceType === 'MEETING') userInfo.meetingId = input.sourceId;
+      else userInfo.sourceId = input.sourceId;
     }
+    if (input.actionUrl) userInfo.url = input.actionUrl;
+
+    await this.pushProducer.deliver({
+      userId: input.userId,
+      title: input.title,
+      body: input.description ?? ' ',
+      collapseId: `inbox:${notificationId}`,
+      type: 'inbox',
+      userInfo,
+      interruptionLevel: 'active',
+    });
   }
 
   async list(input: ListNotificationsInput): Promise<InboxNotificationResponse[]> {

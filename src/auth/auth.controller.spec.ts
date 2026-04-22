@@ -256,4 +256,135 @@ describe('AuthController (desktop org assignment)', () => {
     expect(redirectMock).toHaveBeenCalledTimes(1);
     expect(redirectMock.mock.calls[0][0]).toContain('collabute://auth/callback?token=');
   });
+
+  it('mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri', async () => {
+    const request = { query: {} } as unknown as Request;
+    const redirectMock = jest.fn();
+    const response = { redirect: redirectMock } as unknown as Response;
+
+    await controller.mobileLogin(request, response);
+
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    const redirected = redirectMock.mock.calls[0][0] as string;
+    expect(redirected).toContain('api.workos.com/user_management/authorize');
+    expect(redirected).toContain('redirect_uri=');
+    expect(redirected).toContain(encodeURIComponent('http://localhost:8080/api/auth/mobile/callback'));
+    expect(redirected).toContain('client_id=test-client-id');
+  });
+
+  it('mobile callback redirects to collabute-mobile:// scheme on success', async () => {
+    const accessToken = createJwt({ sub: 'workos-user-m1', org_id: 'org-m1' });
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: accessToken,
+        refresh_token: 'r-token',
+        user: {
+          id: 'workos-user-m1',
+          email: 'mobile@acme.com',
+          first_name: 'Mobile',
+          last_name: 'User',
+        },
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const membershipsApiMock = {
+      autoPagination: jest
+        .fn()
+        .mockResolvedValue([{ organizationId: 'org-m1', organizationName: 'Mobile Org' }]),
+    };
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships = jest
+      .fn()
+      .mockResolvedValue(membershipsApiMock);
+
+    jest
+      .spyOn(
+        controller as unknown as {
+          checkOnboardingStatus: (
+            userId: string,
+            organizationId: string | null,
+            userInfo?: { email: string; name: string | null; image: string | null },
+          ) => Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }>;
+        },
+        'checkOnboardingStatus',
+      )
+      .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
+
+    const request = {
+      query: { code: 'mobile-auth-code' },
+    } as unknown as Request;
+    const redirectMock = jest.fn();
+    const response = { redirect: redirectMock } as unknown as Response;
+
+    await controller.mobileCallback(request, response);
+
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    const redirected = redirectMock.mock.calls[0][0] as string;
+    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?token=/);
+    expect(redirected).toContain('refresh_token=r-token');
+    expect(redirected).toContain('user=');
+  });
+
+  it('mobile callback surfaces errors via collabute-mobile:// scheme', async () => {
+    const request = {
+      query: { error: 'access_denied', error_description: 'User cancelled' },
+    } as unknown as Request;
+    const redirectMock = jest.fn();
+    const response = { redirect: redirectMock } as unknown as Response;
+
+    await controller.mobileCallback(request, response);
+
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    const redirected = redirectMock.mock.calls[0][0] as string;
+    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?error=access_denied/);
+    expect(redirected).toContain('User%20cancelled');
+  });
+
+  it('mobile re-auth preserves mobile client kind', async () => {
+    const accessToken = createJwt({ sub: 'workos-user-m2' });
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: accessToken,
+        user: {
+          id: 'workos-user-m2',
+          email: 'teammate@acme.com',
+          first_name: 'T',
+          last_name: 'One',
+        },
+      }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships = jest
+      .fn()
+      .mockResolvedValue({ autoPagination: jest.fn().mockResolvedValue([]) });
+
+    onboardingServiceMock.tryAddUserToOrgByDomain.mockResolvedValue({
+      organizationId: 'org-domain-acme',
+      organizationName: 'Acme',
+    });
+
+    const request = {
+      query: { code: 'mobile-auth-code' },
+    } as unknown as Request;
+    const redirectMock = jest.fn();
+    const response = { redirect: redirectMock } as unknown as Response;
+
+    await controller.mobileCallback(request, response);
+
+    // Must re-prompt through mobile login, not desktop.
+    expect(redirectMock).toHaveBeenCalledWith(
+      'http://localhost:8080/api/auth/mobile/login?organization_id=org-domain-acme',
+    );
+  });
 });
