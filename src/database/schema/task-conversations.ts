@@ -17,7 +17,6 @@ export const taskConversations = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    taskIdIdx: index('task_conversations_task_id_idx').on(table.taskId),
     userIdIdx: index('task_conversations_user_id_idx').on(table.userId),
     taskUserIdx: index('task_conversations_task_user_idx').on(table.taskId, table.userId),
   }),

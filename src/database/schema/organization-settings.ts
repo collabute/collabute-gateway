@@ -30,9 +30,7 @@ export const organizationSettings = pgTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => ({
-    organizationIdIdx: index('org_settings_org_id_idx').on(table.organizationId),
-  }),
+  (table) => ({}),
 );
 
 /**
@@ -65,7 +63,6 @@ export const organizationIntegrationSettings = pgTable(
       .notNull(),
   },
   (table) => ({
-    orgIntegrationIdx: index('org_integration_org_id_idx').on(table.organizationId),
     orgIntegrationTypeIdx: index('org_integration_type_idx').on(
       table.organizationId,
       table.integrationType,
@@ -99,7 +96,6 @@ export const organizationActivityLog = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => ({
-    activityOrgIdx: index('activity_log_org_id_idx').on(table.organizationId),
     activityActorIdx: index('activity_log_actor_id_idx').on(table.actorId),
     activityCreatedIdx: index('activity_log_created_at_idx').on(table.createdAt),
   }),

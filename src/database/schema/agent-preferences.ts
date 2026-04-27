@@ -30,7 +30,6 @@ export const agentPreference = pgTable(
       .notNull(),
   },
   (table) => ({
-    userIdIdx: index('agent_preference_userId_idx').on(table.userId),
     userCategoryUidx: uniqueIndex('agent_preference_user_category_uidx').on(
       table.userId,
       table.category,

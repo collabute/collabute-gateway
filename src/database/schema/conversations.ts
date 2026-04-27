@@ -15,7 +15,6 @@ export const meetingConversations = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    meetingIdIdx: index('meeting_conversations_meeting_id_idx').on(table.meetingId),
     userIdIdx: index('meeting_conversations_user_id_idx').on(table.userId),
     meetingUserIdx: index('meeting_conversations_meeting_user_idx').on(
       table.meetingId,

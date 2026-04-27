@@ -53,7 +53,7 @@ export interface TeamInvitationResponse {
 export interface TeamBillingErrorResponse {
   code: 'PLAN_UPGRADE_REQUIRED';
   message: string;
-  requiredTier: 'free' | 'small_teams' | 'big_teams';
+  requiredTier: 'starter' | 'teams' | 'businesses';
   billingTeamSize: number;
 }
 

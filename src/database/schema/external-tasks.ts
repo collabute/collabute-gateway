@@ -72,7 +72,6 @@ export const externalTasks = pgTable(
       table.connectionId,
       table.externalId,
     ),
-    orgIdIdx: index('external_tasks_org_id_idx').on(table.organizationId),
     connectionIdIdx: index('external_tasks_connection_id_idx').on(table.connectionId),
     statusIdx: index('external_tasks_status_idx').on(table.status),
     assigneeIdx: index('external_tasks_assignee_idx').on(table.assigneeUserId),

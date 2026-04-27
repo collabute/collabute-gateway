@@ -253,6 +253,15 @@ export class HttpProxyService implements IBackendProxy {
         (response as { flushHeaders: () => void }).flushHeaders();
       }
 
+      // Disable Nagle on the client-facing socket. Without this, small SSE
+      // chunks (LLM tokens, often 1–10 chars) sit in the kernel buffer up to
+      // ~200ms while Nagle waits for more data. The result for the client is
+      // a whole reply arriving in one burst at the end instead of streaming.
+      // Express's `res.flush` does not exist here (no compression middleware
+      // adds it), so the socket-level fix is required.
+      const responseSocket = (response as { socket?: { setNoDelay?: (v: boolean) => void } }).socket;
+      responseSocket?.setNoDelay?.(true);
+
       if (preflight) {
         this.emitRetrievalMetadataEvents(response, preflight);
       }
