@@ -94,17 +94,17 @@ export class GatewayController {
               entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN',
               entitlement.gates.reason === 'PAST_DUE'
                 ? 'Your workspace billing is past due. Update payment to keep using premium integrations.'
-                : 'This feature requires a paid plan. Upgrade to Pro to continue.',
+                : 'This feature requires a paid plan. Upgrade to Teams to continue.',
             );
           }
 
         if (this.isMeetingUsagePath(method, path) && !entitlement.gates.canRecord) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
-            entitlement.gates.reason === 'BIG_TEAMS_PLAN_REQUIRED'
-              ? 'Recording is locked until your workspace upgrades to Business.'
-              : entitlement.gates.reason === 'SMALL_TEAMS_PLAN_REQUIRED'
-                ? 'Recording is locked until your workspace upgrades to Pro.'
+            entitlement.gates.reason === 'BUSINESSES_PLAN_REQUIRED'
+              ? 'Recording is locked until your workspace upgrades to Businesses.'
+              : entitlement.gates.reason === 'TEAMS_PLAN_REQUIRED'
+                ? 'Recording is locked until your workspace upgrades to Teams.'
                 : entitlement.gates.reason === 'PAST_DUE'
                   ? 'Recording is locked until your billing payment is updated.'
                   : 'Recording is locked until your workspace upgrades from Free.',
@@ -114,10 +114,10 @@ export class GatewayController {
         if (this.isAiUsagePath(method, path) && !entitlement.gates.canUseAI) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
-            entitlement.gates.reason === 'BIG_TEAMS_PLAN_REQUIRED'
-              ? 'AI actions are locked until your workspace upgrades to Business.'
-              : entitlement.gates.reason === 'SMALL_TEAMS_PLAN_REQUIRED'
-                ? 'AI actions are locked until your workspace upgrades to Pro.'
+            entitlement.gates.reason === 'BUSINESSES_PLAN_REQUIRED'
+              ? 'AI actions are locked until your workspace upgrades to Businesses.'
+              : entitlement.gates.reason === 'TEAMS_PLAN_REQUIRED'
+                ? 'AI actions are locked until your workspace upgrades to Teams.'
                 : entitlement.gates.reason === 'PAST_DUE'
                   ? 'AI actions are locked until your billing payment is updated.'
                   : 'AI actions are locked until your workspace upgrades from Free.',

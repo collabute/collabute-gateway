@@ -1,9 +1,14 @@
 import { z } from 'zod';
 
 export const billingTierSchema = z.enum(['free', 'small_teams', 'big_teams']);
+export const publicBillingTierSchema = z.enum(['starter', 'teams', 'businesses']);
+export const billingTierInputSchema = z
+  .union([billingTierSchema, publicBillingTierSchema])
+  .transform(toInternalBillingTier);
 export const billingIntervalSchema = z.enum(['monthly', 'annual']);
 
 export type BillingTier = z.infer<typeof billingTierSchema>;
+export type PublicBillingTier = z.infer<typeof publicBillingTierSchema>;
 export type BillingInterval = z.infer<typeof billingIntervalSchema>;
 
 export interface BillingTierChange {
@@ -20,6 +25,16 @@ export interface BillingStatus {
   billingInterval?: BillingInterval;
   currentPeriodEnd?: string;
   pendingTierChange?: BillingTierChange | null;
+}
+
+export interface PublicBillingTierChange extends Omit<BillingTierChange, 'tier'> {
+  tier: PublicBillingTier;
+}
+
+export interface PublicBillingStatus
+  extends Omit<BillingStatus, 'currentTier' | 'pendingTierChange'> {
+  currentTier: PublicBillingTier;
+  pendingTierChange?: PublicBillingTierChange | null;
 }
 
 export interface BillingEntitlement {
@@ -47,14 +62,20 @@ export interface BillingEntitlement {
     canUseAI: boolean;
     canUsePremiumIntegrations: boolean;
     reason?:
-      | 'SMALL_TEAMS_PLAN_REQUIRED'
-      | 'BIG_TEAMS_PLAN_REQUIRED'
+      | 'TEAMS_PLAN_REQUIRED'
+      | 'BUSINESSES_PLAN_REQUIRED'
       | 'FREE_QUOTA_EXCEEDED'
       | 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN'
       | 'PAST_DUE';
   };
   requiresPlanUpgrade: boolean;
   requiresSubscription?: boolean;
+}
+
+export interface PublicBillingEntitlement
+  extends Omit<BillingEntitlement, 'currentTier' | 'requiredTier'> {
+  currentTier: PublicBillingTier;
+  requiredTier: PublicBillingTier;
 }
 
 export interface BillingTeamCounts {
@@ -66,7 +87,7 @@ export interface BillingTeamCounts {
 export interface TeamBillingErrorPayload {
   code: 'PLAN_UPGRADE_REQUIRED';
   message: string;
-  requiredTier: BillingTier;
+  requiredTier: PublicBillingTier;
   billingTeamSize: number;
 }
 
@@ -76,7 +97,9 @@ export interface BillingPriceMatrix {
 }
 
 export const createCheckoutSchema = z.object({
-  targetTier: billingTierSchema.exclude(['free']),
+  targetTier: billingTierInputSchema.refine((tier) => tier !== 'free', {
+    message: 'Paid billing tier is required',
+  }),
   billingInterval: billingIntervalSchema,
 });
 
@@ -84,7 +107,11 @@ export type CreateCheckoutDto = z.infer<typeof createCheckoutSchema>;
 
 export const createPortalSchema = z.object({
   returnUrl: z.string().min(1).optional(),
-  targetTier: billingTierSchema.exclude(['free']).optional(),
+  targetTier: billingTierInputSchema
+    .refine((tier) => tier !== 'free', {
+      message: 'Paid billing tier is required',
+    })
+    .optional(),
   billingInterval: billingIntervalSchema.optional(),
 });
 
@@ -125,7 +152,58 @@ export function normalizeBillingTier(value: unknown): BillingTier | null {
     return value;
   }
 
+  if (value === 'starter' || value === 'teams' || value === 'businesses') {
+    return toInternalBillingTier(value);
+  }
+
   return null;
+}
+
+export function toInternalBillingTier(value: BillingTier | PublicBillingTier): BillingTier {
+  switch (value) {
+    case 'starter':
+      return 'free';
+    case 'teams':
+      return 'small_teams';
+    case 'businesses':
+      return 'big_teams';
+    default:
+      return value;
+  }
+}
+
+export function toPublicBillingTier(value: BillingTier): PublicBillingTier {
+  switch (value) {
+    case 'small_teams':
+      return 'teams';
+    case 'big_teams':
+      return 'businesses';
+    default:
+      return 'starter';
+  }
+}
+
+export function toPublicBillingStatus(status: BillingStatus): PublicBillingStatus {
+  return {
+    ...status,
+    currentTier: toPublicBillingTier(status.currentTier),
+    pendingTierChange: status.pendingTierChange
+      ? {
+          ...status.pendingTierChange,
+          tier: toPublicBillingTier(status.pendingTierChange.tier),
+        }
+      : null,
+  };
+}
+
+export function toPublicBillingEntitlement(
+  entitlement: BillingEntitlement,
+): PublicBillingEntitlement {
+  return {
+    ...entitlement,
+    currentTier: toPublicBillingTier(entitlement.currentTier),
+    requiredTier: toPublicBillingTier(entitlement.requiredTier),
+  };
 }
 
 export function normalizeBillingInterval(value: unknown): BillingInterval | null {
@@ -138,13 +216,13 @@ export function normalizeBillingInterval(value: unknown): BillingInterval | null
 
 export function getRequiredTierReason(
   tier: BillingTier,
-): 'SMALL_TEAMS_PLAN_REQUIRED' | 'BIG_TEAMS_PLAN_REQUIRED' | undefined {
+): 'TEAMS_PLAN_REQUIRED' | 'BUSINESSES_PLAN_REQUIRED' | undefined {
   if (tier === 'big_teams') {
-    return 'BIG_TEAMS_PLAN_REQUIRED';
+    return 'BUSINESSES_PLAN_REQUIRED';
   }
 
   if (tier === 'small_teams') {
-    return 'SMALL_TEAMS_PLAN_REQUIRED';
+    return 'TEAMS_PLAN_REQUIRED';
   }
 
   return undefined;

@@ -40,7 +40,6 @@ export const userNotifications = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    userIdIdx: index('user_notifications_user_id_idx').on(table.userId),
     userUnreadIdx: index('user_notifications_user_unread_idx').on(table.userId, table.read),
     orgIdIdx: index('user_notifications_org_id_idx').on(table.organizationId),
     typeIdx: index('user_notifications_type_idx').on(table.type),

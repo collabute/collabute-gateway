@@ -24,6 +24,7 @@ import {
   isBillingTierSufficient,
   normalizeBillingInterval,
   normalizeBillingTier,
+  toPublicBillingTier,
   type BillingInterval,
   type BillingPriceMatrix,
   type BillingStatus,
@@ -122,7 +123,7 @@ export class BillingService {
     const payload: TeamBillingErrorPayload = {
       code: 'PLAN_UPGRADE_REQUIRED',
       message: this.getPlanUpgradeMessage(requiredTier, billingTeamSize),
-      requiredTier,
+      requiredTier: toPublicBillingTier(requiredTier),
       billingTeamSize,
     };
 
@@ -164,6 +165,7 @@ export class BillingService {
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       customer: stripeCustomerId,
+      allow_promotion_codes: true,
       line_items: [{ price: priceId, quantity: 1 }],
       subscription_data: {
         trial_period_days: 30,
@@ -988,11 +990,11 @@ export class BillingService {
 
   private getPlanUpgradeMessage(requiredTier: BillingTier, billingTeamSize: number): string {
     if (requiredTier === 'big_teams') {
-      return `Business billing is required for ${billingTeamSize} reserved members.`;
+      return `Businesses billing is required for ${billingTeamSize} reserved members.`;
     }
 
     if (requiredTier === 'small_teams') {
-      return `Pro billing is required for ${billingTeamSize} reserved members.`;
+      return `Teams billing is required for ${billingTeamSize} reserved members.`;
     }
 
     return `A plan update is required for ${billingTeamSize} reserved members.`;

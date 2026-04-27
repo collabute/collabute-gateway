@@ -57,7 +57,7 @@ describe('EntitlementService', () => {
     drizzleServiceMock.db.select.mockReturnValue(selectChain);
   }
 
-  it('requires Pro as soon as reserved team size reaches 2', async () => {
+  it('requires Teams as soon as reserved team size reaches 2', async () => {
     billingServiceMock.getStatus.mockResolvedValue({
       subscribed: false,
       currentTier: 'free',
@@ -75,10 +75,10 @@ describe('EntitlementService', () => {
     expect(result.requiredTier).toBe('small_teams');
     expect(result.requiresPlanUpgrade).toBe(true);
     expect(result.gates.canRecord).toBe(false);
-    expect(result.gates.reason).toBe('SMALL_TEAMS_PLAN_REQUIRED');
+    expect(result.gates.reason).toBe('TEAMS_PLAN_REQUIRED');
   });
 
-  it('requires Business when reserved team size reaches 5', async () => {
+  it('requires Businesses when reserved team size reaches 5', async () => {
     billingServiceMock.getStatus.mockResolvedValue({
       subscribed: true,
       status: 'active',
@@ -98,7 +98,7 @@ describe('EntitlementService', () => {
     expect(result.requiredTier).toBe('big_teams');
     expect(result.requiresPlanUpgrade).toBe(true);
     expect(result.gates.canUseAI).toBe(false);
-    expect(result.gates.reason).toBe('BIG_TEAMS_PLAN_REQUIRED');
+    expect(result.gates.reason).toBe('BUSINESSES_PLAN_REQUIRED');
   });
 
   it('blocks solo free workspaces when free quota is exhausted', async () => {

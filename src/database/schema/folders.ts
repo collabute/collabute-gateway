@@ -29,7 +29,6 @@ export const folders = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => ({
-    userIdIdx: index('folders_user_id_idx').on(table.userId),
     organizationIdIdx: index('folders_organization_id_idx').on(table.organizationId),
     userNameUnique: unique('folders_user_name_unique').on(table.userId, table.name),
     userSortOrderIdx: index('folders_user_sort_order_idx').on(table.userId, table.sortOrder),

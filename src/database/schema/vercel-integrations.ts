@@ -32,7 +32,6 @@ export const vercelInstallations = pgTable(
       table.organizationId,
       table.configurationId,
     ),
-    organizationIdx: index('vercel_installations_org_idx').on(table.organizationId),
   }),
 );
 

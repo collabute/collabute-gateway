@@ -18,6 +18,8 @@ import { eq } from 'drizzle-orm';
 import {
   createCheckoutSchema,
   createPortalSchema,
+  toPublicBillingEntitlement,
+  toPublicBillingStatus,
   type CreateCheckoutDto,
   type CreatePortalDto,
 } from './billing.types';
@@ -80,13 +82,15 @@ export class BillingController {
   @Get('status')
   async getStatus(@CurrentUser() user: RequestUser) {
     const organizationId = this.requireOrganization(user);
-    return this.billingService.getStatus(organizationId);
+    const status = await this.billingService.getStatus(organizationId);
+    return toPublicBillingStatus(status);
   }
 
   @Get('entitlement')
   async getEntitlement(@CurrentUser() user: RequestUser) {
     const organizationId = this.requireOrganization(user);
-    return this.entitlementService.getEntitlement(organizationId);
+    const entitlement = await this.entitlementService.getEntitlement(organizationId);
+    return toPublicBillingEntitlement(entitlement);
   }
 
   private requireOrganization(user: RequestUser): string {
