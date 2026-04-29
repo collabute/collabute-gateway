@@ -127,6 +127,14 @@ export const ConfigSchema = z.object({
   APNS_HOST: z
     .enum(['api.push.apple.com', 'api.sandbox.push.apple.com'])
     .default('api.sandbox.push.apple.com'),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV === 'production' && !env.INTERNAL_SERVICE_KEY) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['INTERNAL_SERVICE_KEY'],
+      message: 'INTERNAL_SERVICE_KEY is required in production',
+    });
+  }
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

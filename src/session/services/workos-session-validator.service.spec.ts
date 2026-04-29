@@ -3,6 +3,7 @@ import { WorkOSSessionValidatorService } from './workos-session-validator.servic
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { createCipheriv } from 'crypto';
+import { generateKeyPair, SignJWT, type KeyLike } from 'jose';
 
 describe('WorkOSSessionValidatorService', () => {
   let service: WorkOSSessionValidatorService;
@@ -15,9 +16,13 @@ describe('WorkOSSessionValidatorService', () => {
     const mockConfigService = {
       get: jest.fn((key: string) => {
         if (key === 'WORKOS_COOKIE_PASSWORD') return mockCookiePassword;
+        if (key === 'WORKOS_CLIENT_ID') return 'client-test';
+        if (key === 'WORKOS_API_KEY') return 'sk_test';
         return '';
       }),
     };
+
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
 
     mockLimit = jest.fn().mockResolvedValue([]);
 
@@ -85,7 +90,7 @@ describe('WorkOSSessionValidatorService', () => {
     expect(result).toBeNull();
   });
 
-  it('should return null when user not found in database', async () => {
+  it('should return basic legacy session info when sealed-cookie user is not in database', async () => {
     const validSession = {
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
@@ -98,7 +103,13 @@ describe('WorkOSSessionValidatorService', () => {
     mockLimit.mockResolvedValue([]);
 
     const result = await service.validateSession(sealed);
-    expect(result).toBeNull();
+    expect(result).toEqual({
+      id: validSession.userId,
+      workosId: validSession.userId,
+      email: '',
+      name: null,
+      image: null,
+    });
   });
 
   it('should return session user for valid session', async () => {
@@ -128,6 +139,90 @@ describe('WorkOSSessionValidatorService', () => {
       email: mockUser.email,
       name: mockUser.name,
       image: mockUser.image,
+    });
+  });
+
+  it('rejects a bearer JWT with a forged signature', async () => {
+    const { publicKey: trustedPublicKey } = await generateKeyPair('RS256');
+    const { privateKey: attackerPrivateKey } = await generateKeyPair('RS256');
+    setJwks(service, trustedPublicKey);
+
+    const token = await signWorkOSToken(attackerPrivateKey, {
+      sub: 'user-123',
+      org_id: 'org-123',
+    });
+
+    const result = await service.validateSession(token);
+
+    expect(result).toBeNull();
+    expect(mockLimit).not.toHaveBeenCalled();
+  });
+
+  it('rejects an alg=none bearer JWT', async () => {
+    const { publicKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+
+    const token = createUnsignedJwt({
+      sub: 'user-123',
+      org_id: 'org-123',
+      iss: 'https://api.workos.com/',
+      exp: Math.floor(Date.now() / 1000) + 300,
+      padding: 'x'.repeat(160),
+    });
+
+    const result = await service.validateSession(token);
+
+    expect(result).toBeNull();
+    expect(mockLimit).not.toHaveBeenCalled();
+  });
+
+  it('rejects an expired WorkOS bearer JWT', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+
+    const token = await signWorkOSToken(
+      privateKey,
+      {
+        sub: 'user-123',
+        org_id: 'org-123',
+      },
+      Math.floor(Date.now() / 1000) - 60,
+    );
+
+    const result = await service.validateSession(token);
+
+    expect(result).toBeNull();
+    expect(mockLimit).not.toHaveBeenCalled();
+  });
+
+  it('accepts a valid WorkOS-shaped bearer JWT signed by the mocked JWKS', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+
+    const mockUser = {
+      id: 'user-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: 'https://example.com/image.jpg',
+    };
+    mockLimit.mockResolvedValue([mockUser]);
+
+    const token = await signWorkOSToken(privateKey, {
+      sub: 'user-123',
+      org_id: 'org-123',
+      role: 'admin',
+      permissions: ['meeting:write'],
+    });
+
+    const result = await service.validateSession(token);
+
+    expect(result).toEqual({
+      id: mockUser.id,
+      workosId: 'user-123',
+      email: mockUser.email,
+      name: mockUser.name,
+      image: mockUser.image,
+      organizationId: 'org-123',
     });
   });
 
@@ -167,4 +262,29 @@ function sealSession(session: unknown, cookiePassword: string): string {
   const authTag = cipher.getAuthTag();
   const result = Buffer.concat([iv, encrypted, authTag]);
   return result.toString('base64');
+}
+
+function setJwks(service: WorkOSSessionValidatorService, publicKey: KeyLike): void {
+  Object.defineProperty(service, 'jwks', {
+    value: async () => publicKey,
+  });
+}
+
+async function signWorkOSToken(
+  privateKey: KeyLike,
+  payload: Record<string, unknown>,
+  expirationTime: string | number = '5m',
+): Promise<string> {
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
+    .setIssuer('https://api.workos.com/')
+    .setIssuedAt()
+    .setExpirationTime(expirationTime)
+    .sign(privateKey);
+}
+
+function createUnsignedJwt(payload: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${header}.${body}.`;
 }

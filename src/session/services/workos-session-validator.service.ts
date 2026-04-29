@@ -1,4 +1,5 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import { ConfigService } from '@/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { users } from '@/database/schema';
@@ -27,10 +28,19 @@ interface WorkOSOrganizationMembership {
   status: string;
 }
 
+interface WorkOSAccessTokenPayload extends JWTPayload {
+  sub: string;
+  org_id?: string;
+  role?: string;
+  permissions?: string[];
+}
+
 @Injectable()
 export class WorkOSSessionValidatorService implements ISessionValidator {
   private readonly logger = new Logger(WorkOSSessionValidatorService.name);
   private readonly cookiePassword: Buffer;
+  private readonly jwks: JWTVerifyGetKey;
+  private readonly workosIssuer = ['https://api.workos.com/', 'https://api.workos.com'];
 
   constructor(
     private readonly configService: ConfigService,
@@ -41,6 +51,8 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       throw new Error('WORKOS_COOKIE_PASSWORD must be at least 32 characters');
     }
     this.cookiePassword = Buffer.from(cookiePasswordEnv.slice(0, 32));
+    const clientId = this.configService.get('WORKOS_CLIENT_ID');
+    this.jwks = createRemoteJWKSet(new URL(`https://api.workos.com/sso/jwks/${clientId}`));
   }
 
   async validateSession(token: string | undefined): Promise<SessionUser | null> {
@@ -79,87 +91,92 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
     }
   }
 
-  /**
-   * Validate a Bearer token by calling WorkOS API
-   * WorkOS access tokens can be validated by:
-   * 1. Calling /user_management/users/me with the access token
-   * 2. Or decoding the JWT and using the 'sub' claim with API key auth
-   */
   private async validateBearerToken(token: string): Promise<SessionUser | null> {
     try {
       this.logger.debug(`Validating bearer token (first 30 chars): ${token.substring(0, 30)}...`);
 
-      // First, try to decode the JWT to get the user ID
-      const payload = this.decodeJwtPayload(token);
-      if (payload?.sub) {
-        this.logger.debug(`JWT payload sub (user ID): ${payload.sub}`);
-
-        // Use WorkOS API with API key to get user details
-        const apiKey = this.configService.get('WORKOS_API_KEY');
-        const response = await fetch(
-          `https://api.workos.com/user_management/users/${payload.sub}`,
-          {
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-            },
-          },
-        );
-
-        if (response.ok) {
-          const userData = (await response.json()) as WorkOSUser;
-          this.logger.debug(`Bearer token validated for: ${userData.email}`);
-
-          // Fetch organization memberships
-          const organizationId = await this.fetchUserOrganization(payload.sub, apiKey);
-          this.logger.debug(`User organization: ${organizationId ?? 'none'}`);
-
-          return {
-            id: userData.id,
-            workosId: userData.id,
-            email: userData.email,
-            name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
-            image: userData.profile_picture_url,
-            organizationId,
-          };
-        }
-
-        const errorBody = await response.text();
-        this.logger.debug(`WorkOS user lookup failed: ${response.status} - ${errorBody}`);
-      }
-
-      // Fallback: Try the /users/me endpoint with access token
-      const meResponse = await fetch('https://api.workos.com/user_management/users/me', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+      const { payload } = await jwtVerify(token, this.jwks, {
+        issuer: this.workosIssuer,
+        algorithms: ['RS256'],
       });
 
-      if (!meResponse.ok) {
-        const errorBody = await meResponse.text();
-        this.logger.debug(`Bearer token /users/me failed: ${meResponse.status} - ${errorBody}`);
+      if (!this.isWorkOSAccessTokenPayload(payload)) {
+        this.logger.debug('Bearer token missing required WorkOS claims');
         return null;
       }
 
-      const userData = (await meResponse.json()) as WorkOSUser;
-      this.logger.debug(`Bearer token validated via /users/me for: ${userData.email}`);
-
-      // Fetch organization so downstream services receive X-Organization-ID
-      const apiKey = this.configService.get('WORKOS_API_KEY');
-      const organizationId = await this.fetchUserOrganization(userData.id, apiKey);
-
-      return {
-        id: userData.id,
-        workosId: userData.id,
-        email: userData.email,
-        name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
-        image: userData.profile_picture_url,
-        organizationId,
-      };
+      return await this.buildSessionUserFromVerifiedPayload(payload);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Bearer token validation failed: ${errorMessage}`);
       return null;
     }
+  }
+
+  private isWorkOSAccessTokenPayload(payload: JWTPayload): payload is WorkOSAccessTokenPayload {
+    if (typeof payload.sub !== 'string' || payload.sub.length === 0) return false;
+    if (payload.org_id !== undefined && typeof payload.org_id !== 'string') return false;
+    if (payload.role !== undefined && typeof payload.role !== 'string') return false;
+    if (
+      payload.permissions !== undefined &&
+      (!Array.isArray(payload.permissions) ||
+        !payload.permissions.every((permission) => typeof permission === 'string'))
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private async buildSessionUserFromVerifiedPayload(
+    payload: WorkOSAccessTokenPayload,
+  ): Promise<SessionUser | null> {
+    const [dbUser] = await this.drizzle.db
+      .select()
+      .from(users)
+      .where(eq(users.id, payload.sub))
+      .limit(1);
+
+    const organizationId =
+      payload.org_id ?? (await this.fetchUserOrganization(payload.sub, this.configService.get('WORKOS_API_KEY')));
+
+    if (dbUser) {
+      return {
+        id: dbUser.id,
+        workosId: payload.sub,
+        email: dbUser.email,
+        name: dbUser.name,
+        image: dbUser.image,
+        organizationId,
+      };
+    }
+
+    const userData = await this.fetchWorkOSUser(payload.sub);
+    if (!userData) return null;
+
+    return {
+      id: userData.id,
+      workosId: userData.id,
+      email: userData.email,
+      name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
+      image: userData.profile_picture_url,
+      organizationId,
+    };
+  }
+
+  private async fetchWorkOSUser(userId: string): Promise<WorkOSUser | null> {
+    const apiKey = this.configService.get('WORKOS_API_KEY');
+    const response = await fetch(`https://api.workos.com/user_management/users/${userId}`, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+    });
+
+    if (!response.ok) {
+      this.logger.debug(`WorkOS user lookup failed after JWT verification: ${response.status}`);
+      return null;
+    }
+
+    return (await response.json()) as WorkOSUser;
   }
 
   /**
@@ -191,21 +208,6 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
     } catch (error) {
       this.logger.debug(`Error fetching organization: ${error}`);
       return undefined;
-    }
-  }
-
-  /**
-   * Decode JWT payload without verification (we verify via WorkOS API)
-   */
-  private decodeJwtPayload(token: string): { sub?: string; exp?: number } | null {
-    try {
-      const parts = token.split('.');
-      if (parts.length !== 3) return null;
-
-      const payload = Buffer.from(parts[1], 'base64url').toString('utf8');
-      return JSON.parse(payload);
-    } catch {
-      return null;
     }
   }
 

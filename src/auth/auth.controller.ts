@@ -26,6 +26,8 @@ interface LoginStatePayload {
   code_challenge_method?: string;
   /** Client-generated nonce echoed back to the mobile app for CSRF protection. */
   mobile_state?: string;
+  /** Client-generated nonce echoed back to the desktop app for CSRF protection. */
+  desktop_state?: string;
 }
 
 /** Window during which the mobile app must redeem an exchange_code. */
@@ -317,6 +319,8 @@ export class AuthController {
 
     const mobilePkce =
       client === 'mobile' ? this.extractMobilePkce(request) : undefined;
+    const desktopPkce =
+      client === 'desktop' ? this.extractDesktopPkce(request) : undefined;
     if (client === 'mobile' && !mobilePkce) {
       this.logger.warn('Mobile login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
@@ -324,12 +328,20 @@ export class AuthController {
         message: 'code_challenge (S256) and state are required for mobile login',
       });
     }
+    if (client === 'desktop' && !desktopPkce) {
+      this.logger.warn('Desktop login rejected: missing or invalid PKCE challenge');
+      return response.status(HttpStatus.BAD_REQUEST).json({
+        error: 'Bad Request',
+        message: 'code_challenge (S256) and state are required for desktop login',
+      });
+    }
 
-    if (sanitizedReturnTo || client !== 'desktop' || mobilePkce) {
+    if (sanitizedReturnTo || client !== 'desktop' || mobilePkce || desktopPkce) {
       authUrl.searchParams.set(
         'state',
         this.encodeLoginState({
           ...(sanitizedReturnTo ? { return_to: sanitizedReturnTo } : {}),
+          ...(desktopPkce ?? {}),
           ...(client !== 'desktop' ? { client } : {}),
           ...(mobilePkce ?? {}),
         }),
@@ -531,9 +543,9 @@ export class AuthController {
         return response.redirect(returnTo);
       }
 
-      if (client === 'mobile') {
+      if (client === 'mobile' || client === 'desktop') {
         if (!loginState?.code_challenge || loginState.code_challenge_method !== 'S256') {
-          this.logger.error('Mobile callback is missing PKCE state — refusing to ship tokens');
+          this.logger.error(`${client} callback is missing PKCE state - refusing to ship tokens`);
           const errorUrl = `${flow.scheme}://auth/callback?error=pkce_missing&message=Authentication state was invalid`;
           return response.redirect(errorUrl);
         }
@@ -551,13 +563,14 @@ export class AuthController {
           expiresAt: new Date(Date.now() + EXCHANGE_CODE_TTL_MS),
         });
 
-        const mobileState = loginState.mobile_state ?? '';
+        const clientState =
+          client === 'mobile' ? loginState.mobile_state ?? '' : loginState.desktop_state ?? '';
         const successUrl =
           `${flow.scheme}://auth/callback?exchange_code=${encodeURIComponent(exchangeCode)}` +
-          (mobileState ? `&state=${encodeURIComponent(mobileState)}` : '');
+          (clientState ? `&state=${encodeURIComponent(clientState)}` : '');
 
         this.logger.log(
-          `Mobile auth staged for ${sessionUserInfo.email} (hasRefreshToken: ${!!tokenData.refresh_token})`,
+          `${client} auth staged for ${sessionUserInfo.email} (hasRefreshToken: ${!!tokenData.refresh_token})`,
         );
         return response.redirect(successUrl);
       }
@@ -567,6 +580,9 @@ export class AuthController {
 
       if (tokenData.refresh_token) {
         successUrl += `&refresh_token=${encodeURIComponent(tokenData.refresh_token)}`;
+      }
+      if (loginState?.desktop_state) {
+        successUrl += `&state=${encodeURIComponent(loginState.desktop_state)}`;
       }
 
       this.logger.log(
@@ -725,6 +741,22 @@ export class AuthController {
   async exchangeMobileCode(
     @Body() body: { exchange_code?: string; code_verifier?: string },
     @Res() response: Response,
+  ) {
+    return this.exchangePkceCode(body, response);
+  }
+
+  @Post('desktop/exchange')
+  @Public()
+  async exchangeDesktopCode(
+    @Body() body: { exchange_code?: string; code_verifier?: string },
+    @Res() response: Response,
+  ) {
+    return this.exchangePkceCode(body, response);
+  }
+
+  private async exchangePkceCode(
+    body: { exchange_code?: string; code_verifier?: string },
+    response: Response,
   ) {
     const exchangeCode = typeof body?.exchange_code === 'string' ? body.exchange_code : '';
     const codeVerifier = typeof body?.code_verifier === 'string' ? body.code_verifier : '';
@@ -938,6 +970,28 @@ export class AuthController {
     return { code_challenge: challenge, code_challenge_method: 'S256', mobile_state: mobileState };
   }
 
+  private extractDesktopPkce(request: Request):
+    | {
+        code_challenge: string;
+        code_challenge_method: 'S256';
+        desktop_state: string;
+      }
+    | undefined {
+    const challenge = this.coerceQueryString(request.query.code_challenge);
+    const method = this.coerceQueryString(request.query.code_challenge_method) ?? 'S256';
+    const desktopState = this.coerceQueryString(request.query.state);
+
+    if (!challenge || !desktopState || method !== 'S256') return undefined;
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return undefined;
+    if (desktopState.length < 22 || desktopState.length > 128) return undefined;
+
+    return {
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      desktop_state: desktopState,
+    };
+  }
+
   /** Fresh opaque code handed to the mobile app; never stored in plaintext. */
   private generateExchangeCode(): string {
     return randomBytes(32).toString('base64url');
@@ -970,7 +1024,7 @@ export class AuthController {
     const trimmed = candidate.trim();
     if (!trimmed) return undefined;
 
-    if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
       return trimmed;
     }
 

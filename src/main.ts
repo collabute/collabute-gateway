@@ -76,16 +76,10 @@ async function bootstrap() {
     }
 
     try {
-      // Note: For WebSocket, session validation would happen in the backend service
-      // We just forward the cookies/headers as-is
-
       await wsProxyService.proxyWebSocket({
         request,
         socket,
         head,
-        // Pass user context if available (would need session validation here)
-        userId: undefined,
-        organizationId: undefined,
       });
     } catch (error) {
       logger.error('WebSocket upgrade error:', error);

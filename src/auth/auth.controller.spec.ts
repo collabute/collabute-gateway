@@ -12,8 +12,20 @@ function createJwt(payload: Record<string, unknown>): string {
   return `${header}.${body}.signature`;
 }
 
+const TEST_CODE_CHALLENGE = 'A'.repeat(43);
+const TEST_CLIENT_STATE = 's'.repeat(32);
+
+function encodeState(payload: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(payload)).toString('base64url');
+}
+
 describe('AuthController (desktop org assignment)', () => {
   let controller: AuthController;
+  let dbMock: {
+    insert: jest.Mock;
+    select: jest.Mock;
+    delete: jest.Mock;
+  };
 
   const configServiceMock = {
     get: jest.fn((key: string) => {
@@ -37,12 +49,17 @@ describe('AuthController (desktop org assignment)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    dbMock = {
+      insert: jest.fn().mockReturnValue({ values: jest.fn().mockResolvedValue(undefined) }),
+      select: jest.fn(),
+      delete: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AuthController],
       providers: [
         { provide: ConfigService, useValue: configServiceMock },
-        { provide: DrizzleService, useValue: { db: {} } },
+        { provide: DrizzleService, useValue: { db: dbMock } },
         { provide: JITProvisioningService, useValue: jitProvisioningMock },
         { provide: OnboardingService, useValue: onboardingServiceMock },
       ],
@@ -164,9 +181,7 @@ describe('AuthController (desktop org assignment)', () => {
       .spyOn(controllerWithPrivateMethods, 'checkOnboardingStatus')
       .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
 
-    const state = Buffer.from(
-      JSON.stringify({ return_to: '/api/mcp/oauth/authorize?client_id=abc' }),
-    ).toString('base64url');
+    const state = encodeState({ return_to: '/api/mcp/oauth/authorize?client_id=abc' });
 
     const request = {
       query: { code: 'desktop-auth-code', state },
@@ -237,7 +252,14 @@ describe('AuthController (desktop org assignment)', () => {
       .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
 
     const request = {
-      query: { code: 'desktop-auth-code' },
+      query: {
+        code: 'desktop-auth-code',
+        state: encodeState({
+          code_challenge: TEST_CODE_CHALLENGE,
+          code_challenge_method: 'S256',
+          desktop_state: TEST_CLIENT_STATE,
+        }),
+      },
     } as unknown as Request;
 
     const redirectMock = jest.fn();
@@ -254,11 +276,18 @@ describe('AuthController (desktop org assignment)', () => {
       expect.objectContaining({ email: 'user@acme.com' }),
     );
     expect(redirectMock).toHaveBeenCalledTimes(1);
-    expect(redirectMock.mock.calls[0][0]).toContain('collabute://auth/callback?token=');
+    expect(redirectMock.mock.calls[0][0]).toContain('collabute://auth/callback?exchange_code=');
+    expect(redirectMock.mock.calls[0][0]).toContain(`state=${TEST_CLIENT_STATE}`);
   });
 
   it('mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri', async () => {
-    const request = { query: {} } as unknown as Request;
+    const request = {
+      query: {
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+        state: TEST_CLIENT_STATE,
+      },
+    } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
 
@@ -316,7 +345,15 @@ describe('AuthController (desktop org assignment)', () => {
       .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
 
     const request = {
-      query: { code: 'mobile-auth-code' },
+      query: {
+        code: 'mobile-auth-code',
+        state: encodeState({
+          client: 'mobile',
+          code_challenge: TEST_CODE_CHALLENGE,
+          code_challenge_method: 'S256',
+          mobile_state: TEST_CLIENT_STATE,
+        }),
+      },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
@@ -325,9 +362,8 @@ describe('AuthController (desktop org assignment)', () => {
 
     expect(redirectMock).toHaveBeenCalledTimes(1);
     const redirected = redirectMock.mock.calls[0][0] as string;
-    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?token=/);
-    expect(redirected).toContain('refresh_token=r-token');
-    expect(redirected).toContain('user=');
+    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?exchange_code=/);
+    expect(redirected).toContain(`state=${TEST_CLIENT_STATE}`);
   });
 
   it('mobile callback surfaces errors via collabute-mobile:// scheme', async () => {

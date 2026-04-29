@@ -28,6 +28,32 @@ interface MulterFile {
 import { FeedbackService } from './feedback.service';
 import type { FeedbackSourceType, FeedbackProcessingStatus } from '@/database/schema/feedback';
 
+const MAX_FEEDBACK_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_FEEDBACK_TOTAL_SIZE = 25 * 1024 * 1024;
+const ALLOWED_FEEDBACK_MIME_TYPES = new Set([
+  'application/json',
+  'application/pdf',
+  'text/csv',
+  'text/markdown',
+  'text/plain',
+  'image/gif',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+function feedbackFileFilter(
+  _req: unknown,
+  file: { mimetype?: string },
+  callback: (error: Error | null, acceptFile: boolean) => void,
+) {
+  if (!file.mimetype || !ALLOWED_FEEDBACK_MIME_TYPES.has(file.mimetype)) {
+    callback(new BadRequestException('Unsupported feedback attachment type'), false);
+    return;
+  }
+  callback(null, true);
+}
+
 class UploadFeedbackDto {
   sourceType!: FeedbackSourceType;
   title!: string;
@@ -69,7 +95,15 @@ export class FeedbackController {
   constructor(private readonly feedbackService: FeedbackService) {}
 
   @Post('upload')
-  @UseInterceptors(FileFieldsInterceptor([{ name: 'files', maxCount: 10 }]))
+  @UseInterceptors(
+    FileFieldsInterceptor([{ name: 'files', maxCount: 10 }], {
+      limits: {
+        fileSize: MAX_FEEDBACK_FILE_SIZE,
+        files: 10,
+      },
+      fileFilter: feedbackFileFilter,
+    }),
+  )
   async uploadFeedback(
     @CurrentUser() user: RequestUser,
     @Body() dto: UploadFeedbackDto,
@@ -79,13 +113,18 @@ export class FeedbackController {
     if (!organizationId) {
       throw new BadRequestException('Organization required');
     }
+    const uploadedFiles = files?.files ?? [];
+    const totalSize = uploadedFiles.reduce((sum, file) => sum + file.size, 0);
+    if (totalSize > MAX_FEEDBACK_TOTAL_SIZE) {
+      throw new BadRequestException('Feedback attachments exceed total size limit');
+    }
     return this.feedbackService.uploadFeedback({
       userId: user.id,
       organizationId,
       sourceType: dto.sourceType,
       title: dto.title,
       content: dto.content,
-      files: files?.files?.map((f) => ({
+      files: uploadedFiles.map((f) => ({
         buffer: f.buffer,
         originalname: f.originalname,
         mimetype: f.mimetype,

@@ -11,6 +11,12 @@ import {
 } from '@/modules/retrieval/retrieval.types';
 import type { IBackendProxy } from '../interfaces/backend-proxy.interface';
 import type { ProxyContext } from '../types';
+import {
+  INTERNAL_CONTEXT_HEADER,
+  INTERNAL_CONTEXT_TTL_MS,
+  signInternalContext,
+  type InternalContextPayload,
+} from '../internal-context';
 
 // SSE streaming timeout (5 minutes for long-running AI responses)
 const SSE_TIMEOUT = 5 * 60 * 1000;
@@ -100,6 +106,11 @@ export class HttpProxyService implements IBackendProxy {
       ...this.getForwardedHeaders(request),
       'X-Request-ID': requestId,
     };
+
+    const internalContextHeader = this.buildSignedInternalContextHeader(context);
+    if (internalContextHeader) {
+      headers[INTERNAL_CONTEXT_HEADER] = internalContextHeader;
+    }
 
     if (userId) {
       headers['X-User-ID'] = userId;
@@ -356,7 +367,22 @@ export class HttpProxyService implements IBackendProxy {
 
   private shouldForwardHeader(headerName: string): boolean {
     const lowerName = headerName.toLowerCase();
-    const skipHeaders = ['host', 'connection', 'keep-alive', 'transfer-encoding'];
+    const skipHeaders = [
+      'host',
+      'connection',
+      'keep-alive',
+      'transfer-encoding',
+      'x-user-id',
+      'x-organization-id',
+      'x-user-email',
+      'x-user-name',
+      'x-organization-name',
+      'x-user-role',
+      'x-user-permissions',
+      'x-internal-key',
+      'x-internal-service-key',
+      INTERNAL_CONTEXT_HEADER,
+    ];
     return !skipHeaders.includes(lowerName);
   }
 
@@ -755,6 +781,10 @@ export class HttpProxyService implements IBackendProxy {
     if (context.userPermissions) {
       headers['x-user-permissions'] = context.userPermissions;
     }
+    const internalContextHeader = this.buildSignedInternalContextHeader(context);
+    if (internalContextHeader) {
+      headers[INTERNAL_CONTEXT_HEADER] = internalContextHeader;
+    }
     if (includeServiceKey) {
       const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
       if (internalKey) {
@@ -763,6 +793,30 @@ export class HttpProxyService implements IBackendProxy {
     }
 
     return headers;
+  }
+
+  private buildSignedInternalContextHeader(context: ProxyContext): string | null {
+    const secret = this.configService.get('INTERNAL_SERVICE_KEY');
+    if (!secret || !context.userId || !context.organizationId) {
+      return null;
+    }
+
+    const now = Date.now();
+    return signInternalContext(
+      {
+        userId: context.userId,
+        organizationId: context.organizationId,
+        userEmail: context.userEmail,
+        userName: context.userName,
+        organizationName: context.organizationName,
+        userRole: context.userRole,
+        userPermissions: context.userPermissions,
+        requestId: context.requestId,
+        iat: now,
+        exp: now + INTERNAL_CONTEXT_TTL_MS,
+      },
+      secret,
+    );
   }
 
   private normalizeMeetingEvidenceItems(
