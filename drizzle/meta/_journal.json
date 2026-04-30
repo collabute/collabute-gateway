@@ -267,6 +267,13 @@
       "when": 1776881414484,
       "tag": "0034_numerous_scream",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1777541400000,
+      "tag": "0036_add_website_signup_records",
+      "breakpoints": true
     }
   ]
 }
