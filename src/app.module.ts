@@ -35,6 +35,7 @@ import { AgentProposalsModule } from './agent-proposals/agent-proposals.module';
 import { EarlyBirdModule } from './early-bird/early-bird.module';
 import { PushTokensModule } from './push-tokens/push-tokens.module';
 import { PushProducerModule } from './push-producer/push-producer.module';
+import { WebsiteSignupsModule } from './website-signups/website-signups.module';
 
 @Module({
   imports: [
@@ -71,6 +72,7 @@ import { PushProducerModule } from './push-producer/push-producer.module';
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     McpModule, // MCP transport and capability registry for external AI agents
     EarlyBirdModule, // Public landing capture for Windows early access
+    WebsiteSignupsModule, // Public website download signup capture
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
     GatewayModule, // Must stay last -- catch-all proxy
