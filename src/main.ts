@@ -8,6 +8,7 @@ import { loadEnv } from './config/env';
 import { AppModule } from './app.module';
 import { ConfigService } from './config/config.service';
 import { WebSocketProxyService } from './proxy/services/websocket-proxy.service';
+import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './common/cors';
 
 loadEnv();
 
@@ -31,6 +32,29 @@ async function bootstrap() {
 
   const configService = app.get(ConfigService);
   const wsProxyService = app.get(WebSocketProxyService);
+  const allowedCorsOrigins = buildAllowedCorsOrigins(configService);
+
+  app.enableCors({
+    origin(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) {
+      if (!origin || isAllowedCorsOrigin(origin, allowedCorsOrigins)) {
+        callback(null, true);
+        return;
+      }
+
+      callback(null, false);
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Origin',
+      'X-Requested-With',
+      'Content-Type',
+      'Accept',
+      'Authorization',
+      'X-Request-ID',
+    ],
+    maxAge: 86400,
+  });
 
   // OAuth token/device endpoints often use application/x-www-form-urlencoded.
   app.use('/api/mcp/oauth', urlencoded({ extended: false, limit: '20kb' }));
