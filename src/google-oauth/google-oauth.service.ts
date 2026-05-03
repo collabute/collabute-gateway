@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/config/config.service';
@@ -19,11 +20,21 @@ interface GoogleUserInfo {
   picture?: string;
 }
 
+interface GoogleMobileOAuthState {
+  provider: 'google';
+  userId: string;
+  returnTo: 'mobile';
+  nonce: string;
+  signature: string;
+}
+
 @Injectable()
 export class GoogleOAuthService {
   private readonly logger = new Logger(GoogleOAuthService.name);
   private readonly clientId: string;
   private readonly clientSecret: string;
+  private readonly hmacSecret: string;
+  private readonly appUrl: string;
   private readonly scopes = [
     'https://www.googleapis.com/auth/calendar.events.readonly',
     'https://www.googleapis.com/auth/userinfo.email',
@@ -35,6 +46,8 @@ export class GoogleOAuthService {
   ) {
     this.clientId = this.config.get('GOOGLE_CLIENT_ID') ?? '';
     this.clientSecret = this.config.get('GOOGLE_CLIENT_SECRET') ?? '';
+    this.hmacSecret = this.config.get('INTERNAL_SERVICE_KEY') ?? '';
+    this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
   }
 
   /**
@@ -61,6 +74,47 @@ export class GoogleOAuthService {
 
     this.logger.debug(`Generated auth URL for user ${userId} with redirect ${redirectUri}`);
     return { url, state };
+  }
+
+  getMobileAuthUrl(userId: string): { url: string; state: string } {
+    if (!this.hmacSecret) {
+      throw new Error('INTERNAL_SERVICE_KEY must be configured for mobile Google OAuth');
+    }
+
+    const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
+    const state = this.createMobileState(userId);
+
+    const params = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: this.scopes.join(' '),
+      access_type: 'offline',
+      prompt: 'consent',
+      state,
+    });
+
+    const url = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+    return { url, state };
+  }
+
+  async handleMobileCallback(code: string, stateParam: string): Promise<{ email?: string }> {
+    const state = this.parseMobileState(stateParam);
+    const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
+    const tokens = await this.exchangeCode(code, redirectUri);
+
+    let email: string | undefined;
+    try {
+      const userInfo = await this.getUserInfo(tokens.access_token);
+      email = userInfo.email;
+    } catch (error) {
+      this.logger.warn(
+        `Google user info unavailable for user ${state.userId}; continuing without email: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    await this.saveTokens(state.userId, tokens, email);
+    return { email };
   }
 
   /**
@@ -90,6 +144,44 @@ export class GoogleOAuthService {
     }
 
     return response.json() as Promise<GoogleTokenResponse>;
+  }
+
+  private createMobileState(userId: string): string {
+    const nonce = randomBytes(16).toString('hex');
+    const payload = `google:${userId}:mobile:${nonce}`;
+    const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
+    const state: GoogleMobileOAuthState = {
+      provider: 'google',
+      userId,
+      returnTo: 'mobile',
+      nonce,
+      signature,
+    };
+    return Buffer.from(JSON.stringify(state)).toString('base64url');
+  }
+
+  private parseMobileState(stateParam: string): GoogleMobileOAuthState {
+    const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
+    const state = JSON.parse(decoded) as Partial<GoogleMobileOAuthState>;
+    if (
+      state.provider !== 'google' ||
+      state.returnTo !== 'mobile' ||
+      !state.userId ||
+      !state.nonce ||
+      !state.signature
+    ) {
+      throw new Error('Invalid Google OAuth state');
+    }
+
+    const payload = `google:${state.userId}:mobile:${state.nonce}`;
+    const expected = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
+    const actualBuffer = Buffer.from(state.signature, 'hex');
+    const expectedBuffer = Buffer.from(expected, 'hex');
+    if (actualBuffer.length !== expectedBuffer.length || !timingSafeEqual(actualBuffer, expectedBuffer)) {
+      throw new Error('Invalid Google OAuth state signature');
+    }
+
+    return state as GoogleMobileOAuthState;
   }
 
   /**

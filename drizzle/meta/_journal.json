@@ -269,10 +269,31 @@
       "breakpoints": true
     },
     {
+      "idx": 35,
+      "version": "7",
+      "when": 1777536000000,
+      "tag": "0035_add_posthog_mcp_oauth_states",
+      "breakpoints": true
+    },
+    {
       "idx": 36,
       "version": "7",
       "when": 1777541400000,
       "tag": "0036_add_website_signup_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1777597200000,
+      "tag": "0037_add_transcript_ready_meeting_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1777600800000,
+      "tag": "0038_add_meeting_search_chunks",
       "breakpoints": true
     }
   ]

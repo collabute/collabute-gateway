@@ -55,10 +55,33 @@ export const ConfigSchema = z
     // OpenAI (for embeddings)
     OPENAI_API_KEY: z.string().min(1).optional(),
 
-    // AI Gateway (for AI service calls)
-    AI_GATEWAY_API_KEY: z.string().optional(),
-    POSTHOG_PROJECT_API_KEY: z.string().optional(),
-    POSTHOG_HOST: z.string().url().optional(),
+  // AI Gateway (for AI service calls)
+  AI_GATEWAY_API_KEY: z.string().optional(),
+  POSTHOG_PROJECT_API_KEY: z.string().optional(),
+  POSTHOG_HOST: z.string().url().optional(),
+  POSTHOG_MCP_URL: z.string().url().default('https://mcp.posthog.com/mcp'),
+  POSTHOG_OAUTH_ISSUER: z.string().url().default('https://oauth.posthog.com'),
+  POSTHOG_OAUTH_REDIRECT_URI: z.string().url().optional(),
+  POSTHOG_OAUTH_SCOPES: z
+    .string()
+    .default(
+      [
+        'openid',
+        'profile',
+        'email',
+        'user:read',
+        'organization:read',
+        'project:read',
+        'dashboard:read',
+        'insight:read',
+        'query:read',
+        'error_tracking:read',
+        'llm_analytics:read',
+        'web_analytics:read',
+      ].join(' '),
+    ),
+  POSTHOG_MCP_RESULT_MAX_BYTES: z.coerce.number().int().min(10_000).max(2_000_000).default(500_000),
+  POSTHOG_MCP_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(45_000),
 
     // S3 Storage (for file uploads)
     S3_ENDPOINT: z.string().url().optional(),

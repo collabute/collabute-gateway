@@ -696,6 +696,48 @@ export class McpOAuthService {
     return this.normalizeScopes(scopes);
   }
 
+  async issueInternalAccessToken(input: {
+    userId: string;
+    organizationId: string;
+    scopes: string[];
+    clientId?: string;
+    clientName?: string;
+  }): Promise<{
+    accessToken: string;
+    tokenType: 'Bearer';
+    expiresIn: number;
+    scopes: AgentTokenScope[];
+  }> {
+    const scopes = this.normalizeScopes(input.scopes);
+    const clientId = this.normalizeClientIdentifier(
+      input.clientId,
+      input.clientName,
+      'collabute-internal-service',
+    );
+    const grant = await this.findOrCreateGrant({
+      clientId,
+      clientName: input.clientName ?? 'Collabute Internal Service',
+      userId: input.userId,
+      organizationId: input.organizationId,
+      scopes,
+    });
+    const tokens = await this.issueTokens({
+      userId: input.userId,
+      organizationId: input.organizationId,
+      clientId: grant.clientId,
+      clientName: input.clientName ?? 'Collabute Internal Service',
+      scopes,
+      grantId: grant.id,
+    });
+
+    return {
+      accessToken: tokens.accessToken,
+      tokenType: tokens.tokenType,
+      expiresIn: tokens.expiresIn,
+      scopes,
+    };
+  }
+
   private async issueTokens(input: {
     userId: string;
     organizationId: string;

@@ -17,6 +17,8 @@ import { WebhookRegistrationService } from '@/common/services/webhook-registrati
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
+  LinearTeamResponse,
+  LinearTeamsResponse,
   LinearViewerData,
   LinearViewerResponse,
   LinearWorkspaceStatus,
@@ -62,11 +64,15 @@ export class LinearOAuthService {
    * Generate OAuth install URL for user integration.
    * Standard Linear OAuth for workspace connection.
    */
-  getUserInstallUrl(organizationId: string, userId: string): string {
+  getUserInstallUrl(
+    organizationId: string,
+    userId: string,
+    options: { returnTo?: 'mobile' } = {},
+  ): string {
     const scopes = ['read', 'write'].join(',');
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
 
-    const state = this.createOAuthState('user', organizationId, userId);
+    const state = this.createOAuthState('user', organizationId, userId, options.returnTo);
     const params = new URLSearchParams({
       client_id: this.clientId,
       redirect_uri: redirectUri,
@@ -107,7 +113,12 @@ export class LinearOAuthService {
   async handleCallback(
     code: string,
     stateParam: string,
-  ): Promise<{ type: 'user' | 'agent'; organizationId: string; success: boolean }> {
+  ): Promise<{
+    type: 'user' | 'agent';
+    organizationId: string;
+    success: boolean;
+    returnTo?: 'mobile';
+  }> {
     const state = this.parseOAuthState(stateParam);
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
 
@@ -128,7 +139,25 @@ export class LinearOAuthService {
       type: state.type,
       organizationId: state.organizationId,
       success: true,
+      returnTo: state.returnTo,
     };
+  }
+
+  resolveCallbackRedirect(
+    provider: string,
+    status: 'success' | 'error',
+    error?: string,
+    stateParam?: string,
+  ): string {
+    const returnTo = stateParam ? this.peekReturnTo(stateParam) : undefined;
+    const params = new URLSearchParams({ provider, status });
+    if (error) params.set('error', error);
+
+    if (returnTo === 'mobile') {
+      return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
+    }
+
+    return `${this.appUrl}/auth/oauth/complete?${params.toString()}`;
   }
 
   /**
@@ -335,6 +364,65 @@ export class LinearOAuthService {
     };
   }
 
+  async listTeams(organizationId: string): Promise<LinearTeamResponse[]> {
+    const [workspace] = await this.drizzle.db
+      .select()
+      .from(linearWorkspaces)
+      .where(eq(linearWorkspaces.organizationId, organizationId))
+      .limit(1);
+
+    if (!workspace) {
+      throw new BadRequestException('No Linear workspace connected');
+    }
+
+    await this.refreshTeams(workspace);
+
+    const teams = await this.drizzle.db
+      .select()
+      .from(linearTeams)
+      .where(eq(linearTeams.workspaceId, workspace.id));
+
+    return teams.map((team) => ({
+      id: team.id,
+      teamId: team.linearTeamId,
+      name: team.linearTeamName,
+      key: team.linearTeamKey,
+    }));
+  }
+
+  async setDefaultTeam(organizationId: string, teamId: string): Promise<LinearWorkspaceStatus> {
+    const [workspace] = await this.drizzle.db
+      .select()
+      .from(linearWorkspaces)
+      .where(eq(linearWorkspaces.organizationId, organizationId))
+      .limit(1);
+
+    if (!workspace) {
+      throw new BadRequestException('No Linear workspace connected');
+    }
+
+    const [team] = await this.drizzle.db
+      .select()
+      .from(linearTeams)
+      .where(and(eq(linearTeams.workspaceId, workspace.id), eq(linearTeams.linearTeamId, teamId)))
+      .limit(1);
+
+    if (!team) {
+      throw new BadRequestException('Linear team not found');
+    }
+
+    await this.drizzle.db
+      .update(linearWorkspaces)
+      .set({
+        defaultTeamId: team.linearTeamId,
+        defaultTeamName: team.linearTeamName,
+      })
+      .where(eq(linearWorkspaces.id, workspace.id));
+
+    await this.updateWebhookScope(organizationId, team.linearTeamId);
+    return this.getWorkspaceStatus(organizationId);
+  }
+
   /**
    * Get agent installation status.
    */
@@ -539,12 +627,13 @@ export class LinearOAuthService {
     type: 'user' | 'agent',
     organizationId: string,
     userId: string,
+    returnTo?: 'mobile',
   ): OAuthState {
     const nonce = randomBytes(16).toString('hex');
-    const payload = `${type}:${organizationId}:${userId}:${nonce}`;
+    const payload = `${type}:${organizationId}:${userId}:${nonce}:${returnTo ?? ''}`;
     const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
 
-    return { type, organizationId, userId, nonce, signature };
+    return { type, organizationId, userId, nonce, signature, returnTo };
   }
 
   private encodeState(state: OAuthState): string {
@@ -558,7 +647,7 @@ export class LinearOAuthService {
 
       // Handle both new unified format and legacy formats
       const type = state.type ?? 'user'; // Default to 'user' for legacy states
-      const { organizationId, userId, nonce, signature } = state;
+      const { organizationId, userId, nonce, signature, returnTo } = state;
 
       if (!organizationId || !nonce || !signature) {
         throw new BadRequestException('Invalid OAuth state');
@@ -566,22 +655,50 @@ export class LinearOAuthService {
 
       // Verify HMAC signature
       // Try new format first, then legacy format
-      const newPayload = `${type}:${organizationId}:${userId || ''}:${nonce}`;
+      const newPayload = `${type}:${organizationId}:${userId || ''}:${nonce}:${returnTo ?? ''}`;
       const legacyPayload = `${organizationId}:${userId || ''}:${nonce}`;
+      const previousPayload = `${type}:${organizationId}:${userId || ''}:${nonce}`;
 
       const newExpected = createHmac('sha256', this.hmacSecret).update(newPayload).digest('hex');
+      const previousExpected = createHmac('sha256', this.hmacSecret).update(previousPayload).digest('hex');
       const legacyExpected = createHmac('sha256', this.hmacSecret)
         .update(legacyPayload)
         .digest('hex');
 
-      if (signature !== newExpected && signature !== legacyExpected) {
+      if (signature !== newExpected && signature !== previousExpected && signature !== legacyExpected) {
         throw new BadRequestException('Invalid OAuth state signature');
       }
 
-      return { type, organizationId, userId: userId || '', nonce, signature };
+      return {
+        type,
+        organizationId,
+        userId: userId || '',
+        nonce,
+        signature,
+        returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+      };
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Failed to parse OAuth state');
+    }
+  }
+
+  private tryParseReturnTo(stateParam: string): 'mobile' | undefined {
+    try {
+      return this.parseOAuthState(stateParam).returnTo;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private peekReturnTo(stateParam: string): 'mobile' | undefined {
+    try {
+      const decoded = JSON.parse(Buffer.from(stateParam, 'base64url').toString('utf8')) as {
+        returnTo?: unknown;
+      };
+      return decoded.returnTo === 'mobile' ? 'mobile' : undefined;
+    } catch {
+      return this.tryParseReturnTo(stateParam);
     }
   }
 
@@ -634,6 +751,42 @@ export class LinearOAuthService {
     }
 
     return viewerData.data!.viewer;
+  }
+
+  private async refreshTeams(workspace: typeof linearWorkspaces.$inferSelect): Promise<void> {
+    const accessToken = this.tokenEncryption.decrypt(workspace.accessToken);
+    const teamsResponse = await fetch(LINEAR_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        query: `query { teams(first: 100) { nodes { id name key } } }`,
+      }),
+    });
+
+    const teamsData = (await teamsResponse.json()) as LinearTeamsResponse;
+    if (teamsData.errors || !teamsData.data?.teams?.nodes) {
+      this.logger.error('Failed to fetch Linear teams', teamsData.errors);
+      throw new BadRequestException('Failed to fetch Linear teams');
+    }
+
+    await this.drizzle.db.transaction(async (tx) => {
+      await tx.delete(linearTeams).where(eq(linearTeams.workspaceId, workspace.id));
+      if (teamsData.data!.teams!.nodes!.length === 0) {
+        return;
+      }
+
+      await tx.insert(linearTeams).values(
+        teamsData.data!.teams!.nodes!.map((team) => ({
+          linearTeamId: team.id,
+          linearTeamName: team.name,
+          linearTeamKey: team.key,
+          workspaceId: workspace.id,
+        })),
+      );
+    });
   }
 
   private async createOrUpdateUserMapping(

@@ -97,14 +97,18 @@ export class VercelOAuthService {
     return this.marketplaceLinkingEnabled;
   }
 
-  getInstallUrl(organizationId: string, userId: string): string {
+  getInstallUrl(
+    organizationId: string,
+    userId: string,
+    options: { returnTo?: 'mobile' } = {},
+  ): string {
     if (this.integrationSlug.length === 0) {
       throw new BadRequestException(
         'Vercel integration slug is not configured. Set VERCEL_INTEGRATION_SLUG to your Vercel Marketplace integration slug.',
       );
     }
 
-    const state = this.createState(organizationId, userId);
+    const state = this.createState(organizationId, userId, options.returnTo);
     const params = new URLSearchParams({ state });
     return `${VERCEL_MARKETPLACE_INSTALL_BASE_URL}/${encodeURIComponent(this.integrationSlug)}/new?${params.toString()}`;
   }
@@ -135,7 +139,7 @@ export class VercelOAuthService {
         status: 'linked',
         organizationId: parsedState.organizationId,
         installedBy: installerUserId,
-        redirectUrl: this.resolveSuccessRedirect(metadata.next),
+        redirectUrl: this.resolveSuccessRedirect(metadata.next, parsedState.returnTo),
         metadata,
       };
     }
@@ -312,7 +316,17 @@ export class VercelOAuthService {
     return `${this.appUrl}/api/vercel/oauth/pending/${encodeURIComponent(pendingId)}`;
   }
 
-  resolveErrorRedirect(error: string): string {
+  resolveErrorRedirect(error: string, state?: string): string {
+    const returnTo = state ? this.peekReturnTo(state) : undefined;
+    if (returnTo === 'mobile') {
+      const params = new URLSearchParams({
+        provider: 'vercel',
+        status: 'error',
+        error,
+      });
+      return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
+    }
+
     return `${this.appUrl}/auth/oauth/complete?provider=vercel&status=error&error=${encodeURIComponent(
       error,
     )}`;
@@ -482,7 +496,11 @@ export class VercelOAuthService {
       .filter((row): row is VercelConnectionRecord => row !== null);
   }
 
-  private resolveSuccessRedirect(next?: string): string {
+  private resolveSuccessRedirect(next?: string, returnTo?: 'mobile'): string {
+    if (returnTo === 'mobile') {
+      return 'collabute-mobile://integrations/oauth-complete?provider=vercel&status=success';
+    }
+
     if (next && this.isTrustedNextUrl(next)) {
       return next;
     }
@@ -670,7 +688,7 @@ export class VercelOAuthService {
     });
   }
 
-  private createState(organizationId: string, userId: string): string {
+  private createState(organizationId: string, userId: string, returnTo?: 'mobile'): string {
     const payload: VercelOAuthState = {
       v: 1,
       organizationId,
@@ -678,6 +696,7 @@ export class VercelOAuthService {
       appUrl: this.appUrl,
       timestamp: Date.now(),
       nonce: randomBytes(12).toString('hex'),
+      returnTo,
     };
 
     const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -723,7 +742,31 @@ export class VercelOAuthService {
       throw new BadRequestException('OAuth state expired');
     }
 
-    return parsed as VercelOAuthState;
+    return {
+      ...(parsed as VercelOAuthState),
+      returnTo: parsed.returnTo === 'mobile' ? 'mobile' : undefined,
+    };
+  }
+
+  private tryParseReturnTo(stateParam: string): 'mobile' | undefined {
+    try {
+      return this.parseState(stateParam).returnTo;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private peekReturnTo(stateParam: string): 'mobile' | undefined {
+    try {
+      const [encodedPayload] = stateParam.split('.');
+      if (!encodedPayload) return undefined;
+      const decoded = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf-8')) as {
+        returnTo?: unknown;
+      };
+      return decoded.returnTo === 'mobile' ? 'mobile' : undefined;
+    } catch {
+      return this.tryParseReturnTo(stateParam);
+    }
   }
 
   private async exchangeCodeForToken(code: string): Promise<VercelOAuthTokenResponse> {

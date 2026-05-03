@@ -16,11 +16,12 @@ import {
   transcriptions,
 } from '@/database/schema';
 import type { RequestUser } from '@/session/types';
-import { Permission } from '@/permissions/permissions.constants';
+import { Permission, type IntegrationTypeValue } from '@/permissions/permissions.constants';
 import { PermissionsService } from '@/permissions/permissions.service';
 import { RetrievalService } from '@/modules/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/vercel/vercel-oauth.service';
 import { AgentProposalsService } from '@/agent-proposals/agent-proposals.service';
+import { PosthogMcpOAuthService } from '@/posthog-mcp';
 import type { AgentTokenScope } from '@/agent-tokens/agent-tokens.service';
 import type {
   McpAuthContext,
@@ -106,6 +107,49 @@ const vercelGetDeploymentArgsSchema = z.object({
   deploymentId: z.string().trim().min(1),
 });
 
+const posthogEmptyArgsSchema = z.object({});
+const posthogProjectArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+});
+const posthogListArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+const posthogGetDashboardArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  dashboardId: z.union([z.string().trim().min(1), z.number().int().positive()]),
+});
+const posthogGetInsightArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  insightId: z.union([z.string().trim().min(1), z.number().int().positive()]),
+});
+const posthogAskAnalyticsArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  question: z.string().trim().min(1),
+});
+const posthogValidateQueryArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  query: z.string().trim().min(1),
+});
+const posthogRunQueryArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  query: z.union([z.string().trim().min(1), z.record(z.string(), z.unknown())]),
+});
+const posthogErrorArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  issueId: z.union([z.string().trim().min(1), z.number().int().positive()]),
+});
+const posthogWebAnalyticsDigestArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+});
+const posthogLlmCostArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  days: z.number().int().min(1).max(90).default(7),
+});
+const posthogDocsSearchArgsSchema = z.object({
+  query: z.string().trim().min(1),
+});
+
 const memoryProposeWriteArgsSchema = z.object({
   type: z.string().trim().min(1),
   content: z.string().trim().min(1),
@@ -123,19 +167,21 @@ const meetingStatusSchema = z.enum([
   'SCHEDULED',
   'IN_PROGRESS',
   'PROCESSING',
+  'TRANSCRIPT_READY',
   'COMPLETED',
   'FAILED',
 ]);
 const defaultRecentMeetingStatuses: Array<z.infer<typeof meetingStatusSchema>> = [
   'IN_PROGRESS',
   'PROCESSING',
+  'TRANSCRIPT_READY',
   'COMPLETED',
 ];
 
 const meetingListRecentArgsSchema = z.object({
   limit: z.number().int().min(1).max(50).default(10),
   since: z.string().datetime({ offset: true }).optional(),
-  statuses: z.array(meetingStatusSchema).min(1).max(5).optional(),
+  statuses: z.array(meetingStatusSchema).min(1).max(6).optional(),
 });
 
 const meetingGetArgsSchema = z.object({
@@ -181,6 +227,20 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'vercel.list_projects': 'vercel:read',
   'vercel.list_deployments': 'vercel:read',
   'vercel.get_deployment': 'vercel:read',
+  'posthog.list_projects': 'posthog:read',
+  'posthog.project_status': 'posthog:read',
+  'posthog.list_dashboards': 'posthog:read',
+  'posthog.get_dashboard': 'posthog:read',
+  'posthog.list_insights': 'posthog:read',
+  'posthog.get_insight': 'posthog:read',
+  'posthog.ask_analytics': 'posthog:read',
+  'posthog.validate_query': 'posthog:read',
+  'posthog.run_query': 'posthog:read',
+  'posthog.list_errors': 'posthog:read',
+  'posthog.get_error': 'posthog:read',
+  'posthog.web_analytics_digest': 'posthog:read',
+  'posthog.llm_cost_summary': 'posthog:read',
+  'posthog.search_docs': 'posthog:read',
   'memory.propose_write': 'write:propose',
   'integration.propose_action': 'write:propose',
   'meeting.propose_task_from_meeting': 'write:propose',
@@ -295,6 +355,7 @@ export class McpRegistryService {
     private readonly permissions: PermissionsService,
     private readonly vercelOAuth: VercelOAuthService,
     private readonly agentProposals: AgentProposalsService,
+    private readonly posthog: PosthogMcpOAuthService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -367,7 +428,14 @@ export class McpRegistryService {
               type: 'array',
               items: {
                 type: 'string',
-                enum: ['SCHEDULED', 'IN_PROGRESS', 'PROCESSING', 'COMPLETED', 'FAILED'],
+                enum: [
+                  'SCHEDULED',
+                  'IN_PROGRESS',
+                  'PROCESSING',
+                  'TRANSCRIPT_READY',
+                  'COMPLETED',
+                  'FAILED',
+                ],
               },
             },
           },
@@ -588,6 +656,239 @@ export class McpRegistryService {
         },
       },
       {
+        name: 'posthog.list_projects',
+        description: 'List PostHog projects available to the connected account.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: {
+          title: 'List PostHog Projects',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.project_status',
+        description:
+          'Verify PostHog project metadata/access for one available project. This is not a product-health or latest-status signal.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' } },
+          required: ['projectId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'PostHog Project Status',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.list_dashboards',
+        description: 'List dashboards from one PostHog project.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' }, limit: { type: 'number' } },
+          required: ['projectId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List PostHog Dashboards',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.get_dashboard',
+        description: 'Get a dashboard from one PostHog project.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string' },
+            dashboardId: { oneOf: [{ type: 'string' }, { type: 'number' }] },
+          },
+          required: ['projectId', 'dashboardId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get PostHog Dashboard',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.list_insights',
+        description: 'List saved insights from one PostHog project.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' }, limit: { type: 'number' } },
+          required: ['projectId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List PostHog Insights',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.get_insight',
+        description: 'Get a saved insight from one PostHog project.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string' },
+            insightId: { oneOf: [{ type: 'string' }, { type: 'number' }] },
+          },
+          required: ['projectId', 'insightId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get PostHog Insight',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.ask_analytics',
+        description: 'Ask an analytics question against one PostHog project.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' }, question: { type: 'string' } },
+          required: ['projectId', 'question'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Ask PostHog Analytics',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'posthog.validate_query',
+        description: 'Validate a HogQL query without executing it.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' }, query: { type: 'string' } },
+          required: ['projectId', 'query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Validate PostHog Query',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.run_query',
+        description:
+          'Run a read-only PostHog query object or HogQL query. Prefer this for precise source/referrer, week-over-week, breakdown, and comparison questions when exact numbers are needed.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string' },
+            query: { oneOf: [{ type: 'string' }, { type: 'object' }] },
+          },
+          required: ['projectId', 'query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Run PostHog Query',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'posthog.list_errors',
+        description: 'List error tracking issues from one PostHog project.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' }, limit: { type: 'number' } },
+          required: ['projectId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List PostHog Errors',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.get_error',
+        description: 'Get one PostHog error tracking issue.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectId: { type: 'string' },
+            issueId: { oneOf: [{ type: 'string' }, { type: 'number' }] },
+          },
+          required: ['projectId', 'issueId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get PostHog Error',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.web_analytics_digest',
+        description: 'Get a PostHog web analytics weekly digest for one project.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' } },
+          required: ['projectId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'PostHog Web Analytics Digest',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.llm_cost_summary',
+        description: 'Get LLM daily cost totals from PostHog LLM analytics.',
+        inputSchema: {
+          type: 'object',
+          properties: { projectId: { type: 'string' }, days: { type: 'number' } },
+          required: ['projectId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'PostHog LLM Cost Summary',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'posthog.search_docs',
+        description: 'Search PostHog documentation.',
+        inputSchema: {
+          type: 'object',
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search PostHog Docs',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
         name: 'memory.propose_write',
         description:
           'Create a pending proposal to write memory data. This does not mutate data immediately.',
@@ -674,12 +975,37 @@ export class McpRegistryService {
     };
   }
 
+  async listToolsForAuth(auth: McpAuthContext): Promise<{ tools: McpToolDefinition[] }> {
+    const listed = this.listTools(auth.scopes);
+    if (!auth.scopes.includes('posthog:read')) {
+      return listed;
+    }
+    const canUsePosthog = await this.canUseIntegrationForAuth(auth, 'posthog').catch(
+      () => false,
+    );
+    if (!canUsePosthog) {
+      return {
+        tools: listed.tools.filter((tool) => !tool.name.startsWith('posthog.')),
+      };
+    }
+    const posthogReady = await this.posthog.isReady(auth.organizationId).catch(() => false);
+    if (posthogReady) {
+      return listed;
+    }
+    return {
+      tools: listed.tools.filter((tool) => !tool.name.startsWith('posthog.')),
+    };
+  }
+
   async callTool(input: {
     name: string;
     args: Record<string, unknown>;
     auth: McpAuthContext;
   }): Promise<Record<string, unknown>> {
     this.assertScopeForTool(input.name, input.auth.scopes);
+    if (input.name.startsWith('posthog.')) {
+      await this.assertIntegrationUse(input.auth, 'posthog');
+    }
 
     switch (input.name) {
       case 'system.ping':
@@ -754,6 +1080,149 @@ export class McpRegistryService {
           await this.vercelGetDeployment(
             vercelGetDeploymentArgsSchema.parse(input.args),
             input.auth,
+          ),
+        );
+      case 'posthog.list_projects':
+        posthogEmptyArgsSchema.parse(input.args);
+        return this.ok({ projects: await this.posthog.getProjects(input.auth.organizationId) });
+      case 'posthog.project_status': {
+        const args = posthogProjectArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'project-get',
+            {},
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.list_dashboards': {
+        const args = posthogListArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'dashboards-get-all',
+            { limit: args.limit },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.get_dashboard': {
+        const args = posthogGetDashboardArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'dashboard-get',
+            { id: args.dashboardId },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.list_insights': {
+        const args = posthogListArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'insights-list',
+            { limit: args.limit },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.get_insight': {
+        const args = posthogGetInsightArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'insight-get',
+            { id: args.insightId },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.ask_analytics': {
+        const args = posthogAskAnalyticsArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'query-generate-hogql-from-question',
+            { question: args.question },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.validate_query': {
+        const args = posthogValidateQueryArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'query-validate',
+            { query: args.query },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.run_query': {
+        const args = posthogRunQueryArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'query-run',
+            { query: args.query },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.list_errors': {
+        const args = posthogListArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'error-tracking-issues-list',
+            { limit: args.limit },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.get_error': {
+        const args = posthogErrorArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'error-tracking-issues-retrieve',
+            { id: args.issueId },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.web_analytics_digest': {
+        const args = posthogWebAnalyticsDigestArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'web-analytics-weekly-digest',
+            {},
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.llm_cost_summary': {
+        const args = posthogLlmCostArgsSchema.parse(input.args);
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'get-llm-total-costs-for-project',
+            { days: args.days },
+            { projectId: args.projectId },
+          ),
+        );
+      }
+      case 'posthog.search_docs':
+        return this.ok(
+          await this.posthog.callAllowedTool(
+            input.auth.organizationId,
+            'docs-search',
+            posthogDocsSearchArgsSchema.parse(input.args),
           ),
         );
       case 'memory.propose_write':
@@ -999,7 +1468,10 @@ export class McpRegistryService {
         whenToUse:
           'First step for any recent-meeting request. Deterministic discovery avoids missing meetings.',
         avoidWhen: 'Do not use for full transcript text requests.',
-        exampleArgs: { limit: 10, statuses: ['IN_PROGRESS', 'PROCESSING', 'COMPLETED'] },
+        exampleArgs: {
+          limit: 10,
+          statuses: ['IN_PROGRESS', 'PROCESSING', 'TRANSCRIPT_READY', 'COMPLETED'],
+        },
       },
       'meeting.get': {
         scope: 'meeting:read',
@@ -2033,8 +2505,18 @@ export class McpRegistryService {
 
   private async assertIntegrationUse(
     auth: McpAuthContext,
-    integrationType: 'linear' | 'jira' | 'slack' | 'vercel',
+    integrationType: IntegrationTypeValue,
   ): Promise<void> {
+    const canUse = await this.canUseIntegrationForAuth(auth, integrationType);
+    if (!canUse) {
+      throw new ForbiddenException(`You do not have access to ${integrationType} integration`);
+    }
+  }
+
+  private async canUseIntegrationForAuth(
+    auth: McpAuthContext,
+    integrationType: IntegrationTypeValue,
+  ): Promise<boolean> {
     const [membership] = await this.drizzle.db
       .select({ role: members.role })
       .from(members)
@@ -2042,14 +2524,10 @@ export class McpRegistryService {
       .limit(1);
 
     const role = (membership?.role ?? 'member') as 'member' | 'admin' | 'owner';
-    const canUse = await this.permissions.canUseIntegration(
+    return this.permissions.canUseIntegration(
       { userId: auth.userId, organizationId: auth.organizationId, role },
       integrationType,
     );
-
-    if (!canUse) {
-      throw new ForbiddenException(`You do not have access to ${integrationType} integration`);
-    }
   }
 
   private async assertMeetingRead(auth: McpAuthContext): Promise<void> {
