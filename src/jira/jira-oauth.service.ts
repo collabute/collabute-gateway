@@ -15,6 +15,8 @@ import type {
   JiraCloudResource,
   JiraOAuthState,
   JiraOAuthTokenResponse,
+  JiraProjectSearchResponse,
+  JiraProjectResponse,
   JiraWorkspaceStatus,
 } from './jira.types';
 
@@ -50,9 +52,13 @@ export class JiraOAuthService {
     return Boolean(this.clientId && this.clientSecret);
   }
 
-  getInstallUrl(organizationId: string, userId: string): string {
+  getInstallUrl(
+    organizationId: string,
+    userId: string,
+    options: { returnTo?: 'mobile' } = {},
+  ): string {
     const redirectUri = `${this.appUrl}/api/jira/oauth/callback`;
-    const state = this.createOAuthState(organizationId, userId);
+    const state = this.createOAuthState(organizationId, userId, options.returnTo);
 
     const params = new URLSearchParams({
       audience: 'api.atlassian.com',
@@ -70,7 +76,7 @@ export class JiraOAuthService {
   async handleCallback(
     code: string,
     stateParam: string,
-  ): Promise<{ organizationId: string; success: boolean }> {
+  ): Promise<{ organizationId: string; success: boolean; returnTo?: 'mobile' }> {
     const state = this.parseOAuthState(stateParam);
     const redirectUri = `${this.appUrl}/api/jira/oauth/callback`;
 
@@ -178,7 +184,23 @@ export class JiraOAuthService {
       `Jira site "${site.name}" connected to org ${state.organizationId}`,
     );
 
-    return { organizationId: state.organizationId, success: true };
+    return { organizationId: state.organizationId, success: true, returnTo: state.returnTo };
+  }
+
+  resolveCallbackRedirect(
+    status: 'success' | 'error',
+    error?: string,
+    stateParam?: string,
+  ): string {
+    const returnTo = stateParam ? this.peekReturnTo(stateParam) : undefined;
+    const params = new URLSearchParams({ provider: 'jira', status });
+    if (error) params.set('error', error);
+
+    if (returnTo === 'mobile') {
+      return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
+    }
+
+    return `${this.appUrl}/auth/oauth/complete?${params.toString()}`;
   }
 
   async getWorkspaceStatus(organizationId: string): Promise<JiraWorkspaceStatus> {
@@ -201,6 +223,68 @@ export class JiraOAuthService {
       defaultProjectName: site.defaultProjectName ?? undefined,
       installedAt: site.createdAt,
     };
+  }
+
+  async listProjects(organizationId: string): Promise<JiraProjectResponse[]> {
+    const [site] = await this.drizzle.db
+      .select()
+      .from(jiraSites)
+      .where(eq(jiraSites.organizationId, organizationId))
+      .limit(1);
+
+    if (!site) {
+      throw new BadRequestException('No Jira site connected');
+    }
+
+    await this.refreshProjects(site);
+
+    const projects = await this.drizzle.db
+      .select()
+      .from(jiraProjects)
+      .where(eq(jiraProjects.siteId, site.id));
+
+    return projects.map((project) => ({
+      id: project.id,
+      projectId: project.jiraProjectId,
+      name: project.jiraProjectName,
+      key: project.jiraProjectKey,
+    }));
+  }
+
+  async setDefaultProject(
+    organizationId: string,
+    projectId: string,
+  ): Promise<JiraWorkspaceStatus> {
+    const [site] = await this.drizzle.db
+      .select()
+      .from(jiraSites)
+      .where(eq(jiraSites.organizationId, organizationId))
+      .limit(1);
+
+    if (!site) {
+      throw new BadRequestException('No Jira site connected');
+    }
+
+    const [project] = await this.drizzle.db
+      .select()
+      .from(jiraProjects)
+      .where(and(eq(jiraProjects.siteId, site.id), eq(jiraProjects.jiraProjectId, projectId)))
+      .limit(1);
+
+    if (!project) {
+      throw new BadRequestException('Jira project not found');
+    }
+
+    await this.drizzle.db
+      .update(jiraSites)
+      .set({
+        defaultProjectId: project.jiraProjectId,
+        defaultProjectName: project.jiraProjectName,
+      })
+      .where(eq(jiraSites.id, site.id));
+
+    await this.updateWebhookScope(organizationId, project.jiraProjectKey);
+    return this.getWorkspaceStatus(organizationId);
   }
 
   async disconnectWorkspace(organizationId: string): Promise<void> {
@@ -412,12 +496,16 @@ export class JiraOAuthService {
     }
   }
 
-  private createOAuthState(organizationId: string, userId: string): JiraOAuthState {
+  private createOAuthState(
+    organizationId: string,
+    userId: string,
+    returnTo?: 'mobile',
+  ): JiraOAuthState {
     const nonce = randomBytes(16).toString('hex');
-    const payload = `jira:${organizationId}:${userId}:${nonce}`;
+    const payload = `jira:${organizationId}:${userId}:${nonce}:${returnTo ?? ''}`;
     const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
 
-    return { organizationId, userId, nonce, signature };
+    return { organizationId, userId, nonce, signature, returnTo };
   }
 
   private encodeState(state: JiraOAuthState): string {
@@ -433,19 +521,48 @@ export class JiraOAuthService {
         throw new BadRequestException('Invalid Jira OAuth state');
       }
 
-      const payload = `jira:${state.organizationId}:${state.userId || ''}:${state.nonce}`;
+      const payload = `jira:${state.organizationId}:${state.userId || ''}:${state.nonce}:${state.returnTo ?? ''}`;
+      const previousPayload = `jira:${state.organizationId}:${state.userId || ''}:${state.nonce}`;
       const expected = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
+      const previousExpected = createHmac('sha256', this.hmacSecret)
+        .update(previousPayload)
+        .digest('hex');
 
       const sigBuffer = Buffer.from(state.signature, 'hex');
       const expectedBuffer = Buffer.from(expected, 'hex');
-      if (sigBuffer.length !== expectedBuffer.length || !timingSafeEqual(sigBuffer, expectedBuffer)) {
+      const previousExpectedBuffer = Buffer.from(previousExpected, 'hex');
+      const matchesCurrent =
+        sigBuffer.length === expectedBuffer.length && timingSafeEqual(sigBuffer, expectedBuffer);
+      const matchesPrevious =
+        sigBuffer.length === previousExpectedBuffer.length &&
+        timingSafeEqual(sigBuffer, previousExpectedBuffer);
+      if (!matchesCurrent && !matchesPrevious) {
         throw new BadRequestException('Invalid Jira OAuth state signature');
       }
 
-      return state;
+      return { ...state, returnTo: state.returnTo === 'mobile' ? 'mobile' : undefined };
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Failed to parse Jira OAuth state');
+    }
+  }
+
+  private tryParseReturnTo(stateParam: string): 'mobile' | undefined {
+    try {
+      return this.parseOAuthState(stateParam).returnTo;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private peekReturnTo(stateParam: string): 'mobile' | undefined {
+    try {
+      const decoded = JSON.parse(Buffer.from(stateParam, 'base64url').toString('utf8')) as {
+        returnTo?: unknown;
+      };
+      return decoded.returnTo === 'mobile' ? 'mobile' : undefined;
+    } catch {
+      return this.tryParseReturnTo(stateParam);
     }
   }
 
@@ -477,6 +594,63 @@ export class JiraOAuthService {
     }
 
     return tokenData;
+  }
+
+  private async refreshProjects(site: typeof jiraSites.$inferSelect): Promise<void> {
+    const [connection] = await this.drizzle.db
+      .select()
+      .from(taskProviderConnections)
+      .where(
+        and(
+          eq(taskProviderConnections.organizationId, site.organizationId),
+          eq(taskProviderConnections.providerType, 'JIRA'),
+        ),
+      )
+      .limit(1);
+
+    if (!connection?.accessToken) {
+      throw new BadRequestException('No Jira access token found');
+    }
+
+    const accessToken = this.tokenEncryption.decrypt(connection.accessToken);
+    const response = await fetch(
+      `https://api.atlassian.com/ex/jira/${encodeURIComponent(site.jiraCloudId)}/rest/api/3/project/search?maxResults=100`,
+      {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    );
+
+    if (!response.ok) {
+      const text = await response.text();
+      this.logger.error(`Failed to fetch Jira projects: ${text}`);
+      throw new BadRequestException('Failed to fetch Jira projects');
+    }
+
+    const data = (await response.json()) as JiraProjectSearchResponse;
+    if (data.errorMessages?.length) {
+      this.logger.error(`Failed to fetch Jira projects: ${data.errorMessages.join(', ')}`);
+      throw new BadRequestException('Failed to fetch Jira projects');
+    }
+
+    const projects = data.values ?? [];
+    await this.drizzle.db.transaction(async (tx) => {
+      await tx.delete(jiraProjects).where(eq(jiraProjects.siteId, site.id));
+      if (projects.length === 0) {
+        return;
+      }
+
+      await tx.insert(jiraProjects).values(
+        projects.map((project) => ({
+          jiraProjectId: project.id,
+          jiraProjectName: project.name,
+          jiraProjectKey: project.key,
+          siteId: site.id,
+        })),
+      );
+    });
   }
 
   private async getAccessibleResources(accessToken: string): Promise<JiraCloudResource[]> {

@@ -92,7 +92,7 @@ describe('GatewayExceptionFilter', () => {
       success: false,
       error: {
         code: 'INTERNAL_SERVER_ERROR',
-        message: 'Something went wrong',
+        message: 'An unexpected error occurred',
       },
       requestId: 'req_test_123',
       timestamp: expect.any(String),

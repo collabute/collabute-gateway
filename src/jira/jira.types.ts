@@ -9,6 +9,7 @@ export interface JiraOAuthState {
   userId: string;
   nonce: string;
   signature: string;
+  returnTo?: 'mobile';
 }
 
 export interface JiraOAuthTokenResponse {
@@ -39,4 +40,20 @@ export interface JiraWorkspaceStatus {
   defaultProjectId?: string;
   defaultProjectName?: string;
   installedAt?: Date;
+}
+
+export interface JiraProjectResponse {
+  id: string;
+  projectId: string;
+  name: string;
+  key: string;
+}
+
+export interface JiraProjectSearchResponse {
+  values?: Array<{
+    id: string;
+    name: string;
+    key: string;
+  }>;
+  errorMessages?: string[];
 }

@@ -7,7 +7,10 @@ import {
   HttpStatus,
   HttpException,
   Logger,
+  Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { ConfigService } from '@/config/config.service';
@@ -26,6 +29,12 @@ interface CallbackRequest {
 
 interface GetAccessTokenRequest {
   userId: string;
+}
+
+function mobileOAuthRedirect(status: 'success' | 'error', error?: string): string {
+  const params = new URLSearchParams({ provider: 'google', status });
+  if (error) params.set('error', error);
+  return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
 }
 
 @Controller('api/google-oauth')
@@ -61,6 +70,51 @@ export class GoogleOAuthController {
     this.logger.log(`Generated auth URL for user ${user.id} with redirect ${body.redirectUri}`);
 
     return { url, state };
+  }
+
+  /**
+   * GET /api/google-oauth/oauth/url?returnTo=mobile
+   * Mobile-hosted OAuth URL. Callback is handled by the gateway, then redirected
+   * back to the iOS URL scheme so ASWebAuthenticationSession can close.
+   */
+  @Get('oauth/url')
+  async getMobileOAuthUrl(
+    @CurrentUser() user: RequestUser,
+    @Query('returnTo') returnTo?: string,
+  ) {
+    if (returnTo !== 'mobile') {
+      throw new HttpException('returnTo=mobile is required', HttpStatus.BAD_REQUEST);
+    }
+
+    return this.googleOAuth.getMobileAuthUrl(user.id);
+  }
+
+  @Get('oauth/callback')
+  @Public()
+  async handleMobileCallback(
+    @Query('code') code: string | undefined,
+    @Query('state') state: string | undefined,
+    @Query('error') error: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    if (error) {
+      res.redirect(mobileOAuthRedirect('error', error));
+      return;
+    }
+
+    if (!code || !state) {
+      res.redirect(mobileOAuthRedirect('error', 'missing_params'));
+      return;
+    }
+
+    try {
+      await this.googleOAuth.handleMobileCallback(code, state);
+      res.redirect(mobileOAuthRedirect('success'));
+    } catch (callbackError) {
+      this.logger.error('Mobile Google OAuth callback failed:', callbackError);
+      const message = callbackError instanceof Error ? callbackError.message : 'callback_failed';
+      res.redirect(mobileOAuthRedirect('error', message));
+    }
   }
 
   /**

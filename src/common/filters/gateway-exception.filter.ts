@@ -115,7 +115,10 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     if (exception instanceof Error) {
       return {
         code: this.getErrorCode(status),
-        message: exception.message,
+        message:
+          status >= HttpStatus.INTERNAL_SERVER_ERROR
+            ? 'An unexpected error occurred'
+            : exception.message,
       };
     }
 

@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Body,
   Post,
   Query,
   Req,
@@ -47,8 +48,8 @@ export class LinearController {
   constructor(
     private readonly oauthService: LinearOAuthService,
     private readonly agentService: LinearAgentService,
-    private readonly configService: ConfigService,
     private readonly permissionsService: PermissionsService,
+    private readonly configService: ConfigService,
   ) {}
 
   // ============================================================================
@@ -81,7 +82,10 @@ export class LinearController {
    */
   @Get('oauth/url')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
-  getUserOAuthUrl(@CurrentUser() user: RequestUser): { url: string } {
+  getUserOAuthUrl(
+    @CurrentUser() user: RequestUser,
+    @Query('returnTo') returnTo?: string,
+  ): { url: string } {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear integration is not configured');
     }
@@ -91,7 +95,9 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getUserInstallUrl(organizationId, user.id);
+    const url = this.oauthService.getUserInstallUrl(organizationId, user.id, {
+      returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+    });
     return { url };
   }
 
@@ -154,21 +160,14 @@ export class LinearController {
     @Query() query: LinearOAuthCallbackInput,
     @Res() res: Response,
   ): Promise<void> {
-    // OAuth completion page is served by the gateway itself (OAuthCallbackController)
-    const gatewayUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
-
     // Handle OAuth errors from Linear
     if (query.error) {
-      res.redirect(
-        `${gatewayUrl}/auth/oauth/complete?provider=linear&status=error&error=${encodeURIComponent(query.error)}`,
-      );
+      res.redirect(this.oauthService.resolveCallbackRedirect('linear', 'error', query.error, query.state));
       return;
     }
 
     if (!query.code || !query.state) {
-      res.redirect(
-        `${gatewayUrl}/auth/oauth/complete?provider=linear&status=error&error=missing_params`,
-      );
+      res.redirect(this.oauthService.resolveCallbackRedirect('linear', 'error', 'missing_params', query.state));
       return;
     }
 
@@ -177,12 +176,10 @@ export class LinearController {
 
       // Use different provider names for user vs agent flows
       const provider = result.type === 'agent' ? 'linear-agent' : 'linear';
-      res.redirect(`${gatewayUrl}/auth/oauth/complete?provider=${provider}&status=success`);
+      res.redirect(this.oauthService.resolveCallbackRedirect(provider, 'success', undefined, query.state));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      res.redirect(
-        `${gatewayUrl}/auth/oauth/complete?provider=linear&status=error&error=${encodeURIComponent(errorMessage)}`,
-      );
+      res.redirect(this.oauthService.resolveCallbackRedirect('linear', 'error', errorMessage, query.state));
     }
   }
 
@@ -230,6 +227,34 @@ export class LinearController {
     }
 
     return this.oauthService.getAgentInstallationStatus(organizationId);
+  }
+
+  @Get('teams')
+  @RequirePermissions(Permission.INTEGRATION_CONFIGURE)
+  async listTeams(@CurrentUser() user: RequestUser) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('User must be part of an organization');
+    }
+
+    return this.oauthService.listTeams(organizationId);
+  }
+
+  @Post('teams/default')
+  @RequirePermissions(Permission.INTEGRATION_CONFIGURE)
+  async setDefaultTeam(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { teamId?: string },
+  ) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('User must be part of an organization');
+    }
+    if (!body.teamId) {
+      throw new BadRequestException('teamId is required');
+    }
+
+    return this.oauthService.setDefaultTeam(organizationId, body.teamId);
   }
 
   // ============================================================================

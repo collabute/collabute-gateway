@@ -12,6 +12,13 @@ function createJwt(payload: Record<string, unknown>): string {
   return `${header}.${body}.signature`;
 }
 
+function encodeLoginState(payload: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(payload)).toString('base64url');
+}
+
+const validMobileChallenge = 'a'.repeat(43);
+const validMobileState = 'b'.repeat(22);
+
 describe('AuthController (desktop org assignment)', () => {
   let controller: AuthController;
 
@@ -258,7 +265,13 @@ describe('AuthController (desktop org assignment)', () => {
   });
 
   it('mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri', async () => {
-    const request = { query: {} } as unknown as Request;
+    const request = {
+      query: {
+        code_challenge: validMobileChallenge,
+        code_challenge_method: 'S256',
+        state: validMobileState,
+      },
+    } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
 
@@ -268,11 +281,14 @@ describe('AuthController (desktop org assignment)', () => {
     const redirected = redirectMock.mock.calls[0][0] as string;
     expect(redirected).toContain('api.workos.com/user_management/authorize');
     expect(redirected).toContain('redirect_uri=');
-    expect(redirected).toContain(encodeURIComponent('http://localhost:8080/api/auth/mobile/callback'));
+    expect(redirected).toContain(
+      encodeURIComponent('http://localhost:8080/api/auth/mobile/callback'),
+    );
     expect(redirected).toContain('client_id=test-client-id');
+    expect(redirected).toContain('state=');
   });
 
-  it('mobile callback redirects to collabute-mobile:// scheme on success', async () => {
+  it('mobile callback stages an exchange code and redirects to collabute-mobile:// scheme on success', async () => {
     const accessToken = createJwt({ sub: 'workos-user-m1', org_id: 'org-m1' });
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -315,8 +331,21 @@ describe('AuthController (desktop org assignment)', () => {
       )
       .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
 
+    const insertValuesMock = jest.fn().mockResolvedValue(undefined);
+    (
+      controller as unknown as {
+        drizzle: { db: { insert: jest.Mock } };
+      }
+    ).drizzle.db.insert = jest.fn().mockReturnValue({ values: insertValuesMock });
+
+    const state = encodeLoginState({
+      client: 'mobile',
+      code_challenge: validMobileChallenge,
+      code_challenge_method: 'S256',
+      mobile_state: validMobileState,
+    });
     const request = {
-      query: { code: 'mobile-auth-code' },
+      query: { code: 'mobile-auth-code', state },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
@@ -325,9 +354,16 @@ describe('AuthController (desktop org assignment)', () => {
 
     expect(redirectMock).toHaveBeenCalledTimes(1);
     const redirected = redirectMock.mock.calls[0][0] as string;
-    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?token=/);
-    expect(redirected).toContain('refresh_token=r-token');
-    expect(redirected).toContain('user=');
+    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?exchange_code=/);
+    expect(redirected).toContain(`state=${validMobileState}`);
+    expect(insertValuesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        codeChallenge: validMobileChallenge,
+        codeChallengeMethod: 'S256',
+        accessToken,
+        refreshToken: 'r-token',
+      }),
+    );
   });
 
   it('mobile callback surfaces errors via collabute-mobile:// scheme', async () => {
@@ -386,5 +422,51 @@ describe('AuthController (desktop org assignment)', () => {
     expect(redirectMock).toHaveBeenCalledWith(
       'http://localhost:8080/api/auth/mobile/login?organization_id=org-domain-acme',
     );
+  });
+
+  it('returns retryable status when WorkOS refresh is temporarily unavailable', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      text: async () => 'upstream unavailable',
+    }) as unknown as typeof fetch;
+
+    const statusMock = jest.fn().mockReturnThis();
+    const jsonMock = jest.fn();
+    const response = {
+      status: statusMock,
+      json: jsonMock,
+    } as unknown as Response;
+
+    await controller.refreshToken({ refreshToken: 'refresh-token' }, response);
+
+    expect(statusMock).toHaveBeenCalledWith(502);
+    expect(jsonMock).toHaveBeenCalledWith({
+      error: 'Refresh temporarily unavailable',
+      message: 'Failed to refresh token; please retry',
+    });
+  });
+
+  it('returns unauthorized only when WorkOS rejects the refresh token itself', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => '{"code":"invalid_grant"}',
+    }) as unknown as typeof fetch;
+
+    const statusMock = jest.fn().mockReturnThis();
+    const jsonMock = jest.fn();
+    const response = {
+      status: statusMock,
+      json: jsonMock,
+    } as unknown as Response;
+
+    await controller.refreshToken({ refreshToken: 'refresh-token' }, response);
+
+    expect(statusMock).toHaveBeenCalledWith(401);
+    expect(jsonMock).toHaveBeenCalledWith({
+      error: 'Unauthorized',
+      message: 'Refresh token is invalid or expired',
+    });
   });
 });

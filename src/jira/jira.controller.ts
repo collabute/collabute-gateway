@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   ForbiddenException,
   Get,
@@ -13,7 +14,6 @@ import { Public } from '@/common/decorators/public.decorator';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { RequirePermissions } from '@/permissions/permissions.guard';
 import { Permission } from '@/permissions/permissions.constants';
-import { ConfigService } from '@/config/config.service';
 import { PermissionsService } from '@/permissions/permissions.service';
 import { JiraOAuthService } from './jira-oauth.service';
 import type { JiraOAuthCallbackInput } from './jira.types';
@@ -33,7 +33,6 @@ export class JiraController {
 
   constructor(
     private readonly oauthService: JiraOAuthService,
-    private readonly configService: ConfigService,
     private readonly permissionsService: PermissionsService,
   ) {}
 
@@ -65,7 +64,10 @@ export class JiraController {
    */
   @Get('oauth/url')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
-  getOAuthUrl(@CurrentUser() user: RequestUser): { url: string } {
+  getOAuthUrl(
+    @CurrentUser() user: RequestUser,
+    @Query('returnTo') returnTo?: string,
+  ): { url: string } {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Jira integration is not configured');
     }
@@ -75,7 +77,9 @@ export class JiraController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    const url = this.oauthService.getInstallUrl(organizationId, user.id);
+    const url = this.oauthService.getInstallUrl(organizationId, user.id, {
+      returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+    });
     return { url };
   }
 
@@ -89,30 +93,22 @@ export class JiraController {
     @Query() query: JiraOAuthCallbackInput,
     @Res() res: Response,
   ): Promise<void> {
-    const gatewayUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
-
     if (query.error) {
-      res.redirect(
-        `${gatewayUrl}/auth/oauth/complete?provider=jira&status=error&error=${encodeURIComponent(query.error)}`,
-      );
+      res.redirect(this.oauthService.resolveCallbackRedirect('error', query.error, query.state));
       return;
     }
 
     if (!query.code || !query.state) {
-      res.redirect(
-        `${gatewayUrl}/auth/oauth/complete?provider=jira&status=error&error=missing_params`,
-      );
+      res.redirect(this.oauthService.resolveCallbackRedirect('error', 'missing_params', query.state));
       return;
     }
 
     try {
       await this.oauthService.handleCallback(query.code, query.state);
-      res.redirect(`${gatewayUrl}/auth/oauth/complete?provider=jira&status=success`);
+      res.redirect(this.oauthService.resolveCallbackRedirect('success', undefined, query.state));
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      res.redirect(
-        `${gatewayUrl}/auth/oauth/complete?provider=jira&status=error&error=${encodeURIComponent(errorMessage)}`,
-      );
+      res.redirect(this.oauthService.resolveCallbackRedirect('error', errorMessage, query.state));
     }
   }
 
@@ -144,6 +140,34 @@ export class JiraController {
     }
 
     return this.oauthService.getWorkspaceStatus(organizationId);
+  }
+
+  @Get('projects')
+  @RequirePermissions(Permission.INTEGRATION_CONFIGURE)
+  async listProjects(@CurrentUser() user: RequestUser) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('User must be part of an organization');
+    }
+
+    return this.oauthService.listProjects(organizationId);
+  }
+
+  @Post('default-project')
+  @RequirePermissions(Permission.INTEGRATION_CONFIGURE)
+  async setDefaultProject(
+    @CurrentUser() user: RequestUser,
+    @Body() body: { projectId?: string },
+  ) {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('User must be part of an organization');
+    }
+    if (!body.projectId) {
+      throw new BadRequestException('projectId is required');
+    }
+
+    return this.oauthService.setDefaultProject(organizationId, body.projectId);
   }
 
   // ============================================================================

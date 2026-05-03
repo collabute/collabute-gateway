@@ -1,9 +1,25 @@
+jest.mock('@paralleldrive/cuid2', () => ({
+  createId: () => 'mock_id',
+}));
+
+jest.mock('@/context-graph/services/memory-injector.service', () => ({
+  MemoryInjectorService: class MemoryInjectorService {},
+}));
+
 import { McpRegistryService, McpScopeError } from './mcp-registry.service';
 import type { McpAuthContext } from './mcp.types';
 
 function createService(overrides?: {
   drizzle?: { db: { select: (...args: unknown[]) => unknown } };
-  permissions?: { hasPermission: (...args: unknown[]) => boolean };
+  permissions?: {
+    hasPermission: (...args: unknown[]) => boolean;
+    canUseIntegration?: (...args: unknown[]) => boolean | Promise<boolean>;
+  };
+  posthog?: {
+    isReady: (...args: unknown[]) => boolean | Promise<boolean>;
+    callAllowedTool: (...args: unknown[]) => unknown | Promise<unknown>;
+    getProjects: (...args: unknown[]) => unknown | Promise<unknown>;
+  };
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -22,6 +38,14 @@ function createService(overrides?: {
     overrides?.permissions ??
     ({
       hasPermission: () => false,
+      canUseIntegration: () => true,
+    } as const);
+  const posthog =
+    overrides?.posthog ??
+    ({
+      isReady: async () => false,
+      callAllowedTool: async () => ({}),
+      getProjects: async () => [],
     } as const);
 
   return new McpRegistryService(
@@ -31,6 +55,7 @@ function createService(overrides?: {
     permissions as never,
     {} as never,
     {} as never,
+    posthog as never,
   );
 }
 
@@ -51,6 +76,21 @@ describe('McpRegistryService meeting tools', () => {
     expect(tools).toContain('meeting.list_recent');
     expect(tools).toContain('meeting.get');
     expect(tools).toContain('meeting.get_transcript');
+  });
+
+  it('accepts transcript-ready meetings in the recent meeting status filter', () => {
+    const service = createService();
+    const tool = service
+      .listTools(['meeting:read'])
+      .tools.find((candidate) => candidate.name === 'meeting.list_recent');
+    const inputSchema = tool?.inputSchema as
+      | { properties?: { statuses?: { items?: { enum?: string[] } } } }
+      | undefined;
+    const statusesProperty = inputSchema?.properties?.statuses as
+      | { items?: { enum?: string[] } }
+      | undefined;
+
+    expect(statusesProperty?.items?.enum).toContain('TRANSCRIPT_READY');
   });
 
   it('hides meeting tools in tools/list when meeting:read is missing', () => {
@@ -155,5 +195,49 @@ describe('McpRegistryService meeting tools', () => {
     const toolText = (toolResource.contents as Array<{ text: string }>)[0]?.text;
     expect(toolText).toContain('meetingId');
     expect(toolText).toContain('meeting:read');
+  });
+});
+
+describe('McpRegistryService PostHog tools', () => {
+  it('hides PostHog tools when the user cannot use the integration', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => false,
+      },
+      posthog: {
+        isReady: async () => true,
+        callAllowedTool: async () => ({}),
+        getProjects: async () => [{ id: '305636', name: 'Collabute-Desktop' }],
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['posthog:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools.some((tool) => tool.startsWith('posthog.'))).toBe(false);
+  });
+
+  it('rejects PostHog tool execution when the user cannot use the integration', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => false,
+      },
+      posthog: {
+        isReady: async () => true,
+        callAllowedTool: async () => ({}),
+        getProjects: async () => [{ id: '305636', name: 'Collabute-Desktop' }],
+      },
+    });
+
+    await expect(
+      service.callTool({
+        name: 'posthog.list_projects',
+        args: {},
+        auth: auth(['posthog:read']),
+      }),
+    ).rejects.toThrow('You do not have access to posthog integration');
   });
 });
