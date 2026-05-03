@@ -3,7 +3,7 @@ CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS "meeting_search_chunks" (
   "id" text PRIMARY KEY NOT NULL,
   "meeting_id" text NOT NULL REFERENCES "meetings" ("id") ON DELETE CASCADE,
-  "organization_id" text NOT NULL REFERENCES "organizations" ("id") ON DELETE CASCADE,
+  "organization_id" text NOT NULL REFERENCES "organization" ("id") ON DELETE CASCADE,
   "transcription_id" text REFERENCES "transcriptions" ("id") ON DELETE CASCADE,
   "source" text NOT NULL,
   "text" text NOT NULL,
