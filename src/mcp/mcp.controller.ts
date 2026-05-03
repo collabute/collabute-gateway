@@ -207,7 +207,7 @@ export class McpController {
         // JSON-RPC notification: no response payload should be emitted.
         return undefined;
       case 'tools/list':
-        return this.success(id, this.registry.listTools(auth.scopes));
+        return this.success(id, await this.registry.listToolsForAuth(auth));
       case 'tools/call': {
         const parsed = toolsCallParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {

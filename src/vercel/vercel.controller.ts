@@ -27,7 +27,10 @@ export class VercelController {
 
   @Get('oauth/url')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
-  async getOAuthUrl(@CurrentUser() user: RequestUser): Promise<{ url: string }> {
+  async getOAuthUrl(
+    @CurrentUser() user: RequestUser,
+    @Query('returnTo') returnTo?: string,
+  ): Promise<{ url: string }> {
     const missing = this.oauthService.getMissingConfiguration();
     if (missing.length > 0) {
       const details = missing.length > 0 ? ` Missing: ${missing.join(', ')}` : '';
@@ -54,7 +57,9 @@ export class VercelController {
     }
 
     return {
-      url: this.oauthService.getInstallUrl(organizationId, user.id),
+      url: this.oauthService.getInstallUrl(organizationId, user.id, {
+        returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+      }),
     };
   }
 
@@ -74,17 +79,18 @@ export class VercelController {
     const parsed = VercelOAuthCallbackSchema.safeParse(query);
 
     if (!parsed.success) {
-      res.redirect(this.oauthService.resolveErrorRedirect('invalid_callback'));
+      const state = typeof query.state === 'string' ? query.state : undefined;
+      res.redirect(this.oauthService.resolveErrorRedirect('invalid_callback', state));
       return;
     }
 
     if (parsed.data.error) {
-      res.redirect(this.oauthService.resolveErrorRedirect(parsed.data.error));
+      res.redirect(this.oauthService.resolveErrorRedirect(parsed.data.error, parsed.data.state));
       return;
     }
 
     if (!parsed.data.code) {
-      res.redirect(this.oauthService.resolveErrorRedirect('missing_code'));
+      res.redirect(this.oauthService.resolveErrorRedirect('missing_code', parsed.data.state));
       return;
     }
 
@@ -128,7 +134,7 @@ export class VercelController {
       res.redirect(result.redirectUrl);
     } catch (error) {
       const message = this.toPublicCallbackError(error);
-      res.redirect(this.oauthService.resolveErrorRedirect(message));
+      res.redirect(this.oauthService.resolveErrorRedirect(message, parsed.data.state));
     }
   }
 

@@ -5,6 +5,8 @@ describe('GoogleOAuthService', () => {
     get: jest.fn((key: string) => {
       if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
       if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
+      if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
+      if (key === 'APP_URL') return 'https://api.collabute.com';
       return undefined;
     }),
   };
@@ -23,6 +25,42 @@ describe('GoogleOAuthService', () => {
     expect(scope).not.toContain('gmail');
     expect(scope).not.toContain('contacts');
     expect(scope).not.toContain('profile');
+  });
+
+  it('generates mobile auth URL with hosted callback and signed state', async () => {
+    const drizzleMock = { db: {} };
+    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const { url, state } = service.getMobileAuthUrl('user_123');
+    const params = new URL(url).searchParams;
+
+    expect(params.get('redirect_uri')).toBe('https://api.collabute.com/api/google-oauth/oauth/callback');
+    expect(params.get('state')).toBe(state);
+
+    jest.spyOn(service, 'exchangeCode').mockResolvedValue({
+      access_token: 'access-token',
+      refresh_token: 'refresh-token',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+    jest.spyOn(service, 'getUserInfo').mockResolvedValue({
+      email: 'calendar@example.com',
+      verified_email: true,
+    });
+    jest.spyOn(service, 'saveTokens').mockResolvedValue(undefined);
+
+    await expect(service.handleMobileCallback('auth-code', state)).resolves.toEqual({
+      email: 'calendar@example.com',
+    });
+    expect(service.exchangeCode).toHaveBeenCalledWith(
+      'auth-code',
+      'https://api.collabute.com/api/google-oauth/oauth/callback',
+    );
+    expect(service.saveTokens).toHaveBeenCalledWith(
+      'user_123',
+      expect.objectContaining({ access_token: 'access-token' }),
+      'calendar@example.com',
+    );
   });
 
   it('recovers missing email from Google and persists it during status check', async () => {

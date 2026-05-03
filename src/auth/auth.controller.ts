@@ -281,11 +281,7 @@ export class AuthController {
     return this.completeWorkOSLogin(request, response, 'mobile');
   }
 
-  private async beginWorkOSLogin(
-    request: Request,
-    response: Response,
-    client: ClientKind,
-  ) {
+  private async beginWorkOSLogin(request: Request, response: Response, client: ClientKind) {
     const flow = CLIENT_FLOWS[client];
     const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
     const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
@@ -315,8 +311,7 @@ export class AuthController {
       authUrl.searchParams.set('organization_id', organizationId);
     }
 
-    const mobilePkce =
-      client === 'mobile' ? this.extractMobilePkce(request) : undefined;
+    const mobilePkce = client === 'mobile' ? this.extractMobilePkce(request) : undefined;
     if (client === 'mobile' && !mobilePkce) {
       this.logger.warn('Mobile login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
@@ -339,11 +334,7 @@ export class AuthController {
     return response.redirect(authUrl.toString());
   }
 
-  private async completeWorkOSLogin(
-    request: Request,
-    response: Response,
-    client: ClientKind,
-  ) {
+  private async completeWorkOSLogin(request: Request, response: Response, client: ClientKind) {
     const flow = CLIENT_FLOWS[client];
     const { code, error, error_description } = request.query;
     const state = this.coerceQueryString(request.query.state);
@@ -371,8 +362,7 @@ export class AuthController {
         });
         return response.redirect(redirectUrl);
       }
-      const errorUrl =
-        `${flow.scheme}://auth/callback?error=no_code&message=No authorization code received`;
+      const errorUrl = `${flow.scheme}://auth/callback?error=no_code&message=No authorization code received`;
       return response.redirect(errorUrl);
     }
 
@@ -406,8 +396,7 @@ export class AuthController {
           });
           return response.redirect(redirectUrl);
         }
-        const errorUrl =
-          `${flow.scheme}://auth/callback?error=token_exchange_failed&message=Failed to authenticate`;
+        const errorUrl = `${flow.scheme}://auth/callback?error=token_exchange_failed&message=Failed to authenticate`;
         return response.redirect(errorUrl);
       }
 
@@ -582,8 +571,7 @@ export class AuthController {
         });
         return response.redirect(redirectUrl);
       }
-      const errorUrl =
-        `${flow.scheme}://auth/callback?error=callback_failed&message=Authentication callback failed`;
+      const errorUrl = `${flow.scheme}://auth/callback?error=callback_failed&message=Authentication callback failed`;
       return response.redirect(errorUrl);
     }
   }
@@ -737,7 +725,11 @@ export class AuthController {
     }
 
     // Spec: verifier must be 43-128 URL-safe chars.
-    if (codeVerifier.length < 43 || codeVerifier.length > 128 || !/^[A-Za-z0-9_\-.~]+$/.test(codeVerifier)) {
+    if (
+      codeVerifier.length < 43 ||
+      codeVerifier.length > 128 ||
+      !/^[A-Za-z0-9_\-.~]+$/.test(codeVerifier)
+    ) {
       return response.status(HttpStatus.BAD_REQUEST).json({
         error: 'Bad Request',
         message: 'code_verifier is malformed',
@@ -768,8 +760,7 @@ export class AuthController {
     const computedChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
     const expected = Buffer.from(record.codeChallenge, 'utf8');
     const actual = Buffer.from(computedChallenge, 'utf8');
-    const challengeMatches =
-      expected.length === actual.length && timingSafeEqual(expected, actual);
+    const challengeMatches = expected.length === actual.length && timingSafeEqual(expected, actual);
 
     // One-shot: delete before returning tokens so a replay cannot reuse the code.
     await this.drizzle.db
@@ -828,10 +819,30 @@ export class AuthController {
       });
 
       if (!tokenResponse.ok) {
-        this.logger.warn(`Token refresh failed: ${tokenResponse.status}`);
-        return response.status(HttpStatus.UNAUTHORIZED).json({
-          error: 'Unauthorized',
-          message: 'Refresh token is invalid or expired',
+        const errorBody = await tokenResponse.text().catch(() => '');
+        const invalidRefreshToken = this.isInvalidRefreshTokenResponse(
+          tokenResponse.status,
+          errorBody,
+        );
+        this.logger.warn(
+          `Token refresh failed: ${tokenResponse.status}${errorBody ? ` - ${errorBody}` : ''}`,
+        );
+
+        if (invalidRefreshToken) {
+          return response.status(HttpStatus.UNAUTHORIZED).json({
+            error: 'Unauthorized',
+            message: 'Refresh token is invalid or expired',
+          });
+        }
+
+        const retryableStatus =
+          tokenResponse.status === HttpStatus.TOO_MANY_REQUESTS
+            ? HttpStatus.TOO_MANY_REQUESTS
+            : HttpStatus.BAD_GATEWAY;
+
+        return response.status(retryableStatus).json({
+          error: 'Refresh temporarily unavailable',
+          message: 'Failed to refresh token; please retry',
         });
       }
 
@@ -865,6 +876,18 @@ export class AuthController {
         message: 'Failed to refresh token',
       });
     }
+  }
+
+  private isInvalidRefreshTokenResponse(status: number, errorBody: string): boolean {
+    if (status === HttpStatus.UNAUTHORIZED) return true;
+    if (status !== HttpStatus.BAD_REQUEST) return false;
+
+    const normalizedBody = errorBody.toLowerCase();
+    return (
+      normalizedBody.includes('invalid_grant') ||
+      normalizedBody.includes('refresh token') ||
+      normalizedBody.includes('expired')
+    );
   }
 
   private buildReAuthUrl(

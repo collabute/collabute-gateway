@@ -12,6 +12,7 @@ export interface OAuthState {
   userId: string;
   nonce: string;
   signature: string;
+  returnTo?: 'mobile';
 }
 
 export interface LinearOAuthTokenResponse {
@@ -42,12 +43,34 @@ export interface LinearViewerResponse {
   }>;
 }
 
+export interface LinearTeamsResponse {
+  data?: {
+    teams?: {
+      nodes?: Array<{
+        id: string;
+        name: string;
+        key: string;
+      }>;
+    };
+  };
+  errors?: Array<{
+    message: string;
+  }>;
+}
+
 export interface LinearWorkspaceStatus {
   isConnected: boolean;
   organizationName?: string;
   defaultTeamId?: string;
   defaultTeamName?: string;
   installedAt?: Date;
+}
+
+export interface LinearTeamResponse {
+  id: string;
+  teamId: string;
+  name: string;
+  key: string;
 }
 
 export interface AgentInstallationStatus {

@@ -46,6 +46,7 @@ export interface VercelOAuthState {
   appUrl?: string;
   timestamp: number;
   nonce: string;
+  returnTo?: 'mobile';
 }
 
 export interface VercelCallbackMetadata {

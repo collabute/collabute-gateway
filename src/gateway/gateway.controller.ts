@@ -35,7 +35,6 @@ export class GatewayController {
       /^\/api\/jira(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
       /^\/api\/vercel(?:\/|$)/i.test(path) ||
-      /^\/api\/suggestions(?:\/|$)/i.test(path) ||
       /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
       /^\/api\/tasks(?:\/|$)/i.test(path)
     );

@@ -90,7 +90,7 @@ describe('HttpProxyService', () => {
       }),
       text: jest.fn().mockResolvedValue(''),
     } as unknown as Response);
-    global.fetch = fetchMock as typeof fetch;
+    global.fetch = fetchMock as unknown as typeof fetch;
 
     await service.proxyRequest(context);
 
