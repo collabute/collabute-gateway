@@ -18,11 +18,15 @@ describe('WorkOSSessionValidatorService', () => {
         if (key === 'WORKOS_COOKIE_PASSWORD') return mockCookiePassword;
         if (key === 'WORKOS_CLIENT_ID') return 'client-test';
         if (key === 'WORKOS_API_KEY') return 'sk_test';
+        if (key === 'WORKOS_JWT_ISSUER') return undefined;
         return '';
       }),
+      isDevelopment: false,
     };
 
-    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
 
     mockLimit = jest.fn().mockResolvedValue([]);
 
@@ -226,6 +230,59 @@ describe('WorkOSSessionValidatorService', () => {
     });
   });
 
+  it('accepts a valid WorkOS bearer JWT from a configured custom issuer', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+    setWorkOSIssuers(service, ['https://auth.example.com']);
+
+    const mockUser = {
+      id: 'user-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: 'https://example.com/image.jpg',
+    };
+    mockLimit.mockResolvedValue([mockUser]);
+
+    const token = await signWorkOSToken(
+      privateKey,
+      {
+        sub: 'user-123',
+        org_id: 'org-123',
+      },
+      '5m',
+      'https://auth.example.com/',
+    );
+
+    const result = await service.validateSession(token);
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        id: 'user-123',
+        organizationId: 'org-123',
+      }),
+    );
+  });
+
+  it('rejects a validly signed WorkOS bearer JWT with an untrusted issuer', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+
+    const token = await signWorkOSToken(
+      privateKey,
+      {
+        sub: 'user-123',
+        org_id: 'org-123',
+      },
+      '5m',
+      'https://evil.example.com/',
+    );
+
+    const result = await service.validateSession(token);
+
+    expect(result).toBeNull();
+    expect(mockLimit).not.toHaveBeenCalled();
+  });
+
   it('should throw error if cookie password is too short', async () => {
     const mockConfigServiceShortPassword = {
       get: jest.fn(() => 'short'),
@@ -270,14 +327,21 @@ function setJwks(service: WorkOSSessionValidatorService, publicKey: KeyLike): vo
   });
 }
 
+function setWorkOSIssuers(service: WorkOSSessionValidatorService, issuers: string[]): void {
+  Object.defineProperty(service, 'workosIssuers', {
+    value: new Set(issuers.map((issuer) => issuer.replace(/\/+$/, ''))),
+  });
+}
+
 async function signWorkOSToken(
   privateKey: KeyLike,
   payload: Record<string, unknown>,
   expirationTime: string | number = '5m',
+  issuer = 'https://api.workos.com/',
 ): Promise<string> {
   return new SignJWT(payload)
     .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
-    .setIssuer('https://api.workos.com/')
+    .setIssuer(issuer)
     .setIssuedAt()
     .setExpirationTime(expirationTime)
     .sign(privateKey);

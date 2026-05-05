@@ -40,7 +40,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
   private readonly logger = new Logger(WorkOSSessionValidatorService.name);
   private readonly cookiePassword: Buffer;
   private readonly jwks: JWTVerifyGetKey;
-  private readonly workosIssuer = ['https://api.workos.com/', 'https://api.workos.com'];
+  private readonly workosIssuers: Set<string>;
 
   constructor(
     private readonly configService: ConfigService,
@@ -53,6 +53,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
     this.cookiePassword = Buffer.from(cookiePasswordEnv.slice(0, 32));
     const clientId = this.configService.get('WORKOS_CLIENT_ID');
     this.jwks = createRemoteJWKSet(new URL(`https://api.workos.com/sso/jwks/${clientId}`));
+    this.workosIssuers = this.resolveWorkOSIssuers();
   }
 
   async validateSession(token: string | undefined): Promise<SessionUser | null> {
@@ -96,9 +97,13 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       this.logger.debug(`Validating bearer token (first 30 chars): ${token.substring(0, 30)}...`);
 
       const { payload } = await jwtVerify(token, this.jwks, {
-        issuer: this.workosIssuer,
         algorithms: ['RS256'],
       });
+
+      if (!this.isTrustedIssuer(payload.iss)) {
+        this.logger.warn('Bearer token validation failed: unexpected "iss" claim value');
+        return null;
+      }
 
       if (!this.isWorkOSAccessTokenPayload(payload)) {
         this.logger.debug('Bearer token missing required WorkOS claims');
@@ -110,6 +115,42 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Bearer token validation failed: ${errorMessage}`);
       return null;
+    }
+  }
+
+  private resolveWorkOSIssuers(): Set<string> {
+    const configuredIssuer = this.configService.get('WORKOS_JWT_ISSUER');
+    const issuers = ['https://api.workos.com', configuredIssuer].filter(
+      (issuer): issuer is string => typeof issuer === 'string' && issuer.length > 0,
+    );
+
+    return new Set(issuers.map((issuer) => this.normalizeIssuer(issuer)));
+  }
+
+  private normalizeIssuer(issuer: string): string {
+    return issuer.replace(/\/+$/, '');
+  }
+
+  private isTrustedIssuer(issuer: unknown): issuer is string {
+    if (typeof issuer !== 'string' || issuer.length === 0) return false;
+
+    const normalizedIssuer = this.normalizeIssuer(issuer);
+    if (this.workosIssuers.has(normalizedIssuer)) return true;
+
+    try {
+      const parsed = new URL(issuer);
+      if (parsed.protocol !== 'https:') return false;
+
+      if (parsed.hostname.endsWith('.authkit.app')) {
+        return true;
+      }
+
+      // WorkOS documents custom AuthKit domains as valid token issuers. In local
+      // development, trust any HTTPS issuer only after the token signature has
+      // already verified against the WorkOS JWKS for this client.
+      return this.configService.isDevelopment;
+    } catch {
+      return false;
     }
   }
 
@@ -137,7 +178,8 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       .limit(1);
 
     const organizationId =
-      payload.org_id ?? (await this.fetchUserOrganization(payload.sub, this.configService.get('WORKOS_API_KEY')));
+      payload.org_id ??
+      (await this.fetchUserOrganization(payload.sub, this.configService.get('WORKOS_API_KEY')));
 
     if (dbUser) {
       return {
