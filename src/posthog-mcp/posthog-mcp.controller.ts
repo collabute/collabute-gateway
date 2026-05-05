@@ -38,8 +38,7 @@ export class PosthogMcpController {
       return { url: await this.posthog.getOAuthUrl(organizationId, user.id) };
     } catch (error) {
       this.logger.error(
-        `Failed to start PostHog OAuth for org ${organizationId}: ${String(error)}`,
-        error instanceof Error ? error.stack : undefined,
+        `Failed to start PostHog OAuth for org ${organizationId}: ${this.describeError(error)}`,
       );
       throw new InternalServerErrorException(
         'Failed to start PostHog connection. Please try again.',
@@ -141,5 +140,34 @@ export class PosthogMcpController {
   private userRole(user: RequestUser): 'member' | 'admin' | 'owner' {
     const role = user.membership?.role;
     return role === 'owner' || role === 'admin' ? role : 'member';
+  }
+
+  private describeError(error: unknown): string {
+    const parts: string[] = [];
+    let current: unknown = error;
+    let depth = 0;
+
+    while (current && depth < 5) {
+      const err = current as {
+        code?: unknown;
+        constraint?: unknown;
+        detail?: unknown;
+        message?: unknown;
+        cause?: unknown;
+      };
+
+      if (typeof err.code === 'string') parts.push(`code=${err.code}`);
+      if (typeof err.constraint === 'string') parts.push(`constraint=${err.constraint}`);
+      if (typeof err.detail === 'string') parts.push(`detail=${err.detail}`);
+
+      current = err.cause;
+      depth += 1;
+    }
+
+    if (parts.length > 0) {
+      return parts.join(' ');
+    }
+
+    return error instanceof Error ? error.message : 'Unknown error';
   }
 }

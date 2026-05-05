@@ -77,7 +77,7 @@ export class FeedbackAiService {
 
     try {
       const { output } = await generateText({
-        model: this.aiService.getLanguageModel(FEEDBACK_EXTRACTION_MODEL, {
+        model: await this.aiService.getLanguageModel(FEEDBACK_EXTRACTION_MODEL, {
           traceId: `feedback_extract_${dto.organizationId}_${Date.now()}`,
           groups: { organization: dto.organizationId },
           privacyMode: true,

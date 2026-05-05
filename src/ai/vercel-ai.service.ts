@@ -1,9 +1,15 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
 import { createGateway, generateText, Output } from 'ai';
-import { withTracing } from '@posthog/ai';
 import { PostHog } from 'posthog-node';
 import type { ZodSchema } from 'zod';
+
+type PosthogAiModule = typeof import('@posthog/ai');
+type WithPosthogTracing = PosthogAiModule['withTracing'];
+
+const importPosthogAi = new Function('specifier', 'return import(specifier)') as (
+  specifier: '@posthog/ai',
+) => Promise<PosthogAiModule>;
 
 export interface GenerateTextRequest {
   model: string;
@@ -29,6 +35,7 @@ export class VercelAiService implements OnModuleDestroy {
   private readonly logger = new Logger(VercelAiService.name);
   private readonly gateway: ReturnType<typeof createGateway> | null;
   private readonly posthogClient: PostHog | null;
+  private posthogTracing: Promise<WithPosthogTracing | null> | null = null;
 
   constructor(private readonly configService: ConfigService) {
     const apiKey = this.configService.get('AI_GATEWAY_API_KEY');
@@ -46,8 +53,26 @@ export class VercelAiService implements OnModuleDestroy {
     this.posthogClient = posthogApiKey ? new PostHog(posthogApiKey, { host: posthogHost }) : null;
   }
 
-  private withPosthogTracing<TModel>(model: TModel, analytics?: LlmAnalyticsContext): TModel {
+  private async getPosthogTracing(): Promise<WithPosthogTracing | null> {
+    if (!this.posthogClient) return null;
+    if (!this.posthogTracing) {
+      this.posthogTracing = importPosthogAi('@posthog/ai')
+        .then((module) => module.withTracing)
+        .catch((error) => {
+          this.logger.warn(`PostHog AI tracing unavailable: ${String(error)}`);
+          return null;
+        });
+    }
+    return this.posthogTracing;
+  }
+
+  private async withPosthogTracing<TModel>(
+    model: TModel,
+    analytics?: LlmAnalyticsContext,
+  ): Promise<TModel> {
     if (!this.posthogClient) return model;
+    const withTracing = await this.getPosthogTracing();
+    if (!withTracing) return model;
     this.identifyForTracing(analytics);
     return withTracing(model as Parameters<typeof withTracing>[0], this.posthogClient, {
       posthogDistinctId: analytics?.distinctId,
@@ -58,10 +83,10 @@ export class VercelAiService implements OnModuleDestroy {
     }) as unknown as TModel;
   }
 
-  getLanguageModel(
+  async getLanguageModel(
     modelId: string,
     analytics?: LlmAnalyticsContext,
-  ): ReturnType<ReturnType<typeof createGateway>['languageModel']> {
+  ): Promise<ReturnType<ReturnType<typeof createGateway>['languageModel']>> {
     if (!this.gateway) {
       throw new Error('AI Gateway not configured');
     }
@@ -114,7 +139,7 @@ export class VercelAiService implements OnModuleDestroy {
       throw new Error('AI Gateway not configured');
     }
 
-    const model = this.getLanguageModel(request.model, request.analytics);
+    const model = await this.getLanguageModel(request.model, request.analytics);
 
     const { text } = await generateText({
       model,
@@ -136,7 +161,7 @@ export class VercelAiService implements OnModuleDestroy {
       throw new Error('AI Gateway not configured');
     }
 
-    const model = this.getLanguageModel(request.model, request.analytics);
+    const model = await this.getLanguageModel(request.model, request.analytics);
 
     const { output } = await generateText({
       model,
