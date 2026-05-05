@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'bun:test';
+import type { DbMigration, LocalMigration } from './check-migrations-against-db';
+import { analyzeMigrationState } from './check-migrations-against-db';
+
+const local = (tag: string, when: number, hash = `${tag}-hash`): LocalMigration => ({
+  idx: Number(tag.slice(0, 4)),
+  when,
+  tag,
+  filePath: `drizzle/${tag}.sql`,
+  hash,
+});
+
+const db = (createdAt: number, hash: string, id = createdAt): DbMigration => ({
+  id,
+  createdAt,
+  hash,
+});
+
+describe('analyzeMigrationState', () => {
+  it('passes when every migration up to the DB head is recorded with matching hashes', () => {
+    const migrations = [local('0001_init', 100), local('0002_next', 200)];
+    const result = analyzeMigrationState(
+      migrations,
+      [db(100, '0001_init-hash'), db(200, '0002_next-hash')],
+      'pre',
+    );
+
+    expect(result).toEqual({ ok: true, errors: [] });
+  });
+
+  it('fails when an older local migration is missing behind the DB head', () => {
+    const migrations = [local('0001_init', 100), local('0002_missing', 200), local('0003_head', 300)];
+    const result = analyzeMigrationState(
+      migrations,
+      [db(100, '0001_init-hash'), db(300, '0003_head-hash')],
+      'pre',
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]).toContain('0002_missing is older than current DB head');
+  });
+
+  it('allows a future local migration to be missing before migrate runs', () => {
+    const migrations = [local('0001_init', 100), local('0002_future', 200)];
+    const result = analyzeMigrationState(migrations, [db(100, '0001_init-hash')], 'pre');
+
+    expect(result).toEqual({ ok: true, errors: [] });
+  });
+
+  it('requires future migrations to be recorded after migrate runs', () => {
+    const migrations = [local('0001_init', 100), local('0002_future', 200)];
+    const result = analyzeMigrationState(migrations, [db(100, '0001_init-hash')], 'post');
+
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain('0002_future was not recorded after migration completed.');
+  });
+
+  it('fails on hash mismatches', () => {
+    const migrations = [local('0001_init', 100, 'local-hash')];
+    const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre');
+
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]).toContain('has hash local-hash, but DB recorded db-hash');
+  });
+
+  it('fails on duplicate local timestamps', () => {
+    const migrations = [local('0001_init', 100), local('0002_duplicate', 100)];
+    const result = analyzeMigrationState(migrations, [], 'pre');
+
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain('Duplicate local migration when: 100.');
+  });
+});

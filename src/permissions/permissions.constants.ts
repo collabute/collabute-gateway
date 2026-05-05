@@ -146,6 +146,7 @@ export const IntegrationType = {
   GOOGLE_CALENDAR: 'google_calendar',
   GMAIL: 'gmail',
   VERCEL: 'vercel',
+  GITHUB: 'github',
   POSTHOG: 'posthog',
 } as const;
 
@@ -164,6 +165,7 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.GOOGLE_CALENDAR]: 'user',
   [IntegrationType.GMAIL]: 'user',
   [IntegrationType.VERCEL]: 'org',
+  [IntegrationType.GITHUB]: 'org',
   [IntegrationType.POSTHOG]: 'org',
 } as const;
 

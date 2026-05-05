@@ -20,7 +20,9 @@ export const AGENT_TOKEN_SCOPES = [
   'linear:read',
   'jira:read',
   'slack:read',
+  'calendar:read',
   'vercel:read',
+  'github:read',
   'posthog:read',
   'write:propose',
 ] as const;

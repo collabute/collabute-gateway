@@ -10,6 +10,7 @@ import { McpOAuthController } from './mcp-oauth.controller';
 import { McpOAuthCompatController } from './mcp-oauth-compat.controller';
 import { McpWellKnownController } from './mcp-well-known.controller';
 import { InternalMcpController } from './internal-mcp.controller';
+import { McpProviderIntegrationsController } from './mcp-provider-integrations.controller';
 import { McpRegistryService } from './mcp-registry.service';
 import { McpAuthGuard } from './mcp-auth.guard';
 import { McpAuditService } from './mcp-audit.service';
@@ -32,6 +33,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     McpOAuthCompatController,
     McpWellKnownController,
     InternalMcpController,
+    McpProviderIntegrationsController,
   ],
   providers: [
     McpRegistryService,

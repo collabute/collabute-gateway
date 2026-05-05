@@ -20,6 +20,9 @@ function createService(overrides?: {
     callAllowedTool: (...args: unknown[]) => unknown | Promise<unknown>;
     getProjects: (...args: unknown[]) => unknown | Promise<unknown>;
   };
+  vercel?: {
+    getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
+  };
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -47,13 +50,18 @@ function createService(overrides?: {
       callAllowedTool: async () => ({}),
       getProjects: async () => [],
     } as const);
+  const vercel =
+    overrides?.vercel ??
+    ({
+      getStatus: async () => ({ isConnected: false }),
+    } as const);
 
   return new McpRegistryService(
     {} as never,
     {} as never,
     drizzle as never,
     permissions as never,
-    {} as never,
+    vercel as never,
     {} as never,
     posthog as never,
   );
@@ -239,5 +247,43 @@ describe('McpRegistryService PostHog tools', () => {
         auth: auth(['posthog:read']),
       }),
     ).rejects.toThrow('You do not have access to posthog integration');
+  });
+});
+
+describe('McpRegistryService integration tool filtering', () => {
+  it('hides Vercel tools when the provider is not connected', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      vercel: {
+        getStatus: async () => ({ isConnected: false }),
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['vercel:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools.some((tool) => tool.startsWith('vercel.'))).toBe(false);
+  });
+
+  it('keeps Vercel tools when the provider is connected and allowed', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      vercel: {
+        getStatus: async () => ({ isConnected: true }),
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['vercel:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools).toEqual(expect.arrayContaining(['vercel.list_projects']));
   });
 });

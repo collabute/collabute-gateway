@@ -88,7 +88,7 @@ export class RecommendationsAiService {
 
     try {
       const { output } = await generateText({
-        model: this.aiService.getLanguageModel(RECOMMENDATION_MODEL, {
+        model: await this.aiService.getLanguageModel(RECOMMENDATION_MODEL, {
           traceId: `recommendations_${dto.organizationId}_${Date.now()}`,
           groups: { organization: dto.organizationId },
           privacyMode: true,

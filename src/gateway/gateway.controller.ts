@@ -1,6 +1,6 @@
 import { Controller, All, Req, Res, Inject, Logger, ForbiddenException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
-import { v4 as uuidv4 } from 'uuid';
 import { BACKEND_PROXY, type IBackendProxy } from '@/proxy/interfaces/backend-proxy.interface';
 import { PermissionsService } from '@/permissions/permissions.service';
 import type { RequestUser } from '@/session/types';
@@ -54,7 +54,9 @@ export class GatewayController {
   private isAiUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
     return (
-      /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path) || /^\/api\/tasks\/([^/]+\/)?ai\/stream$/i.test(path)
+      /^\/api\/chat\/stream$/i.test(path) ||
+      /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path) ||
+      /^\/api\/tasks\/([^/]+\/)?ai\/stream$/i.test(path)
     );
   }
 
@@ -64,7 +66,7 @@ export class GatewayController {
 
   @All('*')
   async handleRequest(@Req() request: Request, @Res() response: Response): Promise<void> {
-    const requestId = (request.headers['x-request-id'] as string) || uuidv4();
+    const requestId = (request.headers['x-request-id'] as string) || randomUUID();
     const user = request.user as RequestUser | undefined;
     const hasInternalAuth = Boolean(request.headers['x-internal-key']);
 
@@ -85,17 +87,14 @@ export class GatewayController {
       if (!isExempt) {
         entitlement = await this.entitlementService.getEntitlement(organizationId);
 
-        if (
-          this.isPremiumPath(path) &&
-          !entitlement.gates.canUsePremiumIntegrations
-        ) {
-            this.throwSubscriptionForbidden(
-              entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN',
-              entitlement.gates.reason === 'PAST_DUE'
-                ? 'Your workspace billing is past due. Update payment to keep using premium integrations.'
-                : 'This feature requires a paid plan. Upgrade to Teams to continue.',
-            );
-          }
+        if (this.isPremiumPath(path) && !entitlement.gates.canUsePremiumIntegrations) {
+          this.throwSubscriptionForbidden(
+            entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN',
+            entitlement.gates.reason === 'PAST_DUE'
+              ? 'Your workspace billing is past due. Update payment to keep using premium integrations.'
+              : 'This feature requires a paid plan. Upgrade to Teams to continue.',
+          );
+        }
 
         if (this.isMeetingUsagePath(method, path) && !entitlement.gates.canRecord) {
           this.throwSubscriptionForbidden(
