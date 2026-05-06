@@ -1,4 +1,17 @@
-ALTER TYPE "public"."MeetingStatus" ADD VALUE 'TRANSCRIPT_READY' BEFORE 'COMPLETED';--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_enum e
+    JOIN pg_type t ON t.oid = e.enumtypid
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'public'
+      AND t.typname = 'MeetingStatus'
+      AND e.enumlabel = 'TRANSCRIPT_READY'
+  ) THEN
+    ALTER TYPE "public"."MeetingStatus" ADD VALUE 'TRANSCRIPT_READY' BEFORE 'COMPLETED';
+  END IF;
+END $$;--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "posthog_mcp_oauth_states" (
 	"id" text PRIMARY KEY NOT NULL,
 	"state_hash" text NOT NULL,
@@ -43,18 +56,18 @@ CREATE TABLE IF NOT EXISTS "website_signup_records" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "verification" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
-DROP TABLE "verification" CASCADE;--> statement-breakpoint
-DROP INDEX "activity_log_org_id_idx";--> statement-breakpoint
-DROP INDEX "org_integration_org_id_idx";--> statement-breakpoint
-DROP INDEX "org_settings_org_id_idx";--> statement-breakpoint
-DROP INDEX "meeting_conversations_meeting_id_idx";--> statement-breakpoint
-DROP INDEX "external_tasks_org_id_idx";--> statement-breakpoint
-DROP INDEX "task_conversations_task_id_idx";--> statement-breakpoint
-DROP INDEX "folders_user_id_idx";--> statement-breakpoint
-DROP INDEX "user_notifications_user_id_idx";--> statement-breakpoint
-DROP INDEX "agent_preference_userId_idx";--> statement-breakpoint
-DROP INDEX "vercel_installations_org_idx";--> statement-breakpoint
+ALTER TABLE IF EXISTS "verification" DISABLE ROW LEVEL SECURITY;--> statement-breakpoint
+DROP TABLE IF EXISTS "verification" CASCADE;--> statement-breakpoint
+DROP INDEX IF EXISTS "activity_log_org_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "org_integration_org_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "org_settings_org_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "meeting_conversations_meeting_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "external_tasks_org_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "task_conversations_task_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "folders_user_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "user_notifications_user_id_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "agent_preference_userId_idx";--> statement-breakpoint
+DROP INDEX IF EXISTS "vercel_installations_org_idx";--> statement-breakpoint
 DO $$
 BEGIN
   IF NOT EXISTS (
