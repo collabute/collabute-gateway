@@ -89,7 +89,6 @@ export const suggestionStatusEnum = pgEnum('SuggestionStatus', [
 
 // User inbox notification types
 export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
-  'SUGGESTION_CREATED',
   'TASK_APPROVED',
   'TASK_UPDATED',
   'TASK_CREATED',
