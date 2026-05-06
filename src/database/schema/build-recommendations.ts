@@ -74,7 +74,6 @@ export const buildRecommendations = pgTable(
     rejectedByUserId: text('rejected_by_user_id'),
     rejectionReason: text('rejection_reason'),
     relatedTaskId: text('related_task_id'), // If converted to task
-    relatedSuggestionId: text('related_suggestion_id'), // Link to task suggestion
 
     // Roadmap placement
     roadmapQuarter: text('roadmap_quarter'), // 'Q1 2026', etc.

@@ -47,7 +47,6 @@ export const createNotificationSchema = z.object({
   userId: z.string(),
   organizationId: z.string(),
   type: z.enum([
-    'SUGGESTION_CREATED',
     'TASK_APPROVED',
     'TASK_UPDATED',
     'TASK_CREATED',
@@ -57,7 +56,7 @@ export const createNotificationSchema = z.object({
   ]),
   title: z.string(),
   description: z.string().optional(),
-  sourceType: z.enum(['MEETING', 'SUGGESTION', 'EXTERNAL_TASK', 'SYSTEM']).optional(),
+  sourceType: z.enum(['MEETING', 'EXTERNAL_TASK', 'SYSTEM']).optional(),
   sourceId: z.string().optional(),
   actionUrl: z.string().optional(),
   metadata: z.record(z.unknown()).optional(),

@@ -10,7 +10,7 @@ describe('StaticRouteRegistryService', () => {
       get: jest.fn((key: string) => {
         if (key === 'BACKEND_URL') return 'http://localhost:3000';
         if (key === 'BACKEND_TIMEOUT') return 30000;
-        return '';
+        return undefined;
       }),
     };
 
@@ -90,6 +90,12 @@ describe('StaticRouteRegistryService', () => {
 
     it('should return websocket handler type for meeting service', () => {
       const match = service.getRouteMatch('/ws/meetings/123');
+      expect(match.handlerType).toBe('websocket');
+      expect(match.service).toBe('meeting');
+    });
+
+    it('should route Socket.IO upgrade paths to the meeting websocket proxy', () => {
+      const match = service.getRouteMatch('/socket.io/?EIO=4&transport=websocket');
       expect(match.handlerType).toBe('websocket');
       expect(match.service).toBe('meeting');
     });

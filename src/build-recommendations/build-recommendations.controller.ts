@@ -7,7 +7,6 @@ import {
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/session/types';
 import { BuildRecommendationsService } from './build-recommendations.service';
-import { TaskServiceClient } from '@/common/clients/task-service.client';
 import type {
   RecommendationPriority,
   RecommendationStatus,
@@ -32,7 +31,6 @@ class RejectRecommendationDto {
 export class BuildRecommendationsController {
   constructor(
     private readonly recommendationsService: BuildRecommendationsService,
-    private readonly taskServiceClient: TaskServiceClient,
     private readonly analytics: PosthogAnalyticsService,
   ) {}
 
@@ -101,36 +99,13 @@ export class BuildRecommendationsController {
     }
     const recommendation = await this.recommendationsService.approve(id, organizationId, user.id);
 
-    // If dto.createTask is true, call task service to create task
-    if (dto.createTask) {
-      try {
-        const result = await this.taskServiceClient.createTaskFromRecommendation({
-          recommendationId: id,
-          organizationId,
-          userId: user.id,
-        });
-
-        // Link the recommendation to the created task suggestion
-        if (result.suggestionId) {
-          await this.recommendationsService.linkToTask(
-            id,
-            result.suggestionId,
-            result.suggestionId,
-          );
-        }
-      } catch (error) {
-        // Log error but don't fail the approval
-        console.error('Failed to create task from recommendation:', error);
-      }
-    }
-
     trackGatewayEvent(this.analytics, {
       event: GATEWAY_ANALYTICS_EVENTS.RECOMMENDATION_ACCEPTED,
       distinctId: user.id,
       organizationId,
       properties: {
         recommendationId: id,
-        createTask: Boolean(dto.createTask),
+        createTaskRequested: Boolean(dto.createTask),
         recommendationType: recommendation.recommendationType,
       },
     });

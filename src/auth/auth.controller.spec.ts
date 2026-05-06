@@ -1,34 +1,48 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import type { Request, Response } from 'express';
-import { AuthController } from './auth.controller';
-import { ConfigService } from '@/config/config.service';
-import { DrizzleService } from '@/database/drizzle.service';
-import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
-import { OnboardingService } from '@/onboarding/onboarding.service';
+import { Test, TestingModule } from "@nestjs/testing";
+import type { Request, Response } from "express";
+import { AuthController } from "./auth.controller";
+import { ConfigService } from "@/config/config.service";
+import { DrizzleService } from "@/database/drizzle.service";
+import { JITProvisioningService } from "@/session/services/jit-provisioning.service";
+import { OnboardingService } from "@/onboarding/onboarding.service";
 
 function createJwt(payload: Record<string, unknown>): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const header = Buffer.from(
+    JSON.stringify({ alg: "HS256", typ: "JWT" }),
+  ).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   return `${header}.${body}.signature`;
 }
 
-function encodeLoginState(payload: Record<string, unknown>): string {
-  return Buffer.from(JSON.stringify(payload)).toString('base64url');
+const TEST_CODE_CHALLENGE = "A".repeat(43);
+const TEST_CLIENT_STATE = "s".repeat(32);
+
+function encodeState(payload: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
 
-const validMobileChallenge = 'a'.repeat(43);
-const validMobileState = 'b'.repeat(22);
+function encodeLoginState(payload: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(payload)).toString("base64url");
+}
 
-describe('AuthController (desktop org assignment)', () => {
+const validMobileChallenge = "a".repeat(43);
+const validMobileState = "b".repeat(22);
+
+describe("AuthController (desktop org assignment)", () => {
   let controller: AuthController;
+  let dbMock: {
+    insert: jest.Mock;
+    select: jest.Mock;
+    delete: jest.Mock;
+  };
 
   const configServiceMock = {
     get: jest.fn((key: string) => {
-      if (key === 'WORKOS_API_KEY') return 'test-api-key';
-      if (key === 'WORKOS_CLIENT_ID') return 'test-client-id';
-      if (key === 'APP_URL') return 'http://localhost:8080';
-      if (key === 'LANDING_URL') return 'https://collabute.ai';
-      return '';
+      if (key === "WORKOS_API_KEY") return "test-api-key";
+      if (key === "WORKOS_CLIENT_ID") return "test-client-id";
+      if (key === "APP_URL") return "http://localhost:8080";
+      if (key === "LANDING_URL") return "https://collabute.ai";
+      return "";
     }),
     isProduction: false,
   };
@@ -44,12 +58,19 @@ describe('AuthController (desktop org assignment)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    dbMock = {
+      insert: jest
+        .fn()
+        .mockReturnValue({ values: jest.fn().mockResolvedValue(undefined) }),
+      select: jest.fn(),
+      delete: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AuthController],
       providers: [
         { provide: ConfigService, useValue: configServiceMock },
-        { provide: DrizzleService, useValue: { db: {} } },
+        { provide: DrizzleService, useValue: { db: dbMock } },
         { provide: JITProvisioningService, useValue: jitProvisioningMock },
         { provide: OnboardingService, useValue: onboardingServiceMock },
       ],
@@ -63,17 +84,17 @@ describe('AuthController (desktop org assignment)', () => {
     };
   });
 
-  it('re-authenticates with organization_id when domain auto-join adds org after token issuance', async () => {
-    const accessToken = createJwt({ sub: 'workos-user-1' });
+  it("re-authenticates with organization_id when domain auto-join adds org after token issuance", async () => {
+    const accessToken = createJwt({ sub: "workos-user-1" });
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         access_token: accessToken,
         user: {
-          id: 'workos-user-1',
-          email: 'teammate@acme.com',
-          first_name: 'Teammate',
-          last_name: 'One',
+          id: "workos-user-1",
+          email: "teammate@acme.com",
+          first_name: "Teammate",
+          last_name: "One",
         },
       }),
     });
@@ -90,12 +111,12 @@ describe('AuthController (desktop org assignment)', () => {
     ).workos.userManagement.listOrganizationMemberships = listMembershipsMock;
 
     onboardingServiceMock.tryAddUserToOrgByDomain.mockResolvedValue({
-      organizationId: 'org-domain-acme',
-      organizationName: 'Acme',
+      organizationId: "org-domain-acme",
+      organizationName: "Acme",
     });
 
     const request = {
-      query: { code: 'desktop-auth-code' },
+      query: { code: "desktop-auth-code" },
     } as unknown as Request;
 
     const redirectMock = jest.fn();
@@ -105,19 +126,22 @@ describe('AuthController (desktop org assignment)', () => {
 
     await controller.desktopCallback(request, response);
 
-    expect(onboardingServiceMock.tryAddUserToOrgByDomain).toHaveBeenCalledWith('workos-user-1', {
-      email: 'teammate@acme.com',
-      name: 'Teammate One',
-      image: null,
-    });
+    expect(onboardingServiceMock.tryAddUserToOrgByDomain).toHaveBeenCalledWith(
+      "workos-user-1",
+      {
+        email: "teammate@acme.com",
+        name: "Teammate One",
+        image: null,
+      },
+    );
     expect(redirectMock).toHaveBeenCalledWith(
-      'http://localhost:8080/api/auth/desktop/login?organization_id=org-domain-acme',
+      "http://localhost:8080/api/auth/desktop/login?organization_id=org-domain-acme",
     );
   });
 
-  it('maps /api/auth/login redirect param to desktop login return_to', async () => {
+  it("maps /api/auth/login redirect param to desktop login return_to", async () => {
     const request = {
-      query: { redirect: 'https://collabute.ai/share/abc123' },
+      query: { redirect: "https://collabute.ai/share/abc123" },
     } as unknown as Request;
 
     const redirectMock = jest.fn();
@@ -128,21 +152,21 @@ describe('AuthController (desktop org assignment)', () => {
     await controller.login(request, response);
 
     expect(redirectMock).toHaveBeenCalledWith(
-      '/api/auth/desktop/login?return_to=https%3A%2F%2Fcollabute.ai%2Fshare%2Fabc123',
+      "/api/auth/desktop/login?return_to=https%3A%2F%2Fcollabute.ai%2Fshare%2Fabc123",
     );
   });
 
-  it('sets wos-session cookie and redirects back to return_to during browser callback flow', async () => {
-    const accessToken = createJwt({ sub: 'workos-user-3', org_id: 'org-web' });
+  it("sets wos-session cookie and redirects back to return_to during browser callback flow", async () => {
+    const accessToken = createJwt({ sub: "workos-user-3", org_id: "org-web" });
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         access_token: accessToken,
         user: {
-          id: 'workos-user-3',
-          email: 'web@acme.com',
-          first_name: 'Web',
-          last_name: 'User',
+          id: "workos-user-3",
+          email: "web@acme.com",
+          first_name: "Web",
+          last_name: "User",
         },
       }),
     });
@@ -151,7 +175,9 @@ describe('AuthController (desktop org assignment)', () => {
     const membershipsApiMock = {
       autoPagination: jest
         .fn()
-        .mockResolvedValue([{ organizationId: 'org-web', organizationName: 'Web Org' }]),
+        .mockResolvedValue([
+          { organizationId: "org-web", organizationName: "Web Org" },
+        ]),
     };
     const listMembershipsMock = jest.fn().mockResolvedValue(membershipsApiMock);
     (
@@ -165,23 +191,29 @@ describe('AuthController (desktop org assignment)', () => {
         userId: string,
         organizationId: string | null,
         userInfo?: { email: string; name: string | null; image: string | null },
-      ) => Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }>;
+      ) => Promise<{
+        needsOnboarding: boolean;
+        needsPersonalOnboarding: boolean;
+      }>;
     };
     jest
-      .spyOn(controllerWithPrivateMethods, 'checkOnboardingStatus')
-      .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
+      .spyOn(controllerWithPrivateMethods, "checkOnboardingStatus")
+      .mockResolvedValue({
+        needsOnboarding: false,
+        needsPersonalOnboarding: false,
+      });
 
-    const state = Buffer.from(
-      JSON.stringify({ return_to: '/api/mcp/oauth/authorize?client_id=abc' }),
-    ).toString('base64url');
+    const state = encodeState({
+      return_to: "/api/mcp/oauth/authorize?client_id=abc",
+    });
 
     const request = {
-      query: { code: 'desktop-auth-code', state },
+      query: { code: "desktop-auth-code", state },
       headers: {},
       get: jest.fn((name: string) =>
-        name.toLowerCase() === 'host' ? 'localhost:8080' : undefined,
+        name.toLowerCase() === "host" ? "localhost:8080" : undefined,
       ),
-      protocol: 'http',
+      protocol: "http",
     } as unknown as Request;
 
     const redirectMock = jest.fn();
@@ -194,27 +226,32 @@ describe('AuthController (desktop org assignment)', () => {
     await controller.desktopCallback(request, response);
 
     expect(cookieMock).toHaveBeenCalledWith(
-      'wos-session',
+      "wos-session",
       accessToken,
       expect.objectContaining({
         httpOnly: true,
-        sameSite: 'lax',
+        sameSite: "lax",
       }),
     );
-    expect(redirectMock).toHaveBeenCalledWith('/api/mcp/oauth/authorize?client_id=abc');
+    expect(redirectMock).toHaveBeenCalledWith(
+      "/api/mcp/oauth/authorize?client_id=abc",
+    );
   });
 
-  it('keeps existing memberships as source of truth and skips domain auto-join', async () => {
-    const accessToken = createJwt({ sub: 'workos-user-2', org_id: 'org-existing' });
+  it("keeps existing memberships as source of truth and skips domain auto-join", async () => {
+    const accessToken = createJwt({
+      sub: "workos-user-2",
+      org_id: "org-existing",
+    });
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         access_token: accessToken,
         user: {
-          id: 'workos-user-2',
-          email: 'user@acme.com',
-          first_name: 'Existing',
-          last_name: 'Member',
+          id: "workos-user-2",
+          email: "user@acme.com",
+          first_name: "Existing",
+          last_name: "Member",
         },
       }),
     });
@@ -223,7 +260,9 @@ describe('AuthController (desktop org assignment)', () => {
     const membershipsApiMock = {
       autoPagination: jest
         .fn()
-        .mockResolvedValue([{ organizationId: 'org-existing', organizationName: 'Existing Org' }]),
+        .mockResolvedValue([
+          { organizationId: "org-existing", organizationName: "Existing Org" },
+        ]),
     };
     const listMembershipsMock = jest.fn().mockResolvedValue(membershipsApiMock);
     (
@@ -237,14 +276,27 @@ describe('AuthController (desktop org assignment)', () => {
         userId: string,
         organizationId: string | null,
         userInfo?: { email: string; name: string | null; image: string | null },
-      ) => Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }>;
+      ) => Promise<{
+        needsOnboarding: boolean;
+        needsPersonalOnboarding: boolean;
+      }>;
     };
     const checkOnboardingStatusMock = jest
-      .spyOn(controllerWithPrivateMethods, 'checkOnboardingStatus')
-      .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
+      .spyOn(controllerWithPrivateMethods, "checkOnboardingStatus")
+      .mockResolvedValue({
+        needsOnboarding: false,
+        needsPersonalOnboarding: false,
+      });
 
     const request = {
-      query: { code: 'desktop-auth-code' },
+      query: {
+        code: "desktop-auth-code",
+        state: encodeState({
+          code_challenge: TEST_CODE_CHALLENGE,
+          code_challenge_method: "S256",
+          desktop_state: TEST_CLIENT_STATE,
+        }),
+      },
     } as unknown as Request;
 
     const redirectMock = jest.fn();
@@ -254,21 +306,28 @@ describe('AuthController (desktop org assignment)', () => {
 
     await controller.desktopCallback(request, response);
 
-    expect(onboardingServiceMock.tryAddUserToOrgByDomain).not.toHaveBeenCalled();
+    expect(
+      onboardingServiceMock.tryAddUserToOrgByDomain,
+    ).not.toHaveBeenCalled();
     expect(checkOnboardingStatusMock).toHaveBeenCalledWith(
-      'workos-user-2',
-      'org-existing',
-      expect.objectContaining({ email: 'user@acme.com' }),
+      "workos-user-2",
+      "org-existing",
+      expect.objectContaining({ email: "user@acme.com" }),
     );
     expect(redirectMock).toHaveBeenCalledTimes(1);
-    expect(redirectMock.mock.calls[0][0]).toContain('collabute://auth/callback?token=');
+    expect(redirectMock.mock.calls[0][0]).toContain(
+      "collabute://auth/callback?exchange_code=",
+    );
+    expect(redirectMock.mock.calls[0][0]).toContain(
+      `state=${TEST_CLIENT_STATE}`,
+    );
   });
 
-  it('mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri', async () => {
+  it("mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri", async () => {
     const request = {
       query: {
         code_challenge: validMobileChallenge,
-        code_challenge_method: 'S256',
+        code_challenge_method: "S256",
         state: validMobileState,
       },
     } as unknown as Request;
@@ -279,27 +338,27 @@ describe('AuthController (desktop org assignment)', () => {
 
     expect(redirectMock).toHaveBeenCalledTimes(1);
     const redirected = redirectMock.mock.calls[0][0] as string;
-    expect(redirected).toContain('api.workos.com/user_management/authorize');
-    expect(redirected).toContain('redirect_uri=');
+    expect(redirected).toContain("api.workos.com/user_management/authorize");
+    expect(redirected).toContain("redirect_uri=");
     expect(redirected).toContain(
-      encodeURIComponent('http://localhost:8080/api/auth/mobile/callback'),
+      encodeURIComponent("http://localhost:8080/api/auth/mobile/callback"),
     );
-    expect(redirected).toContain('client_id=test-client-id');
-    expect(redirected).toContain('state=');
+    expect(redirected).toContain("client_id=test-client-id");
+    expect(redirected).toContain("state=");
   });
 
-  it('mobile callback stages an exchange code and redirects to collabute-mobile:// scheme on success', async () => {
-    const accessToken = createJwt({ sub: 'workos-user-m1', org_id: 'org-m1' });
+  it("mobile callback stages an exchange code and redirects to collabute-mobile:// scheme on success", async () => {
+    const accessToken = createJwt({ sub: "workos-user-m1", org_id: "org-m1" });
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         access_token: accessToken,
-        refresh_token: 'r-token',
+        refresh_token: "r-token",
         user: {
-          id: 'workos-user-m1',
-          email: 'mobile@acme.com',
-          first_name: 'Mobile',
-          last_name: 'User',
+          id: "workos-user-m1",
+          email: "mobile@acme.com",
+          first_name: "Mobile",
+          last_name: "User",
         },
       }),
     });
@@ -308,7 +367,9 @@ describe('AuthController (desktop org assignment)', () => {
     const membershipsApiMock = {
       autoPagination: jest
         .fn()
-        .mockResolvedValue([{ organizationId: 'org-m1', organizationName: 'Mobile Org' }]),
+        .mockResolvedValue([
+          { organizationId: "org-m1", organizationName: "Mobile Org" },
+        ]),
     };
     (
       controller as unknown as {
@@ -324,28 +385,40 @@ describe('AuthController (desktop org assignment)', () => {
           checkOnboardingStatus: (
             userId: string,
             organizationId: string | null,
-            userInfo?: { email: string; name: string | null; image: string | null },
-          ) => Promise<{ needsOnboarding: boolean; needsPersonalOnboarding: boolean }>;
+            userInfo?: {
+              email: string;
+              name: string | null;
+              image: string | null;
+            },
+          ) => Promise<{
+            needsOnboarding: boolean;
+            needsPersonalOnboarding: boolean;
+          }>;
         },
-        'checkOnboardingStatus',
+        "checkOnboardingStatus",
       )
-      .mockResolvedValue({ needsOnboarding: false, needsPersonalOnboarding: false });
+      .mockResolvedValue({
+        needsOnboarding: false,
+        needsPersonalOnboarding: false,
+      });
 
     const insertValuesMock = jest.fn().mockResolvedValue(undefined);
     (
       controller as unknown as {
         drizzle: { db: { insert: jest.Mock } };
       }
-    ).drizzle.db.insert = jest.fn().mockReturnValue({ values: insertValuesMock });
+    ).drizzle.db.insert = jest
+      .fn()
+      .mockReturnValue({ values: insertValuesMock });
 
     const state = encodeLoginState({
-      client: 'mobile',
+      client: "mobile",
       code_challenge: validMobileChallenge,
-      code_challenge_method: 'S256',
+      code_challenge_method: "S256",
       mobile_state: validMobileState,
     });
     const request = {
-      query: { code: 'mobile-auth-code', state },
+      query: { code: "mobile-auth-code", state },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
@@ -354,21 +427,23 @@ describe('AuthController (desktop org assignment)', () => {
 
     expect(redirectMock).toHaveBeenCalledTimes(1);
     const redirected = redirectMock.mock.calls[0][0] as string;
-    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?exchange_code=/);
+    expect(redirected).toMatch(
+      /^collabute-mobile:\/\/auth\/callback\?exchange_code=/,
+    );
     expect(redirected).toContain(`state=${validMobileState}`);
     expect(insertValuesMock).toHaveBeenCalledWith(
       expect.objectContaining({
         codeChallenge: validMobileChallenge,
-        codeChallengeMethod: 'S256',
+        codeChallengeMethod: "S256",
         accessToken,
-        refreshToken: 'r-token',
+        refreshToken: "r-token",
       }),
     );
   });
 
-  it('mobile callback surfaces errors via collabute-mobile:// scheme', async () => {
+  it("mobile callback surfaces errors via collabute-mobile:// scheme", async () => {
     const request = {
-      query: { error: 'access_denied', error_description: 'User cancelled' },
+      query: { error: "access_denied", error_description: "User cancelled" },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
@@ -377,21 +452,23 @@ describe('AuthController (desktop org assignment)', () => {
 
     expect(redirectMock).toHaveBeenCalledTimes(1);
     const redirected = redirectMock.mock.calls[0][0] as string;
-    expect(redirected).toMatch(/^collabute-mobile:\/\/auth\/callback\?error=access_denied/);
-    expect(redirected).toContain('User%20cancelled');
+    expect(redirected).toMatch(
+      /^collabute-mobile:\/\/auth\/callback\?error=access_denied/,
+    );
+    expect(redirected).toContain("User%20cancelled");
   });
 
-  it('mobile re-auth preserves mobile client kind', async () => {
-    const accessToken = createJwt({ sub: 'workos-user-m2' });
+  it("mobile re-auth preserves mobile client kind", async () => {
+    const accessToken = createJwt({ sub: "workos-user-m2" });
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         access_token: accessToken,
         user: {
-          id: 'workos-user-m2',
-          email: 'teammate@acme.com',
-          first_name: 'T',
-          last_name: 'One',
+          id: "workos-user-m2",
+          email: "teammate@acme.com",
+          first_name: "T",
+          last_name: "One",
         },
       }),
     });
@@ -406,12 +483,12 @@ describe('AuthController (desktop org assignment)', () => {
       .mockResolvedValue({ autoPagination: jest.fn().mockResolvedValue([]) });
 
     onboardingServiceMock.tryAddUserToOrgByDomain.mockResolvedValue({
-      organizationId: 'org-domain-acme',
-      organizationName: 'Acme',
+      organizationId: "org-domain-acme",
+      organizationName: "Acme",
     });
 
     const request = {
-      query: { code: 'mobile-auth-code' },
+      query: { code: "mobile-auth-code" },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
@@ -420,15 +497,15 @@ describe('AuthController (desktop org assignment)', () => {
 
     // Must re-prompt through mobile login, not desktop.
     expect(redirectMock).toHaveBeenCalledWith(
-      'http://localhost:8080/api/auth/mobile/login?organization_id=org-domain-acme',
+      "http://localhost:8080/api/auth/mobile/login?organization_id=org-domain-acme",
     );
   });
 
-  it('returns retryable status when WorkOS refresh is temporarily unavailable', async () => {
+  it("returns retryable status when WorkOS refresh is temporarily unavailable", async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,
       status: 500,
-      text: async () => 'upstream unavailable',
+      text: async () => "upstream unavailable",
     }) as unknown as typeof fetch;
 
     const statusMock = jest.fn().mockReturnThis();
@@ -438,16 +515,16 @@ describe('AuthController (desktop org assignment)', () => {
       json: jsonMock,
     } as unknown as Response;
 
-    await controller.refreshToken({ refreshToken: 'refresh-token' }, response);
+    await controller.refreshToken({ refreshToken: "refresh-token" }, response);
 
     expect(statusMock).toHaveBeenCalledWith(502);
     expect(jsonMock).toHaveBeenCalledWith({
-      error: 'Refresh temporarily unavailable',
-      message: 'Failed to refresh token; please retry',
+      error: "Refresh temporarily unavailable",
+      message: "Failed to refresh token; please retry",
     });
   });
 
-  it('returns unauthorized only when WorkOS rejects the refresh token itself', async () => {
+  it("returns unauthorized only when WorkOS rejects the refresh token itself", async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,
       status: 400,
@@ -461,12 +538,12 @@ describe('AuthController (desktop org assignment)', () => {
       json: jsonMock,
     } as unknown as Response;
 
-    await controller.refreshToken({ refreshToken: 'refresh-token' }, response);
+    await controller.refreshToken({ refreshToken: "refresh-token" }, response);
 
     expect(statusMock).toHaveBeenCalledWith(401);
     expect(jsonMock).toHaveBeenCalledWith({
-      error: 'Unauthorized',
-      message: 'Refresh token is invalid or expired',
+      error: "Unauthorized",
+      message: "Refresh token is invalid or expired",
     });
   });
 });
