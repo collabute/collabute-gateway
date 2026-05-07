@@ -94,6 +94,10 @@
       "service": "task"
     },
     {
+      "pattern": "/api/suggestions*",
+      "service": "task"
+    },
+    {
       "pattern": "/api/external-tasks*",
       "service": "task"
     },
