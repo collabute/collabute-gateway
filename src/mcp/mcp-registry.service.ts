@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/context-graph/services/memory-injector.service';
@@ -2593,15 +2593,10 @@ export class McpRegistryService {
     }
 
     const config = this.githubIntegrationConfig(integration);
-    const requestedRepository = args.repository?.trim();
-    const repositoryQualifier =
-      requestedRepository ||
-      (config.repositories.length === 1 ? config.repositories[0] : undefined);
-    const ownerQualifier =
-      !repositoryQualifier && config.owners.length === 1 ? config.owners[0] : undefined;
+    const scope = this.resolveGitHubSearchScope(args.repository, config);
     const searchParts = [args.query, `state:${args.state}`];
-    if (repositoryQualifier) searchParts.push(`repo:${repositoryQualifier}`);
-    if (ownerQualifier) searchParts.push(`org:${ownerQualifier}`);
+    if (scope.repository) searchParts.push(`repo:${scope.repository}`);
+    if (scope.owner) searchParts.push(`org:${scope.owner}`);
 
     const data = await this.githubFetchJson<{ total_count?: number; items?: Record<string, unknown>[] }>(
       integration.accessToken,
@@ -2624,6 +2619,68 @@ export class McpRegistryService {
         type: item.pull_request ? 'pull_request' : 'issue',
       })),
     };
+  }
+
+  private resolveGitHubSearchScope(
+    requestedRepository: string | undefined,
+    config: { repositories: string[]; owners: string[] },
+  ): { repository?: string; owner?: string } {
+    const normalizedRequested = requestedRepository
+      ? this.normalizeGitHubRepository(requestedRepository)
+      : undefined;
+    if (requestedRepository && !normalizedRequested) {
+      throw new BadRequestException('GitHub repository must be in owner/repo format.');
+    }
+
+    const allowedRepositories = new Map(
+      config.repositories
+        .map((repository) => [this.normalizeGitHubRepository(repository), repository.trim()] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[0])),
+    );
+    if (allowedRepositories.size > 0) {
+      if (normalizedRequested) {
+        const allowedRepository = allowedRepositories.get(normalizedRequested);
+        if (!allowedRepository) {
+          throw new ForbiddenException(
+            'Requested GitHub repository is outside the connected integration scope.',
+          );
+        }
+        return { repository: allowedRepository };
+      }
+
+      if (allowedRepositories.size === 1) {
+        return { repository: Array.from(allowedRepositories.values())[0] };
+      }
+
+      throw new BadRequestException('Select an allowed GitHub repository before searching issues.');
+    }
+
+    const allowedOwners = new Map(
+      config.owners
+        .map((owner) => [this.normalizeGitHubOwner(owner), owner.trim()] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[0])),
+    );
+    if (allowedOwners.size > 0) {
+      if (normalizedRequested) {
+        const owner = normalizedRequested.split('/')[0];
+        if (!allowedOwners.has(owner)) {
+          throw new ForbiddenException(
+            'Requested GitHub repository owner is outside the connected integration scope.',
+          );
+        }
+        return { repository: requestedRepository?.trim() };
+      }
+
+      if (allowedOwners.size === 1) {
+        return { owner: Array.from(allowedOwners.values())[0] };
+      }
+
+      throw new BadRequestException(
+        'Select a repository within an allowed GitHub owner before searching issues.',
+      );
+    }
+
+    return normalizedRequested ? { repository: requestedRepository?.trim() } : {};
   }
 
   private async memoryProposeWrite(
@@ -2749,6 +2806,19 @@ export class McpRegistryService {
         ? config.owners.filter((value): value is string => typeof value === 'string')
         : [],
     };
+  }
+
+  private normalizeGitHubRepository(repository: string | undefined): string | undefined {
+    const trimmed = repository?.trim();
+    if (!trimmed) return undefined;
+    const parts = trimmed.split('/');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return undefined;
+    return `${parts[0].toLowerCase()}/${parts[1].toLowerCase()}`;
+  }
+
+  private normalizeGitHubOwner(owner: string | undefined): string | undefined {
+    const trimmed = owner?.trim();
+    return trimmed ? trimmed.toLowerCase() : undefined;
   }
 
   private async githubFetchJson<T>(

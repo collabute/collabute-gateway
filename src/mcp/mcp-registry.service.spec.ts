@@ -7,6 +7,7 @@ jest.mock('@/context-graph/services/memory-injector.service', () => ({
 }));
 
 import { McpRegistryService, McpScopeError } from './mcp-registry.service';
+import { ForbiddenException } from '@nestjs/common';
 import type { McpAuthContext } from './mcp.types';
 
 function createService(overrides?: {
@@ -247,6 +248,89 @@ describe('McpRegistryService PostHog tools', () => {
         auth: auth(['posthog:read']),
       }),
     ).rejects.toThrow('You do not have access to posthog integration');
+  });
+});
+
+describe('McpRegistryService GitHub tools', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete (global as Record<string, unknown>).fetch;
+  });
+
+  function dbWithSelectResults(results: unknown[][]) {
+    const queryBuilder = {
+      from: () => queryBuilder,
+      where: () => queryBuilder,
+      orderBy: () => queryBuilder,
+      limit: async () => (results.shift() ?? []) as unknown[],
+    };
+
+    return {
+      db: {
+        select: () => queryBuilder,
+      },
+    };
+  }
+
+  it('rejects issue searches outside the connected repository allowlist', async () => {
+    const service = createService({
+      drizzle: dbWithSelectResults([
+        [{ role: 'member' }],
+        [
+          {
+            accessToken: 'github-token',
+            config: { repositories: ['collabute/allowed-repo'] },
+          },
+        ],
+      ]),
+    });
+    (global as Record<string, unknown>).fetch = jest.fn();
+
+    await expect(
+      service.callTool({
+        name: 'github.search_issues',
+        args: {
+          query: 'bug',
+          repository: 'collabute/private-repo',
+        },
+        auth: auth(['github:read']),
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('adds the allowed repository qualifier before calling GitHub search', async () => {
+    const service = createService({
+      drizzle: dbWithSelectResults([
+        [{ role: 'member' }],
+        [
+          {
+            accessToken: 'github-token',
+            config: { repositories: ['collabute/allowed-repo'] },
+          },
+        ],
+      ]),
+    });
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ total_count: 0, items: [] }),
+    });
+    (global as Record<string, unknown>).fetch = fetchMock;
+
+    const result = await service.callTool({
+      name: 'github.search_issues',
+      args: {
+        query: 'bug',
+        repository: 'Collabute/Allowed-Repo',
+      },
+      auth: auth(['github:read']),
+    });
+
+    expect(result.isError).toBe(false);
+    const requestedUrl = fetchMock.mock.calls[0][0] as string;
+    const query = new URL(requestedUrl).searchParams.get('q');
+    expect(query).toContain('repo:collabute/allowed-repo');
   });
 });
 

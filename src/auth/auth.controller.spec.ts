@@ -116,7 +116,14 @@ describe("AuthController (desktop org assignment)", () => {
     });
 
     const request = {
-      query: { code: "desktop-auth-code" },
+      query: {
+        code: "desktop-auth-code",
+        state: encodeState({
+          code_challenge: TEST_CODE_CHALLENGE,
+          code_challenge_method: "S256",
+          desktop_state: TEST_CLIENT_STATE,
+        }),
+      },
     } as unknown as Request;
 
     const redirectMock = jest.fn();
@@ -134,9 +141,19 @@ describe("AuthController (desktop org assignment)", () => {
         image: null,
       },
     );
-    expect(redirectMock).toHaveBeenCalledWith(
-      "http://localhost:8080/api/auth/desktop/login?organization_id=org-domain-acme",
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    const redirected = new URL(redirectMock.mock.calls[0][0] as string);
+    expect(`${redirected.origin}${redirected.pathname}`).toBe(
+      "http://localhost:8080/api/auth/desktop/login",
     );
+    expect(redirected.searchParams.get("organization_id")).toBe(
+      "org-domain-acme",
+    );
+    expect(redirected.searchParams.get("code_challenge")).toBe(
+      TEST_CODE_CHALLENGE,
+    );
+    expect(redirected.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(redirected.searchParams.get("state")).toBe(TEST_CLIENT_STATE);
   });
 
   it("maps /api/auth/login redirect param to desktop login return_to", async () => {
@@ -488,17 +505,35 @@ describe("AuthController (desktop org assignment)", () => {
     });
 
     const request = {
-      query: { code: "mobile-auth-code" },
+      query: {
+        code: "mobile-auth-code",
+        state: encodeState({
+          client: "mobile",
+          code_challenge: validMobileChallenge,
+          code_challenge_method: "S256",
+          mobile_state: validMobileState,
+        }),
+      },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
 
     await controller.mobileCallback(request, response);
 
-    // Must re-prompt through mobile login, not desktop.
-    expect(redirectMock).toHaveBeenCalledWith(
-      "http://localhost:8080/api/auth/mobile/login?organization_id=org-domain-acme",
+    // Must re-prompt through mobile login with the original PKCE request.
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    const redirected = new URL(redirectMock.mock.calls[0][0] as string);
+    expect(`${redirected.origin}${redirected.pathname}`).toBe(
+      "http://localhost:8080/api/auth/mobile/login",
     );
+    expect(redirected.searchParams.get("organization_id")).toBe(
+      "org-domain-acme",
+    );
+    expect(redirected.searchParams.get("code_challenge")).toBe(
+      validMobileChallenge,
+    );
+    expect(redirected.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(redirected.searchParams.get("state")).toBe(validMobileState);
   });
 
   it("returns retryable status when WorkOS refresh is temporarily unavailable", async () => {

@@ -520,6 +520,7 @@ export class AuthController {
               organizationId,
               returnTo,
               client,
+              loginState,
             );
             return response.redirect(reAuthUrl);
           }
@@ -553,6 +554,7 @@ export class AuthController {
                 organizationId,
                 returnTo,
                 client,
+                loginState,
               );
               return response.redirect(reAuthUrl);
             }
@@ -1055,11 +1057,25 @@ export class AuthController {
     organizationId: string,
     returnTo?: string,
     client: ClientKind = "desktop",
+    loginState?: LoginStatePayload | null,
   ): string {
     const query = new URLSearchParams({ organization_id: organizationId });
     if (returnTo) {
       query.set("return_to", returnTo);
     }
+
+    const clientState =
+      client === "mobile" ? loginState?.mobile_state : loginState?.desktop_state;
+    if (
+      loginState?.code_challenge &&
+      loginState.code_challenge_method === "S256" &&
+      clientState
+    ) {
+      query.set("code_challenge", loginState.code_challenge);
+      query.set("code_challenge_method", "S256");
+      query.set("state", clientState);
+    }
+
     return `${appUrl}${CLIENT_FLOWS[client].loginPath}?${query.toString()}`;
   }
 
