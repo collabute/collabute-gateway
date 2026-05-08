@@ -16,7 +16,6 @@ export * from './jira';
 export * from './meetings';
 export * from './notifications';
 export * from './slack';
-export * from './suggestions';
 export * from './task-providers';
 export * from './tasks';
 export * from './transcriptions';

@@ -159,33 +159,6 @@ export class BuildRecommendationsService {
   }
 
   /**
-   * Link recommendation to a task
-   */
-  async linkToTask(
-    recommendationId: string,
-    taskId: string,
-    suggestionId?: string,
-  ): Promise<RecommendationResponse> {
-    const db = this.drizzle.db;
-
-    const [updated] = await db
-      .update(buildRecommendations)
-      .set({
-        relatedTaskId: taskId,
-        relatedSuggestionId: suggestionId,
-        status: 'in_progress',
-      })
-      .where(eq(buildRecommendations.id, recommendationId))
-      .returning();
-
-    if (!updated) {
-      throw new NotFoundException(`Recommendation ${recommendationId} not found`);
-    }
-
-    return formatRecommendationResponse(updated);
-  }
-
-  /**
    * Generate new recommendations for an organization
    * Uses AI to analyze feedback and insights
    */

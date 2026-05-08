@@ -80,12 +80,21 @@
       "service": "meeting"
     },
     {
+      "pattern": "/socket.io*",
+      "service": "meeting",
+      "handlerType": "websocket"
+    },
+    {
       "pattern": "/ws/meetings*",
       "service": "meeting",
       "handlerType": "websocket"
     },
     {
       "pattern": "/api/tasks*",
+      "service": "task"
+    },
+    {
+      "pattern": "/api/suggestions*",
       "service": "task"
     },
     {

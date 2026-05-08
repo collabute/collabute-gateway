@@ -1,10 +1,13 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, gt, ilike, inArray, or, sql } from 'drizzle-orm';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/context-graph/services/memory-injector.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   externalTasks,
+  feedbackIntegrations,
+  googleOAuthTokens,
+  calendarEvents,
   meetings,
   meetingParticipants,
   meetingSummaries,
@@ -12,6 +15,7 @@ import {
   slackMessageBuffer,
   slackSuggestions,
   slackWorkspaces,
+  taskProviderConnections,
   transcriptionSegments,
   transcriptions,
 } from '@/database/schema';
@@ -93,6 +97,12 @@ const slackListSuggestionsArgsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
+const calendarListEventsArgsSchema = z.object({
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
 const vercelListProjectsArgsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
@@ -105,6 +115,17 @@ const vercelListDeploymentsArgsSchema = z.object({
 
 const vercelGetDeploymentArgsSchema = z.object({
   deploymentId: z.string().trim().min(1),
+});
+
+const githubListRepositoriesArgsSchema = z.object({
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
+const githubSearchIssuesArgsSchema = z.object({
+  query: z.string().trim().min(1),
+  repository: z.string().trim().min(1).optional(),
+  state: z.enum(['open', 'closed', 'all']).default('open'),
+  limit: z.number().int().min(1).max(100).default(20),
 });
 
 const posthogEmptyArgsSchema = z.object({});
@@ -224,9 +245,12 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'jira.get_task': 'jira:read',
   'slack.search_threads': 'slack:read',
   'slack.list_suggestions': 'slack:read',
+  'calendar.list_events': 'calendar:read',
   'vercel.list_projects': 'vercel:read',
   'vercel.list_deployments': 'vercel:read',
   'vercel.get_deployment': 'vercel:read',
+  'github.list_repositories': 'github:read',
+  'github.search_issues': 'github:read',
   'posthog.list_projects': 'posthog:read',
   'posthog.project_status': 'posthog:read',
   'posthog.list_dashboards': 'posthog:read',
@@ -244,6 +268,35 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'memory.propose_write': 'write:propose',
   'integration.propose_action': 'write:propose',
   'meeting.propose_task_from_meeting': 'write:propose',
+};
+
+type McpIntegrationProvider =
+  | 'linear'
+  | 'jira'
+  | 'slack'
+  | 'google_calendar'
+  | 'vercel'
+  | 'github'
+  | 'posthog';
+
+const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
+  linear: 'linear.',
+  jira: 'jira.',
+  slack: 'slack.',
+  google_calendar: 'calendar.',
+  vercel: 'vercel.',
+  github: 'github.',
+  posthog: 'posthog.',
+};
+
+const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
+  linear: 'linear:read',
+  jira: 'jira:read',
+  slack: 'slack:read',
+  google_calendar: 'calendar:read',
+  vercel: 'vercel:read',
+  github: 'github:read',
+  posthog: 'posthog:read',
 };
 
 const RESOURCE_URIS = {
@@ -605,6 +658,26 @@ export class McpRegistryService {
         },
       },
       {
+        name: 'calendar.list_events',
+        description:
+          'List upcoming Google Calendar events for the authenticated user from Collabute synced calendar data.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            from: { type: 'string', format: 'date-time' },
+            to: { type: 'string', format: 'date-time' },
+            limit: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List Calendar Events',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
         name: 'vercel.list_projects',
         description: 'List projects from connected Vercel integration.',
         inputSchema: {
@@ -650,6 +723,44 @@ export class McpRegistryService {
         },
         annotations: {
           title: 'Get Vercel Deployment',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.list_repositories',
+        description:
+          'List repositories available to the connected GitHub integration token.',
+        inputSchema: {
+          type: 'object',
+          properties: { limit: { type: 'number' } },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List GitHub Repositories',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.search_issues',
+        description:
+          'Search GitHub issues and pull requests available to the connected GitHub integration token.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            repository: { type: 'string' },
+            state: { type: 'string', enum: ['open', 'closed', 'all'] },
+            limit: { type: 'number' },
+          },
+          required: ['query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search GitHub Issues',
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
@@ -977,23 +1088,29 @@ export class McpRegistryService {
 
   async listToolsForAuth(auth: McpAuthContext): Promise<{ tools: McpToolDefinition[] }> {
     const listed = this.listTools(auth.scopes);
-    if (!auth.scopes.includes('posthog:read')) {
-      return listed;
+
+    const unavailableProviders = new Set<McpIntegrationProvider>();
+    for (const provider of Object.keys(MCP_PROVIDER_TOOL_PREFIX) as McpIntegrationProvider[]) {
+      const requiredScope = MCP_PROVIDER_SCOPE[provider];
+      if (!auth.scopes.includes(requiredScope)) continue;
+
+      const connected = await this.hasConnectedIntegrationForAuth(auth, provider).catch(
+        () => false,
+      );
+      if (!connected) {
+        unavailableProviders.add(provider);
+      }
     }
-    const canUsePosthog = await this.canUseIntegrationForAuth(auth, 'posthog').catch(
-      () => false,
-    );
-    if (!canUsePosthog) {
-      return {
-        tools: listed.tools.filter((tool) => !tool.name.startsWith('posthog.')),
-      };
-    }
-    const posthogReady = await this.posthog.isReady(auth.organizationId).catch(() => false);
-    if (posthogReady) {
-      return listed;
-    }
+
+    if (unavailableProviders.size === 0) return listed;
+
     return {
-      tools: listed.tools.filter((tool) => !tool.name.startsWith('posthog.')),
+      tools: listed.tools.filter((tool) => {
+        for (const provider of unavailableProviders) {
+          if (tool.name.startsWith(MCP_PROVIDER_TOOL_PREFIX[provider])) return false;
+        }
+        return true;
+      }),
     };
   }
 
@@ -1064,6 +1181,10 @@ export class McpRegistryService {
             input.auth,
           ),
         );
+      case 'calendar.list_events':
+        return this.ok(
+          await this.calendarListEvents(calendarListEventsArgsSchema.parse(input.args), input.auth),
+        );
       case 'vercel.list_projects':
         return this.ok(
           await this.vercelListProjects(vercelListProjectsArgsSchema.parse(input.args), input.auth),
@@ -1081,6 +1202,17 @@ export class McpRegistryService {
             vercelGetDeploymentArgsSchema.parse(input.args),
             input.auth,
           ),
+        );
+      case 'github.list_repositories':
+        return this.ok(
+          await this.githubListRepositories(
+            githubListRepositoriesArgsSchema.parse(input.args),
+            input.auth,
+          ),
+        );
+      case 'github.search_issues':
+        return this.ok(
+          await this.githubSearchIssues(githubSearchIssuesArgsSchema.parse(input.args), input.auth),
         );
       case 'posthog.list_projects':
         posthogEmptyArgsSchema.parse(input.args);
@@ -2284,6 +2416,44 @@ export class McpRegistryService {
     };
   }
 
+  private async calendarListEvents(
+    args: z.infer<typeof calendarListEventsArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'google_calendar');
+
+    const from = args.from ? new Date(args.from) : new Date();
+    const to = args.to ? new Date(args.to) : new Date(from.getTime() + 14 * 24 * 60 * 60 * 1000);
+
+    const rows = await this.drizzle.db
+      .select()
+      .from(calendarEvents)
+      .where(
+        and(
+          eq(calendarEvents.organizationId, auth.organizationId),
+          eq(calendarEvents.userId, auth.userId),
+          gte(calendarEvents.startTime, from),
+          lte(calendarEvents.startTime, to),
+        ),
+      )
+      .orderBy(asc(calendarEvents.startTime))
+      .limit(args.limit);
+
+    return {
+      provider: 'google_calendar',
+      count: rows.length,
+      items: rows.map((event) => ({
+        id: event.id,
+        title: event.title,
+        startTime: event.startTime,
+        endTime: event.endTime,
+        meetingUrl: event.meetingUrl,
+        attendees: event.attendees,
+        isDismissed: event.isDismissed,
+      })),
+    };
+  }
+
   private async vercelListProjects(
     args: z.infer<typeof vercelListProjectsArgsSchema>,
     auth: McpAuthContext,
@@ -2371,6 +2541,146 @@ export class McpRegistryService {
         inspectorUrl: data.inspectorUrl,
       },
     };
+  }
+
+  private async githubListRepositories(
+    args: z.infer<typeof githubListRepositoriesArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const integration = await this.getGitHubIntegration(auth);
+    if (!integration) {
+      return this.fail('MCP_NOT_CONNECTED', 'GitHub integration is not connected.');
+    }
+
+    const config = this.githubIntegrationConfig(integration);
+    if (config.repositories.length > 0) {
+      return {
+        provider: 'github',
+        count: Math.min(config.repositories.length, args.limit),
+        items: config.repositories.slice(0, args.limit).map((fullName) => ({ fullName })),
+      };
+    }
+
+    const data = await this.githubFetchJson<Record<string, unknown>[]>(
+      integration.accessToken,
+      config.host,
+      `/user/repos?per_page=${args.limit}&sort=updated`,
+    );
+    const repos = Array.isArray(data) ? data : [];
+    return {
+      provider: 'github',
+      count: repos.length,
+      items: repos.map((repo) => ({
+        id: repo.id,
+        name: repo.name,
+        fullName: repo.full_name,
+        private: repo.private,
+        htmlUrl: repo.html_url,
+        updatedAt: repo.updated_at,
+      })),
+    };
+  }
+
+  private async githubSearchIssues(
+    args: z.infer<typeof githubSearchIssuesArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const integration = await this.getGitHubIntegration(auth);
+    if (!integration) {
+      return this.fail('MCP_NOT_CONNECTED', 'GitHub integration is not connected.');
+    }
+
+    const config = this.githubIntegrationConfig(integration);
+    const scope = this.resolveGitHubSearchScope(args.repository, config);
+    const searchParts = [args.query, `state:${args.state}`];
+    if (scope.repository) searchParts.push(`repo:${scope.repository}`);
+    if (scope.owner) searchParts.push(`org:${scope.owner}`);
+
+    const data = await this.githubFetchJson<{ total_count?: number; items?: Record<string, unknown>[] }>(
+      integration.accessToken,
+      config.host,
+      `/search/issues?q=${encodeURIComponent(searchParts.join(' '))}&per_page=${args.limit}`,
+    );
+    const items = Array.isArray(data.items) ? data.items : [];
+    return {
+      provider: 'github',
+      count: items.length,
+      total: data.total_count ?? items.length,
+      items: items.map((item) => ({
+        id: item.id,
+        number: item.number,
+        title: item.title,
+        state: item.state,
+        htmlUrl: item.html_url,
+        repositoryUrl: item.repository_url,
+        updatedAt: item.updated_at,
+        type: item.pull_request ? 'pull_request' : 'issue',
+      })),
+    };
+  }
+
+  private resolveGitHubSearchScope(
+    requestedRepository: string | undefined,
+    config: { repositories: string[]; owners: string[] },
+  ): { repository?: string; owner?: string } {
+    const normalizedRequested = requestedRepository
+      ? this.normalizeGitHubRepository(requestedRepository)
+      : undefined;
+    if (requestedRepository && !normalizedRequested) {
+      throw new BadRequestException('GitHub repository must be in owner/repo format.');
+    }
+
+    const allowedRepositories = new Map(
+      config.repositories
+        .map((repository) => [this.normalizeGitHubRepository(repository), repository.trim()] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[0])),
+    );
+    if (allowedRepositories.size > 0) {
+      if (normalizedRequested) {
+        const allowedRepository = allowedRepositories.get(normalizedRequested);
+        if (!allowedRepository) {
+          throw new ForbiddenException(
+            'Requested GitHub repository is outside the connected integration scope.',
+          );
+        }
+        return { repository: allowedRepository };
+      }
+
+      if (allowedRepositories.size === 1) {
+        return { repository: Array.from(allowedRepositories.values())[0] };
+      }
+
+      throw new BadRequestException('Select an allowed GitHub repository before searching issues.');
+    }
+
+    const allowedOwners = new Map(
+      config.owners
+        .map((owner) => [this.normalizeGitHubOwner(owner), owner.trim()] as const)
+        .filter((entry): entry is readonly [string, string] => Boolean(entry[0])),
+    );
+    if (allowedOwners.size > 0) {
+      if (normalizedRequested) {
+        const owner = normalizedRequested.split('/')[0];
+        if (!allowedOwners.has(owner)) {
+          throw new ForbiddenException(
+            'Requested GitHub repository owner is outside the connected integration scope.',
+          );
+        }
+        return { repository: requestedRepository?.trim() };
+      }
+
+      if (allowedOwners.size === 1) {
+        return { owner: Array.from(allowedOwners.values())[0] };
+      }
+
+      throw new BadRequestException(
+        'Select a repository within an allowed GitHub owner before searching issues.',
+      );
+    }
+
+    return normalizedRequested ? { repository: requestedRepository?.trim() } : {};
   }
 
   private async memoryProposeWrite(
@@ -2462,6 +2772,75 @@ export class McpRegistryService {
     throw lastError ?? new Error('Vercel API request failed');
   }
 
+  private async getGitHubIntegration(
+    auth: McpAuthContext,
+  ): Promise<typeof feedbackIntegrations.$inferSelect | null> {
+    const [integration] = await this.drizzle.db
+      .select()
+      .from(feedbackIntegrations)
+      .where(
+        and(
+          eq(feedbackIntegrations.organizationId, auth.organizationId),
+          eq(feedbackIntegrations.providerType, 'github'),
+        ),
+      )
+      .orderBy(desc(feedbackIntegrations.updatedAt))
+      .limit(1);
+
+    return integration ?? null;
+  }
+
+  private githubIntegrationConfig(integration: typeof feedbackIntegrations.$inferSelect): {
+    host: string;
+    repositories: string[];
+    owners: string[];
+  } {
+    const config = (integration.config ?? {}) as Record<string, unknown>;
+    const host = typeof config.host === 'string' && config.host ? config.host : 'https://api.github.com';
+    return {
+      host,
+      repositories: Array.isArray(config.repositories)
+        ? config.repositories.filter((value): value is string => typeof value === 'string')
+        : [],
+      owners: Array.isArray(config.owners)
+        ? config.owners.filter((value): value is string => typeof value === 'string')
+        : [],
+    };
+  }
+
+  private normalizeGitHubRepository(repository: string | undefined): string | undefined {
+    const trimmed = repository?.trim();
+    if (!trimmed) return undefined;
+    const parts = trimmed.split('/');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return undefined;
+    return `${parts[0].toLowerCase()}/${parts[1].toLowerCase()}`;
+  }
+
+  private normalizeGitHubOwner(owner: string | undefined): string | undefined {
+    const trimmed = owner?.trim();
+    return trimmed ? trimmed.toLowerCase() : undefined;
+  }
+
+  private async githubFetchJson<T>(
+    accessToken: string,
+    host: string,
+    path: string,
+  ): Promise<T> {
+    const base = host.replace(/\/+$/, '') || 'https://api.github.com';
+    const response = await fetch(`${base}${path}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+    const payload = (await response.json().catch(() => ({}))) as T;
+    if (!response.ok) {
+      throw new Error(`GitHub API request failed (${response.status})`);
+    }
+    return payload;
+  }
+
   private async buildRequestUser(auth: McpAuthContext): Promise<RequestUser> {
     const [membership] = await this.drizzle.db
       .select()
@@ -2528,6 +2907,78 @@ export class McpRegistryService {
       { userId: auth.userId, organizationId: auth.organizationId, role },
       integrationType,
     );
+  }
+
+  private async hasConnectedIntegrationForAuth(
+    auth: McpAuthContext,
+    integrationType: McpIntegrationProvider,
+  ): Promise<boolean> {
+    const canUse = await this.canUseIntegrationForAuth(auth, integrationType);
+    if (!canUse) return false;
+
+    switch (integrationType) {
+      case 'linear': {
+        const [connection] = await this.drizzle.db
+          .select({ id: taskProviderConnections.id })
+          .from(taskProviderConnections)
+          .where(
+            and(
+              eq(taskProviderConnections.organizationId, auth.organizationId),
+              eq(taskProviderConnections.providerType, 'LINEAR'),
+            ),
+          )
+          .limit(1);
+        return Boolean(connection);
+      }
+      case 'jira': {
+        const [connection] = await this.drizzle.db
+          .select({ id: taskProviderConnections.id })
+          .from(taskProviderConnections)
+          .where(
+            and(
+              eq(taskProviderConnections.organizationId, auth.organizationId),
+              eq(taskProviderConnections.providerType, 'JIRA'),
+            ),
+          )
+          .limit(1);
+        return Boolean(connection);
+      }
+      case 'slack': {
+        const [workspace] = await this.drizzle.db
+          .select({ id: slackWorkspaces.id })
+          .from(slackWorkspaces)
+          .where(eq(slackWorkspaces.organizationId, auth.organizationId))
+          .limit(1);
+        return Boolean(workspace);
+      }
+      case 'google_calendar': {
+        const [token] = await this.drizzle.db
+          .select({ id: googleOAuthTokens.id })
+          .from(googleOAuthTokens)
+          .where(eq(googleOAuthTokens.userId, auth.userId))
+          .limit(1);
+        return Boolean(token);
+      }
+      case 'vercel': {
+        const status = await this.vercelOAuth.getStatus(auth.organizationId);
+        return status.isConnected === true;
+      }
+      case 'github': {
+        const [integration] = await this.drizzle.db
+          .select({ id: feedbackIntegrations.id })
+          .from(feedbackIntegrations)
+          .where(
+            and(
+              eq(feedbackIntegrations.organizationId, auth.organizationId),
+              eq(feedbackIntegrations.providerType, 'github'),
+            ),
+          )
+          .limit(1);
+        return Boolean(integration);
+      }
+      case 'posthog':
+        return this.posthog.isReady(auth.organizationId);
+    }
   }
 
   private async assertMeetingRead(auth: McpAuthContext): Promise<void> {

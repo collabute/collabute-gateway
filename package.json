@@ -35,80 +35,78 @@
     "db:generate:idempotent": "bun run db:generate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
+    "db:guard": "bun run scripts/check-migrations-against-db.ts",
     "local": "docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
     "local:clean": "docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
     "typecheck": "tsc --noEmit --incremental false -p tsconfig.json",
     "db:check": "bash scripts/check-migration-drift.sh"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.943.0",
-    "@aws-sdk/s3-request-presigner": "^3.943.0",
-    "@nestjs/common": "^11.0.0",
-    "@nestjs/config": "^3.2.0",
-    "@nestjs/core": "^11.0.0",
-    "@nestjs/platform-express": "^11.0.0",
-    "@nestjs/schedule": "^6.1.0",
-    "@nestjs/throttler": "^5.1.2",
-    "@paralleldrive/cuid2": "^3.0.6",
-    "@posthog/ai": "^7.9.0",
-    "@workos-inc/node": "^7.0.0",
-    "ai": "^6.0.69",
-    "cookie-parser": "^1.4.6",
-    "dotenv": "^17.2.3",
-    "drizzle-orm": "^0.45.1",
-    "http-proxy-middleware": "^2.0.6",
-    "inngest": "^3.48.1",
-    "ioredis": "^5.8.2",
+    "@aws-sdk/client-s3": "^3.1038.0",
+    "@aws-sdk/s3-request-presigner": "^3.1038.0",
+    "@nestjs/common": "^11.1.19",
+    "@nestjs/config": "^3.3.0",
+    "@nestjs/core": "^11.1.19",
+    "@nestjs/platform-express": "^11.1.19",
+    "@nestjs/schedule": "^6.1.3",
+    "@nestjs/throttler": "^5.2.0",
+    "@paralleldrive/cuid2": "^3.3.0",
+    "@posthog/ai": "^7.16.13",
+    "@workos-inc/node": "^7.82.0",
+    "ai": "^6.0.169",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^17.4.2",
+    "drizzle-orm": "^0.45.2",
+    "http-proxy-middleware": "^2.0.9",
+    "inngest": "^3.54.1",
+    "ioredis": "^5.10.1",
+    "jose": "^5.10.0",
     "neo4j-driver": "^6.0.1",
-    "nestjs-pino": "^4.0.0",
-    "openai": "^6.17.0",
-    "pg": "^8.11.3",
-    "pino": "^8.19.0",
-    "pino-pretty": "^11.0.0",
-    "postgres": "^3.4.4",
-    "posthog-node": "^5.24.17",
-    "resend": "^6.5.2",
-    "reflect-metadata": "^0.2.0",
-    "rxjs": "^7.8.1",
+    "nestjs-pino": "^4.6.1",
+    "openai": "^6.35.0",
+    "pg": "^8.20.0",
+    "pino": "^8.21.0",
+    "pino-pretty": "^11.3.0",
+    "postgres": "^3.4.9",
+    "posthog-node": "^5.30.6",
+    "reflect-metadata": "^0.2.2",
+    "resend": "^6.12.2",
+    "rxjs": "^7.8.2",
     "stripe": "^18.5.0",
     "uuid": "^9.0.1",
-    "ws": "^8.18.3",
-    "zod": "^3.22.4"
+    "ws": "^8.20.0",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@nestjs/cli": "^11.0.0",
-    "@nestjs/schematics": "^11.0.0",
-    "@nestjs/testing": "^11.0.0",
-    "@types/cookie-parser": "^1.4.6",
-    "@types/express": "^4.17.21",
+    "@nestjs/cli": "^11.0.21",
+    "@nestjs/schematics": "^11.1.0",
+    "@nestjs/testing": "^11.1.19",
+    "@types/bun": "^1.3.13",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^4.17.25",
     "@types/ioredis": "^5.0.0",
-    "@types/jest": "^29.5.12",
-    "@types/node": "^20.11.19",
-    "@types/pg": "^8.10.9",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^20.19.39",
+    "@types/pg": "^8.20.0",
     "@types/uuid": "^9.0.8",
     "@types/ws": "^8.18.1",
-    "drizzle-kit": "^0.31.8",
+    "drizzle-kit": "^0.31.10",
     "jest": "^29.7.0",
     "oxfmt": "^0.41.0",
-    "oxlint": "^1.56.0",
-    "ts-jest": "^29.1.2",
-    "ts-loader": "^9.5.1",
+    "oxlint": "^1.62.0",
+    "ts-jest": "^29.4.9",
+    "ts-loader": "^9.5.7",
     "ts-node": "^10.9.2",
     "tsc-alias": "^1.8.16",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.3.3"
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "lodash": "4.18.1",
+    "path-to-regexp": "8.4.2",
+    "uuid": "14.0.0"
   },
   "jest": {
-    "moduleFileExtensions": [
-      "js",
-      "json",
-      "ts"
-    ],
-    "rootDir": "src",
-    "testRegex": ".*\\.spec\\.ts$",
-    "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
-    },
     "collectCoverageFrom": [
       "**/*.(t|j)s",
       "!**/*.module.ts",
@@ -117,10 +115,6 @@
       "!**/*.types.ts"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node",
-    "moduleNameMapper": {
-      "^@/(.*)$": "<rootDir>/$1"
-    },
     "coverageThreshold": {
       "global": {
         "branches": 80,
@@ -128,6 +122,20 @@
         "lines": 80,
         "statements": 80
       }
+    },
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "moduleNameMapper": {
+      "^@/(.*)$": "<rootDir>/$1"
+    },
+    "rootDir": "src",
+    "testEnvironment": "node",
+    "testRegex": ".*\\.spec\\.ts$",
+    "transform": {
+      "^.+\\.(t|j)s$": "ts-jest"
     }
   }
 }
