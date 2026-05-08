@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { IncomingMessage } from 'http';
+import { ClientRequest, IncomingMessage } from 'http';
+import httpProxy = require('http-proxy');
 import { Duplex } from 'stream';
-import WebSocket from 'ws';
 import type { IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import { ROUTE_REGISTRY } from '@/routing/interfaces/route-registry.interface';
 import { ConfigService } from '@/config/config.service';
@@ -18,6 +18,19 @@ import {
   INTERNAL_CONTEXT_TTL_MS,
   signInternalContext,
 } from '../internal-context';
+
+const INTERNAL_PROXY_HEADERS = [
+  'x-user-id',
+  'x-organization-id',
+  'x-user-email',
+  'x-user-name',
+  'x-user-role',
+  'x-user-permissions',
+  'x-request-id',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  INTERNAL_CONTEXT_HEADER,
+];
 
 export interface WebSocketProxyContext {
   request: IncomingMessage;
@@ -58,82 +71,48 @@ export class WebSocketProxyService {
 
     // Convert http:// to ws:// or https:// to wss://
     const backendWsUrl = routeMatch.backendUrl.replace(/^http/, 'ws');
-    const targetUrl = `${backendWsUrl}${path}`;
+    const backendHeaders = this.buildBackendHeaders(request, user);
+    this.stripIncomingInternalHeaders(request);
 
-    this.logger.log(`WebSocket upgrade: ${path} -> ${routeMatch.service} service at ${targetUrl}`);
+    this.logger.log(
+      `WebSocket upgrade: ${path} -> ${routeMatch.service} service at ${backendWsUrl}${path}`,
+    );
 
     try {
-      // Create WebSocket connection to backend
-      const ws = new WebSocket(targetUrl, {
-        headers: this.buildBackendHeaders(request, user),
+      const proxy = httpProxy.createProxyServer({
+        target: backendWsUrl,
+        ws: true,
+        changeOrigin: true,
+        xfwd: true,
+        proxyTimeout: routeMatch.timeout,
+        timeout: routeMatch.timeout,
       });
 
-      // Handle backend connection errors
-      ws.on('error', (error: Error) => {
-        this.logger.error(`WebSocket backend error for ${path}:`, error);
-        socket.destroy();
+      proxy.once('proxyReqWs', (proxyReq) => {
+        this.applyBackendHeaders(proxyReq, backendHeaders);
       });
 
-      const pendingBackendMessages: WebSocket.Data[] = [];
-      let clientWs: WebSocket | null = null;
-
-      ws.on('message', (data: WebSocket.Data) => {
-        if (clientWs?.readyState === WebSocket.OPEN) {
-          clientWs.send(data);
-          return;
-        }
-
-        pendingBackendMessages.push(data);
+      proxy.once('open', () => {
+        this.logger.log(`WebSocket proxy established for ${path}`);
       });
 
-      // Wait for backend connection to open
-      ws.on('open', () => {
-        this.logger.debug(`WebSocket backend connection established for ${path}`);
+      proxy.once('close', () => {
+        proxy.close();
+      });
 
-        // Create client WebSocket
-        const wss = new WebSocket.Server({ noServer: true });
+      proxy.once('error', (error: Error) => {
+        this.logger.error(`WebSocket proxy error for ${path}: ${error.message}`, error.stack);
+        this.rejectUpgrade(socket, 502, `WebSocket proxy failed for ${path}`);
+      });
 
-        wss.handleUpgrade(request, socket, head, (upgradedClientWs) => {
-          clientWs = upgradedClientWs;
-
-          // Forward messages from client to backend
-          upgradedClientWs.on('message', (data: WebSocket.Data) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(data);
-            }
-          });
-
-          while (pendingBackendMessages.length > 0) {
-            const data = pendingBackendMessages.shift();
-            if (data === undefined) break;
-            if (upgradedClientWs.readyState !== WebSocket.OPEN) break;
-            upgradedClientWs.send(data);
-          }
-
-          // Handle client disconnect
-          upgradedClientWs.on('close', (code: number, reason: Buffer) => {
-            this.logger.debug(
-              `Client WebSocket closed for ${path}: ${code} - ${reason.toString()}`,
-            );
-            ws.close();
-          });
-
-          // Handle backend disconnect
-          ws.on('close', (code: number, reason: Buffer) => {
-            this.logger.debug(
-              `Backend WebSocket closed for ${path}: ${code} - ${reason.toString()}`,
-            );
-            upgradedClientWs.close();
-          });
-
-          // Handle errors
-          upgradedClientWs.on('error', (error: Error) => {
-            this.logger.error(`Client WebSocket error for ${path}:`, error);
-            ws.close();
-          });
-
-          this.logger.log(`WebSocket proxy established for ${path}`);
-        });
+      proxy.ws(request, socket, head, {
+        target: backendWsUrl,
+        ws: true,
+        changeOrigin: true,
+        xfwd: true,
+        headers: backendHeaders,
+        proxyTimeout: routeMatch.timeout,
+        timeout: routeMatch.timeout,
       });
     } catch (error) {
       this.logger.error(`Failed to establish WebSocket connection for ${path}:`, error);
@@ -232,11 +211,33 @@ export class WebSocketProxyService {
     return randomUUID();
   }
 
+  private stripIncomingInternalHeaders(request: IncomingMessage): void {
+    for (const header of INTERNAL_PROXY_HEADERS) {
+      delete request.headers[header];
+    }
+  }
+
+  private applyBackendHeaders(proxyReq: ClientRequest, headers: Record<string, string>): void {
+    for (const header of INTERNAL_PROXY_HEADERS) {
+      proxyReq.removeHeader(header);
+    }
+
+    for (const [name, value] of Object.entries(headers)) {
+      proxyReq.setHeader(name, value);
+    }
+  }
+
   private rejectUpgrade(socket: Duplex, statusCode: number, message: string): void {
     this.logger.warn(message);
     socket.write(
-      `HTTP/1.1 ${statusCode} ${statusCode === 401 ? 'Unauthorized' : 'Not Found'}\r\nConnection: close\r\n\r\n`,
+      `HTTP/1.1 ${statusCode} ${this.getStatusText(statusCode)}\r\nConnection: close\r\n\r\n`,
     );
     socket.destroy();
+  }
+
+  private getStatusText(statusCode: number): string {
+    if (statusCode === 401) return 'Unauthorized';
+    if (statusCode === 502) return 'Bad Gateway';
+    return 'Not Found';
   }
 }

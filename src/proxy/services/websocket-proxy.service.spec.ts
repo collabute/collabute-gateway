@@ -1,6 +1,6 @@
 import { createHmac } from 'crypto';
-import { EventEmitter } from 'events';
 import type { IncomingMessage } from 'http';
+import httpProxy = require('http-proxy');
 import type { Duplex } from 'stream';
 import { WebSocketProxyService } from './websocket-proxy.service';
 import type { IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
@@ -9,39 +9,16 @@ import type { RequestUser, SessionUser } from '@/session/types';
 import type { ConfigService } from '@/config/config.service';
 import { INTERNAL_CONTEXT_HEADER } from '../internal-context';
 
-const mockWebSocketInstances: MockWebSocket[] = [];
-const mockHandleUpgrade = jest.fn();
+const mockProxy = {
+  once: jest.fn(),
+  ws: jest.fn(),
+  close: jest.fn(),
+};
 
-class MockWebSocket extends EventEmitter {
-  static OPEN = 1;
-
-  readyState = MockWebSocket.OPEN;
-  send = jest.fn();
-  close = jest.fn();
-
-  constructor(
-    readonly url: string,
-    readonly options?: unknown,
-  ) {
-    super();
-    mockWebSocketInstances.push(this);
-  }
-}
-
-const mockWebSocketConstructor = jest.fn(
-  (url: string, options?: unknown) => new MockWebSocket(url, options),
-);
-Object.assign(mockWebSocketConstructor, {
-  OPEN: MockWebSocket.OPEN,
-  Server: jest.fn(() => ({
-    handleUpgrade: mockHandleUpgrade,
-  })),
-});
-
-jest.mock('ws', () => ({
-  __esModule: true,
-  default: mockWebSocketConstructor,
-}));
+type MockClientRequest = {
+  removeHeader: jest.Mock;
+  setHeader: jest.Mock;
+};
 
 describe('WebSocketProxyService', () => {
   const internalKey = 'k'.repeat(32);
@@ -49,11 +26,16 @@ describe('WebSocketProxyService', () => {
   let routeRegistry: jest.Mocked<IRouteRegistry>;
   let sessionValidator: jest.Mocked<ISessionValidator>;
   let sessionEnricher: jest.Mocked<ISessionEnricher>;
+  let createProxyServerSpy: jest.SpiedFunction<typeof httpProxy.createProxyServer>;
 
   beforeEach(() => {
-    mockWebSocketInstances.length = 0;
-    mockWebSocketConstructor.mockClear();
-    mockHandleUpgrade.mockReset();
+    createProxyServerSpy = jest
+      .spyOn(httpProxy, 'createProxyServer')
+      .mockReturnValue(mockProxy as unknown as httpProxy);
+    mockProxy.once.mockReset();
+    mockProxy.ws.mockReset();
+    mockProxy.close.mockReset();
+    mockProxy.once.mockReturnValue(mockProxy);
 
     routeRegistry = {
       isPublicRoute: jest.fn(),
@@ -84,6 +66,10 @@ describe('WebSocketProxyService', () => {
       sessionValidator,
       sessionEnricher,
     );
+  });
+
+  afterEach(() => {
+    createProxyServerSpy.mockRestore();
   });
 
   it('rejects websocket upgrades without a session token', async () => {
@@ -152,18 +138,18 @@ describe('WebSocketProxyService', () => {
     expect(headers['X-Organization-ID']).toBe('org-1');
   });
 
-  it('buffers backend Socket.IO packets until the client upgrade is attached', async () => {
+  it('proxies authenticated websocket upgrades with a transparent upgrade proxy', async () => {
     const socket = createSocket();
-    const request = createRequest({ authorization: 'Bearer valid-token' });
+    const request = createRequest({
+      authorization: 'Bearer valid-token',
+      'x-user-id': 'spoofed-user',
+      [INTERNAL_CONTEXT_HEADER]: 'spoofed-context',
+    });
     const user = createUser();
     const sessionUser = createSessionUser();
-    let upgradeCallback: ((client: MockWebSocket) => void) | undefined;
 
     sessionValidator.validateSession.mockResolvedValue(sessionUser);
     sessionEnricher.enrichUser.mockResolvedValue(user);
-    mockHandleUpgrade.mockImplementation((_request, _socket, _head, callback) => {
-      upgradeCallback = callback;
-    });
 
     await service.proxyWebSocket({
       request,
@@ -171,21 +157,67 @@ describe('WebSocketProxyService', () => {
       head: Buffer.alloc(0),
     });
 
-    const backendWs = mockWebSocketInstances[0];
-    const socketIoOpenPacket = Buffer.from('0{"sid":"backend-session"}');
+    expect(createProxyServerSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: 'ws://meeting-service',
+        ws: true,
+        changeOrigin: true,
+        xfwd: true,
+        proxyTimeout: 30000,
+        timeout: 30000,
+      }),
+    );
+    expect(request.headers['x-user-id']).toBeUndefined();
+    expect(request.headers[INTERNAL_CONTEXT_HEADER]).toBeUndefined();
+    expect(mockProxy.ws).toHaveBeenCalledWith(
+      request,
+      socket,
+      Buffer.alloc(0),
+      expect.objectContaining({
+        target: 'ws://meeting-service',
+        ws: true,
+        headers: expect.objectContaining({
+          'X-User-ID': 'user-1',
+          'X-Organization-ID': 'org-1',
+          [INTERNAL_CONTEXT_HEADER]: expect.any(String),
+        }),
+      }),
+    );
+  });
 
-    backendWs.emit('open');
-    backendWs.emit('message', socketIoOpenPacket);
+  it('applies signed backend headers on the proxied upgrade request', async () => {
+    const socket = createSocket();
+    const request = createRequest({ authorization: 'Bearer valid-token' });
+    const user = createUser();
+    const sessionUser = createSessionUser();
+    const proxyReq: MockClientRequest = {
+      removeHeader: jest.fn(),
+      setHeader: jest.fn(),
+    };
 
-    const clientWs = new MockWebSocket('client');
-    upgradeCallback?.(clientWs);
+    sessionValidator.validateSession.mockResolvedValue(sessionUser);
+    sessionEnricher.enrichUser.mockResolvedValue(user);
 
-    expect(clientWs.send).toHaveBeenCalledWith(socketIoOpenPacket);
+    await service.proxyWebSocket({
+      request,
+      socket,
+      head: Buffer.alloc(0),
+    });
 
-    const laterPacket = Buffer.from('40/ws,{}');
-    backendWs.emit('message', laterPacket);
+    const proxyReqWsCall = mockProxy.once.mock.calls.find(([event]) => event === 'proxyReqWs');
+    expect(proxyReqWsCall).toBeDefined();
 
-    expect(clientWs.send).toHaveBeenCalledWith(laterPacket);
+    const applyHeaders = proxyReqWsCall?.[1] as (proxyReq: MockClientRequest) => void;
+    applyHeaders(proxyReq);
+
+    expect(proxyReq.removeHeader).toHaveBeenCalledWith('x-user-id');
+    expect(proxyReq.removeHeader).toHaveBeenCalledWith(INTERNAL_CONTEXT_HEADER);
+    expect(proxyReq.setHeader).toHaveBeenCalledWith('X-User-ID', 'user-1');
+    expect(proxyReq.setHeader).toHaveBeenCalledWith('X-Organization-ID', 'org-1');
+    expect(proxyReq.setHeader).toHaveBeenCalledWith(
+      INTERNAL_CONTEXT_HEADER,
+      expect.any(String),
+    );
   });
 });
 
