@@ -17,9 +17,16 @@ COPY . .
 RUN bun run build
 
 # Production stage
-FROM oven/bun:1-slim AS production
+#
+# Keep Bun available for Railway's pre-deploy migration command, but run the
+# compiled Nest app with Node. Bun's Node-compatible HTTP upgrade streams have
+# proven unreliable for proxying Socket.IO/WebSocket traffic in Railway prod.
+FROM node:20-slim AS production
 
 WORKDIR /app
+
+# Railway still runs `bun run migrate:deploy` before starting the service.
+COPY --from=builder /usr/local/bin/bun /usr/local/bin/bun
 
 # Copy package files
 COPY package.json bun.lock* ./
