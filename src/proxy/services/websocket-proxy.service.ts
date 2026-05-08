@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { ClientRequest, IncomingMessage } from 'http';
-import httpProxy = require('http-proxy');
+import { IncomingMessage } from 'http';
+import * as net from 'net';
 import { Duplex } from 'stream';
+import * as tls from 'tls';
 import type { IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import { ROUTE_REGISTRY } from '@/routing/interfaces/route-registry.interface';
 import { ConfigService } from '@/config/config.service';
@@ -30,6 +31,18 @@ const INTERNAL_PROXY_HEADERS = [
   'x-forwarded-for',
   'x-forwarded-proto',
   INTERNAL_CONTEXT_HEADER,
+];
+
+const HOP_BY_HOP_HEADERS = [
+  'connection',
+  'upgrade',
+  'host',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
 ];
 
 export interface WebSocketProxyContext {
@@ -70,54 +83,166 @@ export class WebSocketProxyService {
     }
 
     // Convert http:// to ws:// or https:// to wss://
-    const backendWsUrl = routeMatch.backendUrl.replace(/^http/, 'ws');
+    const backendWsUrl = new URL(routeMatch.backendUrl.replace(/^http/, 'ws'));
     const backendHeaders = this.buildBackendHeaders(request, user);
     this.stripIncomingInternalHeaders(request);
 
     this.logger.log(
-      `WebSocket upgrade: ${path} -> ${routeMatch.service} service at ${backendWsUrl}${path}`,
+      `WebSocket upgrade: ${path} -> ${routeMatch.service} service at ${backendWsUrl.origin}${path}`,
     );
 
     try {
-      const proxy = httpProxy.createProxyServer({
-        target: backendWsUrl,
-        ws: true,
-        changeOrigin: true,
-        xfwd: true,
-        proxyTimeout: routeMatch.timeout,
-        timeout: routeMatch.timeout,
-      });
-
-      proxy.once('proxyReqWs', (proxyReq) => {
-        this.applyBackendHeaders(proxyReq, backendHeaders);
-      });
-
-      proxy.once('open', () => {
-        this.logger.log(`WebSocket proxy established for ${path}`);
-      });
-
-      proxy.once('close', () => {
-        proxy.close();
-      });
-
-      proxy.once('error', (error: Error) => {
-        this.logger.error(`WebSocket proxy error for ${path}: ${error.message}`, error.stack);
-        this.rejectUpgrade(socket, 502, `WebSocket proxy failed for ${path}`);
-      });
-
-      proxy.ws(request, socket, head, {
-        target: backendWsUrl,
-        ws: true,
-        changeOrigin: true,
-        xfwd: true,
-        headers: backendHeaders,
-        proxyTimeout: routeMatch.timeout,
-        timeout: routeMatch.timeout,
-      });
+      this.tunnelUpgrade(request, socket, head, backendWsUrl, backendHeaders, routeMatch.timeout);
     } catch (error) {
       this.logger.error(`Failed to establish WebSocket connection for ${path}:`, error);
       socket.destroy();
     }
+  }
+
+  private tunnelUpgrade(
+    request: IncomingMessage,
+    clientSocket: Duplex,
+    head: Buffer,
+    backendWsUrl: URL,
+    backendHeaders: Record<string, string>,
+    timeout: number,
+  ): void {
+    const path = request.url || '/';
+    const connectOptions = {
+      host: backendWsUrl.hostname,
+      port: this.getTargetPort(backendWsUrl),
+    };
+
+    let backendSocket: net.Socket | tls.TLSSocket;
+    let connected = false;
+    const requestBuffer = Buffer.from(
+      this.buildRawUpgradeRequest(request, backendWsUrl, backendHeaders),
+      'utf8',
+    );
+
+    const onConnect = () => {
+      connected = true;
+      backendSocket.write(requestBuffer);
+      if (head.length > 0) {
+        backendSocket.write(head);
+      }
+
+      clientSocket.pipe(backendSocket);
+      backendSocket.pipe(clientSocket);
+      this.logger.log(`WebSocket proxy established for ${path}`);
+    };
+
+    backendSocket =
+      backendWsUrl.protocol === 'wss:'
+        ? tls.connect(
+            {
+              ...connectOptions,
+              servername: backendWsUrl.hostname,
+            },
+            onConnect,
+          )
+        : net.connect(connectOptions, onConnect);
+
+    backendSocket.setTimeout(timeout, () => {
+      this.logger.warn(`WebSocket backend connection timed out for ${path}`);
+      backendSocket.destroy();
+      clientSocket.destroy();
+    });
+
+    backendSocket.once('error', (error: Error) => {
+      this.logger.error(`WebSocket backend tunnel error for ${path}: ${error.message}`, error.stack);
+      if (!connected) {
+        this.rejectUpgrade(clientSocket, 502, `WebSocket proxy failed for ${path}`);
+        return;
+      }
+      clientSocket.destroy();
+    });
+
+    clientSocket.once('error', (error: Error) => {
+      this.logger.warn(`WebSocket client tunnel error for ${path}: ${error.message}`);
+      backendSocket.destroy();
+    });
+
+    clientSocket.once('close', () => {
+      backendSocket.destroy();
+    });
+
+    backendSocket.once('close', () => {
+      if (!this.isSocketDestroyed(clientSocket)) {
+        clientSocket.destroy();
+      }
+    });
+  }
+
+  private buildRawUpgradeRequest(
+    request: IncomingMessage,
+    backendWsUrl: URL,
+    backendHeaders: Record<string, string>,
+  ): string {
+    const path = request.url || '/';
+    const headers = this.buildForwardedUpgradeHeaders(request, backendWsUrl, backendHeaders);
+    const lines = [`GET ${path} HTTP/${request.httpVersion || '1.1'}`];
+
+    for (const [name, value] of Object.entries(headers)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          lines.push(`${name}: ${item}`);
+        }
+        continue;
+      }
+
+      if (value !== undefined) {
+        lines.push(`${name}: ${value}`);
+      }
+    }
+
+    return `${lines.join('\r\n')}\r\n\r\n`;
+  }
+
+  private buildForwardedUpgradeHeaders(
+    request: IncomingMessage,
+    backendWsUrl: URL,
+    backendHeaders: Record<string, string>,
+  ): Record<string, string | string[] | undefined> {
+    const headers: Record<string, string | string[] | undefined> = {};
+    const blockedHeaders = new Set([...HOP_BY_HOP_HEADERS, ...INTERNAL_PROXY_HEADERS]);
+
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (blockedHeaders.has(name.toLowerCase())) {
+        continue;
+      }
+      headers[name] = value;
+    }
+
+    headers.Host = this.getTargetHostHeader(backendWsUrl);
+    headers.Connection = 'Upgrade';
+    headers.Upgrade = 'websocket';
+
+    for (const [name, value] of Object.entries(backendHeaders)) {
+      headers[name] = value;
+    }
+
+    return headers;
+  }
+
+  private getTargetPort(backendWsUrl: URL): number {
+    if (backendWsUrl.port) {
+      return Number(backendWsUrl.port);
+    }
+    return backendWsUrl.protocol === 'wss:' ? 443 : 80;
+  }
+
+  private getTargetHostHeader(backendWsUrl: URL): string {
+    const port = this.getTargetPort(backendWsUrl);
+    const isDefaultPort =
+      (backendWsUrl.protocol === 'ws:' && port === 80) ||
+      (backendWsUrl.protocol === 'wss:' && port === 443);
+
+    return isDefaultPort ? backendWsUrl.hostname : `${backendWsUrl.hostname}:${port}`;
+  }
+
+  private isSocketDestroyed(socket: Duplex): boolean {
+    return Boolean((socket as Duplex & { destroyed?: boolean }).destroyed);
   }
 
   private async authenticateRequest(request: IncomingMessage): Promise<RequestUser | null> {
@@ -214,16 +339,6 @@ export class WebSocketProxyService {
   private stripIncomingInternalHeaders(request: IncomingMessage): void {
     for (const header of INTERNAL_PROXY_HEADERS) {
       delete request.headers[header];
-    }
-  }
-
-  private applyBackendHeaders(proxyReq: ClientRequest, headers: Record<string, string>): void {
-    for (const header of INTERNAL_PROXY_HEADERS) {
-      proxyReq.removeHeader(header);
-    }
-
-    for (const [name, value] of Object.entries(headers)) {
-      proxyReq.setHeader(name, value);
     }
   }
 
