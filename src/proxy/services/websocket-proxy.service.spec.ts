@@ -1,12 +1,47 @@
 import { createHmac } from 'crypto';
+import { EventEmitter } from 'events';
 import type { IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
 import { WebSocketProxyService } from './websocket-proxy.service';
 import type { IRouteRegistry } from '@/routing/interfaces/route-registry.interface';
 import type { ISessionEnricher, ISessionValidator } from '@/session/interfaces/session-validator.interface';
-import type { RequestUser } from '@/session/types';
+import type { RequestUser, SessionUser } from '@/session/types';
 import type { ConfigService } from '@/config/config.service';
 import { INTERNAL_CONTEXT_HEADER } from '../internal-context';
+
+const mockWebSocketInstances: MockWebSocket[] = [];
+const mockHandleUpgrade = jest.fn();
+
+class MockWebSocket extends EventEmitter {
+  static OPEN = 1;
+
+  readyState = MockWebSocket.OPEN;
+  send = jest.fn();
+  close = jest.fn();
+
+  constructor(
+    readonly url: string,
+    readonly options?: unknown,
+  ) {
+    super();
+    mockWebSocketInstances.push(this);
+  }
+}
+
+const mockWebSocketConstructor = jest.fn(
+  (url: string, options?: unknown) => new MockWebSocket(url, options),
+);
+Object.assign(mockWebSocketConstructor, {
+  OPEN: MockWebSocket.OPEN,
+  Server: jest.fn(() => ({
+    handleUpgrade: mockHandleUpgrade,
+  })),
+});
+
+jest.mock('ws', () => ({
+  __esModule: true,
+  default: mockWebSocketConstructor,
+}));
 
 describe('WebSocketProxyService', () => {
   const internalKey = 'k'.repeat(32);
@@ -16,6 +51,10 @@ describe('WebSocketProxyService', () => {
   let sessionEnricher: jest.Mocked<ISessionEnricher>;
 
   beforeEach(() => {
+    mockWebSocketInstances.length = 0;
+    mockWebSocketConstructor.mockClear();
+    mockHandleUpgrade.mockReset();
+
     routeRegistry = {
       isPublicRoute: jest.fn(),
       getRouteMatch: jest.fn().mockReturnValue({
@@ -112,6 +151,42 @@ describe('WebSocketProxyService', () => {
     expect(headers['X-User-ID']).toBe('user-1');
     expect(headers['X-Organization-ID']).toBe('org-1');
   });
+
+  it('buffers backend Socket.IO packets until the client upgrade is attached', async () => {
+    const socket = createSocket();
+    const request = createRequest({ authorization: 'Bearer valid-token' });
+    const user = createUser();
+    const sessionUser = createSessionUser();
+    let upgradeCallback: ((client: MockWebSocket) => void) | undefined;
+
+    sessionValidator.validateSession.mockResolvedValue(sessionUser);
+    sessionEnricher.enrichUser.mockResolvedValue(user);
+    mockHandleUpgrade.mockImplementation((_request, _socket, _head, callback) => {
+      upgradeCallback = callback;
+    });
+
+    await service.proxyWebSocket({
+      request,
+      socket,
+      head: Buffer.alloc(0),
+    });
+
+    const backendWs = mockWebSocketInstances[0];
+    const socketIoOpenPacket = Buffer.from('0{"sid":"backend-session"}');
+
+    backendWs.emit('open');
+    backendWs.emit('message', socketIoOpenPacket);
+
+    const clientWs = new MockWebSocket('client');
+    upgradeCallback?.(clientWs);
+
+    expect(clientWs.send).toHaveBeenCalledWith(socketIoOpenPacket);
+
+    const laterPacket = Buffer.from('40/ws,{}');
+    backendWs.emit('message', laterPacket);
+
+    expect(clientWs.send).toHaveBeenCalledWith(laterPacket);
+  });
 });
 
 function createRequest(headers: Record<string, string> = {}): IncomingMessage {
@@ -159,5 +234,16 @@ function createUser(): RequestUser {
     },
     permissions: ['meeting:write'],
     slackIdentity: null,
+  };
+}
+
+function createSessionUser(): SessionUser {
+  return {
+    id: 'user-1',
+    workosId: 'workos-user-1',
+    email: 'user@example.com',
+    name: 'User One',
+    image: null,
+    organizationId: 'org-1',
   };
 }

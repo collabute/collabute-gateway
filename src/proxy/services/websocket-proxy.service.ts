@@ -74,6 +74,18 @@ export class WebSocketProxyService {
         socket.destroy();
       });
 
+      const pendingBackendMessages: WebSocket.Data[] = [];
+      let clientWs: WebSocket | null = null;
+
+      ws.on('message', (data: WebSocket.Data) => {
+        if (clientWs?.readyState === WebSocket.OPEN) {
+          clientWs.send(data);
+          return;
+        }
+
+        pendingBackendMessages.push(data);
+      });
+
       // Wait for backend connection to open
       ws.on('open', () => {
         this.logger.debug(`WebSocket backend connection established for ${path}`);
@@ -81,23 +93,25 @@ export class WebSocketProxyService {
         // Create client WebSocket
         const wss = new WebSocket.Server({ noServer: true });
 
-        wss.handleUpgrade(request, socket, head, (clientWs) => {
+        wss.handleUpgrade(request, socket, head, (upgradedClientWs) => {
+          clientWs = upgradedClientWs;
+
           // Forward messages from client to backend
-          clientWs.on('message', (data: WebSocket.Data) => {
+          upgradedClientWs.on('message', (data: WebSocket.Data) => {
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(data);
             }
           });
 
-          // Forward messages from backend to client
-          ws.on('message', (data: WebSocket.Data) => {
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(data);
-            }
-          });
+          while (pendingBackendMessages.length > 0) {
+            const data = pendingBackendMessages.shift();
+            if (data === undefined) break;
+            if (upgradedClientWs.readyState !== WebSocket.OPEN) break;
+            upgradedClientWs.send(data);
+          }
 
           // Handle client disconnect
-          clientWs.on('close', (code: number, reason: Buffer) => {
+          upgradedClientWs.on('close', (code: number, reason: Buffer) => {
             this.logger.debug(
               `Client WebSocket closed for ${path}: ${code} - ${reason.toString()}`,
             );
@@ -109,11 +123,11 @@ export class WebSocketProxyService {
             this.logger.debug(
               `Backend WebSocket closed for ${path}: ${code} - ${reason.toString()}`,
             );
-            clientWs.close();
+            upgradedClientWs.close();
           });
 
           // Handle errors
-          clientWs.on('error', (error: Error) => {
+          upgradedClientWs.on('error', (error: Error) => {
             this.logger.error(`Client WebSocket error for ${path}:`, error);
             ws.close();
           });
