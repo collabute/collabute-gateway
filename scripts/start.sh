@@ -2,4 +2,4 @@
 # Production startup script.
 # Keep app boot separate from migrations so the web service can become healthy quickly.
 set -e
-exec bun dist/main.js
+exec node dist/main.js
