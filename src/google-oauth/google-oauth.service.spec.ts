@@ -11,16 +11,20 @@ describe('GoogleOAuthService', () => {
     }),
   };
 
-  it('generates auth URL with calendar.events.readonly scope only', () => {
+  it('generates auth URL with calendar and read-only contacts scopes', () => {
     const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
 
     const { url } = service.getAuthUrl('user_123', 'http://127.0.0.1:3000/callback');
     const params = new URL(url).searchParams;
 
     const scope = params.get('scope');
-    expect(scope).toBe('https://www.googleapis.com/auth/calendar.events.readonly');
+    expect(scope).toBe(
+      [
+        'https://www.googleapis.com/auth/calendar.events.readonly',
+        'https://www.googleapis.com/auth/contacts.readonly',
+      ].join(' '),
+    );
     expect(scope).not.toContain('gmail');
-    expect(scope).not.toContain('contacts');
     expect(scope).not.toContain('userinfo');
   });
 

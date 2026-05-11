@@ -95,7 +95,7 @@ export class GoogleOAuthController {
 
       // Save tokens
       await this.googleOAuth.saveTokens(user.id, tokens, email);
-      await this.googleOAuth.activateMeetingServiceCalendar(
+      void this.googleOAuth.activateMeetingServiceCalendar(
         user.id,
         user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
       );
