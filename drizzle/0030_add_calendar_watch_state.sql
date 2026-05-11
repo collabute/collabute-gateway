@@ -1,0 +1,9 @@
+ALTER TABLE "calendar_sync_state" ADD COLUMN "last_webhook_at" timestamp with time zone;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_channel_id" text;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_resource_id" text;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_resource_uri" text;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_verification_token" text;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_status" text;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_expires_at" timestamp with time zone;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_last_renewed_at" timestamp with time zone;
+ALTER TABLE "calendar_sync_state" ADD COLUMN "watch_last_error" text;

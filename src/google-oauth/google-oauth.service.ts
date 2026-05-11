@@ -38,6 +38,7 @@ export class GoogleOAuthService {
   private readonly scopes = [
     'https://www.googleapis.com/auth/calendar.events.readonly',
     'https://www.googleapis.com/auth/userinfo.email',
+    'https://www.googleapis.com/auth/contacts.readonly',
   ];
 
   constructor(
@@ -359,6 +360,44 @@ export class GoogleOAuthService {
     void this.cleanupMeetingServiceData(userId);
 
     this.logger.log(`Disconnected Google account for user ${userId}`);
+  }
+
+  /**
+   * Notify meeting-service to activate calendar watch/sync registration for this user
+   */
+  async activateMeetingServiceCalendar(
+    userId: string,
+    organizationId?: string | null,
+  ): Promise<void> {
+    const meetingServiceUrl = this.config.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (internalKey) {
+        headers['x-internal-service-key'] = internalKey;
+      }
+
+      const response = await fetch(`${meetingServiceUrl}/calendar/internal/register-watch`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          userId,
+          organizationId: organizationId ?? undefined,
+        }),
+      });
+
+      if (!response.ok) {
+        this.logger.warn(`Meeting-service calendar activation failed: ${response.status}`);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Failed to activate meeting-service calendar for user ${userId}:`,
+        error,
+      );
+    }
   }
 
   /**
