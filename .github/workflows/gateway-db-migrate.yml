@@ -37,6 +37,7 @@ jobs:
       - name: Preflight checks
         run: |
           bun run typecheck
+          bun run db:doctor
           bun run db:check
 
       - name: Resolve target database

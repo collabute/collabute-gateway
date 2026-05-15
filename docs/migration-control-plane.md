@@ -1,0 +1,84 @@
+# Migration Control Plane
+
+The gateway is the schema authority for the Collabute backend. It owns Drizzle
+schema files, migration generation, migration history, and production migration
+execution for the shared PostgreSQL database.
+
+## Guarantees
+
+- New migrations must move forward from the target branch migration head.
+- New migrations must be retry-safe by default.
+- Destructive SQL is blocked unless a migration explicitly opts into manual
+  review with `migration-doctor: allow-destructive`.
+- Production migration runs are guarded before and after Drizzle executes.
+- Gateway migrations run before dependent microservices deploy code that uses
+  new columns or tables.
+
+## Local Workflow
+
+Use the doctor when schema files change:
+
+```bash
+bun run db:doctor
+```
+
+If a branch is stale or a migration was generated out of order:
+
+```bash
+bun run db:doctor:fix
+```
+
+The fix mode removes newly-added migrations that are older than the target
+branch head, regenerates from the current schema, rewrites additive SQL to
+idempotent SQL, and then re-runs the doctor checks. If Drizzle generates
+destructive SQL, the doctor blocks it so the developer writes an explicit
+expand/contract plan instead of shipping an accidental drop.
+
+## CI Workflow
+
+Gateway CI runs:
+
+```bash
+bun run typecheck
+bun run db:doctor
+bun run db:check
+```
+
+`db:doctor` is the static migration gate. `db:check` verifies Drizzle generation
+drift and then runs the doctor again.
+
+## Production Workflow
+
+Railway runs `bun run migrate:deploy` as the gateway pre-deploy command. The
+migration script:
+
+1. Acquires a PostgreSQL advisory lock.
+2. Runs the migration preflight guard against `public.__drizzle_migrations`.
+3. Applies Drizzle migrations from `./drizzle`.
+4. Runs the postflight guard to confirm every local migration is recorded.
+5. Releases the advisory lock.
+
+Meeting, task, and communication services must deploy after this gateway
+pre-deploy migration succeeds.
+
+## Safe Schema Patterns
+
+Allowed by default:
+
+- `ADD COLUMN IF NOT EXISTS` with nullable columns.
+- `CREATE TABLE IF NOT EXISTS`.
+- `CREATE INDEX IF NOT EXISTS`.
+- Forward migrations whose journal timestamp is newer than the target branch
+  migration head.
+
+Blocked by default:
+
+- `DROP TABLE`, `DROP COLUMN`, `DROP TYPE`.
+- `TRUNCATE` or `DELETE FROM`.
+- table or column renames.
+- `SET NOT NULL`.
+- column type rewrites.
+- new migrations whose timestamp or numeric prefix is behind the target branch.
+
+Destructive changes require an explicit expand/contract plan and a reviewed
+migration that includes `migration-doctor: allow-destructive`.

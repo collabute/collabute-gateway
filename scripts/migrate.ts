@@ -1,49 +1,7 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-
-async function repairKnownSchemaDrift(migrationClient: postgres.Sql) {
-  console.log('🔧 Checking for known schema drift...');
-
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "last_webhook_at" timestamp with time zone
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_channel_id" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_resource_id" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_resource_uri" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_verification_token" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_status" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_expires_at" timestamp with time zone
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_last_renewed_at" timestamp with time zone
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_last_error" text
-  `;
-
-  console.log('✅ Known schema drift repaired');
-}
+import { runMigrationGuard } from './check-migrations-against-db';
 
 /**
  * Database migration script with locking to prevent race conditions
@@ -88,6 +46,9 @@ async function runMigrations() {
     }
 
     console.log('🔒 Acquired migration lock');
+    console.log('🧪 Running migration preflight guard');
+    await runMigrationGuard(migrationClient, { mode: 'pre' });
+
     console.log('📂 Running migrations from ./drizzle');
 
     const db = drizzle(migrationClient);
@@ -98,7 +59,8 @@ async function runMigrations() {
 
     console.log('✅ Migrations completed successfully');
 
-    await repairKnownSchemaDrift(migrationClient);
+    console.log('🧪 Running migration postflight guard');
+    await runMigrationGuard(migrationClient, { mode: 'post' });
 
     // Release the lock
     await migrationClient`SELECT pg_advisory_unlock(123456789)`;
