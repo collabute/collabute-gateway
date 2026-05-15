@@ -184,4 +184,122 @@ describe('HttpProxyService', () => {
     expect(response.status).toHaveBeenCalledWith(202);
     expect(response.send).toHaveBeenCalledWith(JSON.stringify({ accepted: true }));
   });
+
+  it('should retry once when upstream closes the socket before request bytes are written', async () => {
+    const setHeader = jest.fn();
+    const status = jest.fn().mockReturnThis();
+    const send = jest.fn();
+
+    const context = {
+      request: {
+        method: 'POST',
+        path: '/api/meetings/meeting-1/end',
+        url: '/api/meetings/meeting-1/end',
+        body: undefined,
+        headers: {},
+        protocol: 'https',
+        get: jest.fn().mockReturnValue('api.collabute.ai'),
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      },
+      response: {
+        status,
+        setHeader,
+        send,
+      },
+      requestId: 'req_123',
+    } as unknown as ProxyContext;
+
+    const closedSocketError = Object.assign(new TypeError('fetch failed'), {
+      cause: {
+        code: 'UND_ERR_SOCKET',
+        socket: { bytesWritten: 0, bytesRead: 0 },
+      },
+    });
+    const originalFetch = global.fetch;
+    const fetchMock = jest
+      .fn()
+      .mockRejectedValueOnce(closedSocketError)
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: jest.fn().mockResolvedValue('{"success":true}'),
+      } as unknown as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      await service.proxyRequest(context);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        'http://localhost:3001/meetings/meeting-1/end',
+        expect.objectContaining({
+          method: 'POST',
+          redirect: 'manual',
+        }),
+      );
+      expect(status).toHaveBeenCalledWith(200);
+      expect(send).toHaveBeenCalledWith('{"success":true}');
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('should not retry a non-idempotent request after request bytes were written', async () => {
+    const setHeader = jest.fn();
+    const status = jest.fn().mockReturnThis();
+    const json = jest.fn();
+
+    const context = {
+      request: {
+        method: 'POST',
+        path: '/api/meetings/meeting-1/end',
+        url: '/api/meetings/meeting-1/end',
+        body: undefined,
+        headers: {},
+        protocol: 'https',
+        get: jest.fn().mockReturnValue('api.collabute.ai'),
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+      },
+      response: {
+        status,
+        setHeader,
+        json,
+      },
+      requestId: 'req_123',
+    } as unknown as ProxyContext;
+
+    const closedSocketError = Object.assign(new TypeError('fetch failed'), {
+      cause: {
+        code: 'UND_ERR_SOCKET',
+        socket: { bytesWritten: 24, bytesRead: 0 },
+      },
+    });
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockRejectedValue(closedSocketError);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      await service.proxyRequest(context);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(setHeader).toHaveBeenCalledWith('x-request-id', 'req_123');
+      expect(status).toHaveBeenCalledWith(502);
+      expect(json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          error: {
+            code: 'BAD_GATEWAY',
+            message: 'Failed to connect to backend service',
+          },
+          requestId: 'req_123',
+          path: '/api/meetings/meeting-1/end',
+        }),
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });
