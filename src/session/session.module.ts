@@ -13,15 +13,22 @@ import { ResendModule } from '@/resend/resend.module';
   providers: [
     SessionExtractionService,
     JITProvisioningService,
+    WorkOSSessionValidatorService,
     {
       provide: SESSION_VALIDATOR,
-      useClass: WorkOSSessionValidatorService,
+      useExisting: WorkOSSessionValidatorService,
     },
     {
       provide: SESSION_ENRICHER,
       useClass: SessionEnricherService,
     },
   ],
-  exports: [SessionExtractionService, SESSION_VALIDATOR, SESSION_ENRICHER, JITProvisioningService],
+  exports: [
+    SessionExtractionService,
+    WorkOSSessionValidatorService,
+    SESSION_VALIDATOR,
+    SESSION_ENRICHER,
+    JITProvisioningService,
+  ],
 })
 export class SessionModule {}

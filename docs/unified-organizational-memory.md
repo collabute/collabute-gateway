@@ -118,7 +118,7 @@ The system generates 1536-dimensional vector embeddings for meetings, decisions,
 
 When a Slack suggestion is sent or skipped:
 
-1. The action is recorded as an `Outcome` node in Neo4j with the specific `ruleId`
+1. The action is recorded as an `Outcome` node in the context graph with the specific `ruleId`
 2. The user's per-rule acceptance rates are updated
 3. After 10 reviews, the org's communication preferences are recalculated
 4. Future suggestions are filtered/boosted based on learned preferences
@@ -158,7 +158,7 @@ The memory endpoint accepts an `intentType` parameter that determines which slic
                  └──┬───────┬────────┬──────┬──────┘
                     │       │        │      │
          ┌──────────▼┐  ┌──▼────┐  ┌▼────┐ ┌▼──────────────┐
-         │ Neo4j     │  │Redis  │  │OAI  │ │OrgContext      │
+         │ Memory    │  │Redis  │  │OAI  │ │OrgContext      │
          │ Graph DB  │  │Cache  │  │Embed│ │Service         │
          │           │  │       │  │     │ │(auto-learning) │
          └───────────┘  └───────┘  └─────┘ └────────────────┘
@@ -200,7 +200,7 @@ The memory endpoint accepts an `intentType` parameter that determines which slic
 | `src/context-graph/interfaces/context-node.interface.ts` | Added memory weight/tier/expiry to all nodes, OrganizationContext type |
 | `src/context-graph/interfaces/index.ts` | Re-exports for new interfaces |
 | `src/context-graph/internal-context.controller.ts` | 3 new internal endpoints (embed, memory, suggestion-feedback) |
-| `src/context-graph/neo4j.service.ts` | New constraints + 9 expiry indexes for TTL cleanup |
+| `src/context-graph/neo4j.service.ts` | Provider-aware graph service with constraints + expiry indexes for TTL cleanup |
 | `src/context-graph/services/context-graph-consumer.service.ts` | Memory weights on all node creation, suggestion feedback handler |
 | `src/context-graph/services/index.ts` | Re-exports for new services |
 | `src/database/schema/summaries.ts` | Updated embedding dimension |

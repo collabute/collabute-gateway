@@ -20,7 +20,7 @@ import type {
 
 const CONTEXT_GRAPH_CHANNEL = 'context-graph-events';
 
-/** Duration strings for Neo4j */
+/** Duration strings for graph database TTL fields */
 const LONG_TTL = 'P120D';
 const SHORT_TTL = 'P10D';
 
@@ -37,7 +37,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
   async onModuleInit(): Promise<void> {
     if (!this.redis.isAvailable() || !this.neo4j.isAvailable()) {
-      this.logger.warn('Redis or Neo4j not available - context graph consumer disabled');
+      this.logger.warn('Redis or context graph not available - context graph consumer disabled');
       return;
     }
 
@@ -888,7 +888,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
     // Skip if no embedding (semantic search requires it; backfill will add later)
     if (!embedding || embedding.length === 0) {
-      this.logger.debug(`Feedback ${feedbackId} has no embedding, skipping Neo4j upsert`);
+      this.logger.debug(`Feedback ${feedbackId} has no embedding, skipping graph upsert`);
       return;
     }
 

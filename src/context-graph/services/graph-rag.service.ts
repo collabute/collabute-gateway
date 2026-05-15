@@ -125,7 +125,7 @@ export class GraphRAGService {
 
   async retrieveContext(query: ContextQuery): Promise<RetrievedContext> {
     if (!this.neo4j.isAvailable()) {
-      this.logger.warn('Neo4j not available - returning empty context');
+      this.logger.warn('Context graph not available - returning empty context');
       return this.emptyContext();
     }
 
@@ -158,8 +158,7 @@ export class GraphRAGService {
     const result = await this.neo4j.runQuery(
       `
       // Search meetings by embedding similarity
-      CALL db.index.vector.queryNodes('meeting_embedding', $k, $embedding)
-      YIELD node AS meeting, score AS meetingScore
+      ${this.neo4j.vectorSearchClause('meeting_embedding', 'meeting', 'meetingScore')}
       WHERE meeting.organizationId = $orgId
       WITH collect({
         id: meeting.id,
@@ -169,8 +168,7 @@ export class GraphRAGService {
       }) AS meetings
 
       // Search decisions by embedding similarity
-      CALL db.index.vector.queryNodes('decision_embedding', $k, $embedding)
-      YIELD node AS decision, score AS decisionScore
+      ${this.neo4j.vectorSearchClause('decision_embedding', 'decision', 'decisionScore')}
       WHERE decision.organizationId = $orgId
       WITH meetings, collect({
         id: decision.id,
@@ -180,8 +178,7 @@ export class GraphRAGService {
       }) AS decisions
 
       // Search topics by embedding similarity
-      CALL db.index.vector.queryNodes('topic_embedding', $k, $embedding)
-      YIELD node AS topic, score AS topicScore
+      ${this.neo4j.vectorSearchClause('topic_embedding', 'topic', 'topicScore')}
       WHERE topic.organizationId = $orgId
       WITH meetings + decisions + collect({
         id: topic.id,
@@ -631,7 +628,7 @@ export class GraphRAGService {
     _taskEmbedding: number[] | null,
   ): Promise<TeamMemberAssignmentContext[]> {
     if (!this.neo4j.isAvailable()) {
-      this.logger.warn('Neo4j not available - returning empty auto-assign context');
+      this.logger.warn('Context graph not available - returning empty auto-assign context');
       return [];
     }
 
@@ -695,7 +692,7 @@ export class GraphRAGService {
     }
   }
 
-  /** Safely convert Neo4j integer to JS number */
+  /** Safely convert graph-driver integer to JS number */
   private toInt(value: unknown): number {
     if (typeof value === 'number') return value;
     if (value && typeof value === 'object' && 'toNumber' in value) {

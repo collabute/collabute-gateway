@@ -118,7 +118,7 @@ export class OnboardingService {
 
     await this.syncResendUser(updatedUser.email, updatedUser.name, 'onboarding');
 
-    // Create Neo4j nodes
+    // Create context graph nodes.
     await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
     await this.userActionService.ensureUserNode(userId, updatedUser.email, updatedUser.name, orgId);
 
@@ -182,7 +182,7 @@ export class OnboardingService {
       throw new NotFoundException(`User ${userId} not found`);
     }
 
-    // Ensure Neo4j user node with org relationship
+    // Ensure context graph user node with org relationship.
     const [orgData] = await this.drizzle.db
       .select({ id: organization.id, name: organization.name, slug: organization.slug })
       .from(organization)

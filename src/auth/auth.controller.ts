@@ -1,29 +1,24 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Req,
-  Res,
-  Logger,
-  HttpStatus,
-} from "@nestjs/common";
-import type { Request, Response } from "express";
-import { WorkOS } from "@workos-inc/node";
-import { createHash, randomBytes, timingSafeEqual } from "crypto";
-import { ConfigService } from "@/config/config.service";
-import { Public } from "@/common/decorators/public.decorator";
-import { DrizzleService } from "@/database/drizzle.service";
+import { Controller, Get, Post, Body, Inject, Req, Res, Logger, HttpStatus } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { WorkOS } from '@workos-inc/node';
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { ConfigService } from '@/config/config.service';
+import { Public } from '@/common/decorators/public.decorator';
+import { DrizzleService } from '@/database/drizzle.service';
 import {
   organization,
   member,
   user as userTable,
   organizationBilling,
   mobileAuthExchangeCodes,
-} from "@/database/schema";
-import { eq, count, and, lt } from "drizzle-orm";
-import { JITProvisioningService } from "@/session/services/jit-provisioning.service";
-import { OnboardingService } from "@/onboarding/onboarding.service";
+} from '@/database/schema';
+import { eq, count, and, lt } from 'drizzle-orm';
+import { JITProvisioningService } from '@/session/services/jit-provisioning.service';
+import { OnboardingService } from '@/onboarding/onboarding.service';
+import {
+  SESSION_VALIDATOR,
+  type ISessionValidator,
+} from '@/session/interfaces/session-validator.interface';
 
 interface LoginStatePayload {
   return_to?: string;
@@ -49,7 +44,7 @@ const EXCHANGE_CODE_TTL_MS = 60_000;
  * - `desktop` → `/api/auth/desktop/callback` → `collabute://auth/callback`
  * - `mobile`  → `/api/auth/mobile/callback`  → `collabute-mobile://auth/callback`
  */
-type ClientKind = "desktop" | "mobile";
+type ClientKind = 'desktop' | 'mobile';
 
 interface ClientFlowConfig {
   /** WorkOS `redirect_uri` path; also the public callback route. */
@@ -62,18 +57,18 @@ interface ClientFlowConfig {
 
 const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
   desktop: {
-    callbackPath: "/api/auth/desktop/callback",
-    loginPath: "/api/auth/desktop/login",
-    scheme: "collabute",
+    callbackPath: '/api/auth/desktop/callback',
+    loginPath: '/api/auth/desktop/login',
+    scheme: 'collabute',
   },
   mobile: {
-    callbackPath: "/api/auth/mobile/callback",
-    loginPath: "/api/auth/mobile/login",
-    scheme: "collabute-mobile",
+    callbackPath: '/api/auth/mobile/callback',
+    loginPath: '/api/auth/mobile/login',
+    scheme: 'collabute-mobile',
   },
 };
 
-@Controller("api/auth")
+@Controller('api/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
   private readonly workos: WorkOS;
@@ -83,37 +78,37 @@ export class AuthController {
     private readonly drizzle: DrizzleService,
     private readonly jitProvisioning: JITProvisioningService,
     private readonly onboardingService: OnboardingService,
+    @Inject(SESSION_VALIDATOR)
+    private readonly sessionValidator: ISessionValidator,
   ) {
-    this.workos = new WorkOS(this.configService.get("WORKOS_API_KEY"));
+    this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
 
-  @Get("session")
+  @Get('session')
   @Public()
   async getSession(@Req() request: Request, @Res() response: Response) {
     const authHeader = request.headers.authorization;
 
-    if (!authHeader?.startsWith("Bearer ")) {
+    if (!authHeader?.startsWith('Bearer ')) {
       return response.status(HttpStatus.UNAUTHORIZED).json({
-        error: "Unauthorized",
-        message: "No token provided",
+        error: 'Unauthorized',
+        message: 'No token provided',
       });
     }
 
     const token = authHeader.slice(7);
 
     try {
-      const parts = token.split(".");
+      const parts = token.split('.');
       if (parts.length !== 3) {
         return response.status(HttpStatus.UNAUTHORIZED).json({
-          error: "Unauthorized",
-          message: "Invalid token format",
+          error: 'Unauthorized',
+          message: 'Invalid token format',
         });
       }
 
-      const payloadBase64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-      const payload = JSON.parse(
-        Buffer.from(payloadBase64, "base64").toString("utf-8"),
-      ) as {
+      const payloadBase64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payload = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf-8')) as {
         sub: string;
         exp?: number;
         sid?: string;
@@ -121,20 +116,17 @@ export class AuthController {
 
       if (payload.exp && payload.exp * 1000 < Date.now()) {
         return response.status(HttpStatus.UNAUTHORIZED).json({
-          error: "Unauthorized",
-          message: "Token has expired",
+          error: 'Unauthorized',
+          message: 'Token has expired',
         });
       }
 
       const user = await this.workos.userManagement.getUser(payload.sub);
-      const userName =
-        [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
+      const userName = [user.firstName, user.lastName].filter(Boolean).join(' ') || null;
       const userInfo = {
         email: user.email,
         name: userName,
-        image:
-          (user as { profilePictureUrl?: string | null }).profilePictureUrl ??
-          null,
+        image: (user as { profilePictureUrl?: string | null }).profilePictureUrl ?? null,
       };
 
       // Get organization info
@@ -142,35 +134,28 @@ export class AuthController {
       let organizationName: string | null = null;
 
       try {
-        const memberships =
-          await this.workos.userManagement.listOrganizationMemberships({
-            userId: user.id,
-            statuses: ["active"],
-          });
+        const memberships = await this.workos.userManagement.listOrganizationMemberships({
+          userId: user.id,
+          statuses: ['active'],
+        });
         const allMemberships = await memberships.autoPagination();
         if (allMemberships.length >= 1) {
           organizationId = allMemberships[0].organizationId;
           organizationName = allMemberships[0].organizationName;
         } else {
           // No memberships: try to auto-add user to org matching their email domain
-          const domainMatch =
-            await this.onboardingService.tryAddUserToOrgByDomain(
-              user.id,
-              userInfo,
-            );
+          const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
+            user.id,
+            userInfo,
+          );
           if (domainMatch) {
             organizationId = domainMatch.organizationId;
             organizationName = domainMatch.organizationName;
-            this.logger.log(
-              `Auto-added user ${user.id} to org ${organizationId} (domain match)`,
-            );
+            this.logger.log(`Auto-added user ${user.id} to org ${organizationId} (domain match)`);
           }
         }
       } catch (membershipError) {
-        this.logger.warn(
-          "Could not fetch organization memberships:",
-          membershipError,
-        );
+        this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
       if (organizationId) {
@@ -183,15 +168,15 @@ export class AuthController {
             organizationId,
           );
         } catch (jitError) {
-          this.logger.warn(
-            "JIT provisioning failed in session check:",
-            jitError,
-          );
+          this.logger.warn('JIT provisioning failed in session check:', jitError);
         }
       }
 
-      const { needsOnboarding, needsPersonalOnboarding } =
-        await this.checkOnboardingStatus(payload.sub, organizationId, userInfo);
+      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+        payload.sub,
+        organizationId,
+        userInfo,
+      );
 
       // Fetch user's role in their organization
       let userRole: string | null = null;
@@ -200,12 +185,7 @@ export class AuthController {
           const [memberRecord] = await this.drizzle.db
             .select({ role: member.role })
             .from(member)
-            .where(
-              and(
-                eq(member.organizationId, organizationId),
-                eq(member.userId, user.id),
-              ),
-            )
+            .where(and(eq(member.organizationId, organizationId), eq(member.userId, user.id)))
             .limit(1);
           userRole = memberRecord?.role ?? null;
         } catch {
@@ -242,21 +222,21 @@ export class AuthController {
         },
       });
     } catch (error) {
-      this.logger.error("Session validation error:", error);
+      this.logger.error('Session validation error:', error);
       return response.status(HttpStatus.UNAUTHORIZED).json({
-        error: "Unauthorized",
-        message: "Token validation failed",
+        error: 'Unauthorized',
+        message: 'Token validation failed',
       });
     }
   }
 
-  @Get("session/refresh")
+  @Get('session/refresh')
   @Public()
   async refreshSession(@Req() request: Request, @Res() response: Response) {
     return this.getSession(request, response);
   }
 
-  @Get("login")
+  @Get('login')
   @Public()
   async login(@Req() request: Request, @Res() response: Response) {
     const params = new URLSearchParams();
@@ -264,65 +244,57 @@ export class AuthController {
       request.query.redirect,
       this.coerceQueryString(request.query.return_to),
     );
-    const organizationId = this.coerceQueryString(
-      request.query.organization_id,
-    );
+    const organizationId = this.coerceQueryString(request.query.organization_id);
 
     if (returnTo) {
-      params.set("return_to", returnTo);
+      params.set('return_to', returnTo);
     }
     if (organizationId) {
-      params.set("organization_id", organizationId);
+      params.set('organization_id', organizationId);
     }
 
     const loginPath = params.size
       ? `/api/auth/desktop/login?${params.toString()}`
-      : "/api/auth/desktop/login";
+      : '/api/auth/desktop/login';
     return response.redirect(loginPath);
   }
 
-  @Get("callback")
+  @Get('callback')
   @Public()
   async callback(@Req() request: Request, @Res() response: Response) {
     return this.desktopCallback(request, response);
   }
 
-  @Get("desktop/login")
+  @Get('desktop/login')
   @Public()
   async desktopLogin(@Req() request: Request, @Res() response: Response) {
-    return this.beginWorkOSLogin(request, response, "desktop");
+    return this.beginWorkOSLogin(request, response, 'desktop');
   }
 
-  @Get("desktop/callback")
+  @Get('desktop/callback')
   @Public()
   async desktopCallback(@Req() request: Request, @Res() response: Response) {
-    return this.completeWorkOSLogin(request, response, "desktop");
+    return this.completeWorkOSLogin(request, response, 'desktop');
   }
 
-  @Get("mobile/login")
+  @Get('mobile/login')
   @Public()
   async mobileLogin(@Req() request: Request, @Res() response: Response) {
-    return this.beginWorkOSLogin(request, response, "mobile");
+    return this.beginWorkOSLogin(request, response, 'mobile');
   }
 
-  @Get("mobile/callback")
+  @Get('mobile/callback')
   @Public()
   async mobileCallback(@Req() request: Request, @Res() response: Response) {
-    return this.completeWorkOSLogin(request, response, "mobile");
+    return this.completeWorkOSLogin(request, response, 'mobile');
   }
 
-  private async beginWorkOSLogin(
-    request: Request,
-    response: Response,
-    client: ClientKind,
-  ) {
+  private async beginWorkOSLogin(request: Request, response: Response, client: ClientKind) {
     const flow = CLIENT_FLOWS[client];
-    const workosClientId = this.configService.get("WORKOS_CLIENT_ID");
-    const appUrl = this.configService.get("APP_URL") ?? "http://localhost:8080";
+    const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
+    const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
     const redirectUri = `${appUrl}${flow.callbackPath}`;
-    const organizationId = this.coerceQueryString(
-      request.query.organization_id,
-    );
+    const organizationId = this.coerceQueryString(request.query.organization_id);
     const requestedReturnTo = this.coerceQueryString(
       request.query.return_to,
       this.coerceQueryString(request.query.redirect),
@@ -330,60 +302,47 @@ export class AuthController {
     const sanitizedReturnTo = this.sanitizeReturnTo(requestedReturnTo, request);
 
     if (!workosClientId) {
-      this.logger.error("WORKOS_CLIENT_ID not configured");
+      this.logger.error('WORKOS_CLIENT_ID not configured');
       return response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        error: "Configuration error",
-        message: "Authentication not configured",
+        error: 'Configuration error',
+        message: 'Authentication not configured',
       });
     }
 
-    const authUrl = new URL("https://api.workos.com/user_management/authorize");
-    authUrl.searchParams.set("client_id", workosClientId);
-    authUrl.searchParams.set("redirect_uri", redirectUri);
-    authUrl.searchParams.set("response_type", "code");
-    authUrl.searchParams.set("provider", "authkit");
+    const authUrl = new URL('https://api.workos.com/user_management/authorize');
+    authUrl.searchParams.set('client_id', workosClientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('provider', 'authkit');
 
     if (organizationId) {
-      authUrl.searchParams.set("organization_id", organizationId);
+      authUrl.searchParams.set('organization_id', organizationId);
     }
 
-    const mobilePkce =
-      client === "mobile" ? this.extractMobilePkce(request) : undefined;
-    const desktopPkce =
-      client === "desktop" ? this.extractDesktopPkce(request) : undefined;
-    if (client === "mobile" && !mobilePkce) {
-      this.logger.warn(
-        "Mobile login rejected: missing or invalid PKCE challenge",
-      );
+    const mobilePkce = client === 'mobile' ? this.extractMobilePkce(request) : undefined;
+    const desktopPkce = client === 'desktop' ? this.extractDesktopPkce(request) : undefined;
+    if (client === 'mobile' && !mobilePkce) {
+      this.logger.warn('Mobile login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
-        error: "Bad Request",
-        message:
-          "code_challenge (S256) and state are required for mobile login",
+        error: 'Bad Request',
+        message: 'code_challenge (S256) and state are required for mobile login',
       });
     }
-    if (client === "desktop" && !desktopPkce) {
-      this.logger.warn(
-        "Desktop login rejected: missing or invalid PKCE challenge",
-      );
+    if (client === 'desktop' && !desktopPkce) {
+      this.logger.warn('Desktop login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
-        error: "Bad Request",
-        message:
-          "code_challenge (S256) and state are required for desktop login",
+        error: 'Bad Request',
+        message: 'code_challenge (S256) and state are required for desktop login',
       });
     }
 
-    if (
-      sanitizedReturnTo ||
-      client !== "desktop" ||
-      mobilePkce ||
-      desktopPkce
-    ) {
+    if (sanitizedReturnTo || client !== 'desktop' || mobilePkce || desktopPkce) {
       authUrl.searchParams.set(
-        "state",
+        'state',
         this.encodeLoginState({
           ...(sanitizedReturnTo ? { return_to: sanitizedReturnTo } : {}),
           ...(desktopPkce ?? {}),
-          ...(client !== "desktop" ? { client } : {}),
+          ...(client !== 'desktop' ? { client } : {}),
           ...(mobilePkce ?? {}),
         }),
       );
@@ -392,11 +351,7 @@ export class AuthController {
     return response.redirect(authUrl.toString());
   }
 
-  private async completeWorkOSLogin(
-    request: Request,
-    response: Response,
-    client: ClientKind,
-  ) {
+  private async completeWorkOSLogin(request: Request, response: Response, client: ClientKind) {
     const flow = CLIENT_FLOWS[client];
     const { code, error, error_description } = request.query;
     const state = this.coerceQueryString(request.query.state);
@@ -404,27 +359,23 @@ export class AuthController {
     const returnTo = this.sanitizeReturnTo(loginState?.return_to, request);
 
     if (error) {
-      this.logger.error(
-        `${client} auth error: ${error} - ${error_description}`,
-      );
+      this.logger.error(`${client} auth error: ${error} - ${error_description}`);
       if (returnTo) {
         const redirectUrl = this.withQuery(returnTo, {
           auth_error: String(error),
-          auth_error_description: String(
-            error_description || "Authentication failed",
-          ),
+          auth_error_description: String(error_description || 'Authentication failed'),
         });
         return response.redirect(redirectUrl);
       }
-      const errorUrl = `${flow.scheme}://auth/callback?error=${error}&message=${encodeURIComponent(String(error_description || "Authentication failed"))}`;
+      const errorUrl = `${flow.scheme}://auth/callback?error=${error}&message=${encodeURIComponent(String(error_description || 'Authentication failed'))}`;
       return response.redirect(errorUrl);
     }
 
     if (!code) {
       if (returnTo) {
         const redirectUrl = this.withQuery(returnTo, {
-          auth_error: "no_code",
-          auth_error_description: "No authorization code received",
+          auth_error: 'no_code',
+          auth_error_description: 'No authorization code received',
         });
         return response.redirect(redirectUrl);
       }
@@ -433,36 +384,32 @@ export class AuthController {
     }
 
     try {
-      const workosClientId = this.configService.get("WORKOS_CLIENT_ID");
-      const workosApiKey = this.configService.get("WORKOS_API_KEY");
-      const appUrl =
-        this.configService.get("APP_URL") ?? "http://localhost:8080";
+      const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
+      const workosApiKey = this.configService.get('WORKOS_API_KEY');
+      const appUrl = this.configService.get('APP_URL') ?? 'http://localhost:8080';
       const redirectUri = `${appUrl}${flow.callbackPath}`;
 
-      const tokenResponse = await fetch(
-        "https://api.workos.com/user_management/authenticate",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            client_id: workosClientId,
-            client_secret: workosApiKey,
-            grant_type: "authorization_code",
-            code,
-            redirect_uri: redirectUri,
-          }),
+      const tokenResponse = await fetch('https://api.workos.com/user_management/authenticate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
         },
-      );
+        body: JSON.stringify({
+          client_id: workosClientId,
+          client_secret: workosApiKey,
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+        }),
+      });
 
       if (!tokenResponse.ok) {
         const errorData = await tokenResponse.text();
         this.logger.error(`WorkOS token exchange failed: ${errorData}`);
         if (returnTo) {
           const redirectUrl = this.withQuery(returnTo, {
-            auth_error: "token_exchange_failed",
-            auth_error_description: "Failed to authenticate",
+            auth_error: 'token_exchange_failed',
+            auth_error_description: 'Failed to authenticate',
           });
           return response.redirect(redirectUrl);
         }
@@ -482,15 +429,11 @@ export class AuthController {
       };
 
       // Check if the token already has org_id
-      const tokenParts = tokenData.access_token.split(".");
+      const tokenParts = tokenData.access_token.split('.');
       let tokenHasOrgId = false;
       if (tokenParts.length === 3) {
-        const payloadBase64 = tokenParts[1]
-          .replace(/-/g, "+")
-          .replace(/_/g, "/");
-        const tokenPayload = JSON.parse(
-          Buffer.from(payloadBase64, "base64").toString("utf-8"),
-        ) as {
+        const payloadBase64 = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const tokenPayload = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf-8')) as {
           org_id?: string;
         };
         tokenHasOrgId = !!tokenPayload.org_id;
@@ -501,11 +444,10 @@ export class AuthController {
       let organizationName: string | null = null;
 
       try {
-        const memberships =
-          await this.workos.userManagement.listOrganizationMemberships({
-            userId: tokenData.user.id,
-            statuses: ["active"],
-          });
+        const memberships = await this.workos.userManagement.listOrganizationMemberships({
+          userId: tokenData.user.id,
+          statuses: ['active'],
+        });
 
         const allMemberships = await memberships.autoPagination();
 
@@ -527,18 +469,16 @@ export class AuthController {
         } else {
           // No memberships: try to auto-add user to org matching their email domain.
           // This mirrors web session behavior so desktop users follow the same org assignment policy.
-          const domainMatch =
-            await this.onboardingService.tryAddUserToOrgByDomain(
-              tokenData.user.id,
-              {
-                email: tokenData.user.email,
-                name:
-                  [tokenData.user.first_name, tokenData.user.last_name]
-                    .filter(Boolean)
-                    .join(" ") || null,
-                image: null,
-              },
-            );
+          const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
+            tokenData.user.id,
+            {
+              email: tokenData.user.email,
+              name:
+                [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') ||
+                null,
+              image: null,
+            },
+          );
 
           if (domainMatch) {
             organizationId = domainMatch.organizationId;
@@ -561,16 +501,11 @@ export class AuthController {
           }
         }
       } catch (membershipError) {
-        this.logger.warn(
-          "Could not fetch organization memberships:",
-          membershipError,
-        );
+        this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
       const userName =
-        [tokenData.user.first_name, tokenData.user.last_name]
-          .filter(Boolean)
-          .join(" ") || null;
+        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
       const userProfile = {
         email: tokenData.user.email,
         name: userName,
@@ -587,19 +522,15 @@ export class AuthController {
             organizationId,
           );
         } catch (jitError) {
-          this.logger.warn(
-            "JIT provisioning failed in desktop callback:",
-            jitError,
-          );
+          this.logger.warn('JIT provisioning failed in desktop callback:', jitError);
         }
       }
 
-      const { needsOnboarding, needsPersonalOnboarding } =
-        await this.checkOnboardingStatus(
-          tokenData.user.id,
-          organizationId,
-          userProfile,
-        );
+      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+        tokenData.user.id,
+        organizationId,
+        userProfile,
+      );
 
       const sessionUserInfo = {
         id: tokenData.user.id,
@@ -611,23 +542,16 @@ export class AuthController {
         needsPersonalOnboarding,
       };
 
-      const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString(
-        "base64url",
-      );
+      const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
       if (returnTo) {
         this.setSessionCookie(response, tokenData.access_token);
         return response.redirect(returnTo);
       }
 
-      if (client === "mobile" || client === "desktop") {
-        if (
-          !loginState?.code_challenge ||
-          loginState.code_challenge_method !== "S256"
-        ) {
-          this.logger.error(
-            `${client} callback is missing PKCE state - refusing to ship tokens`,
-          );
+      if (client === 'mobile' || client === 'desktop') {
+        if (!loginState?.code_challenge || loginState.code_challenge_method !== 'S256') {
+          this.logger.error(`${client} callback is missing PKCE state - refusing to ship tokens`);
           const errorUrl = `${flow.scheme}://auth/callback?error=pkce_missing&message=Authentication state was invalid`;
           return response.redirect(errorUrl);
         }
@@ -638,7 +562,7 @@ export class AuthController {
         await this.drizzle.db.insert(mobileAuthExchangeCodes).values({
           codeHash: this.hashExchangeCode(exchangeCode),
           codeChallenge: loginState.code_challenge,
-          codeChallengeMethod: "S256",
+          codeChallengeMethod: 'S256',
           accessToken: tokenData.access_token,
           refreshToken: tokenData.refresh_token ?? null,
           userPayload: JSON.stringify(sessionUserInfo),
@@ -646,12 +570,10 @@ export class AuthController {
         });
 
         const clientState =
-          client === "mobile"
-            ? (loginState.mobile_state ?? "")
-            : (loginState.desktop_state ?? "");
+          client === 'mobile' ? (loginState.mobile_state ?? '') : (loginState.desktop_state ?? '');
         const successUrl =
           `${flow.scheme}://auth/callback?exchange_code=${encodeURIComponent(exchangeCode)}` +
-          (clientState ? `&state=${encodeURIComponent(clientState)}` : "");
+          (clientState ? `&state=${encodeURIComponent(clientState)}` : '');
 
         this.logger.log(
           `${client} auth staged for ${sessionUserInfo.email} (hasRefreshToken: ${!!tokenData.refresh_token})`,
@@ -677,8 +599,8 @@ export class AuthController {
       this.logger.error(`${client} callback error:`, err);
       if (returnTo) {
         const redirectUrl = this.withQuery(returnTo, {
-          auth_error: "callback_failed",
-          auth_error_description: "Authentication callback failed",
+          auth_error: 'callback_failed',
+          auth_error_description: 'Authentication callback failed',
         });
         return response.redirect(redirectUrl);
       }
@@ -687,16 +609,41 @@ export class AuthController {
     }
   }
 
-  @Get("logout")
+  @Get('logout')
   @Public()
-  async logout(@Res() response: Response) {
-    response.clearCookie("wos-session", {
-      path: "/",
+  async logout(@Req() request: Request, @Res() response: Response) {
+    response.clearCookie('wos-session', {
+      path: '/',
       httpOnly: true,
-      sameSite: "lax",
+      sameSite: 'lax',
       secure: this.configService.isProduction,
     });
+
+    const sessionId = await this.extractWorkOSSessionId(request);
+    if (sessionId) {
+      try {
+        await this.workos.userManagement.revokeSession({ sessionId });
+      } catch (error) {
+        this.logger.warn(`Failed to revoke WorkOS session: ${String(error)}`);
+      }
+    }
+
     return response.json({ success: true });
+  }
+
+  private async extractWorkOSSessionId(request: Request): Promise<string | null> {
+    const authHeader = request.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7)
+      : typeof request.cookies?.['wos-session'] === 'string'
+        ? request.cookies['wos-session']
+        : null;
+
+    if (!token) {
+      return null;
+    }
+
+    return await this.sessionValidator.getVerifiedSessionId(token);
   }
 
   private async checkOnboardingStatus(
@@ -745,12 +692,7 @@ export class AuthController {
       const [memberRecord] = await this.drizzle.db
         .select()
         .from(member)
-        .where(
-          and(
-            eq(member.organizationId, organizationId),
-            eq(member.userId, resolvedUserId),
-          ),
-        )
+        .where(and(eq(member.organizationId, organizationId), eq(member.userId, resolvedUserId)))
         .limit(1);
 
       isMember = !!memberRecord;
@@ -772,20 +714,12 @@ export class AuthController {
         const [memberRecord] = await this.drizzle.db
           .select()
           .from(member)
-          .where(
-            and(
-              eq(member.organizationId, organizationId),
-              eq(member.userId, provisioned.id),
-            ),
-          )
+          .where(and(eq(member.organizationId, organizationId), eq(member.userId, provisioned.id)))
           .limit(1);
 
         isMember = !!memberRecord;
       } catch (jitError) {
-        this.logger.warn(
-          "JIT provisioning failed during onboarding check:",
-          jitError,
-        );
+        this.logger.warn('JIT provisioning failed during onboarding check:', jitError);
       }
     }
 
@@ -817,7 +751,7 @@ export class AuthController {
         // 1. Org onboarding is incomplete AND user is first member AND has profile
         // 2. OR org was skipped (has default name "My Organization") AND user is first member AND has profile
         if (userHasProfile && isFirstMember) {
-          const wasSkipped = orgData.name === "My Organization";
+          const wasSkipped = orgData.name === 'My Organization';
           const isIncomplete = orgData.onboardingCompleted === false;
 
           if (isIncomplete || wasSkipped) {
@@ -832,7 +766,7 @@ export class AuthController {
     return { needsOnboarding, needsPersonalOnboarding };
   }
 
-  @Post("mobile/exchange")
+  @Post('mobile/exchange')
   @Public()
   async exchangeMobileCode(
     @Body() body: { exchange_code?: string; code_verifier?: string },
@@ -841,7 +775,7 @@ export class AuthController {
     return this.exchangePkceCode(body, response);
   }
 
-  @Post("desktop/exchange")
+  @Post('desktop/exchange')
   @Public()
   async exchangeDesktopCode(
     @Body() body: { exchange_code?: string; code_verifier?: string },
@@ -854,15 +788,13 @@ export class AuthController {
     body: { exchange_code?: string; code_verifier?: string },
     response: Response,
   ) {
-    const exchangeCode =
-      typeof body?.exchange_code === "string" ? body.exchange_code : "";
-    const codeVerifier =
-      typeof body?.code_verifier === "string" ? body.code_verifier : "";
+    const exchangeCode = typeof body?.exchange_code === 'string' ? body.exchange_code : '';
+    const codeVerifier = typeof body?.code_verifier === 'string' ? body.code_verifier : '';
 
     if (!exchangeCode || !codeVerifier) {
       return response.status(HttpStatus.BAD_REQUEST).json({
-        error: "Bad Request",
-        message: "exchange_code and code_verifier are required",
+        error: 'Bad Request',
+        message: 'exchange_code and code_verifier are required',
       });
     }
 
@@ -873,8 +805,8 @@ export class AuthController {
       !/^[A-Za-z0-9_\-.~]+$/.test(codeVerifier)
     ) {
       return response.status(HttpStatus.BAD_REQUEST).json({
-        error: "Bad Request",
-        message: "code_verifier is malformed",
+        error: 'Bad Request',
+        message: 'code_verifier is malformed',
       });
     }
 
@@ -885,11 +817,7 @@ export class AuthController {
       .where(eq(mobileAuthExchangeCodes.codeHash, codeHash))
       .limit(1);
 
-    if (
-      !record ||
-      record.consumedAt ||
-      record.expiresAt.getTime() < Date.now()
-    ) {
+    if (!record || record.consumedAt || record.expiresAt.getTime() < Date.now()) {
       if (record) {
         // Consume even on failure so brute-forcing verifiers is bounded to one
         // attempt per exchange_code.
@@ -898,18 +826,15 @@ export class AuthController {
           .where(eq(mobileAuthExchangeCodes.id, record.id));
       }
       return response.status(HttpStatus.UNAUTHORIZED).json({
-        error: "Unauthorized",
-        message: "exchange_code is invalid or expired",
+        error: 'Unauthorized',
+        message: 'exchange_code is invalid or expired',
       });
     }
 
-    const computedChallenge = createHash("sha256")
-      .update(codeVerifier)
-      .digest("base64url");
-    const expected = Buffer.from(record.codeChallenge, "utf8");
-    const actual = Buffer.from(computedChallenge, "utf8");
-    const challengeMatches =
-      expected.length === actual.length && timingSafeEqual(expected, actual);
+    const computedChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    const expected = Buffer.from(record.codeChallenge, 'utf8');
+    const actual = Buffer.from(computedChallenge, 'utf8');
+    const challengeMatches = expected.length === actual.length && timingSafeEqual(expected, actual);
 
     // One-shot: delete before returning tokens so a replay cannot reuse the code.
     await this.drizzle.db
@@ -917,10 +842,10 @@ export class AuthController {
       .where(eq(mobileAuthExchangeCodes.id, record.id));
 
     if (!challengeMatches) {
-      this.logger.warn("PKCE verifier mismatch on mobile exchange");
+      this.logger.warn('PKCE verifier mismatch on mobile exchange');
       return response.status(HttpStatus.UNAUTHORIZED).json({
-        error: "Unauthorized",
-        message: "code_verifier did not match code_challenge",
+        error: 'Unauthorized',
+        message: 'code_verifier did not match code_challenge',
       });
     }
 
@@ -928,9 +853,7 @@ export class AuthController {
     try {
       user = JSON.parse(record.userPayload);
     } catch {
-      this.logger.warn(
-        "Stored user_payload was not JSON — returning empty user",
-      );
+      this.logger.warn('Stored user_payload was not JSON — returning empty user');
     }
 
     return response.json({
@@ -940,55 +863,49 @@ export class AuthController {
     });
   }
 
-  @Post("token/refresh")
+  @Post('token/refresh')
   @Public()
-  async refreshToken(
-    @Body() body: { refreshToken: string },
-    @Res() response: Response,
-  ) {
+  async refreshToken(@Body() body: { refreshToken: string }, @Res() response: Response) {
     const { refreshToken } = body;
 
     if (!refreshToken) {
       return response.status(HttpStatus.BAD_REQUEST).json({
-        error: "Bad Request",
-        message: "Refresh token is required",
+        error: 'Bad Request',
+        message: 'Refresh token is required',
       });
     }
 
     try {
-      const workosClientId = this.configService.get("WORKOS_CLIENT_ID");
-      const workosApiKey = this.configService.get("WORKOS_API_KEY");
+      const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
+      const workosApiKey = this.configService.get('WORKOS_API_KEY');
 
-      const tokenResponse = await fetch(
-        "https://api.workos.com/user_management/authenticate",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            client_id: workosClientId,
-            client_secret: workosApiKey,
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-          }),
+      const tokenResponse = await fetch('https://api.workos.com/user_management/authenticate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
         },
-      );
+        body: JSON.stringify({
+          client_id: workosClientId,
+          client_secret: workosApiKey,
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+        }),
+      });
 
       if (!tokenResponse.ok) {
-        const errorBody = await tokenResponse.text().catch(() => "");
+        const errorBody = await tokenResponse.text().catch(() => '');
         const invalidRefreshToken = this.isInvalidRefreshTokenResponse(
           tokenResponse.status,
           errorBody,
         );
         this.logger.warn(
-          `Token refresh failed: ${tokenResponse.status}${errorBody ? ` - ${errorBody}` : ""}`,
+          `Token refresh failed: ${tokenResponse.status}${errorBody ? ` - ${errorBody}` : ''}`,
         );
 
         if (invalidRefreshToken) {
           return response.status(HttpStatus.UNAUTHORIZED).json({
-            error: "Unauthorized",
-            message: "Refresh token is invalid or expired",
+            error: 'Unauthorized',
+            message: 'Refresh token is invalid or expired',
           });
         }
 
@@ -998,8 +915,8 @@ export class AuthController {
             : HttpStatus.BAD_GATEWAY;
 
         return response.status(retryableStatus).json({
-          error: "Refresh temporarily unavailable",
-          message: "Failed to refresh token; please retry",
+          error: 'Refresh temporarily unavailable',
+          message: 'Failed to refresh token; please retry',
         });
       }
 
@@ -1023,32 +940,27 @@ export class AuthController {
           id: tokenData.user.id,
           email: tokenData.user.email,
           name:
-            [tokenData.user.first_name, tokenData.user.last_name]
-              .filter(Boolean)
-              .join(" ") || null,
+            [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null,
         },
       });
     } catch (error) {
-      this.logger.error("Token refresh error:", error);
+      this.logger.error('Token refresh error:', error);
       return response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-        error: "Internal Server Error",
-        message: "Failed to refresh token",
+        error: 'Internal Server Error',
+        message: 'Failed to refresh token',
       });
     }
   }
 
-  private isInvalidRefreshTokenResponse(
-    status: number,
-    errorBody: string,
-  ): boolean {
+  private isInvalidRefreshTokenResponse(status: number, errorBody: string): boolean {
     if (status === HttpStatus.UNAUTHORIZED) return true;
     if (status !== HttpStatus.BAD_REQUEST) return false;
 
     const normalizedBody = errorBody.toLowerCase();
     return (
-      normalizedBody.includes("invalid_grant") ||
-      normalizedBody.includes("refresh token") ||
-      normalizedBody.includes("expired")
+      normalizedBody.includes('invalid_grant') ||
+      normalizedBody.includes('refresh token') ||
+      normalizedBody.includes('expired')
     );
   }
 
@@ -1056,24 +968,19 @@ export class AuthController {
     appUrl: string,
     organizationId: string,
     returnTo?: string,
-    client: ClientKind = "desktop",
+    client: ClientKind = 'desktop',
     loginState?: LoginStatePayload | null,
   ): string {
     const query = new URLSearchParams({ organization_id: organizationId });
     if (returnTo) {
-      query.set("return_to", returnTo);
+      query.set('return_to', returnTo);
     }
 
-    const clientState =
-      client === "mobile" ? loginState?.mobile_state : loginState?.desktop_state;
-    if (
-      loginState?.code_challenge &&
-      loginState.code_challenge_method === "S256" &&
-      clientState
-    ) {
-      query.set("code_challenge", loginState.code_challenge);
-      query.set("code_challenge_method", "S256");
-      query.set("state", clientState);
+    const clientState = client === 'mobile' ? loginState?.mobile_state : loginState?.desktop_state;
+    if (loginState?.code_challenge && loginState.code_challenge_method === 'S256' && clientState) {
+      query.set('code_challenge', loginState.code_challenge);
+      query.set('code_challenge_method', 'S256');
+      query.set('state', clientState);
     }
 
     return `${appUrl}${CLIENT_FLOWS[client].loginPath}?${query.toString()}`;
@@ -1082,24 +989,22 @@ export class AuthController {
   private setSessionCookie(response: Response, accessToken: string): void {
     const ttlMs = this.extractTokenTtlMs(accessToken);
 
-    response.cookie("wos-session", accessToken, {
+    response.cookie('wos-session', accessToken, {
       httpOnly: true,
       secure: this.configService.isProduction,
-      sameSite: "lax",
-      path: "/",
+      sameSite: 'lax',
+      path: '/',
       ...(ttlMs ? { maxAge: ttlMs } : {}),
     });
   }
 
   private extractTokenTtlMs(token: string): number | undefined {
     try {
-      const parts = token.split(".");
+      const parts = token.split('.');
       if (parts.length !== 3) return undefined;
 
-      const payloadBase64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-      const payload = JSON.parse(
-        Buffer.from(payloadBase64, "base64").toString("utf-8"),
-      ) as {
+      const payloadBase64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payload = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf-8')) as {
         exp?: number;
       };
 
@@ -1120,16 +1025,15 @@ export class AuthController {
   private extractMobilePkce(request: Request):
     | {
         code_challenge: string;
-        code_challenge_method: "S256";
+        code_challenge_method: 'S256';
         mobile_state: string;
       }
     | undefined {
     const challenge = this.coerceQueryString(request.query.code_challenge);
-    const method =
-      this.coerceQueryString(request.query.code_challenge_method) ?? "S256";
+    const method = this.coerceQueryString(request.query.code_challenge_method) ?? 'S256';
     const mobileState = this.coerceQueryString(request.query.state);
 
-    if (!challenge || !mobileState || method !== "S256") return undefined;
+    if (!challenge || !mobileState || method !== 'S256') return undefined;
 
     // base64url alphabet, 43 chars = 256 bits (SHA-256 output) — the only length
     // we accept under S256.
@@ -1139,7 +1043,7 @@ export class AuthController {
 
     return {
       code_challenge: challenge,
-      code_challenge_method: "S256",
+      code_challenge_method: 'S256',
       mobile_state: mobileState,
     };
   }
@@ -1147,68 +1051,58 @@ export class AuthController {
   private extractDesktopPkce(request: Request):
     | {
         code_challenge: string;
-        code_challenge_method: "S256";
+        code_challenge_method: 'S256';
         desktop_state: string;
       }
     | undefined {
     const challenge = this.coerceQueryString(request.query.code_challenge);
-    const method =
-      this.coerceQueryString(request.query.code_challenge_method) ?? "S256";
+    const method = this.coerceQueryString(request.query.code_challenge_method) ?? 'S256';
     const desktopState = this.coerceQueryString(request.query.state);
 
-    if (!challenge || !desktopState || method !== "S256") return undefined;
+    if (!challenge || !desktopState || method !== 'S256') return undefined;
     if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return undefined;
     if (desktopState.length < 22 || desktopState.length > 128) return undefined;
 
     return {
       code_challenge: challenge,
-      code_challenge_method: "S256",
+      code_challenge_method: 'S256',
       desktop_state: desktopState,
     };
   }
 
   /** Fresh opaque code handed to the mobile app; never stored in plaintext. */
   private generateExchangeCode(): string {
-    return randomBytes(32).toString("base64url");
+    return randomBytes(32).toString('base64url');
   }
 
   private hashExchangeCode(code: string): string {
-    return createHash("sha256").update(code).digest("base64url");
+    return createHash('sha256').update(code).digest('base64url');
   }
 
   private encodeLoginState(payload: LoginStatePayload): string {
-    return Buffer.from(JSON.stringify(payload)).toString("base64url");
+    return Buffer.from(JSON.stringify(payload)).toString('base64url');
   }
 
-  private decodeLoginState(
-    state: string | undefined,
-  ): LoginStatePayload | null {
+  private decodeLoginState(state: string | undefined): LoginStatePayload | null {
     if (!state) return null;
 
     try {
       const parsed = JSON.parse(
-        Buffer.from(state, "base64url").toString("utf-8"),
+        Buffer.from(state, 'base64url').toString('utf-8'),
       ) as LoginStatePayload;
-      if (!parsed || typeof parsed !== "object") return null;
+      if (!parsed || typeof parsed !== 'object') return null;
       return parsed;
     } catch {
       return null;
     }
   }
 
-  private sanitizeReturnTo(
-    candidate: string | undefined,
-    request: Request,
-  ): string | undefined {
+  private sanitizeReturnTo(candidate: string | undefined, request: Request): string | undefined {
     if (!candidate) return undefined;
     const trimmed = candidate.trim();
     if (!trimmed) return undefined;
 
-    if (
-      trimmed.startsWith("/") &&
-      !trimmed.startsWith("//") &&
-      !trimmed.startsWith("/\\")
-    ) {
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
       return trimmed;
     }
 
@@ -1232,9 +1126,9 @@ export class AuthController {
   private allowedReturnOrigins(request: Request): Set<string> {
     const origins = new Set<string>();
 
-    const appUrl = this.configService.get("APP_URL");
-    const frontendUrl = this.configService.get("FRONTEND_URL");
-    const landingUrl = this.configService.get("LANDING_URL");
+    const appUrl = this.configService.get('APP_URL');
+    const frontendUrl = this.configService.get('FRONTEND_URL');
+    const landingUrl = this.configService.get('LANDING_URL');
 
     [appUrl, frontendUrl, landingUrl]
       .filter((value): value is string => Boolean(value))
@@ -1246,13 +1140,13 @@ export class AuthController {
         }
       });
 
-    const host = request.get("host");
+    const host = request.get('host');
     if (host) {
-      const forwardedProtoRaw = request.headers["x-forwarded-proto"];
+      const forwardedProtoRaw = request.headers['x-forwarded-proto'];
       const forwardedProto = Array.isArray(forwardedProtoRaw)
         ? forwardedProtoRaw[0]
-        : forwardedProtoRaw?.split(",")[0];
-      const protocol = (forwardedProto || request.protocol || "https").trim();
+        : forwardedProtoRaw?.split(',')[0];
+      const protocol = (forwardedProto || request.protocol || 'https').trim();
       origins.add(`${protocol}://${host}`);
     }
 
@@ -1260,28 +1154,25 @@ export class AuthController {
   }
 
   private withQuery(baseUrl: string, params: Record<string, string>): string {
-    const url = new URL(baseUrl, "http://localhost");
+    const url = new URL(baseUrl, 'http://localhost');
     Object.entries(params).forEach(([key, value]) => {
       url.searchParams.set(key, value);
     });
 
-    if (baseUrl.startsWith("/")) {
+    if (baseUrl.startsWith('/')) {
       return `${url.pathname}${url.search}${url.hash}`;
     }
 
     return url.toString();
   }
 
-  private coerceQueryString(
-    value: unknown,
-    fallback?: string | undefined,
-  ): string | undefined {
-    if (typeof value === "string") {
+  private coerceQueryString(value: unknown, fallback?: string | undefined): string | undefined {
+    if (typeof value === 'string') {
       const trimmed = value.trim();
       if (trimmed.length > 0) return trimmed;
     }
 
-    if (Array.isArray(value) && typeof value[0] === "string") {
+    if (Array.isArray(value) && typeof value[0] === 'string') {
       const trimmed = value[0].trim();
       if (trimmed.length > 0) return trimmed;
     }

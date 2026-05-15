@@ -1,4 +1,4 @@
-/** Decision lifecycle status derived from Neo4j + Linear cross-reference */
+/** Decision lifecycle status derived from context graph + Linear cross-reference */
 export type DecisionLifecycleStatus =
   | 'made'
   | 'task-created'
