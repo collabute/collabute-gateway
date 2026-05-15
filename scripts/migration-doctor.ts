@@ -151,10 +151,11 @@ function writeJournal(migrationsFolder: string, journal: Journal): void {
 
 function readBaseJournal(baseRef: string, migrationsFolder: string): Journal | null {
   try {
-    const output = execFileSync('git', [
-      'show',
-      `${baseRef}:${migrationsFolder.replace(/^\.\//, '')}/meta/_journal.json`,
-    ]);
+    const output = execFileSync(
+      'git',
+      ['show', `${baseRef}:${migrationsFolder.replace(/^\.\//, '')}/meta/_journal.json`],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    );
     return JSON.parse(output.toString('utf8')) as Journal;
   } catch {
     return null;
@@ -163,9 +164,9 @@ function readBaseJournal(baseRef: string, migrationsFolder: string): Journal | n
 
 function getChangedPaths(baseRef: string): Set<string> {
   try {
-    const output = execFileSync('git', ['diff', '--name-only', `${baseRef}...HEAD`]).toString(
-      'utf8',
-    );
+    const output = execFileSync('git', ['diff', '--name-only', `${baseRef}...HEAD`], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString('utf8');
     return new Set(output.split('\n').filter(Boolean));
   } catch {
     return new Set();
@@ -196,11 +197,15 @@ function maxMigrationPrefix(entries: JournalEntry[]): number {
 function changedMigrationTags(context: DoctorContext): Set<string> {
   const tags = new Set<string>();
   const entryByTag = new Map(context.currentJournal.entries.map((entry) => [entry.tag, entry]));
-  const baseTags = new Set(context.baseJournal?.entries.map((entry) => entry.tag) ?? []);
+  const baseTags = context.baseJournal
+    ? new Set(context.baseJournal.entries.map((entry) => entry.tag))
+    : null;
 
-  for (const entry of context.currentJournal.entries) {
-    if (!baseTags.has(entry.tag)) {
-      tags.add(entry.tag);
+  if (baseTags) {
+    for (const entry of context.currentJournal.entries) {
+      if (!baseTags.has(entry.tag)) {
+        tags.add(entry.tag);
+      }
     }
   }
 
@@ -272,6 +277,14 @@ export function analyzeMigrationJournal(context: DoctorContext): DoctorIssue[] {
   const baseTags = new Set(context.baseJournal?.entries.map((entry) => entry.tag) ?? []);
   const baseMaxWhen = maxMigrationWhen(context.baseJournal?.entries ?? []);
   const baseMaxPrefix = maxMigrationPrefix(context.baseJournal?.entries ?? []);
+
+  if (!context.baseJournal) {
+    issues.push({
+      severity: 'warning',
+      code: 'base-ref-missing',
+      message: `Could not read migration journal from ${context.options.baseRef}. Forward-order checks will use changed SQL paths only.`,
+    });
+  }
 
   for (const entry of entries) {
     if (tags.has(entry.tag)) {

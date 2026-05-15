@@ -100,4 +100,25 @@ describe('migration doctor journal checks', () => {
       expect.arrayContaining(['stale-migration-timestamp', 'stale-migration-prefix']),
     );
   });
+
+  it('warns instead of treating all historical migrations as new when base ref is unavailable', () => {
+    const issues = analyzeMigrationJournal({
+      options: { baseRef: 'origin/missing', migrationsFolder: './drizzle', mode: 'check' },
+      currentJournal: {
+        version: '7',
+        dialect: 'postgresql',
+        entries: [entry('0001_legacy', 100), entry('0002_legacy', 200)],
+      },
+      baseJournal: null,
+      changedPaths: new Set(),
+      sqlFiles: new Set(['0001_legacy', '0002_legacy']),
+    } as never);
+
+    expect(issues).toEqual([
+      expect.objectContaining({
+        code: 'base-ref-missing',
+        severity: 'warning',
+      }),
+    ]);
+  });
 });

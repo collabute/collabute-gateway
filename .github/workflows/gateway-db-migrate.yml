@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -37,6 +39,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Preflight checks
+        env:
+          MIGRATION_DOCTOR_BASE_REF: origin/${{ github.event.repository.default_branch }}
         run: |
           bun run typecheck
           bun run db:doctor
