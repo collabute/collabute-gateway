@@ -17,6 +17,8 @@ jobs:
     name: Apply Database Migrations
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     concurrency:
       group: gateway-db-migrate-${{ github.ref_name }}
       cancel-in-progress: false
