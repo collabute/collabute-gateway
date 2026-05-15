@@ -22,6 +22,7 @@ import {
 const SSE_TIMEOUT = 5 * 60 * 1000;
 const CHAT_STREAM_PATH = /^\/api\/chat\/stream$/i;
 const QA_STREAM_PATH = /^\/api\/meetings\/([^/]+)\/qa\/stream$/i;
+const STANDARD_PROXY_MAX_ATTEMPTS = 2;
 
 const FALLBACK_ORDER = [
   'meeting_transcript_summary_search',
@@ -156,21 +157,17 @@ export class HttpProxyService implements IBackendProxy {
     }
 
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), routeMatch.timeout);
-
       // Use raw body for webhooks to preserve exact bytes for signature verification
       const requestBody = this.getRequestBody(request, routeMatch.handlerType);
 
-      const proxyResponse = await fetch(targetUrl, {
+      const proxyResponse = await this.fetchStandardProxyResponse({
+        targetUrl,
+        sourcePath: request.url,
         method: request.method,
         headers,
         body: this.shouldIncludeBody(request.method) ? requestBody : undefined,
-        redirect: 'manual',
-        signal: controller.signal,
+        timeoutMs: routeMatch.timeout,
       });
-
-      clearTimeout(timeoutId);
 
       response.status(proxyResponse.status);
 
@@ -211,6 +208,93 @@ export class HttpProxyService implements IBackendProxy {
         });
       }
     }
+  }
+
+  private async fetchStandardProxyResponse(input: {
+    targetUrl: string;
+    sourcePath: string;
+    method: string;
+    headers: Record<string, string>;
+    body?: string;
+    timeoutMs: number;
+  }): Promise<Response> {
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= STANDARD_PROXY_MAX_ATTEMPTS; attempt += 1) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), input.timeoutMs);
+
+      try {
+        return await fetch(input.targetUrl, {
+          method: input.method,
+          headers: input.headers,
+          body: input.body,
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+      } catch (error) {
+        lastError = error;
+
+        if (
+          attempt < STANDARD_PROXY_MAX_ATTEMPTS &&
+          this.isRetryableClosedSocketError(error, input.method)
+        ) {
+          this.logger.warn(
+            `Retrying ${input.method.toUpperCase()} ${input.sourcePath} after upstream socket closed before request write`,
+          );
+          continue;
+        }
+
+        throw error;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    throw lastError;
+  }
+
+  private isRetryableClosedSocketError(error: unknown, method: string): boolean {
+    const details = this.getSocketErrorDetails(error);
+
+    if (details.code !== 'UND_ERR_SOCKET') {
+      return false;
+    }
+
+    if (details.bytesWritten === 0) {
+      return true;
+    }
+
+    return details.bytesWritten === undefined && this.isIdempotentMethod(method);
+  }
+
+  private getSocketErrorDetails(error: unknown): {
+    code?: string;
+    bytesWritten?: number;
+  } {
+    const candidate = error as {
+      code?: unknown;
+      socket?: { bytesWritten?: unknown };
+      cause?: {
+        code?: unknown;
+        socket?: { bytesWritten?: unknown };
+      };
+    };
+
+    const code =
+      typeof candidate.code === 'string'
+        ? candidate.code
+        : typeof candidate.cause?.code === 'string'
+          ? candidate.cause.code
+          : undefined;
+    const socket = candidate.socket ?? candidate.cause?.socket;
+    const bytesWritten = typeof socket?.bytesWritten === 'number' ? socket.bytesWritten : undefined;
+
+    return { code, bytesWritten };
+  }
+
+  private isIdempotentMethod(method: string): boolean {
+    return ['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
   }
 
   /**
@@ -270,7 +354,8 @@ export class HttpProxyService implements IBackendProxy {
       // a whole reply arriving in one burst at the end instead of streaming.
       // Express's `res.flush` does not exist here (no compression middleware
       // adds it), so the socket-level fix is required.
-      const responseSocket = (response as { socket?: { setNoDelay?: (v: boolean) => void } }).socket;
+      const responseSocket = (response as { socket?: { setNoDelay?: (v: boolean) => void } })
+        .socket;
       responseSocket?.setNoDelay?.(true);
 
       if (preflight) {
