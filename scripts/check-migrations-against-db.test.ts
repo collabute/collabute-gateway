@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { DbMigration, LocalMigration } from './check-migrations-against-db';
-import { analyzeMigrationState } from './check-migrations-against-db';
+import {
+  analyzeMigrationState,
+  databaseUsername,
+  resolveMigrationGuardDatabaseUrl,
+  shouldRequireAuditDatabaseUrl,
+} from './check-migrations-against-db';
 
 const local = (tag: string, when: number, hash = `${tag}-hash`): LocalMigration => ({
   idx: Number(tag.slice(0, 4)),
@@ -87,5 +92,48 @@ describe('analyzeMigrationState', () => {
 
     expect(result.ok).toBe(false);
     expect(result.errors).toContain('Duplicate local migration when: 100.');
+  });
+});
+
+describe('migration guard database URL resolution', () => {
+  it('uses DATABASE_AUDIT_URL when present', () => {
+    expect(
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://writer:secret@db/app',
+        DATABASE_AUDIT_URL: 'postgres://audit:secret@db/app',
+      }).source,
+    ).toBe('audit');
+  });
+
+  it('requires an audit URL for production migration environments', () => {
+    expect(() =>
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://writer:secret@db/app',
+        MIGRATION_ENVIRONMENT: 'production',
+      }),
+    ).toThrow('DATABASE_AUDIT_URL');
+  });
+
+  it('allows write URL fallback outside production', () => {
+    expect(
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://writer:secret@db/app',
+      }),
+    ).toEqual({
+      databaseUrl: 'postgres://writer:secret@db/app',
+      source: 'write',
+      requireAuditUrl: false,
+    });
+  });
+
+  it('detects explicit audit requirement and Railway PROD environments', () => {
+    expect(shouldRequireAuditDatabaseUrl({ REQUIRE_DATABASE_AUDIT_URL: 'true' })).toBe(true);
+    expect(shouldRequireAuditDatabaseUrl({ RAILWAY_ENVIRONMENT_NAME: 'PROD' })).toBe(true);
+    expect(shouldRequireAuditDatabaseUrl({ RAILWAY_ENVIRONMENT_NAME: 'staging' })).toBe(false);
+  });
+
+  it('extracts database usernames for write/audit separation checks', () => {
+    expect(databaseUsername('postgres://audit_user:p%40ss@example.com/db')).toBe('audit_user');
+    expect(databaseUsername('not-a-url')).toBeNull();
   });
 });
