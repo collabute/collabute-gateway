@@ -1,7 +1,7 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { runMigrationGuard } from './check-migrations-against-db';
+import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
 
 /**
  * Database migration script with locking to prevent race conditions
@@ -19,10 +19,19 @@ async function runMigrations() {
 
   console.log('🔄 Attempting to run database migrations...');
 
+  const guardDatabase = resolveMigrationGuardDatabaseUrl();
   const migrationClient = postgres(databaseUrl, {
     max: 1,
     connect_timeout: 10, // 10 second connection timeout
   });
+  const auditGuardClient =
+    guardDatabase.source === 'audit'
+      ? postgres(guardDatabase.databaseUrl, {
+          max: 1,
+          connect_timeout: 10,
+        })
+      : null;
+  const guardClient = auditGuardClient ?? migrationClient;
 
   try {
     // PostgreSQL advisory lock to prevent concurrent migrations
@@ -47,7 +56,12 @@ async function runMigrations() {
 
     console.log('🔒 Acquired migration lock');
     console.log('🧪 Running migration preflight guard');
-    await runMigrationGuard(migrationClient, { mode: 'pre' });
+    await runMigrationGuard(guardClient, {
+      mode: 'pre',
+      requireReadOnlyAuditConnection: guardDatabase.source === 'audit',
+      auditDatabaseUrl: guardDatabase.source === 'audit' ? guardDatabase.databaseUrl : undefined,
+      writeDatabaseUrl: databaseUrl,
+    });
 
     console.log('📂 Running migrations from ./drizzle');
 
@@ -60,7 +74,12 @@ async function runMigrations() {
     console.log('✅ Migrations completed successfully');
 
     console.log('🧪 Running migration postflight guard');
-    await runMigrationGuard(migrationClient, { mode: 'post' });
+    await runMigrationGuard(guardClient, {
+      mode: 'post',
+      requireReadOnlyAuditConnection: guardDatabase.source === 'audit',
+      auditDatabaseUrl: guardDatabase.source === 'audit' ? guardDatabase.databaseUrl : undefined,
+      writeDatabaseUrl: databaseUrl,
+    });
 
     // Release the lock
     await migrationClient`SELECT pg_advisory_unlock(123456789)`;
@@ -73,6 +92,7 @@ async function runMigrations() {
     } catch {}
     throw error;
   } finally {
+    await auditGuardClient?.end();
     await migrationClient.end();
   }
 }

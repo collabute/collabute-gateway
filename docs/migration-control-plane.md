@@ -47,15 +47,58 @@ bun run db:check
 `db:doctor` is the static migration gate. `db:check` verifies Drizzle generation
 drift and then runs the doctor again.
 
+## Read-Only Production Preflight
+
+Production-aware checks must not use the write-capable `DATABASE_URL`. Create a
+dedicated PostgreSQL role that can only read Drizzle migration history:
+
+```sql
+CREATE ROLE collabute_migration_audit LOGIN PASSWORD '<strong-random-password>';
+ALTER ROLE collabute_migration_audit
+  NOSUPERUSER
+  NOCREATEDB
+  NOCREATEROLE
+  NOREPLICATION
+  NOBYPASSRLS;
+
+REVOKE ALL ON SCHEMA public FROM collabute_migration_audit;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM collabute_migration_audit;
+
+GRANT CONNECT ON DATABASE "<database-name-from-DATABASE_URL>" TO collabute_migration_audit;
+GRANT USAGE ON SCHEMA public TO collabute_migration_audit;
+GRANT SELECT ON TABLE public.__drizzle_migrations TO collabute_migration_audit;
+```
+
+Use the same host, port, database, and SSL settings as `DATABASE_URL`, but use
+the `collabute_migration_audit` user and password.
+
+Add the read-only URL in two places:
+
+- Railway: `Collabute` project -> `PROD` environment -> `collabute-gateway`
+  service -> Variables -> `DATABASE_AUDIT_URL`.
+- GitHub: `collabute-gateway` repository -> Settings -> Environments ->
+  `production` -> Environment secrets -> `PROD_DATABASE_AUDIT_URL`.
+
+Also set `REQUIRE_DATABASE_AUDIT_URL=true` on the Railway PROD
+`collabute-gateway` service. Railway PROD is detected automatically from
+`RAILWAY_ENVIRONMENT_NAME=PROD`, but the explicit flag keeps the deployment
+fail-closed if Railway environment metadata changes.
+
+The manual workflow `Gateway PROD Migration Preflight` validates the selected
+branch against PROD using only `PROD_DATABASE_AUDIT_URL`. It does not receive
+the write-capable `DATABASE_URL`.
+
 ## Production Workflow
 
 Railway runs `bun run migrate:deploy` as the gateway pre-deploy command. The
 migration script:
 
 1. Acquires a PostgreSQL advisory lock.
-2. Runs the migration preflight guard against `public.__drizzle_migrations`.
+2. Runs the migration preflight guard against `public.__drizzle_migrations`
+   through `DATABASE_AUDIT_URL`.
 3. Applies Drizzle migrations from `./drizzle`.
-4. Runs the postflight guard to confirm every local migration is recorded.
+4. Runs the postflight guard through `DATABASE_AUDIT_URL` to confirm every
+   local migration is recorded.
 5. Releases the advisory lock.
 
 The guard treats hash drift at or before `0039_tricky_silvermane`

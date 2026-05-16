@@ -1,0 +1,44 @@
+name: Gateway PROD Migration Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prod-migration-preflight:
+    name: Validate Branch Against PROD DB
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      MIGRATION_ENVIRONMENT: production
+      REQUIRE_DATABASE_AUDIT_URL: "true"
+      DATABASE_AUDIT_URL: ${{ secrets.PROD_DATABASE_AUDIT_URL }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Static migration checks
+        env:
+          MIGRATION_DOCTOR_BASE_REF: origin/${{ github.event.repository.default_branch }}
+        run: |
+          bun run typecheck
+          bun run db:doctor
+          bun run db:check
+
+      - name: Read-only PROD migration preflight
+        run: bun run scripts/check-migrations-against-db.ts --mode=pre
