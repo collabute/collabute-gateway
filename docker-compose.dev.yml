@@ -17,6 +17,10 @@ services:
       - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
       - WORKOS_COOKIE_PASSWORD=${WORKOS_COOKIE_PASSWORD}
       - WORKOS_WEBHOOK_SECRET=${WORKOS_WEBHOOK_SECRET}
+      - GRAPH_DB_PROVIDER=${GRAPH_DB_PROVIDER:-memgraph}
+      - GRAPH_DB_URI=${GRAPH_DB_URI:-bolt://memgraph:7687}
+      - GRAPH_DB_USERNAME=${GRAPH_DB_USERNAME:-}
+      - GRAPH_DB_PASSWORD=${GRAPH_DB_PASSWORD:-}
       - BACKEND_TIMEOUT=${BACKEND_TIMEOUT:-30000}
     env_file:
       - .env
@@ -29,7 +33,21 @@ services:
       - collabute-network
     depends_on:
       - postgres
+      - memgraph
     command: bun run start:dev
+
+  memgraph:
+    image: memgraph/memgraph-mage:3.9.0
+    container_name: collabute-memgraph-dev
+    restart: unless-stopped
+    ports:
+      - "7687:7687"
+      - "7444:7444"
+    volumes:
+      - memgraph-dev-data:/var/lib/memgraph
+      - memgraph-dev-log:/var/log/memgraph
+    networks:
+      - collabute-network
 
   postgres:
     image: postgres:16-alpine
@@ -57,4 +75,8 @@ networks:
 
 volumes:
   postgres-dev-data:
+    driver: local
+  memgraph-dev-data:
+    driver: local
+  memgraph-dev-log:
     driver: local

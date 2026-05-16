@@ -960,7 +960,12 @@ interface MeetingEvidenceResponse {
       type: 'meeting' | 'decision' | 'topic' | 'task' | 'outcome' | 'feedback' | 'insight';
       text: string;
       score: number;
-      source: 'meeting_transcript' | 'neo4j_memory' | 'feedback_store' | 'task_service';
+      source:
+        | 'graph_memory'
+        | 'neo4j_memory'
+        | 'meeting_transcript'
+        | 'feedback_store'
+        | 'task_service';
       timestamp?: string;
       metadata?: Record<string, unknown>;
     }>;

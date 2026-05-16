@@ -149,6 +149,10 @@ export class GoogleOAuthController {
 
       // Save tokens
       await this.googleOAuth.saveTokens(user.id, tokens, email);
+      void this.googleOAuth.activateMeetingServiceCalendar(
+        user.id,
+        user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
+      );
 
       this.logger.log(`Successfully connected Google account for user ${user.id}`);
 

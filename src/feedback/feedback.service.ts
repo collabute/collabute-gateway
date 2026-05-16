@@ -338,7 +338,7 @@ export class FeedbackService {
 
       this.logger.log(`Processed feedback ${feedbackId}`);
 
-      // Publish to context graph (embedding for Neo4j vector search)
+      // Publish to context graph (embedding for graph vector search)
       try {
         await this.contextPublisher.publishFeedbackProcessed({
           feedbackId: feedback.id,
@@ -435,7 +435,7 @@ export class FeedbackService {
   }
 
   /**
-   * Search feedback semantically (using Neo4j vector index)
+   * Search feedback semantically (using the context graph vector index)
    */
   async searchFeedback(
     organizationId: string,
@@ -463,7 +463,7 @@ export class FeedbackService {
     const limit = options.limit ?? 20;
 
     if (!this.neo4j.isAvailable()) {
-      this.logger.warn('Neo4j not available, falling back to text search');
+      this.logger.warn('Context graph not available, falling back to text search');
       return this.listFeedback({
         organizationId,
         sourceType: options.sourceType as
@@ -479,8 +479,7 @@ export class FeedbackService {
       const sourceTypeFilter = options.sourceType != null ? ' AND f.sourceType = $sourceType' : '';
       const result = await this.neo4j.runQuery(
         `
-        CALL db.index.vector.queryNodes('feedback_embedding', $k, $embedding)
-        YIELD node AS f, score
+        ${this.neo4j.vectorSearchClause('feedback_embedding', 'f', 'score')}
         WHERE f.organizationId = $orgId${sourceTypeFilter}
         RETURN f.id AS id
         ORDER BY score DESC
@@ -518,7 +517,7 @@ export class FeedbackService {
         offset: 0,
       };
     } catch (error) {
-      this.logger.warn('Neo4j vector search failed, falling back to text search', error);
+      this.logger.warn('Context graph vector search failed, falling back to text search', error);
       return this.listFeedback({
         organizationId,
         sourceType: options.sourceType as

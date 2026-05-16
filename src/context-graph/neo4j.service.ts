@@ -1,48 +1,179 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
-import neo4j, { Driver, Session, QueryResult, RecordShape, ManagedTransaction } from 'neo4j-driver';
+import neo4j, { Driver, ManagedTransaction, QueryResult, RecordShape, Session } from 'neo4j-driver';
 
+export type GraphDbProvider = 'neo4j' | 'memgraph';
 export type Neo4jQueryResult = QueryResult<RecordShape>;
+export type GraphQueryResult = Neo4jQueryResult;
+
+interface GraphDbConfig {
+  provider: GraphDbProvider;
+  uri: string;
+  username?: string;
+  password?: string;
+}
+
+interface ConstraintSpec {
+  label: string;
+  property: string;
+  name: string;
+}
+
+interface IndexSpec {
+  label: string;
+  property: string;
+}
+
+interface TextIndexSpec {
+  name: string;
+  label: string;
+  properties: string[];
+}
+
+interface VectorIndexSpec {
+  name: string;
+  label: string;
+  property: string;
+}
+
+const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
+  { name: 'user_id', label: 'User', property: 'id' },
+  { name: 'org_id', label: 'Organization', property: 'id' },
+  { name: 'meeting_id', label: 'Meeting', property: 'id' },
+  { name: 'decision_id', label: 'Decision', property: 'id' },
+  { name: 'segment_id', label: 'TranscriptSegment', property: 'id' },
+  { name: 'task_id', label: 'Task', property: 'id' },
+  { name: 'conversation_id', label: 'Conversation', property: 'id' },
+  { name: 'topic_id', label: 'Topic', property: 'id' },
+  { name: 'trace_id', label: 'AITrace', property: 'traceId' },
+  { name: 'tool_call_id', label: 'ToolCall', property: 'id' },
+  { name: 'action_id', label: 'Action', property: 'id' },
+  { name: 'outcome_id', label: 'Outcome', property: 'id' },
+  { name: 'org_context_id', label: 'OrganizationContext', property: 'id' },
+  { name: 'feedback_id', label: 'Feedback', property: 'id' },
+];
+
+const PROPERTY_INDEXES: IndexSpec[] = [
+  { label: 'User', property: 'email' },
+  { label: 'Meeting', property: 'organizationId' },
+  { label: 'Meeting', property: 'status' },
+  { label: 'Decision', property: 'organizationId' },
+  { label: 'Decision', property: 'status' },
+  { label: 'Task', property: 'organizationId' },
+  { label: 'Task', property: 'status' },
+  { label: 'Conversation', property: 'organizationId' },
+  { label: 'Topic', property: 'organizationId' },
+  { label: 'AITrace', property: 'organizationId' },
+  { label: 'Action', property: 'userId' },
+  { label: 'Action', property: 'actionType' },
+  { label: 'OrganizationContext', property: 'organizationId' },
+  { label: 'Meeting', property: 'expiresAt' },
+  { label: 'Decision', property: 'expiresAt' },
+  { label: 'Topic', property: 'expiresAt' },
+  { label: 'AITrace', property: 'expiresAt' },
+  { label: 'ToolCall', property: 'expiresAt' },
+  { label: 'Action', property: 'expiresAt' },
+  { label: 'Outcome', property: 'expiresAt' },
+  { label: 'TranscriptSegment', property: 'expiresAt' },
+  { label: 'Message', property: 'expiresAt' },
+  { label: 'Feedback', property: 'organizationId' },
+  { label: 'Feedback', property: 'sourceType' },
+  ...UNIQUE_CONSTRAINTS.map(({ label, property }) => ({ label, property })),
+];
+
+const TEXT_INDEXES: TextIndexSpec[] = [
+  {
+    name: 'memory_meeting_text',
+    label: 'Meeting',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+  {
+    name: 'memory_decision_text',
+    label: 'Decision',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+  {
+    name: 'memory_topic_text',
+    label: 'Topic',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+  {
+    name: 'memory_task_text',
+    label: 'Task',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+  {
+    name: 'memory_outcome_text',
+    label: 'Outcome',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+  {
+    name: 'memory_feedback_text',
+    label: 'Feedback',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+  {
+    name: 'memory_segment_text',
+    label: 'TranscriptSegment',
+    properties: ['title', 'summary', 'description', 'name', 'text'],
+  },
+];
+
+const VECTOR_INDEXES: VectorIndexSpec[] = [
+  { name: 'meeting_embedding', label: 'Meeting', property: 'embedding' },
+  { name: 'decision_embedding', label: 'Decision', property: 'embedding' },
+  { name: 'topic_embedding', label: 'Topic', property: 'embedding' },
+  { name: 'message_embedding', label: 'Message', property: 'embedding' },
+  { name: 'feedback_embedding', label: 'Feedback', property: 'embedding' },
+];
+
+const MEMGRAPH_VECTOR_CAPACITY = 100_000;
 
 @Injectable()
 export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(Neo4jService.name);
   private driver: Driver | null = null;
+  private provider: GraphDbProvider = 'neo4j';
 
   constructor(private readonly configService: ConfigService) {}
 
   async onModuleInit(): Promise<void> {
-    const uri = this.configService.get('NEO4J_URI');
-    const username = this.configService.get('NEO4J_USERNAME');
-    const password = this.configService.get('NEO4J_PASSWORD');
+    const config = this.resolveGraphConfig();
 
-    if (!uri || !username || !password) {
+    if (!config) {
       this.logger.warn(
-        'Neo4j not configured (NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD required) - Context graph features disabled',
+        'Context graph database not configured (GRAPH_DB_URI or legacy NEO4J_URI required) - context graph features disabled',
       );
       return;
     }
 
+    this.provider = config.provider;
+
     try {
-      this.driver = neo4j.driver(uri, neo4j.auth.basic(username, password), {
+      const authToken =
+        config.username || config.password
+          ? neo4j.auth.basic(config.username ?? '', config.password ?? '')
+          : undefined;
+
+      this.driver = neo4j.driver(config.uri, authToken, {
         maxConnectionPoolSize: 50,
         connectionAcquisitionTimeout: 30000,
         connectionTimeout: 30000,
       });
 
       await this.driver.verifyConnectivity();
-      this.logger.log('Neo4j connected successfully');
+      this.logger.log(`Context graph connected successfully (${this.provider})`);
 
       await this.initializeSchema();
     } catch (error) {
-      this.logger.error('Failed to connect to Neo4j', error);
+      this.logger.error(`Failed to connect to context graph (${this.provider})`, error);
       this.driver = null;
     }
   }
 
   async onModuleDestroy(): Promise<void> {
     if (this.driver) {
-      this.logger.log('Closing Neo4j connection');
+      this.logger.log('Closing context graph connection');
       await this.driver.close();
     }
   }
@@ -51,10 +182,23 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     return this.driver !== null;
   }
 
+  getProvider(): GraphDbProvider {
+    return this.provider;
+  }
+
+  isMemgraph(): boolean {
+    return this.provider === 'memgraph';
+  }
+
   session(database?: string): Session {
     if (!this.driver) {
-      throw new Error('Neo4j is not configured');
+      throw new Error('Context graph database is not configured');
     }
+
+    if (this.provider === 'memgraph') {
+      return this.driver.session();
+    }
+
     return this.driver.session({ database: database ?? 'neo4j' });
   }
 
@@ -76,116 +220,168 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async initializeSchema(): Promise<void> {
-    this.logger.log('Initializing Neo4j schema...');
+  vectorSearchClause(indexName: string, nodeAlias = 'node', scoreAlias = 'score'): string {
+    if (this.provider === 'memgraph') {
+      return `CALL vector_search.search('${indexName}', $k, $embedding)
+      YIELD node AS ${nodeAlias}, similarity AS ${scoreAlias}`;
+    }
 
-    const constraints = [
-      'CREATE CONSTRAINT user_id IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE',
-      'CREATE CONSTRAINT org_id IF NOT EXISTS FOR (o:Organization) REQUIRE o.id IS UNIQUE',
-      'CREATE CONSTRAINT meeting_id IF NOT EXISTS FOR (m:Meeting) REQUIRE m.id IS UNIQUE',
-      'CREATE CONSTRAINT decision_id IF NOT EXISTS FOR (d:Decision) REQUIRE d.id IS UNIQUE',
-      'CREATE CONSTRAINT segment_id IF NOT EXISTS FOR (s:TranscriptSegment) REQUIRE s.id IS UNIQUE',
-      'CREATE CONSTRAINT task_id IF NOT EXISTS FOR (t:Task) REQUIRE t.id IS UNIQUE',
-      'CREATE CONSTRAINT conversation_id IF NOT EXISTS FOR (c:Conversation) REQUIRE c.id IS UNIQUE',
-      'CREATE CONSTRAINT topic_id IF NOT EXISTS FOR (t:Topic) REQUIRE t.id IS UNIQUE',
-      'CREATE CONSTRAINT trace_id IF NOT EXISTS FOR (t:AITrace) REQUIRE t.traceId IS UNIQUE',
-      'CREATE CONSTRAINT tool_call_id IF NOT EXISTS FOR (tc:ToolCall) REQUIRE tc.id IS UNIQUE',
-      'CREATE CONSTRAINT action_id IF NOT EXISTS FOR (a:Action) REQUIRE a.id IS UNIQUE',
-      'CREATE CONSTRAINT outcome_id IF NOT EXISTS FOR (o:Outcome) REQUIRE o.id IS UNIQUE',
-      'CREATE CONSTRAINT org_context_id IF NOT EXISTS FOR (oc:OrganizationContext) REQUIRE oc.id IS UNIQUE',
-      'CREATE CONSTRAINT feedback_id IF NOT EXISTS FOR (f:Feedback) REQUIRE f.id IS UNIQUE',
-    ];
+    return `CALL db.index.vector.queryNodes('${indexName}', $k, $embedding)
+      YIELD node AS ${nodeAlias}, score AS ${scoreAlias}`;
+  }
+
+  getMemgraphTextIndexes(): TextIndexSpec[] {
+    return TEXT_INDEXES;
+  }
+
+  private resolveGraphConfig(): GraphDbConfig | null {
+    const graphUri = this.nonEmpty(this.configService.get('GRAPH_DB_URI'));
+    const legacyUri = this.nonEmpty(this.configService.get('NEO4J_URI'));
+
+    if (graphUri) {
+      return {
+        provider: this.configService.get('GRAPH_DB_PROVIDER') ?? 'memgraph',
+        uri: graphUri,
+        username: this.nonEmpty(this.configService.get('GRAPH_DB_USERNAME')),
+        password: this.nonEmpty(this.configService.get('GRAPH_DB_PASSWORD')),
+      };
+    }
+
+    if (legacyUri) {
+      return {
+        provider: 'neo4j',
+        uri: legacyUri,
+        username: this.nonEmpty(this.configService.get('NEO4J_USERNAME')),
+        password: this.nonEmpty(this.configService.get('NEO4J_PASSWORD')),
+      };
+    }
+
+    return null;
+  }
+
+  private nonEmpty(value: string | undefined): string | undefined {
+    return value?.trim() ? value.trim() : undefined;
+  }
+
+  private async initializeSchema(): Promise<void> {
+    this.logger.log(`Initializing context graph schema (${this.provider})...`);
+
+    if (this.provider === 'memgraph') {
+      await this.initializeMemgraphSchema();
+      return;
+    }
+
+    await this.initializeNeo4jSchema();
+  }
+
+  private async initializeNeo4jSchema(): Promise<void> {
+    const constraints = UNIQUE_CONSTRAINTS.map(
+      ({ name, label, property }) =>
+        `CREATE CONSTRAINT ${name} IF NOT EXISTS FOR (n:${label}) REQUIRE n.${property} IS UNIQUE`,
+    );
 
     const indexes = [
-      'CREATE INDEX user_email IF NOT EXISTS FOR (u:User) ON (u.email)',
-      'CREATE INDEX meeting_org IF NOT EXISTS FOR (m:Meeting) ON (m.organizationId)',
-      'CREATE INDEX meeting_status IF NOT EXISTS FOR (m:Meeting) ON (m.status)',
-      'CREATE INDEX decision_org IF NOT EXISTS FOR (d:Decision) ON (d.organizationId)',
-      'CREATE INDEX decision_status IF NOT EXISTS FOR (d:Decision) ON (d.status)',
-      'CREATE INDEX task_org IF NOT EXISTS FOR (t:Task) ON (t.organizationId)',
-      'CREATE INDEX task_status IF NOT EXISTS FOR (t:Task) ON (t.status)',
-      'CREATE INDEX conversation_org IF NOT EXISTS FOR (c:Conversation) ON (c.organizationId)',
-      'CREATE INDEX topic_org IF NOT EXISTS FOR (t:Topic) ON (t.organizationId)',
-      'CREATE INDEX trace_org IF NOT EXISTS FOR (t:AITrace) ON (t.organizationId)',
-      'CREATE INDEX action_user IF NOT EXISTS FOR (a:Action) ON (a.userId)',
-      'CREATE INDEX action_type IF NOT EXISTS FOR (a:Action) ON (a.actionType)',
-      'CREATE INDEX org_context_org IF NOT EXISTS FOR (oc:OrganizationContext) ON (oc.organizationId)',
-      // Memory lifecycle indexes for TTL cleanup
-      'CREATE INDEX meeting_expires IF NOT EXISTS FOR (m:Meeting) ON (m.expiresAt)',
-      'CREATE INDEX decision_expires IF NOT EXISTS FOR (d:Decision) ON (d.expiresAt)',
-      'CREATE INDEX topic_expires IF NOT EXISTS FOR (t:Topic) ON (t.expiresAt)',
-      'CREATE INDEX trace_expires IF NOT EXISTS FOR (t:AITrace) ON (t.expiresAt)',
-      'CREATE INDEX toolcall_expires IF NOT EXISTS FOR (tc:ToolCall) ON (tc.expiresAt)',
-      'CREATE INDEX action_expires IF NOT EXISTS FOR (a:Action) ON (a.expiresAt)',
-      'CREATE INDEX outcome_expires IF NOT EXISTS FOR (o:Outcome) ON (o.expiresAt)',
-      'CREATE INDEX segment_expires IF NOT EXISTS FOR (s:TranscriptSegment) ON (s.expiresAt)',
-      'CREATE INDEX message_expires IF NOT EXISTS FOR (m:Message) ON (m.expiresAt)',
-      'CREATE INDEX feedback_org IF NOT EXISTS FOR (f:Feedback) ON (f.organizationId)',
-      'CREATE INDEX feedback_source_type IF NOT EXISTS FOR (f:Feedback) ON (f.sourceType)',
-      `CREATE FULLTEXT INDEX memory_fulltext IF NOT EXISTS\n       FOR (n:Meeting|Decision|Topic|Task|Outcome|Feedback|TranscriptSegment)\n       ON EACH [n.title, n.summary, n.description, n.name, n.text]`,
+      ...PROPERTY_INDEXES.map(
+        ({ label, property }) =>
+          `CREATE INDEX ${label.toLowerCase()}_${property.toLowerCase()} IF NOT EXISTS FOR (n:${label}) ON (n.${property})`,
+      ),
+      `CREATE FULLTEXT INDEX memory_fulltext IF NOT EXISTS
+       FOR (n:Meeting|Decision|Topic|Task|Outcome|Feedback|TranscriptSegment)
+       ON EACH [n.title, n.summary, n.description, n.name, n.text]`,
     ];
 
-    // Vector indexes for semantic search (1536 dims = text-embedding-3-large)
-    const vectorIndexes = [
-      `CREATE VECTOR INDEX meeting_embedding IF NOT EXISTS
-       FOR (m:Meeting) ON m.embedding
+    const vectorIndexes = VECTOR_INDEXES.map(
+      ({ name, label, property }) => `CREATE VECTOR INDEX ${name} IF NOT EXISTS
+       FOR (n:${label}) ON n.${property}
        OPTIONS {indexConfig: {
          \`vector.dimensions\`: 1536,
          \`vector.similarity_function\`: 'cosine'
        }}`,
-      `CREATE VECTOR INDEX decision_embedding IF NOT EXISTS
-       FOR (d:Decision) ON d.embedding
-       OPTIONS {indexConfig: {
-         \`vector.dimensions\`: 1536,
-         \`vector.similarity_function\`: 'cosine'
-       }}`,
-      `CREATE VECTOR INDEX topic_embedding IF NOT EXISTS
-       FOR (t:Topic) ON t.embedding
-       OPTIONS {indexConfig: {
-         \`vector.dimensions\`: 1536,
-         \`vector.similarity_function\`: 'cosine'
-       }}`,
-      `CREATE VECTOR INDEX message_embedding IF NOT EXISTS
-       FOR (m:Message) ON m.embedding
-       OPTIONS {indexConfig: {
-         \`vector.dimensions\`: 1536,
-         \`vector.similarity_function\`: 'cosine'
-       }}`,
-      `CREATE VECTOR INDEX feedback_embedding IF NOT EXISTS
-       FOR (f:Feedback) ON f.embedding
-       OPTIONS {indexConfig: {
-         \`vector.dimensions\`: 1536,
-         \`vector.similarity_function\`: 'cosine'
-       }}`,
-    ];
+    );
 
+    await this.runSchemaStatements([...constraints, ...indexes, ...vectorIndexes]);
+    this.logger.log('Neo4j schema initialized');
+  }
+
+  private async initializeMemgraphSchema(): Promise<void> {
+    const constraints = UNIQUE_CONSTRAINTS.map(
+      ({ label, property }) =>
+        `CREATE CONSTRAINT ON (n:${label}) ASSERT n.${property} IS UNIQUE`,
+    );
+
+    const indexKeys = new Set<string>();
+    const indexes = PROPERTY_INDEXES.filter(({ label, property }) => {
+      const key = `${label}.${property}`;
+      if (indexKeys.has(key)) return false;
+      indexKeys.add(key);
+      return true;
+    }).map(({ label, property }) => `CREATE INDEX ON :${label}(${property})`);
+
+    const textIndexes = TEXT_INDEXES.map(
+      ({ name, label, properties }) =>
+        `CREATE TEXT INDEX ${name} ON :${label}(${properties.join(', ')})`,
+    );
+
+    const vectorIndexes = VECTOR_INDEXES.map(
+      ({ name, label, property }) =>
+        `CREATE VECTOR INDEX ${name} ON :${label}(${property}) WITH CONFIG {"dimension": 1536, "capacity": ${MEMGRAPH_VECTOR_CAPACITY}, "metric": "cos", "scalar_kind": "f32"}`,
+    );
+
+    await this.runSchemaStatements([...constraints, ...indexes, ...textIndexes, ...vectorIndexes]);
+    await this.verifyMemgraphSearchIndexes();
+    this.logger.log('Memgraph schema initialized');
+  }
+
+  private async runSchemaStatements(statements: string[]): Promise<void> {
     const session = this.session();
     try {
-      for (const constraint of constraints) {
+      for (const statement of statements) {
         try {
-          await session.run(constraint);
-        } catch (_error) {
-          this.logger.debug(`Constraint may already exist: ${constraint}`);
+          await session.run(statement);
+        } catch (error) {
+          this.logger.debug(`Schema statement skipped or unsupported: ${statement}`, error);
+        }
+      }
+    } finally {
+      await session.close();
+    }
+  }
+
+  private async verifyMemgraphSearchIndexes(): Promise<void> {
+    const session = this.session();
+    const zeroEmbedding = Array.from({ length: 1536 }, () => 0);
+
+    try {
+      for (const { name } of VECTOR_INDEXES) {
+        try {
+          await session.run(
+            `
+            CALL vector_search.search('${name}', 1, $embedding)
+            YIELD node
+            RETURN count(node) AS checked
+            `,
+            { embedding: zeroEmbedding },
+          );
+        } catch (error) {
+          throw new Error(`Required Memgraph vector index is unavailable: ${name}`, {
+            cause: error,
+          });
         }
       }
 
-      for (const index of indexes) {
+      for (const { name } of TEXT_INDEXES) {
         try {
-          await session.run(index);
-        } catch (_error) {
-          this.logger.debug(`Index may already exist: ${index}`);
+          await session.run(`
+            CALL text_search.search_all('${name}', '__collabute_schema_probe__', 1)
+            YIELD node
+            RETURN count(node) AS checked
+          `);
+        } catch (error) {
+          throw new Error(`Required Memgraph text index is unavailable: ${name}`, {
+            cause: error,
+          });
         }
       }
-
-      for (const vectorIndex of vectorIndexes) {
-        try {
-          await session.run(vectorIndex);
-        } catch (_error) {
-          this.logger.debug(`Vector index may already exist or not supported`);
-        }
-      }
-
-      this.logger.log('Neo4j schema initialized');
     } finally {
       await session.close();
     }

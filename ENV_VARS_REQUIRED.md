@@ -70,10 +70,12 @@ These have defaults or are only needed for specific features:
 #### Redis (optional - only if using Redis features)
 - `REDIS_URL` - Redis connection URL
 
-#### Neo4j (optional - only if using context graph)
-- `NEO4J_URI` - Neo4j connection URI
-- `NEO4J_USERNAME` - Neo4j username
-- `NEO4J_PASSWORD` - Neo4j password
+#### Context Graph (optional - only if using memory graph features)
+- `GRAPH_DB_PROVIDER` - `memgraph` (default for new deployments) or `neo4j`
+- `GRAPH_DB_URI` - Graph database Bolt URI, for example `bolt://memgraph.railway.internal:7687`
+- `GRAPH_DB_USERNAME` - Graph database username, if auth is enabled
+- `GRAPH_DB_PASSWORD` - Graph database password, if auth is enabled
+- `NEO4J_URI` / `NEO4J_USERNAME` / `NEO4J_PASSWORD` - Legacy fallback for one-release rollback compatibility
 
 #### OpenAI (optional - only if using embeddings)
 - `OPENAI_API_KEY` - OpenAI API key for embeddings

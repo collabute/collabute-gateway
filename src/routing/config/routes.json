@@ -31,6 +31,7 @@
     "/api/linear/agent/webhook",
     "/api/jira/oauth/callback",
     "/api/inngest",
+    "/api/calendar/webhooks/google",
     "/api/webhooks/linear",
     "/api/webhooks/jira",
     "/api/webhooks/workos",

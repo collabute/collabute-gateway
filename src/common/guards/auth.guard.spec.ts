@@ -3,6 +3,7 @@ import { UnauthorizedException, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from './auth.guard';
 import { SessionExtractionService } from '@/session/services/session-extraction.service';
+import { ConfigService } from '@/config/config.service';
 import {
   SESSION_VALIDATOR,
   SESSION_ENRICHER,
@@ -13,7 +14,10 @@ describe('AuthGuard', () => {
   let guard: AuthGuard;
   let reflector: Reflector;
   let sessionExtraction: jest.Mocked<SessionExtractionService>;
-  let sessionValidator: jest.Mocked<{ validateSession: jest.Mock }>;
+  let sessionValidator: jest.Mocked<{
+    validateSession: jest.Mock;
+    getVerifiedSessionId: jest.Mock;
+  }>;
   let sessionEnricher: jest.Mocked<{ enrichUser: jest.Mock }>;
   let routeRegistry: jest.Mocked<{ isPublicRoute: jest.Mock }>;
 
@@ -35,9 +39,16 @@ describe('AuthGuard', () => {
           },
         },
         {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn(() => undefined),
+          },
+        },
+        {
           provide: SESSION_VALIDATOR,
           useValue: {
             validateSession: jest.fn(),
+            getVerifiedSessionId: jest.fn(),
           },
         },
         {
@@ -130,7 +141,7 @@ describe('AuthGuard', () => {
   });
 
   it('should allow access with valid session and set user on request', async () => {
-    const mockRequest = { path: '/api/protected' };
+    const mockRequest = { path: '/api/protected', headers: {} };
     const mockContext = createMockContext('/api/protected', mockRequest);
 
     const mockEnrichedUser = {
@@ -186,9 +197,12 @@ describe('AuthGuard', () => {
 });
 
 function createMockContext(path: string, request: Record<string, unknown> = {}): ExecutionContext {
+  request.path ??= path;
+  request.headers ??= {};
+
   return {
     switchToHttp: () => ({
-      getRequest: () => ({ path, ...request }),
+      getRequest: () => request,
     }),
     getHandler: () => ({}),
     getClass: () => ({}),

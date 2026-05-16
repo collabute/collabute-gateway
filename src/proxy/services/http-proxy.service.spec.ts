@@ -4,12 +4,14 @@ import { ConfigService } from '@/config/config.service';
 import { ROUTE_REGISTRY } from '@/routing/interfaces/route-registry.interface';
 import { RetrievalService } from '@/modules/retrieval/retrieval.service';
 import type { ProxyContext } from '../types';
+import type { Request, Response } from 'express';
 
 describe('HttpProxyService', () => {
   let service: HttpProxyService;
   let mockRouteRegistry: {
     getRouteMatch: jest.Mock;
   };
+  let fetchMock: jest.Mock;
 
   beforeEach(async () => {
     mockRouteRegistry = {
@@ -47,6 +49,12 @@ describe('HttpProxyService', () => {
     }).compile();
 
     service = module.get<HttpProxyService>(HttpProxyService);
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    jest.resetAllMocks();
   });
 
   it('should be defined', () => {
@@ -108,6 +116,73 @@ describe('HttpProxyService', () => {
     expect(send).toHaveBeenCalledWith('');
 
     global.fetch = originalFetch;
+  });
+
+  it('forwards google calendar webhook headers for public proxy requests', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: true,
+      handlerType: 'standard',
+      service: 'meeting',
+      backendUrl: 'http://meeting-service:3001',
+      timeout: 30000,
+    });
+
+    fetchMock.mockResolvedValue({
+      status: 202,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: jest.fn().mockResolvedValue(JSON.stringify({ accepted: true })),
+    });
+
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      send: jest.fn(),
+    } as unknown as Response;
+
+    const request = {
+      method: 'POST',
+      path: '/api/calendar/webhooks/google',
+      url: '/api/calendar/webhooks/google',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-channel-id': 'channel-123',
+        'x-goog-resource-id': 'resource-456',
+        'x-goog-resource-state': 'exists',
+      },
+      body: {},
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('gateway.collabute.test'),
+    } as unknown as Request;
+
+    await service.proxyRequest({
+      request,
+      response,
+      requestId: 'req-1',
+      userId: undefined,
+      organizationId: undefined,
+      userEmail: undefined,
+      userName: undefined,
+      organizationName: undefined,
+      userRole: undefined,
+      userPermissions: undefined,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://meeting-service:3001/calendar/webhooks/google',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'X-Request-ID': 'req-1',
+          'x-goog-channel-id': 'channel-123',
+          'x-goog-resource-id': 'resource-456',
+          'x-goog-resource-state': 'exists',
+        }),
+      }),
+    );
+    expect(response.status).toHaveBeenCalledWith(202);
+    expect(response.send).toHaveBeenCalledWith(JSON.stringify({ accepted: true }));
   });
 
   it('should retry once when upstream closes the socket before request bytes are written', async () => {

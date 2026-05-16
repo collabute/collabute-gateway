@@ -66,6 +66,7 @@ export class RerankerService {
 
   private defaultSourceConfidence(source: CandidateNode['source']): number {
     switch (source) {
+      case 'graph_memory':
       case 'neo4j_memory':
         return 0.85;
       case 'meeting_transcript':

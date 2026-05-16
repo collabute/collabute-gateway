@@ -51,6 +51,17 @@ export interface WebSocketProxyContext {
   head: Buffer;
 }
 
+type WebSocketAuthResult =
+  | { ok: true; user: RequestUser }
+  | {
+      ok: false;
+      reason:
+        | 'missing_token'
+        | 'invalid_token'
+        | 'user_enrichment_failed'
+        | 'missing_active_organization';
+    };
+
 @Injectable()
 export class WebSocketProxyService {
   private readonly logger = new Logger(WebSocketProxyService.name);
@@ -76,12 +87,17 @@ export class WebSocketProxyService {
       return;
     }
 
-    const user = await this.authenticateRequest(request);
-    if (!user?.activeOrganizationId) {
-      this.rejectUpgrade(socket, 401, `Unauthorized WebSocket upgrade for ${path}`);
+    const authResult = await this.authenticateRequest(request);
+    if (!authResult.ok) {
+      this.rejectUpgrade(
+        socket,
+        401,
+        `Unauthorized WebSocket upgrade for ${path}: ${authResult.reason}`,
+      );
       return;
     }
 
+    const { user } = authResult;
     // Convert http:// to ws:// or https:// to wss://
     const backendWsUrl = new URL(routeMatch.backendUrl.replace(/^http/, 'ws'));
     const backendHeaders = this.buildBackendHeaders(request, user);
@@ -245,18 +261,27 @@ export class WebSocketProxyService {
     return Boolean((socket as Duplex & { destroyed?: boolean }).destroyed);
   }
 
-  private async authenticateRequest(request: IncomingMessage): Promise<RequestUser | null> {
+  private async authenticateRequest(request: IncomingMessage): Promise<WebSocketAuthResult> {
     const token = this.extractBearerToken(request) ?? this.extractCookieToken(request);
     if (!token) {
-      return null;
+      return { ok: false, reason: 'missing_token' };
     }
 
     const sessionUser = await this.sessionValidator.validateSession(token);
     if (!sessionUser) {
-      return null;
+      return { ok: false, reason: 'invalid_token' };
     }
 
-    return this.sessionEnricher.enrichUser(sessionUser);
+    const user = await this.sessionEnricher.enrichUser(sessionUser);
+    if (!user) {
+      return { ok: false, reason: 'user_enrichment_failed' };
+    }
+
+    if (!user.activeOrganizationId) {
+      return { ok: false, reason: 'missing_active_organization' };
+    }
+
+    return { ok: true, user };
   }
 
   private extractBearerToken(request: IncomingMessage): string | undefined {

@@ -30,6 +30,7 @@ interface WorkOSOrganizationMembership {
 
 interface WorkOSAccessTokenPayload extends JWTPayload {
   sub: string;
+  sid?: string;
   org_id?: string;
   role?: string;
   permissions?: string[];
@@ -41,6 +42,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
   private readonly cookiePassword: Buffer;
   private readonly jwks: JWTVerifyGetKey;
   private readonly workosIssuers: Set<string>;
+  private readonly workosClientId: string;
 
   constructor(
     private readonly configService: ConfigService,
@@ -51,8 +53,10 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       throw new Error('WORKOS_COOKIE_PASSWORD must be at least 32 characters');
     }
     this.cookiePassword = Buffer.from(cookiePasswordEnv.slice(0, 32));
-    const clientId = this.configService.get('WORKOS_CLIENT_ID');
-    this.jwks = createRemoteJWKSet(new URL(`https://api.workos.com/sso/jwks/${clientId}`));
+    this.workosClientId = this.configService.get('WORKOS_CLIENT_ID');
+    this.jwks = createRemoteJWKSet(
+      new URL(`https://api.workos.com/sso/jwks/${this.workosClientId}`),
+    );
     this.workosIssuers = this.resolveWorkOSIssuers();
   }
 
@@ -71,6 +75,15 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
 
     // Otherwise, try to validate as a sealed cookie session
     return this.validateSealedSession(token);
+  }
+
+  async getVerifiedSessionId(token: string | undefined): Promise<string | null> {
+    if (!token) {
+      return null;
+    }
+
+    const payload = await this.verifyBearerPayload(token);
+    return typeof payload?.sid === 'string' && payload.sid.length > 0 ? payload.sid : null;
   }
 
   /**
@@ -93,6 +106,15 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
   }
 
   private async validateBearerToken(token: string): Promise<SessionUser | null> {
+    const payload = await this.verifyBearerPayload(token);
+    if (!payload) {
+      return null;
+    }
+
+    return await this.buildSessionUserFromVerifiedPayload(payload);
+  }
+
+  private async verifyBearerPayload(token: string): Promise<WorkOSAccessTokenPayload | null> {
     try {
       this.logger.debug(`Validating bearer token (first 30 chars): ${token.substring(0, 30)}...`);
 
@@ -110,7 +132,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
         return null;
       }
 
-      return await this.buildSessionUserFromVerifiedPayload(payload);
+      return payload;
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Bearer token validation failed: ${errorMessage}`);
@@ -120,7 +142,11 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
 
   private resolveWorkOSIssuers(): Set<string> {
     const configuredIssuer = this.configService.get('WORKOS_JWT_ISSUER');
-    const issuers = ['https://api.workos.com', configuredIssuer].filter(
+    const issuers = [
+      'https://api.workos.com',
+      `https://api.workos.com/user_management/${this.workosClientId}`,
+      configuredIssuer,
+    ].filter(
       (issuer): issuer is string => typeof issuer === 'string' && issuer.length > 0,
     );
 
@@ -156,6 +182,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
 
   private isWorkOSAccessTokenPayload(payload: JWTPayload): payload is WorkOSAccessTokenPayload {
     if (typeof payload.sub !== 'string' || payload.sub.length === 0) return false;
+    if (payload.sid !== undefined && typeof payload.sid !== 'string') return false;
     if (payload.org_id !== undefined && typeof payload.org_id !== 'string') return false;
     if (payload.role !== undefined && typeof payload.role !== 'string') return false;
     if (

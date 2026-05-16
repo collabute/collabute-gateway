@@ -55,9 +55,9 @@ export class AuthScopeService {
 
     if (!this.neo4j.isAvailable()) {
       throw new BadRequestException({
-        message: 'Neo4j is not available',
+        message: 'Context graph is not available',
         details: {
-          code: RETRIEVAL_ERROR_CODES.RETRIEVAL_NEO4J_QUERY_FAILED,
+          code: RETRIEVAL_ERROR_CODES.RETRIEVAL_GRAPH_QUERY_FAILED,
           requestId,
         },
       });

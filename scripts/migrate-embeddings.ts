@@ -4,11 +4,12 @@ import neo4j from 'neo4j-driver';
 
 /**
  * One-time batch migration: read all meeting_summaries from Postgres,
- * regenerate embeddings at 1536-dim, upsert into Neo4j Meeting nodes.
+ * regenerate embeddings at 1536-dim, upsert into context graph Meeting nodes.
  *
  * Usage: bun run scripts/migrate-embeddings.ts
  *
- * Required env vars: DATABASE_URL, OPENAI_API_KEY, NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD
+ * Required env vars: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI (or legacy NEO4J_URI).
+ * GRAPH_DB_USERNAME/GRAPH_DB_PASSWORD are optional for unauthenticated local Memgraph.
  */
 
 const EMBEDDING_MODEL = 'text-embedding-3-large';
@@ -24,18 +25,21 @@ interface SummaryRow {
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
   const openaiKey = process.env.OPENAI_API_KEY;
-  const neo4jUri = process.env.NEO4J_URI;
-  const neo4jUser = process.env.NEO4J_USERNAME;
-  const neo4jPass = process.env.NEO4J_PASSWORD;
+  const graphUri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
+  const graphUser = process.env.GRAPH_DB_USERNAME || process.env.NEO4J_USERNAME;
+  const graphPass = process.env.GRAPH_DB_PASSWORD || process.env.NEO4J_PASSWORD;
 
-  if (!databaseUrl || !openaiKey || !neo4jUri || !neo4jUser || !neo4jPass) {
-    console.error('Missing required env: DATABASE_URL, OPENAI_API_KEY, NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD');
+  if (!databaseUrl || !openaiKey || !graphUri) {
+    console.error('Missing required env: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI (or legacy NEO4J_URI)');
     process.exit(1);
   }
 
   const sql = postgres(databaseUrl, { max: 1 });
   const openai = new OpenAI({ apiKey: openaiKey });
-  const driver = neo4j.driver(neo4jUri, neo4j.auth.basic(neo4jUser, neo4jPass));
+  const driver = neo4j.driver(
+    graphUri,
+    graphUser || graphPass ? neo4j.auth.basic(graphUser ?? '', graphPass ?? '') : undefined,
+  );
   const session = driver.session();
 
   try {
@@ -95,7 +99,7 @@ async function main() {
         dimensions: EMBEDDING_DIMENSIONS,
       });
 
-      // Upsert into Neo4j
+      // Upsert into context graph.
       for (let j = 0; j < response.data.length; j++) {
         const embedding = response.data[j].embedding;
         const meetingId = batchMeetingIds[j];
@@ -135,7 +139,7 @@ async function main() {
       }
 
       console.log(
-        `Updated ${updated}/${summaries.length} summaries; Neo4j upserts ${processed} (skipped: ${skipped})`,
+        `Updated ${updated}/${summaries.length} summaries; graph upserts ${processed} (skipped: ${skipped})`,
       );
 
       // Rate limit: small delay between batches
@@ -145,7 +149,7 @@ async function main() {
     }
 
     console.log(
-      `Migration complete: ${updated} summaries updated, ${processed} Neo4j upserts, ${skipped} skipped`,
+      `Migration complete: ${updated} summaries updated, ${processed} graph upserts, ${skipped} skipped`,
     );
   } catch (error) {
     console.error('Migration failed:', error);

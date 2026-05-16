@@ -156,6 +156,7 @@ export interface TranscriptSegmentNode extends MemoryProperties {
   text: string;
   embedding?: number[];
   speakerLabel?: string;
+  speakerId?: string;
   startTime: number;
   endTime: number;
   meetingId: string;

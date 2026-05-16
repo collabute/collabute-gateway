@@ -14,7 +14,7 @@ const EMBEDDING_REFRESH_LIMIT = 80;
 interface MemoryAssignment {
   weight: number;
   tier: MemoryTier;
-  expiresAt: string; // Neo4j duration expression e.g. 'P120D'
+  expiresAt: string; // Graph duration expression e.g. 'P120D'
 }
 
 @Injectable()

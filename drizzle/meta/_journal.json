@@ -302,6 +302,13 @@
       "when": 1777988603812,
       "tag": "0039_tricky_silvermane",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1778881303523,
+      "tag": "0040_add_calendar_watch_state",
+      "breakpoints": true
     }
   ]
 }

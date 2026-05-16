@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
+import { runMigrationGuard } from './check-migrations-against-db';
 
 /**
  * Database migration script with locking to prevent race conditions
@@ -45,6 +46,9 @@ async function runMigrations() {
     }
 
     console.log('🔒 Acquired migration lock');
+    console.log('🧪 Running migration preflight guard');
+    await runMigrationGuard(migrationClient, { mode: 'pre' });
+
     console.log('📂 Running migrations from ./drizzle');
 
     const db = drizzle(migrationClient);
@@ -54,6 +58,9 @@ async function runMigrations() {
     });
 
     console.log('✅ Migrations completed successfully');
+
+    console.log('🧪 Running migration postflight guard');
+    await runMigrationGuard(migrationClient, { mode: 'post' });
 
     // Release the lock
     await migrationClient`SELECT pg_advisory_unlock(123456789)`;

@@ -1,5 +1,7 @@
 # Neo4j Enterprise Context Graph
 
+> Legacy note: new self-hosted deployments use Memgraph Community through the provider-aware context graph service. See `docs/memgraph-context-graph-migration.md` for the current deployment and migration runbook.
+
 ## Overview
 
 The Neo4j Enterprise Context Graph stores user actions, decisions, AI traces, and organizational alignment data across all Collabute microservices. It enables intelligent context retrieval for AI agents via GraphRAG (Graph-based Retrieval Augmented Generation) patterns.

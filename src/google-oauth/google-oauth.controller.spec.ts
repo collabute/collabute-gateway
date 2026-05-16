@@ -10,6 +10,7 @@ describe('GoogleOAuthController', () => {
     exchangeCode: jest.fn(),
     getUserInfo: jest.fn(),
     saveTokens: jest.fn(),
+    activateMeetingServiceCalendar: jest.fn(),
   };
 
   const configMock = {
@@ -42,6 +43,7 @@ describe('GoogleOAuthController', () => {
     googleOAuthMock.exchangeCode.mockResolvedValue(tokens);
     googleOAuthMock.getUserInfo.mockRejectedValue(new Error('Missing userinfo scope'));
     googleOAuthMock.saveTokens.mockResolvedValue(undefined);
+    googleOAuthMock.activateMeetingServiceCalendar.mockResolvedValue(undefined);
 
     const result = await controller.handleCallback({ id: 'user_1' } as never, {
       code: 'auth-code',
@@ -50,5 +52,43 @@ describe('GoogleOAuthController', () => {
 
     expect(result).toEqual({ success: true, email: undefined });
     expect(googleOAuthMock.saveTokens).toHaveBeenCalledWith('user_1', tokens, undefined);
+    expect(googleOAuthMock.activateMeetingServiceCalendar).toHaveBeenCalledWith(
+      'user_1',
+      undefined,
+    );
+  });
+
+  it('does not block the callback on meeting-service calendar activation', async () => {
+    const tokens = {
+      access_token: 'access-token',
+      refresh_token: 'refresh-token',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope:
+        'https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/contacts.readonly',
+    };
+    const activation = new Promise<void>(() => undefined);
+
+    googleOAuthMock.exchangeCode.mockResolvedValue(tokens);
+    googleOAuthMock.getUserInfo.mockResolvedValue({ email: 'user@example.com' });
+    googleOAuthMock.saveTokens.mockResolvedValue(undefined);
+    googleOAuthMock.activateMeetingServiceCalendar.mockReturnValue(activation);
+
+    const result = await controller.handleCallback(
+      {
+        id: 'user_1',
+        activeOrganizationId: 'org_1',
+      } as never,
+      {
+        code: 'auth-code',
+        redirectUri: 'http://127.0.0.1:3000/callback',
+      },
+    );
+
+    expect(result).toEqual({ success: true, email: 'user@example.com' });
+    expect(googleOAuthMock.activateMeetingServiceCalendar).toHaveBeenCalledWith(
+      'user_1',
+      'org_1',
+    );
   });
 });

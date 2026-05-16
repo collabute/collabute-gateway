@@ -24,7 +24,11 @@ import {
   toolsCallParamsSchema,
 } from './mcp.schemas';
 import { McpAuthGuard } from './mcp-auth.guard';
-import { McpRegistryService, McpScopeError } from './mcp-registry.service';
+import {
+  McpIntegrationAccessError,
+  McpRegistryService,
+  McpScopeError,
+} from './mcp-registry.service';
 import { MCP_ERROR_CODES, type McpAuthContext, type McpJsonRpcRequest } from './mcp.types';
 import { McpAuditService } from './mcp-audit.service';
 
@@ -119,6 +123,17 @@ export class McpController {
             hint: `Re-authorize this MCP connection and include scope ${error.requiredScope}.`,
           },
         );
+      } else if (error instanceof McpIntegrationAccessError) {
+        const integrationName = this.integrationName(error.provider);
+        response = this.error(id, MCP_ERROR_CODES.FORBIDDEN_SCOPE, error.message, {
+          type: 'connect_prompt',
+          notConnected: true,
+          integrationType: error.provider,
+          integrationName,
+          reason: 'permission_denied',
+          requiredAction: 'ask_admin',
+          message: `Ask an admin to enable ${integrationName} for this workspace.`,
+        });
       } else {
         response = this.error(
           id,
@@ -281,6 +296,27 @@ export class McpController {
     if (!params) return undefined;
     const name = params['name'];
     return typeof name === 'string' ? name : undefined;
+  }
+
+  private integrationName(provider: string): string {
+    switch (provider) {
+      case 'google_calendar':
+        return 'Google Calendar';
+      case 'linear':
+        return 'Linear';
+      case 'jira':
+        return 'Jira';
+      case 'slack':
+        return 'Slack';
+      case 'vercel':
+        return 'Vercel';
+      case 'github':
+        return 'GitHub';
+      case 'posthog':
+        return 'PostHog';
+      default:
+        return 'this integration';
+    }
   }
 
   private summarizeArgs(

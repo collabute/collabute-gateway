@@ -263,6 +263,67 @@ describe('WorkOSSessionValidatorService', () => {
     );
   });
 
+  it('accepts a valid WorkOS bearer JWT from the configured client-scoped issuer', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+
+    const mockUser = {
+      id: 'user-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: 'https://example.com/image.jpg',
+    };
+    mockLimit.mockResolvedValue([mockUser]);
+
+    const token = await signWorkOSToken(
+      privateKey,
+      {
+        sub: 'user-123',
+        org_id: 'org-123',
+      },
+      '5m',
+      'https://api.workos.com/user_management/client-test',
+    );
+
+    const result = await service.validateSession(token);
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        id: 'user-123',
+        organizationId: 'org-123',
+      }),
+    );
+  });
+
+  it('returns the session id only from a verified WorkOS bearer JWT', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+
+    const token = await signWorkOSToken(privateKey, {
+      sub: 'user-123',
+      sid: 'session_verified_123',
+      org_id: 'org-123',
+    });
+
+    const result = await service.getVerifiedSessionId(token);
+
+    expect(result).toBe('session_verified_123');
+    expect(mockLimit).not.toHaveBeenCalled();
+  });
+
+  it('does not return a session id from an unsigned forged bearer JWT', async () => {
+    const token = createUnsignedJwt({
+      sub: 'user-123',
+      sid: 'session_forged_123',
+      org_id: 'org-123',
+    });
+
+    const result = await service.getVerifiedSessionId(token);
+
+    expect(result).toBeNull();
+    expect(mockLimit).not.toHaveBeenCalled();
+  });
+
   it('rejects a validly signed WorkOS bearer JWT with an untrusted issuer', async () => {
     const { publicKey, privateKey } = await generateKeyPair('RS256');
     setJwks(service, publicKey);

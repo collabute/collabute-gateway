@@ -23,7 +23,7 @@ CREATE INDEX IF NOT EXISTS "feedback_items_embedding_idx" ON "feedback_items"
 
 If `SET maintenance_work_mem` fails (plan limit), try `lists = 16` for lower memory—or run during off-peak when more memory may be available.
 
-**Note:** Meeting embeddings are stored in Neo4j only; Postgres `meeting_summaries` no longer has an embedding column.
+**Note:** Meeting embeddings are stored in the context graph only; Postgres `meeting_summaries` no longer has an embedding column.
 
 ## Without the Index
 
