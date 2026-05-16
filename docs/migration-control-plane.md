@@ -58,6 +58,12 @@ migration script:
 4. Runs the postflight guard to confirm every local migration is recorded.
 5. Releases the advisory lock.
 
+The guard treats hash drift at or before `0039_tricky_silvermane`
+(`created_at = 1777988603812`) as legacy drift and logs it as a warning. Hash
+mismatches after that baseline fail the deployment. This keeps production
+compatible with old migration files that were edited before the guard existed,
+while making every new migration immutable.
+
 Meeting, task, and communication services must deploy after this gateway
 pre-deploy migration succeeds.
 

@@ -29,15 +29,21 @@ export interface DbMigration {
 interface GuardResult {
   ok: boolean;
   errors: string[];
+  warnings: string[];
 }
 
 interface GuardOptions {
   mode: GuardMode;
   migrationsFolder?: string;
+  strictHashAfter?: number;
 }
 
 const DEFAULT_MIGRATIONS_FOLDER = './drizzle';
 const MIGRATIONS_TABLE_MISSING = '42P01';
+const LEGACY_HASH_DRIFT_BASELINE_CREATED_AT = 1777988603812;
+const MIGRATION_HASH_STRICT_AFTER = Number(
+  process.env.MIGRATION_HASH_STRICT_AFTER ?? LEGACY_HASH_DRIFT_BASELINE_CREATED_AT,
+);
 
 export function loadLocalMigrations(
   migrationsFolder = DEFAULT_MIGRATIONS_FOLDER,
@@ -71,15 +77,15 @@ export function loadLocalMigrations(
   });
 }
 
-export async function fetchDbMigrations(
-  sql: postgres.Sql,
-): Promise<DbMigration[]> {
+export async function fetchDbMigrations(sql: postgres.Sql): Promise<DbMigration[]> {
   try {
-    const rows = await sql<{
-      id: number;
-      hash: string;
-      created_at: string | number;
-    }[]>`
+    const rows = await sql<
+      {
+        id: number;
+        hash: string;
+        created_at: string | number;
+      }[]
+    >`
       SELECT id, hash, created_at
       FROM public.__drizzle_migrations
       ORDER BY created_at ASC, id ASC
@@ -103,12 +109,14 @@ export function analyzeMigrationState(
   localMigrations: LocalMigration[],
   dbMigrations: DbMigration[],
   mode: GuardMode,
+  strictHashAfter = LEGACY_HASH_DRIFT_BASELINE_CREATED_AT,
 ): GuardResult {
   const errors = [
     ...findDuplicateLocalValues(localMigrations, 'when'),
     ...findDuplicateLocalValues(localMigrations, 'tag'),
     ...findDuplicateDbCreatedAt(dbMigrations),
   ];
+  const warnings: string[] = [];
 
   const dbByCreatedAt = new Map<number, DbMigration>();
   for (const dbMigration of dbMigrations) {
@@ -118,7 +126,8 @@ export function analyzeMigrationState(
   }
 
   const dbHead = dbMigrations.reduce<number | null>(
-    (head, migration) => (head === null ? migration.createdAt : Math.max(head, migration.createdAt)),
+    (head, migration) =>
+      head === null ? migration.createdAt : Math.max(head, migration.createdAt),
     null,
   );
 
@@ -126,9 +135,12 @@ export function analyzeMigrationState(
     const recorded = dbByCreatedAt.get(local.when);
 
     if (recorded && recorded.hash !== local.hash) {
-      errors.push(
-        `${local.tag} has hash ${local.hash}, but DB recorded ${recorded.hash} for created_at ${local.when}.`,
-      );
+      const message = `${local.tag} has hash ${local.hash}, but DB recorded ${recorded.hash} for created_at ${local.when}.`;
+      if (local.when > strictHashAfter) {
+        errors.push(message);
+      } else {
+        warnings.push(`Legacy migration hash drift: ${message}`);
+      }
       continue;
     }
 
@@ -144,31 +156,32 @@ export function analyzeMigrationState(
     }
   }
 
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, warnings };
 }
 
-export async function runMigrationGuard(
-  sql: postgres.Sql,
-  options: GuardOptions,
-): Promise<void> {
+export async function runMigrationGuard(sql: postgres.Sql, options: GuardOptions): Promise<void> {
   const migrationsFolder = options.migrationsFolder ?? DEFAULT_MIGRATIONS_FOLDER;
   const localMigrations = loadLocalMigrations(migrationsFolder);
   const dbMigrations = await fetchDbMigrations(sql);
-  const result = analyzeMigrationState(localMigrations, dbMigrations, options.mode);
+  const result = analyzeMigrationState(
+    localMigrations,
+    dbMigrations,
+    options.mode,
+    options.strictHashAfter ?? MIGRATION_HASH_STRICT_AFTER,
+  );
+
+  for (const warning of result.warnings) {
+    console.warn(`[migration-guard] warning: ${warning}`);
+  }
 
   if (!result.ok) {
     const heading =
-      options.mode === 'post'
-        ? 'Post-migration verification failed'
-        : 'Migration preflight failed';
+      options.mode === 'post' ? 'Post-migration verification failed' : 'Migration preflight failed';
     throw new Error(`${heading}:\n${result.errors.map((error) => `- ${error}`).join('\n')}`);
   }
 }
 
-function findDuplicateLocalValues(
-  migrations: LocalMigration[],
-  field: 'when' | 'tag',
-): string[] {
+function findDuplicateLocalValues(migrations: LocalMigration[], field: 'when' | 'tag'): string[] {
   const counts = new Map<string | number, number>();
   for (const migration of migrations) {
     counts.set(migration[field], (counts.get(migration[field]) ?? 0) + 1);
