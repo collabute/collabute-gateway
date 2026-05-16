@@ -25,11 +25,15 @@ describe('analyzeMigrationState', () => {
       'pre',
     );
 
-    expect(result).toEqual({ ok: true, errors: [] });
+    expect(result).toEqual({ ok: true, errors: [], warnings: [] });
   });
 
   it('fails when an older local migration is missing behind the DB head', () => {
-    const migrations = [local('0001_init', 100), local('0002_missing', 200), local('0003_head', 300)];
+    const migrations = [
+      local('0001_init', 100),
+      local('0002_missing', 200),
+      local('0003_head', 300),
+    ];
     const result = analyzeMigrationState(
       migrations,
       [db(100, '0001_init-hash'), db(300, '0003_head-hash')],
@@ -44,7 +48,7 @@ describe('analyzeMigrationState', () => {
     const migrations = [local('0001_init', 100), local('0002_future', 200)];
     const result = analyzeMigrationState(migrations, [db(100, '0001_init-hash')], 'pre');
 
-    expect(result).toEqual({ ok: true, errors: [] });
+    expect(result).toEqual({ ok: true, errors: [], warnings: [] });
   });
 
   it('requires future migrations to be recorded after migrate runs', () => {
@@ -55,12 +59,26 @@ describe('analyzeMigrationState', () => {
     expect(result.errors).toContain('0002_future was not recorded after migration completed.');
   });
 
-  it('fails on hash mismatches', () => {
+  it('warns on legacy hash mismatches before the strict baseline', () => {
     const migrations = [local('0001_init', 100, 'local-hash')];
-    const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre');
+    const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre', 200);
+
+    expect(result).toEqual({
+      ok: true,
+      errors: [],
+      warnings: [
+        'Legacy migration hash drift: 0001_init has hash local-hash, but DB recorded db-hash for created_at 100.',
+      ],
+    });
+  });
+
+  it('fails on hash mismatches after the strict baseline', () => {
+    const migrations = [local('0002_new', 300, 'local-hash')];
+    const result = analyzeMigrationState(migrations, [db(300, 'db-hash')], 'pre', 200);
 
     expect(result.ok).toBe(false);
     expect(result.errors[0]).toContain('has hash local-hash, but DB recorded db-hash');
+    expect(result.warnings).toEqual([]);
   });
 
   it('fails on duplicate local timestamps', () => {
