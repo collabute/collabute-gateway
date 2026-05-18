@@ -13,11 +13,14 @@ import { EmbeddingService } from './services/embedding.service';
 import { MemoryInjectorService } from './services/memory-injector.service';
 import { UserPreferenceService } from './services/user-preference.service';
 import { InternalContextController } from './internal-context.controller';
+import { BehaviorLearningService } from './services/behavior-learning.service';
+import { BehaviorEventsController } from './behavior-events.controller';
+import { BEHAVIOR_LEARNING_SERVICE } from './interfaces/behavior-learning.interface';
 
 @Global()
 @Module({
   imports: [ScheduleModule.forRoot(), forwardRef(() => AiModule)],
-  controllers: [InternalContextController],
+  controllers: [InternalContextController, BehaviorEventsController],
   providers: [
     Neo4jService,
     ContextPublisherService,
@@ -30,6 +33,11 @@ import { InternalContextController } from './internal-context.controller';
     EmbeddingService,
     MemoryInjectorService,
     UserPreferenceService,
+    BehaviorLearningService,
+    {
+      provide: BEHAVIOR_LEARNING_SERVICE,
+      useExisting: BehaviorLearningService,
+    },
   ],
   exports: [
     Neo4jService,
@@ -42,6 +50,7 @@ import { InternalContextController } from './internal-context.controller';
     EmbeddingService,
     MemoryInjectorService,
     UserPreferenceService,
+    BehaviorLearningService,
   ],
 })
 export class ContextGraphModule {}

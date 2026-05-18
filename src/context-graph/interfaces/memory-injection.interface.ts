@@ -5,6 +5,7 @@ import type {
   TaskContext,
   TopicContext,
 } from '../services/graph-rag.service';
+import type { BehaviorAdaptationProfile } from './behavior-learning.interface';
 
 export const MEMORY_INTENTS = [
   'chat',
@@ -61,6 +62,7 @@ export interface MemoryInjectionResponse {
     relatedTopics?: TopicContext[];
     userPatterns?: UserPatternData;
     relatedTasks?: TaskContext[];
+    behaviorProfile?: BehaviorAdaptationProfile;
   };
   confidence: number;
   sources: string[];

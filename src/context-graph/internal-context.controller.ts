@@ -1,4 +1,14 @@
-import { Controller, Post, Body, Headers, Logger, HttpStatus, HttpException } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Logger,
+  Post,
+} from '@nestjs/common';
+import { z } from 'zod';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
 import {
@@ -14,6 +24,12 @@ import {
   type MemoryInjectionRequest,
   type MemoryInjectionResponse,
 } from './interfaces/memory-injection.interface';
+import {
+  BEHAVIOR_LEARNING_SERVICE,
+  type BehaviorLearningWriter,
+  type TrustEvaluationInput,
+  type TrustOutcomeInput,
+} from './interfaces/behavior-learning.interface';
 
 interface GetUserContextRequest {
   userId: string;
@@ -133,6 +149,37 @@ interface SuggestionFeedbackRequest {
   channelId?: string;
 }
 
+const trustToolRiskSchema = z.enum(['read', 'mutate_internal', 'mutate_external', 'destructive']);
+
+const recordTrustOutcomeSchema = z.object({
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  outcome: z.enum(['accepted', 'edited', 'dismissed']),
+  actionKind: z.string().trim().min(1).max(120),
+  surface: z.string().trim().min(1).max(80),
+  toolRisk: trustToolRiskSchema.optional(),
+  provider: z.string().trim().min(1).max(80).optional(),
+  targetType: z.string().trim().min(1).max(80).optional(),
+  targetId: z.string().trim().min(1).max(160).optional(),
+  autoExecuted: z.boolean().optional(),
+  metadata: z.record(z.unknown()).optional(),
+  occurredAt: z.string().datetime().optional(),
+});
+
+const evaluateTrustSchema = z.object({
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  actionKind: z.string().trim().min(1).max(120),
+  surface: z.string().trim().min(1).max(80),
+  toolRisk: trustToolRiskSchema,
+  provider: z.string().trim().min(1).max(80).optional(),
+  reversible: z.boolean(),
+  destructive: z.boolean().optional(),
+  bulk: z.boolean().optional(),
+  ambiguous: z.boolean().optional(),
+  confidence: z.number().min(0).max(1).optional(),
+});
+
 /**
  * Internal context controller for service-to-service communication.
  * These endpoints are protected by INTERNAL_SERVICE_KEY and should only be
@@ -148,6 +195,8 @@ export class InternalContextController {
     private readonly embeddingService: EmbeddingService,
     private readonly memoryInjector: MemoryInjectorService,
     private readonly contextPublisher: ContextPublisherService,
+    @Inject(BEHAVIOR_LEARNING_SERVICE)
+    private readonly behaviorLearning: BehaviorLearningWriter,
   ) {}
 
   private validateInternalKey(internalKey: string | undefined): void {
@@ -439,6 +488,56 @@ export class InternalContextController {
       this.logger.error(`Failed to inject memory: ${message}`);
       throw new HttpException('Failed to inject memory', HttpStatus.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * POST /internal/context/trust/outcome
+   * Record canonical AI suggestion outcomes for trust scoring.
+   */
+  @Post('trust/outcome')
+  @Public()
+  async recordTrustOutcome(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+
+    const parsed = recordTrustOutcomeSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    const { userId, organizationId, ...outcome } = parsed.data;
+    return this.behaviorLearning.recordTrustOutcome(
+      userId,
+      organizationId,
+      outcome as TrustOutcomeInput,
+    );
+  }
+
+  /**
+   * POST /internal/context/trust/evaluate
+   * Evaluate whether a prepared service action may be auto-executed.
+   */
+  @Post('trust/evaluate')
+  @Public()
+  async evaluateTrust(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+
+    const parsed = evaluateTrustSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    const { userId, organizationId, ...input } = parsed.data;
+    return this.behaviorLearning.evaluateAutonomy(
+      userId,
+      organizationId,
+      input as TrustEvaluationInput,
+    );
   }
 
   /**

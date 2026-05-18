@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PosthogAnalyticsService } from '@/ai';
+import { PosthogAnalyticsService } from '@/ai/posthog-analytics.service';
 import {
   GATEWAY_ANALYTICS_EVENTS,
   buildPreferenceAnalyticsSignature,

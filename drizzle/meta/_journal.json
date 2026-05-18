@@ -309,6 +309,13 @@
       "when": 1776615200000,
       "tag": "0030_add_calendar_watch_state",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1778944231912,
+      "tag": "0041_cold_absorbing_man",
+      "breakpoints": true
     }
   ]
 }

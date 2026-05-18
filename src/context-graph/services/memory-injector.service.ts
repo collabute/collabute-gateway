@@ -1,6 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
-import { PosthogAnalyticsService } from '@/ai';
+import { PosthogAnalyticsService } from '@/ai/posthog-analytics.service';
 import {
   GATEWAY_ANALYTICS_EVENTS,
   hasMeaningfulPreferences,
@@ -25,6 +25,10 @@ import type {
   MemoryTrace,
   UserPatternData,
 } from '../interfaces/memory-injection.interface';
+import {
+  BEHAVIOR_LEARNING_SERVICE,
+  type BehaviorLearningReader,
+} from '../interfaces/behavior-learning.interface';
 import type { UserPreferenceData } from '../interfaces/user-preference.interface';
 
 /** Cache TTLs in seconds */
@@ -42,6 +46,8 @@ export class MemoryInjectorService {
     private readonly embeddingService: EmbeddingService,
     private readonly graphRAG: GraphRAGService,
     private readonly userPreference: UserPreferenceService,
+    @Inject(BEHAVIOR_LEARNING_SERVICE)
+    private readonly behaviorLearning: BehaviorLearningReader,
     private readonly analytics: PosthogAnalyticsService,
   ) {}
 
@@ -101,7 +107,7 @@ export class MemoryInjectorService {
 
   /** Chat: user context + semantic search + org context + recent long-term memories */
   private async handleChat(ctx: InternalContext): Promise<MemoryInjectionResponse> {
-    const [decisions, meetings, topics, tasks, userPatterns] = await Promise.all([
+    const [decisions, meetings, topics, tasks, userPatterns, behaviorProfile] = await Promise.all([
       this.getRecentDecisions(ctx.organizationId, 30, 5),
       ctx.embedding
         ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 5, true)
@@ -109,6 +115,7 @@ export class MemoryInjectorService {
       this.getTopTopics(ctx.organizationId, 5, true),
       this.getUserTasks(ctx.userId, ctx.organizationId, 10),
       this.getUserPatterns(ctx.userId, ctx.organizationId),
+      this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
     ]);
 
     const sections: string[] = [];
@@ -127,6 +134,9 @@ export class MemoryInjectorService {
     if (tasks.length > 0) {
       sections.push(this.formatTasks(tasks));
     }
+    if (behaviorProfile?.systemPromptAddendum) {
+      sections.push(behaviorProfile.systemPromptAddendum);
+    }
 
     const structuredContext = {
       orgContext: ctx.orgContext ?? undefined,
@@ -135,6 +145,7 @@ export class MemoryInjectorService {
       relatedTopics: topics,
       relatedTasks: tasks,
       userPatterns,
+      behaviorProfile: behaviorProfile ?? undefined,
     };
 
     return {
@@ -149,12 +160,13 @@ export class MemoryInjectorService {
 
   /** Q&A: related decisions on same topics + org terminology + cross-meeting refs */
   private async handleQA(ctx: InternalContext): Promise<MemoryInjectionResponse> {
-    const [decisions, meetings, topics] = await Promise.all([
+    const [decisions, meetings, topics, behaviorProfile] = await Promise.all([
       ctx.embedding
         ? this.getSemanticDecisions(ctx.organizationId, ctx.embedding, 5)
         : this.getRecentDecisions(ctx.organizationId, 30, 5),
       ctx.embedding ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 3, true) : [],
       this.getTopTopics(ctx.organizationId, 5, true),
+      this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
     ]);
 
     const sections: string[] = [];
@@ -167,12 +179,16 @@ export class MemoryInjectorService {
     if (meetings.length > 0) {
       sections.push(this.formatMeetings(meetings));
     }
+    if (behaviorProfile?.systemPromptAddendum) {
+      sections.push(behaviorProfile.systemPromptAddendum);
+    }
 
     const structuredContext = {
       orgContext: ctx.orgContext ?? undefined,
       recentDecisions: decisions,
       relatedMeetings: meetings,
       relatedTopics: topics,
+      behaviorProfile: behaviorProfile ?? undefined,
     };
 
     return {
@@ -308,10 +324,11 @@ export class MemoryInjectorService {
 
   /** Suggestion AI: user communication prefs + channel topics + relevant decisions + rule preferences */
   private async handleSuggestionAI(ctx: InternalContext): Promise<MemoryInjectionResponse> {
-    const [decisions, userPatterns, preferences] = await Promise.all([
+    const [decisions, userPatterns, preferences, behaviorProfile] = await Promise.all([
       this.getRecentDecisions(ctx.organizationId, 14, 5),
       this.getUserPatterns(ctx.userId, ctx.organizationId),
       this.userPreference.getPreferences(ctx.userId, ctx.organizationId),
+      this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
     ]);
 
     const enrichedPatterns: UserPatternData = {
@@ -346,11 +363,15 @@ export class MemoryInjectorService {
     if (decisions.length > 0) {
       sections.push(this.formatDecisions(decisions));
     }
+    if (behaviorProfile?.systemPromptAddendum) {
+      sections.push(behaviorProfile.systemPromptAddendum);
+    }
 
     const structuredContext = {
       orgContext: ctx.orgContext ?? undefined,
       recentDecisions: decisions,
       userPatterns: enrichedPatterns,
+      behaviorProfile: behaviorProfile ?? undefined,
     };
 
     this.trackPreferenceApplied(ctx.userId, ctx.organizationId, 'suggestion_ai', preferences);
@@ -367,10 +388,11 @@ export class MemoryInjectorService {
 
   /** Suggestion Generation: decisions + outcomes + user prefs + org context + rule preferences */
   private async handleSuggestionGeneration(ctx: InternalContext): Promise<MemoryInjectionResponse> {
-    const [decisions, userPatterns, preferences] = await Promise.all([
+    const [decisions, userPatterns, preferences, behaviorProfile] = await Promise.all([
       this.getRecentDecisions(ctx.organizationId, 30, 10),
       this.getUserPatterns(ctx.userId, ctx.organizationId),
       this.userPreference.getPreferences(ctx.userId, ctx.organizationId),
+      this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
     ]);
 
     const enrichedPatterns: UserPatternData = {
@@ -398,11 +420,15 @@ export class MemoryInjectorService {
     if (decisions.length > 0) {
       sections.push(this.formatDecisions(decisions));
     }
+    if (behaviorProfile?.systemPromptAddendum) {
+      sections.push(behaviorProfile.systemPromptAddendum);
+    }
 
     const structuredContext = {
       orgContext: ctx.orgContext ?? undefined,
       recentDecisions: decisions,
       userPatterns: enrichedPatterns,
+      behaviorProfile: behaviorProfile ?? undefined,
     };
 
     this.trackPreferenceApplied(
@@ -526,7 +552,7 @@ export class MemoryInjectorService {
 
   /** Cross-Domain General: broad context across all domains */
   private async handleCrossDomainGeneral(ctx: InternalContext): Promise<MemoryInjectionResponse> {
-    const [decisions, meetings, topics, tasks] = await Promise.all([
+    const [decisions, meetings, topics, tasks, behaviorProfile] = await Promise.all([
       ctx.embedding
         ? this.getSemanticDecisions(ctx.organizationId, ctx.embedding, 5)
         : this.getRecentDecisions(ctx.organizationId, 30, 5),
@@ -535,6 +561,7 @@ export class MemoryInjectorService {
         : this.getRecentMeetings(ctx.organizationId, 5, true),
       this.getTopTopics(ctx.organizationId, 10, true),
       this.getUserTasks(ctx.userId, ctx.organizationId, 10),
+      this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
     ]);
 
     const sections: string[] = [];
@@ -553,6 +580,9 @@ export class MemoryInjectorService {
     if (tasks.length > 0) {
       sections.push(this.formatTasks(tasks));
     }
+    if (behaviorProfile?.systemPromptAddendum) {
+      sections.push(behaviorProfile.systemPromptAddendum);
+    }
 
     const structuredContext = {
       orgContext: ctx.orgContext ?? undefined,
@@ -560,6 +590,7 @@ export class MemoryInjectorService {
       relatedMeetings: meetings,
       relatedTopics: topics,
       relatedTasks: tasks,
+      behaviorProfile: behaviorProfile ?? undefined,
     };
 
     return {

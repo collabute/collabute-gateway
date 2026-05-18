@@ -1,4 +1,4 @@
-import { PosthogAnalyticsService } from '@/ai';
+import { PosthogAnalyticsService } from '@/ai/posthog-analytics.service';
 import type { UserPreferenceData } from '@/context-graph/interfaces/user-preference.interface';
 import type { PersonalDigest, TeamInsights } from '@/insight-engine/insight-engine.types';
 
@@ -18,6 +18,9 @@ export const GATEWAY_ANALYTICS_EVENTS = {
   PATTERN_DETECTED_BLOCKER: 'Pattern_Detected_Blocker',
   PERSONALIZATION_BEHAVIOR_LEARNED: 'Personalization_BehaviorLearned',
   PERSONALIZATION_PREFERENCE_APPLIED: 'Personalization_PreferenceApplied',
+  PERSONALIZATION_BEHAVIOR_EVENT_RECORDED: 'Personalization_BehaviorEventRecorded',
+  PERSONALIZATION_BEHAVIOR_EVENT_BATCH_RECORDED: 'Personalization_BehaviorEventBatchRecorded',
+  PERSONALIZATION_BEHAVIOR_PROFILE_APPLIED: 'Personalization_BehaviorProfileApplied',
   API_KEY_GENERATED: 'API_Key_Generated',
   API_KEY_REVOKED: 'API_Key_Revoked',
   API_REQUEST_MADE: 'API_Request_Made',
@@ -63,7 +66,9 @@ export function trackGatewayEvent(
   });
 }
 
-export function hasMeaningfulPreferences(preferences: UserPreferenceData | null | undefined): boolean {
+export function hasMeaningfulPreferences(
+  preferences: UserPreferenceData | null | undefined,
+): boolean {
   if (!preferences) {
     return false;
   }
@@ -112,7 +117,10 @@ export function inferPatternEvents(input: {
     events.add(GATEWAY_ANALYTICS_EVENTS.PATTERN_DETECTED_HIGH_EFFICIENCY);
   }
 
-  if ((digest && digest.decisions.orphaned > 0) || (teamInsights && teamInsights.orphanedDecisions.length > 0)) {
+  if (
+    (digest && digest.decisions.orphaned > 0) ||
+    (teamInsights && teamInsights.orphanedDecisions.length > 0)
+  ) {
     events.add(GATEWAY_ANALYTICS_EVENTS.PATTERN_DETECTED_BLOCKER);
   }
 

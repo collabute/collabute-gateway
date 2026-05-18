@@ -40,4 +40,5 @@ export * from './vercel-integrations';
 export * from './early-bird';
 export * from './website-signups';
 export * from './push-tokens';
+export * from './behavior-events';
 export { createId } from './utils';

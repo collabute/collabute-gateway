@@ -22,6 +22,8 @@
     "migrate": "bun run scripts/migrate.ts",
     "billing:reconcile": "bun run scripts/reconcile-billing-subscriptions.ts",
     "backfill:feedback-neo4j": "bun run scripts/backfill-feedback-neo4j.ts",
+    "graph": "bun run scripts/graph.ts visualize",
+    "graph:query": "bun run scripts/graph.ts query",
     "backfill:resend-users": "bun run scripts/backfill-resend-users.ts",
     "lint": "oxlint src test",
     "lint:fix": "oxlint --fix src test",
