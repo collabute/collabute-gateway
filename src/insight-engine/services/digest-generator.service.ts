@@ -27,7 +27,7 @@ export class DigestGeneratorService {
       const periodEnd = new Date().toISOString();
       const periodStart = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString();
 
-      // Fetch weekly activity from Neo4j
+      // Fetch weekly activity from context graph.
       const result = await this.neo4j.runQuery(
         `
         MATCH (u:User {id: $userId})

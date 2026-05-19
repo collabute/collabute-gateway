@@ -20,7 +20,7 @@ import {
   transcriptions,
 } from '@/database/schema';
 import type { RequestUser } from '@/session/types';
-import { Permission, type IntegrationTypeValue } from '@/permissions/permissions.constants';
+import { Permission } from '@/permissions/permissions.constants';
 import { PermissionsService } from '@/permissions/permissions.service';
 import { RetrievalService } from '@/modules/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/vercel/vercel-oauth.service';
@@ -270,7 +270,7 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'meeting.propose_task_from_meeting': 'write:propose',
 };
 
-type McpIntegrationProvider =
+export type McpIntegrationProvider =
   | 'linear'
   | 'jira'
   | 'slack'
@@ -297,6 +297,16 @@ const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
   vercel: 'vercel:read',
   github: 'github:read',
   posthog: 'posthog:read',
+};
+
+const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
+  linear: 'Linear',
+  jira: 'Jira',
+  slack: 'Slack',
+  google_calendar: 'Google Calendar',
+  vercel: 'Vercel',
+  github: 'GitHub',
+  posthog: 'PostHog',
 };
 
 const RESOURCE_URIS = {
@@ -396,6 +406,12 @@ export class McpScopeError extends Error {
     public readonly toolName: string,
   ) {
     super(`Tool ${toolName} requires scope ${requiredScope}`);
+  }
+}
+
+export class McpIntegrationAccessError extends Error {
+  constructor(public readonly provider: McpIntegrationProvider) {
+    super(`You do not have access to ${provider} integration`);
   }
 }
 
@@ -2461,7 +2477,7 @@ export class McpRegistryService {
     await this.assertIntegrationUse(auth, 'vercel');
     const accessToken = await this.vercelOAuth.getAccessToken(auth.organizationId);
     if (!accessToken) {
-      return this.fail('MCP_NOT_CONNECTED', 'Vercel integration is not connected.');
+      return this.integrationNotConnected('vercel');
     }
 
     const url = new URL('https://api.vercel.com/v9/projects');
@@ -2489,7 +2505,7 @@ export class McpRegistryService {
     await this.assertIntegrationUse(auth, 'vercel');
     const accessToken = await this.vercelOAuth.getAccessToken(auth.organizationId);
     if (!accessToken) {
-      return this.fail('MCP_NOT_CONNECTED', 'Vercel integration is not connected.');
+      return this.integrationNotConnected('vercel');
     }
 
     const url = new URL('https://api.vercel.com/v6/deployments');
@@ -2521,7 +2537,7 @@ export class McpRegistryService {
     await this.assertIntegrationUse(auth, 'vercel');
     const accessToken = await this.vercelOAuth.getAccessToken(auth.organizationId);
     if (!accessToken) {
-      return this.fail('MCP_NOT_CONNECTED', 'Vercel integration is not connected.');
+      return this.integrationNotConnected('vercel');
     }
 
     const data = await this.fetchJson(
@@ -2550,7 +2566,7 @@ export class McpRegistryService {
     await this.assertIntegrationUse(auth, 'github');
     const integration = await this.getGitHubIntegration(auth);
     if (!integration) {
-      return this.fail('MCP_NOT_CONNECTED', 'GitHub integration is not connected.');
+      return this.integrationNotConnected('github');
     }
 
     const config = this.githubIntegrationConfig(integration);
@@ -2589,7 +2605,7 @@ export class McpRegistryService {
     await this.assertIntegrationUse(auth, 'github');
     const integration = await this.getGitHubIntegration(auth);
     if (!integration) {
-      return this.fail('MCP_NOT_CONNECTED', 'GitHub integration is not connected.');
+      return this.integrationNotConnected('github');
     }
 
     const config = this.githubIntegrationConfig(integration);
@@ -2884,17 +2900,17 @@ export class McpRegistryService {
 
   private async assertIntegrationUse(
     auth: McpAuthContext,
-    integrationType: IntegrationTypeValue,
+    integrationType: McpIntegrationProvider,
   ): Promise<void> {
     const canUse = await this.canUseIntegrationForAuth(auth, integrationType);
     if (!canUse) {
-      throw new ForbiddenException(`You do not have access to ${integrationType} integration`);
+      throw new McpIntegrationAccessError(integrationType);
     }
   }
 
   private async canUseIntegrationForAuth(
     auth: McpAuthContext,
-    integrationType: IntegrationTypeValue,
+    integrationType: McpIntegrationProvider,
   ): Promise<boolean> {
     const [membership] = await this.drizzle.db
       .select({ role: members.role })
@@ -3067,6 +3083,10 @@ export class McpRegistryService {
   }
 
   private ok(data: Record<string, unknown>): Record<string, unknown> {
+    if (this.isMcpToolResult(data)) {
+      return data;
+    }
+
     const safeData = this.redactSensitive(data);
     return {
       content: [{ type: 'text', text: JSON.stringify(safeData, null, 2) }],
@@ -3075,10 +3095,38 @@ export class McpRegistryService {
     };
   }
 
-  private fail(code: string, message: string): Record<string, unknown> {
+  private isMcpToolResult(input: Record<string, unknown>): boolean {
+    return (
+      Array.isArray(input.content) &&
+      typeof input.data === 'object' &&
+      input.data !== null &&
+      typeof input.isError === 'boolean'
+    );
+  }
+
+  private integrationNotConnected(provider: McpIntegrationProvider): Record<string, unknown> {
+    const integrationName = MCP_PROVIDER_LABEL[provider];
+    return this.fail('MCP_NOT_CONNECTED', `${integrationName} integration is not connected.`, {
+      type: 'connect_prompt',
+      notConnected: true,
+      integrationType: provider,
+      integrationName,
+      reason: 'not_connected',
+      requiredAction: provider === 'github' ? 'open_settings' : 'connect',
+      scope: MCP_PROVIDER_SCOPE[provider],
+      message: `Connect ${integrationName} to continue.`,
+    });
+  }
+
+  private fail(
+    code: string,
+    message: string,
+    metadata?: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const data = { code, message, ...(metadata ?? {}) };
     return {
-      content: [{ type: 'text', text: JSON.stringify({ code, message }, null, 2) }],
-      data: { code, message },
+      content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+      data,
       isError: true,
     };
   }

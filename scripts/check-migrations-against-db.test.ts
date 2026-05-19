@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { DbMigration, LocalMigration } from './check-migrations-against-db';
-import { analyzeMigrationState } from './check-migrations-against-db';
+import {
+  analyzeMigrationState,
+  databaseUsername,
+  resolveMigrationGuardDatabaseUrl,
+  shouldRequireAuditDatabaseUrl,
+} from './check-migrations-against-db';
 
 const local = (tag: string, when: number, hash = `${tag}-hash`): LocalMigration => ({
   idx: Number(tag.slice(0, 4)),
@@ -25,11 +30,15 @@ describe('analyzeMigrationState', () => {
       'pre',
     );
 
-    expect(result).toEqual({ ok: true, errors: [] });
+    expect(result).toEqual({ ok: true, errors: [], warnings: [] });
   });
 
   it('fails when an older local migration is missing behind the DB head', () => {
-    const migrations = [local('0001_init', 100), local('0002_missing', 200), local('0003_head', 300)];
+    const migrations = [
+      local('0001_init', 100),
+      local('0002_missing', 200),
+      local('0003_head', 300),
+    ];
     const result = analyzeMigrationState(
       migrations,
       [db(100, '0001_init-hash'), db(300, '0003_head-hash')],
@@ -44,7 +53,7 @@ describe('analyzeMigrationState', () => {
     const migrations = [local('0001_init', 100), local('0002_future', 200)];
     const result = analyzeMigrationState(migrations, [db(100, '0001_init-hash')], 'pre');
 
-    expect(result).toEqual({ ok: true, errors: [] });
+    expect(result).toEqual({ ok: true, errors: [], warnings: [] });
   });
 
   it('requires future migrations to be recorded after migrate runs', () => {
@@ -55,12 +64,26 @@ describe('analyzeMigrationState', () => {
     expect(result.errors).toContain('0002_future was not recorded after migration completed.');
   });
 
-  it('fails on hash mismatches', () => {
+  it('warns on legacy hash mismatches before the strict baseline', () => {
     const migrations = [local('0001_init', 100, 'local-hash')];
-    const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre');
+    const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre', 200);
+
+    expect(result).toEqual({
+      ok: true,
+      errors: [],
+      warnings: [
+        'Legacy migration hash drift: 0001_init has hash local-hash, but DB recorded db-hash for created_at 100.',
+      ],
+    });
+  });
+
+  it('fails on hash mismatches after the strict baseline', () => {
+    const migrations = [local('0002_new', 300, 'local-hash')];
+    const result = analyzeMigrationState(migrations, [db(300, 'db-hash')], 'pre', 200);
 
     expect(result.ok).toBe(false);
     expect(result.errors[0]).toContain('has hash local-hash, but DB recorded db-hash');
+    expect(result.warnings).toEqual([]);
   });
 
   it('fails on duplicate local timestamps', () => {
@@ -69,5 +92,48 @@ describe('analyzeMigrationState', () => {
 
     expect(result.ok).toBe(false);
     expect(result.errors).toContain('Duplicate local migration when: 100.');
+  });
+});
+
+describe('migration guard database URL resolution', () => {
+  it('uses DATABASE_AUDIT_URL when present', () => {
+    expect(
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://writer:secret@db/app',
+        DATABASE_AUDIT_URL: 'postgres://audit:secret@db/app',
+      }).source,
+    ).toBe('audit');
+  });
+
+  it('requires an audit URL for production migration environments', () => {
+    expect(() =>
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://writer:secret@db/app',
+        MIGRATION_ENVIRONMENT: 'production',
+      }),
+    ).toThrow('DATABASE_AUDIT_URL');
+  });
+
+  it('allows write URL fallback outside production', () => {
+    expect(
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://writer:secret@db/app',
+      }),
+    ).toEqual({
+      databaseUrl: 'postgres://writer:secret@db/app',
+      source: 'write',
+      requireAuditUrl: false,
+    });
+  });
+
+  it('detects explicit audit requirement and Railway PROD environments', () => {
+    expect(shouldRequireAuditDatabaseUrl({ REQUIRE_DATABASE_AUDIT_URL: 'true' })).toBe(true);
+    expect(shouldRequireAuditDatabaseUrl({ RAILWAY_ENVIRONMENT_NAME: 'PROD' })).toBe(true);
+    expect(shouldRequireAuditDatabaseUrl({ RAILWAY_ENVIRONMENT_NAME: 'staging' })).toBe(false);
+  });
+
+  it('extracts database usernames for write/audit separation checks', () => {
+    expect(databaseUsername('postgres://audit_user:p%40ss@example.com/db')).toBe('audit_user');
+    expect(databaseUsername('not-a-url')).toBeNull();
   });
 });

@@ -1,49 +1,7 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-
-async function repairKnownSchemaDrift(migrationClient: postgres.Sql) {
-  console.log('🔧 Checking for known schema drift...');
-
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "last_webhook_at" timestamp with time zone
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_channel_id" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_resource_id" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_resource_uri" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_verification_token" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_status" text
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_expires_at" timestamp with time zone
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_last_renewed_at" timestamp with time zone
-  `;
-  await migrationClient`
-    ALTER TABLE "calendar_sync_state"
-    ADD COLUMN IF NOT EXISTS "watch_last_error" text
-  `;
-
-  console.log('✅ Known schema drift repaired');
-}
+import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
 
 /**
  * Database migration script with locking to prevent race conditions
@@ -61,10 +19,19 @@ async function runMigrations() {
 
   console.log('🔄 Attempting to run database migrations...');
 
+  const guardDatabase = resolveMigrationGuardDatabaseUrl();
   const migrationClient = postgres(databaseUrl, {
     max: 1,
     connect_timeout: 10, // 10 second connection timeout
   });
+  const auditGuardClient =
+    guardDatabase.source === 'audit'
+      ? postgres(guardDatabase.databaseUrl, {
+          max: 1,
+          connect_timeout: 10,
+        })
+      : null;
+  const guardClient = auditGuardClient ?? migrationClient;
 
   try {
     // PostgreSQL advisory lock to prevent concurrent migrations
@@ -88,6 +55,14 @@ async function runMigrations() {
     }
 
     console.log('🔒 Acquired migration lock');
+    console.log('🧪 Running migration preflight guard');
+    await runMigrationGuard(guardClient, {
+      mode: 'pre',
+      requireReadOnlyAuditConnection: guardDatabase.source === 'audit',
+      auditDatabaseUrl: guardDatabase.source === 'audit' ? guardDatabase.databaseUrl : undefined,
+      writeDatabaseUrl: databaseUrl,
+    });
+
     console.log('📂 Running migrations from ./drizzle');
 
     const db = drizzle(migrationClient);
@@ -98,7 +73,13 @@ async function runMigrations() {
 
     console.log('✅ Migrations completed successfully');
 
-    await repairKnownSchemaDrift(migrationClient);
+    console.log('🧪 Running migration postflight guard');
+    await runMigrationGuard(guardClient, {
+      mode: 'post',
+      requireReadOnlyAuditConnection: guardDatabase.source === 'audit',
+      auditDatabaseUrl: guardDatabase.source === 'audit' ? guardDatabase.databaseUrl : undefined,
+      writeDatabaseUrl: databaseUrl,
+    });
 
     // Release the lock
     await migrationClient`SELECT pg_advisory_unlock(123456789)`;
@@ -111,6 +92,7 @@ async function runMigrations() {
     } catch {}
     throw error;
   } finally {
+    await auditGuardClient?.end();
     await migrationClient.end();
   }
 }

@@ -43,7 +43,7 @@ import { WebsiteSignupsModule } from './website-signups/website-signups.module';
     ConfigModule,
     DatabaseModule,
     RedisModule,
-    ContextGraphModule, // Neo4j context graph for AI agents
+    ContextGraphModule, // Context graph for AI agents
     SessionModule,
     RoutingModule,
     ProxyModule,

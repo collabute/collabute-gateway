@@ -27,4 +27,6 @@ if [[ -n "$duplicates" ]]; then
   echo "warning: this is currently informational, but avoid introducing new duplicates."
 fi
 
+bun run db:doctor
+
 echo "Migration drift check passed."

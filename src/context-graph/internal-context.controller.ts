@@ -594,7 +594,7 @@ export class InternalContextController {
   /**
    * POST /internal/context/suggestion-feedback
    * Record suggestion sent/skipped feedback for preference learning.
-   * Creates Outcome nodes in Neo4j with ruleId for per-rule tracking.
+   * Creates Outcome nodes in the context graph with ruleId for per-rule tracking.
    */
   @Post('suggestion-feedback')
   @Public()

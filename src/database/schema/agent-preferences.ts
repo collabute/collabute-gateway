@@ -53,11 +53,7 @@ export const AGENT_CATEGORIES = [
 
 export type AgentCategory = (typeof AGENT_CATEGORIES)[number];
 
-export const AI_BEHAVIOR_PROACTIVITY_LEVELS = [
-  'only_when_asked',
-  'suggest',
-  'proactive',
-] as const;
+export const AI_BEHAVIOR_PROACTIVITY_LEVELS = ['only_when_asked', 'suggest', 'proactive'] as const;
 
 export type AiBehaviorProactivityLevel = (typeof AI_BEHAVIOR_PROACTIVITY_LEVELS)[number];
 

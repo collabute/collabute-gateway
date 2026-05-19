@@ -17,6 +17,8 @@ jobs:
     name: Apply Database Migrations
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     concurrency:
       group: gateway-db-migrate-${{ github.ref_name }}
       cancel-in-progress: false
@@ -25,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -35,8 +39,11 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Preflight checks
+        env:
+          MIGRATION_DOCTOR_BASE_REF: origin/${{ github.event.repository.default_branch }}
         run: |
           bun run typecheck
+          bun run db:doctor
           bun run db:check
 
       - name: Resolve target database

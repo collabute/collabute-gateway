@@ -171,7 +171,7 @@ export class Neo4jRetrieverService {
         title: String(record.get('title') ?? 'Untitled'),
         textSnippet: String(record.get('textSnippet') ?? ''),
         score: Number(record.get('score') ?? 0),
-        source: 'neo4j_memory' as const,
+        source: 'graph_memory' as const,
         date: String(record.get('date') ?? ''),
       };
     });
@@ -220,34 +220,30 @@ export class Neo4jRetrieverService {
       const result = await this.neo4jService.runQuery(
         `
         CALL {
-          CALL db.index.vector.queryNodes('meeting_embedding', $k, $embedding)
-          YIELD node, score
+          ${this.neo4jService.vectorSearchClause('meeting_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
             AND ($scope <> 'home' OR COALESCE(node.memoryTier, 'short') = 'long')
-          RETURN node, score, 'meeting' AS type, 'neo4j_memory' AS source
+          RETURN node, score, 'meeting' AS type, 'graph_memory' AS source
 
           UNION ALL
 
-          CALL db.index.vector.queryNodes('decision_embedding', $k, $embedding)
-          YIELD node, score
+          ${this.neo4jService.vectorSearchClause('decision_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
             AND ($scope <> 'home' OR COALESCE(node.memoryTier, 'short') = 'long')
-          RETURN node, score, 'decision' AS type, 'neo4j_memory' AS source
+          RETURN node, score, 'decision' AS type, 'graph_memory' AS source
 
           UNION ALL
 
-          CALL db.index.vector.queryNodes('topic_embedding', $k, $embedding)
-          YIELD node, score
+          ${this.neo4jService.vectorSearchClause('topic_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
-          RETURN node, score, 'topic' AS type, 'neo4j_memory' AS source
+          RETURN node, score, 'topic' AS type, 'graph_memory' AS source
 
           UNION ALL
 
-          CALL db.index.vector.queryNodes('feedback_embedding', $k, $embedding)
-          YIELD node, score
+          ${this.neo4jService.vectorSearchClause('feedback_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
           RETURN node, score, 'feedback' AS type, 'feedback_store' AS source
@@ -337,7 +333,7 @@ export class Neo4jRetrieverService {
               ? 'meeting_transcript'
               : label === 'Feedback'
                 ? 'feedback_store'
-                : 'neo4j_memory',
+                : 'graph_memory',
           date: String(record.get('date') ?? ''),
           semanticScore: 0.5,
           relationDistance: 1,
@@ -362,7 +358,9 @@ export class Neo4jRetrieverService {
     limit: number;
   }): Promise<CandidateNode[]> {
     try {
-      const fullTextResult = await this.neo4jService.runQuery(
+      const fullTextResult = this.neo4jService.isMemgraph()
+        ? await this.memgraphFullTextCandidates(input)
+        : await this.neo4jService.runQuery(
         `
         CALL db.index.fulltext.queryNodes('memory_fulltext', $query, { limit: $limit })
         YIELD node, score
@@ -387,6 +385,10 @@ export class Neo4jRetrieverService {
         },
       );
 
+      if (Array.isArray(fullTextResult)) {
+        return fullTextResult;
+      }
+
       return fullTextResult.records.map((record) => {
         const label = String(record.get('label') ?? 'Topic');
         return {
@@ -394,7 +396,7 @@ export class Neo4jRetrieverService {
           type: this.labelToType(label),
           title: String(record.get('title') ?? 'Untitled'),
           textSnippet: String(record.get('textSnippet') ?? ''),
-          source: label === 'Feedback' ? 'feedback_store' : 'neo4j_memory',
+          source: label === 'Feedback' ? 'feedback_store' : 'graph_memory',
           date: String(record.get('date') ?? ''),
           semanticScore: Math.min(1, Number(record.get('score') ?? 0) / 10),
           relationDistance: 3,
@@ -439,7 +441,7 @@ export class Neo4jRetrieverService {
           type: this.labelToType(label),
           title: String(record.get('title') ?? 'Untitled'),
           textSnippet: String(record.get('textSnippet') ?? ''),
-          source: label === 'Feedback' ? 'feedback_store' : 'neo4j_memory',
+          source: label === 'Feedback' ? 'feedback_store' : 'graph_memory',
           date: String(record.get('date') ?? ''),
           semanticScore: 0.45,
           relationDistance: 3,
@@ -448,6 +450,69 @@ export class Neo4jRetrieverService {
         };
       });
     }
+  }
+
+  private async memgraphFullTextCandidates(input: {
+    organizationId: string;
+    userId: string;
+    query: string;
+    limit: number;
+  }): Promise<CandidateNode[]> {
+    const branches = this.neo4jService
+      .getMemgraphTextIndexes()
+      .filter(({ label }) =>
+        ['Meeting', 'Decision', 'Topic', 'Task', 'Outcome', 'Feedback'].includes(label),
+      )
+      .map(
+        ({ name }) => `
+          CALL text_search.search_all('${name}', $query)
+          YIELD node, score
+          RETURN node, score
+        `,
+      )
+      .join('\nUNION ALL\n');
+
+    const result = await this.neo4jService.runQuery(
+      `
+      CALL {
+        ${branches}
+      }
+      WHERE node.organizationId = $orgId
+        AND (${this.authScope.buildVisibilityPredicate('node')})
+        AND ANY(label IN labels(node) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
+      RETURN
+        node.id AS id,
+        labels(node)[0] AS label,
+        COALESCE(node.title, node.name, node.id) AS title,
+        COALESCE(node.summary, node.description, node.text, '') AS textSnippet,
+        toString(COALESCE(node.madeAt, node.startTime, node.createdAt, node.updatedAt)) AS date,
+        score
+      ORDER BY score DESC
+      LIMIT $limit
+      `,
+      {
+        orgId: input.organizationId,
+        userId: input.userId,
+        query: input.query,
+        limit: neo4j.int(input.limit),
+      },
+    );
+
+    return result.records.map((record) => {
+      const label = String(record.get('label') ?? 'Topic');
+      return {
+        id: String(record.get('id')),
+        type: this.labelToType(label),
+        title: String(record.get('title') ?? 'Untitled'),
+        textSnippet: String(record.get('textSnippet') ?? ''),
+        source: label === 'Feedback' ? 'feedback_store' : 'graph_memory',
+        date: String(record.get('date') ?? ''),
+        semanticScore: Math.min(1, Number(record.get('score') ?? 0) / 10),
+        relationDistance: 3,
+        sourceConfidence: 0.65,
+        whySelected: 'Lexical full-text fallback match',
+      };
+    });
   }
 
   private dedupeCandidates(candidates: CandidateNode[]): CandidateNode[] {

@@ -1,14 +1,18 @@
-jest.mock('@paralleldrive/cuid2', () => ({
+import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
+import { ForbiddenException } from '@nestjs/common';
+import type { McpAuthContext } from './mcp.types';
+
+mock.module('@paralleldrive/cuid2', () => ({
   createId: () => 'mock_id',
 }));
 
-jest.mock('@/context-graph/services/memory-injector.service', () => ({
+mock.module('@/context-graph/services/memory-injector.service', () => ({
   MemoryInjectorService: class MemoryInjectorService {},
 }));
 
-import { McpRegistryService, McpScopeError } from './mcp-registry.service';
-import { ForbiddenException } from '@nestjs/common';
-import type { McpAuthContext } from './mcp.types';
+const { McpRegistryService, McpScopeError } = require('./mcp-registry.service') as typeof import(
+  './mcp-registry.service'
+);
 
 function createService(overrides?: {
   drizzle?: { db: { select: (...args: unknown[]) => unknown } };
@@ -23,6 +27,7 @@ function createService(overrides?: {
   };
   vercel?: {
     getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
+    getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
   };
 }) {
   const drizzle =
@@ -55,6 +60,7 @@ function createService(overrides?: {
     overrides?.vercel ??
     ({
       getStatus: async () => ({ isConnected: false }),
+      getAccessToken: async () => null,
     } as const);
 
   return new McpRegistryService(
@@ -369,5 +375,38 @@ describe('McpRegistryService integration tool filtering', () => {
     );
 
     expect(tools).toEqual(expect.arrayContaining(['vercel.list_projects']));
+  });
+
+  it('returns connect prompt metadata for Vercel MCP_NOT_CONNECTED results', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      vercel: {
+        getStatus: async () => ({ isConnected: true }),
+        getAccessToken: async () => null,
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'vercel.list_projects',
+      args: { limit: 5 },
+      auth: auth(['vercel:read']),
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      data: {
+        code: 'MCP_NOT_CONNECTED',
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: 'vercel',
+        integrationName: 'Vercel',
+        reason: 'not_connected',
+        requiredAction: 'connect',
+        message: 'Connect Vercel to continue.',
+      },
+    });
   });
 });

@@ -111,6 +111,12 @@ MEETING_SERVICE_URL=http://collabute-meeting-service.railway.internal:3001
 TASK_SERVICE_URL=http://collabute-task-service.railway.internal:3004
 COMMUNICATION_SERVICE_URL=http://collabute-communication-service.railway.internal:3003
 
+# Context Graph (Railway private Memgraph service)
+GRAPH_DB_PROVIDER=memgraph
+GRAPH_DB_URI=bolt://memgraph.railway.internal:7687
+GRAPH_DB_USERNAME=
+GRAPH_DB_PASSWORD=
+
 # Application URLs
 FRONTEND_URL=https://app.collabute.com
 APP_URL=https://api.collabute.ai
@@ -121,14 +127,24 @@ LOG_LEVEL=info
 
 > **Note:** Replace the service hostnames with your actual Railway internal DNS names.
 
-### 5. Configure Custom Domain (Optional)
+### 5. Add Memgraph Context Graph
+
+Create a private Railway service named `memgraph` from the Docker image `memgraph/memgraph-mage:3.9.0`.
+
+1. Add a persistent volume mounted at `/var/lib/memgraph`.
+2. Do not generate a public domain for the service.
+3. Use Railway private networking only and point the gateway at `bolt://memgraph.railway.internal:7687`.
+4. Keep the old `NEO4J_*` variables in Railway until migration validation passes, then remove them after the rollback window.
+5. Back up Memgraph with `CREATE SNAPSHOT` and copy snapshots from `/var/lib/memgraph/snapshots` to external storage.
+
+### 6. Configure Custom Domain (Optional)
 
 1. Go to Gateway service → Settings → Public Networking
 2. Add custom domain: `api.collabute.ai`
 3. Configure DNS records as instructed by Railway
 4. Enable HTTPS (automatic with Railway)
 
-### 6. Update WorkOS Redirect URIs
+### 7. Update WorkOS Redirect URIs
 
 In your WorkOS dashboard, add the production redirect URIs:
 

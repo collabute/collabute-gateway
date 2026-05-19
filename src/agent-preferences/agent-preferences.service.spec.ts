@@ -17,12 +17,12 @@ function createService(options?: {
       from: (table: unknown) => ({
         where: () => ({
           limit: () =>
-            Promise.resolve(table === aiBehaviorPreferences ? options?.behaviorRows ?? [] : []),
+            Promise.resolve(table === aiBehaviorPreferences ? (options?.behaviorRows ?? []) : []),
           then: (
             resolve: (value: unknown[]) => unknown,
             reject?: (reason?: unknown) => unknown,
           ) => {
-            Promise.resolve(table === agentPreference ? options?.categoryRows ?? [] : [])
+            Promise.resolve(table === agentPreference ? (options?.categoryRows ?? []) : [])
               .then(resolve)
               .catch(reject);
           },

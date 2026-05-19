@@ -18,6 +18,10 @@ services:
       - MEETING_SERVICE_URL=${MEETING_SERVICE_URL}
       - TASK_SERVICE_URL=${TASK_SERVICE_URL}
       - COMMUNICATION_SERVICE_URL=${COMMUNICATION_SERVICE_URL}
+      - GRAPH_DB_PROVIDER=${GRAPH_DB_PROVIDER:-memgraph}
+      - GRAPH_DB_URI=${GRAPH_DB_URI:-bolt://memgraph:7687}
+      - GRAPH_DB_USERNAME=${GRAPH_DB_USERNAME:-}
+      - GRAPH_DB_PASSWORD=${GRAPH_DB_PASSWORD:-}
       - FRONTEND_URL=${FRONTEND_URL}
       - APP_URL=${APP_URL}
       - LOG_LEVEL=${LOG_LEVEL:-info}
@@ -25,6 +29,8 @@ services:
       - .env
     networks:
       - collabute-network
+    depends_on:
+      - memgraph
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:8080/healthz']
       interval: 30s
@@ -32,6 +38,22 @@ services:
       retries: 3
       start_period: 10s
 
+  memgraph:
+    image: memgraph/memgraph-mage:3.9.0
+    container_name: collabute-memgraph
+    restart: unless-stopped
+    volumes:
+      - memgraph-data:/var/lib/memgraph
+      - memgraph-log:/var/log/memgraph
+    networks:
+      - collabute-network
+
 networks:
   collabute-network:
     driver: bridge
+
+volumes:
+  memgraph-data:
+    driver: local
+  memgraph-log:
+    driver: local

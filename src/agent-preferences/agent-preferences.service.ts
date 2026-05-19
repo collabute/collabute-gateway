@@ -251,8 +251,7 @@ export function formatAiBehaviorPreferencePrompt(
       'low. Do not volunteer extra actions or suggestions unless the user asks for them.',
     suggest:
       'medium. Offer useful next steps when they are directly relevant, but keep the user in control.',
-    proactive:
-      'high. Proactively surface useful next steps and risks when they are relevant.',
+    proactive: 'high. Proactively surface useful next steps and risks when they are relevant.',
   };
   const responseStyleMap: Record<AiBehaviorResponseStyle, string> = {
     concise: 'concise. Prefer short, direct answers unless detail is necessary.',

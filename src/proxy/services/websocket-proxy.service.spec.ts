@@ -65,6 +65,7 @@ describe('WebSocketProxyService', () => {
 
     sessionValidator = {
       validateSession: jest.fn(),
+      getVerifiedSessionId: jest.fn(),
     };
 
     sessionEnricher = {
@@ -88,6 +89,10 @@ describe('WebSocketProxyService', () => {
 
   it('rejects websocket upgrades without a session token', async () => {
     const socket = createSocket();
+    const warnSpy = jest.spyOn(
+      (service as unknown as { logger: { warn: (message: string) => void } }).logger,
+      'warn',
+    );
 
     await service.proxyWebSocket({
       request: createRequest(),
@@ -98,10 +103,17 @@ describe('WebSocketProxyService', () => {
     expect(sessionValidator.validateSession).not.toHaveBeenCalled();
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
     expect(socket.destroy).toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('missing_token'),
+    );
   });
 
   it('rejects websocket upgrades with an invalid session token', async () => {
     const socket = createSocket();
+    const warnSpy = jest.spyOn(
+      (service as unknown as { logger: { warn: (message: string) => void } }).logger,
+      'warn',
+    );
     sessionValidator.validateSession.mockResolvedValue(null);
 
     await service.proxyWebSocket({
@@ -114,6 +126,35 @@ describe('WebSocketProxyService', () => {
     expect(sessionEnricher.enrichUser).not.toHaveBeenCalled();
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
     expect(socket.destroy).toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('invalid_token'),
+    );
+    expect(warnSpy.mock.calls.join('\n')).not.toContain('bad-token');
+  });
+
+  it('rejects websocket upgrades when the user has no active organization', async () => {
+    const socket = createSocket();
+    const warnSpy = jest.spyOn(
+      (service as unknown as { logger: { warn: (message: string) => void } }).logger,
+      'warn',
+    );
+    const user = createUser();
+    user.activeOrganizationId = null;
+    user.session.activeOrganizationId = null;
+    sessionValidator.validateSession.mockResolvedValue(createSessionUser());
+    sessionEnricher.enrichUser.mockResolvedValue(user);
+
+    await service.proxyWebSocket({
+      request: createRequest({ authorization: 'Bearer valid-token' }),
+      socket,
+      head: Buffer.alloc(0),
+    });
+
+    expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
+    expect(socket.destroy).toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('missing_active_organization'),
+    );
   });
 
   it('builds a signed internal context for authenticated websocket upgrades', () => {

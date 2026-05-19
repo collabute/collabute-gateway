@@ -682,8 +682,7 @@ export class MemoryInjectorService {
     try {
       const result = await this.neo4j.runQuery(
         `
-        CALL db.index.vector.queryNodes('decision_embedding', $k, $embedding)
-        YIELD node AS d, score
+        ${this.neo4j.vectorSearchClause('decision_embedding', 'd', 'score')}
         WHERE d.organizationId = $orgId AND d.memoryTier = 'long'
         RETURN d, score
         ORDER BY score DESC
@@ -723,8 +722,7 @@ export class MemoryInjectorService {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
       const result = await this.neo4j.runQuery(
         `
-        CALL db.index.vector.queryNodes('meeting_embedding', $k, $embedding)
-        YIELD node AS m, score
+        ${this.neo4j.vectorSearchClause('meeting_embedding', 'm', 'score')}
         WHERE m.organizationId = $orgId AND m.memoryTier IN $tiers
         RETURN m, score
         ORDER BY score DESC

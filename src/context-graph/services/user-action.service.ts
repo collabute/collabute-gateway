@@ -38,7 +38,7 @@ export class UserActionService {
       targetId,
     });
 
-    // If Neo4j is available, also write directly for immediate consistency
+    // If the context graph is available, also write directly for immediate consistency.
     if (this.neo4j.isAvailable()) {
       try {
         await this.neo4j.runWriteQuery(
@@ -82,7 +82,7 @@ export class UserActionService {
         );
         this.logger.debug(`Tracked action: ${actionType} for user ${userId}`);
       } catch (error) {
-        this.logger.error('Failed to track action in Neo4j', error);
+        this.logger.error('Failed to track action in context graph', error);
       }
     }
   }

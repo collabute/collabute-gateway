@@ -3,11 +3,12 @@ import neo4j from 'neo4j-driver';
 
 /**
  * One-time backfill: read feedback_items with embeddings from Postgres,
- * upsert into Neo4j Feedback nodes for vector search.
+ * upsert into context graph Feedback nodes for vector search.
  *
  * Usage: bun run scripts/backfill-feedback-neo4j.ts
  *
- * Required env vars: DATABASE_URL, NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD
+ * Required env vars: DATABASE_URL, GRAPH_DB_URI (or legacy NEO4J_URI).
+ * GRAPH_DB_USERNAME/GRAPH_DB_PASSWORD are optional for unauthenticated local Memgraph.
  */
 
 const BATCH_SIZE = 50;
@@ -41,19 +42,20 @@ function parseEmbedding(value: unknown): number[] | null {
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
-  const neo4jUri = process.env.NEO4J_URI;
-  const neo4jUser = process.env.NEO4J_USERNAME;
-  const neo4jPass = process.env.NEO4J_PASSWORD;
+  const graphUri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
+  const graphUser = process.env.GRAPH_DB_USERNAME || process.env.NEO4J_USERNAME;
+  const graphPass = process.env.GRAPH_DB_PASSWORD || process.env.NEO4J_PASSWORD;
 
-  if (!databaseUrl || !neo4jUri || !neo4jUser || !neo4jPass) {
-    console.error(
-      'Missing required env: DATABASE_URL, NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD',
-    );
+  if (!databaseUrl || !graphUri) {
+    console.error('Missing required env: DATABASE_URL, GRAPH_DB_URI (or legacy NEO4J_URI)');
     process.exit(1);
   }
 
   const sql = postgres(databaseUrl, { max: 1 });
-  const driver = neo4j.driver(neo4jUri, neo4j.auth.basic(neo4jUser, neo4jPass));
+  const driver = neo4j.driver(
+    graphUri,
+    graphUser || graphPass ? neo4j.auth.basic(graphUser ?? '', graphPass ?? '') : undefined,
+  );
   const session = driver.session();
 
   try {

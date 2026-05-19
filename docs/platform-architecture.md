@@ -915,12 +915,12 @@ GET /healthz   # Kubernetes-style probe
 | **Real-time** | Socket.IO |
 | **Jobs** | Inngest |
 | **Observability** | Langfuse, Pino |
-| **Graph Database** | Neo4j Aura |
+| **Graph Database** | Memgraph Community self-hosted, with Neo4j fallback during rollback window |
 | **Package Manager** | bun |
 
 ---
 
-## 12. Context Graph (Neo4j)
+## 12. Context Graph
 
 ### Overview
 

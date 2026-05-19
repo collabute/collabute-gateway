@@ -100,6 +100,32 @@ describe('GatewayExceptionFilter', () => {
     });
   });
 
+  it('should sanitize 5xx HttpException messages and details', () => {
+    const exception = new HttpException(
+      {
+        message: 'duplicate key value violates unique constraint "users_email_key"',
+        details: { table: 'users', sql: 'insert into users values (...)' },
+      },
+      HttpStatus.INTERNAL_SERVER_ERROR,
+    );
+    const host = createMockHost();
+
+    filter.catch(exception, host);
+
+    expect(mockResponse.status).toHaveBeenCalledWith(500);
+    expect(mockResponse.json).toHaveBeenCalledWith({
+      success: false,
+      error: {
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'An unexpected error occurred',
+        details: undefined,
+      },
+      requestId: 'req_test_123',
+      timestamp: expect.any(String),
+      path: '/api/test',
+    });
+  });
+
   it('should handle unknown exceptions', () => {
     const exception = 'string error';
     const host = createMockHost();
