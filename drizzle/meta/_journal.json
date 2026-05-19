@@ -316,6 +316,13 @@
       "when": 1778944231912,
       "tag": "0041_cold_absorbing_man",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1779062400000,
+      "tag": "0042_add_ai_behavior_preferences",
+      "breakpoints": true
     }
   ]
 }

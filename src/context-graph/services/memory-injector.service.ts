@@ -8,6 +8,7 @@ import {
 } from '@/analytics/collabute-analytics';
 import { Neo4jService } from '../neo4j.service';
 import { RedisService } from '@/redis/redis.service';
+import { AgentPreferencesService } from '@/agent-preferences/agent-preferences.service';
 import { OrgContextService, type OrganizationContextData } from './org-context.service';
 import { EmbeddingService } from './embedding.service';
 import { UserPreferenceService } from './user-preference.service';
@@ -46,6 +47,7 @@ export class MemoryInjectorService {
     private readonly embeddingService: EmbeddingService,
     private readonly graphRAG: GraphRAGService,
     private readonly userPreference: UserPreferenceService,
+    private readonly agentPreferences: AgentPreferencesService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningReader,
     private readonly analytics: PosthogAnalyticsService,
@@ -72,10 +74,36 @@ export class MemoryInjectorService {
         orgContext: orgCtx,
       });
 
-      return result;
+      return await this.withAiBehaviorPreferences(result, request);
     } catch (error) {
       this.logger.error(`Memory injection failed for intent=${intentType}`, error);
       return this.emptyResponse();
+    }
+  }
+
+  private async withAiBehaviorPreferences(
+    result: MemoryInjectionResponse,
+    request: MemoryInjectionRequest,
+  ): Promise<MemoryInjectionResponse> {
+    const addendum = await this.getAiBehaviorPreferenceAddendum(request.userId);
+    if (!addendum) {
+      return result;
+    }
+
+    return {
+      ...result,
+      systemPromptAddendum: result.systemPromptAddendum
+        ? `${result.systemPromptAddendum}\n\n${addendum}`
+        : addendum,
+    };
+  }
+
+  private async getAiBehaviorPreferenceAddendum(userId: string): Promise<string> {
+    try {
+      return await this.agentPreferences.getBehaviorPromptAddendum(userId);
+    } catch (error) {
+      this.logger.warn(`Failed to load AI behavior preferences for user ${userId}`, error);
+      return '';
     }
   }
 

@@ -16,10 +16,11 @@ import { InternalContextController } from './internal-context.controller';
 import { BehaviorLearningService } from './services/behavior-learning.service';
 import { BehaviorEventsController } from './behavior-events.controller';
 import { BEHAVIOR_LEARNING_SERVICE } from './interfaces/behavior-learning.interface';
+import { AgentPreferencesModule } from '@/agent-preferences/agent-preferences.module';
 
 @Global()
 @Module({
-  imports: [ScheduleModule.forRoot(), forwardRef(() => AiModule)],
+  imports: [ScheduleModule.forRoot(), forwardRef(() => AiModule), AgentPreferencesModule],
   controllers: [InternalContextController, BehaviorEventsController],
   providers: [
     Neo4jService,
