@@ -21,6 +21,7 @@ export * from './tasks';
 export * from './transcriptions';
 export * from './summaries';
 export * from './user-notifications';
+export * from './notification-preferences';
 export * from './agent-preferences';
 export * from './agent-access-tokens';
 export * from './agent-write-proposals';

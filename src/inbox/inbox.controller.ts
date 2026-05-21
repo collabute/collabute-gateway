@@ -118,6 +118,7 @@ export class InboxController {
       userId: parsed.data.userId,
       organizationId: parsed.data.organizationId,
       type: parsed.data.type,
+      category: parsed.data.category,
       title: parsed.data.title,
       description: parsed.data.description,
       sourceType: parsed.data.sourceType,
@@ -126,10 +127,6 @@ export class InboxController {
       metadata: parsed.data.metadata,
     });
 
-    if (!notification) {
-      return { skipped: true, reason: 'referenced_user_or_org_not_found' };
-    }
-
-    return { notification };
+    return notification;
   }
 }

@@ -23,6 +23,7 @@ const SSE_TIMEOUT = 5 * 60 * 1000;
 const CHAT_STREAM_PATH = /^\/api\/chat\/stream$/i;
 const QA_STREAM_PATH = /^\/api\/meetings\/([^/]+)\/qa\/stream$/i;
 const STANDARD_PROXY_MAX_ATTEMPTS = 2;
+const FALLBACK_PROXY_MAX_ATTEMPTS = 1;
 
 const FALLBACK_ORDER = [
   'meeting_transcript_summary_search',
@@ -102,6 +103,11 @@ export class HttpProxyService implements IBackendProxy {
     // Strip /api prefix - backend services don't use it
     const backendPath = request.url.replace(/^\/api/, '');
     const targetUrl = `${routeMatch.backendUrl}${backendPath}`;
+    const fallbackTargetUrl = this.getRailwayPublicFallbackTargetUrl(
+      routeMatch.service,
+      targetUrl,
+      backendPath,
+    );
 
     const headers: Record<string, string> = {
       ...this.getForwardedHeaders(request),
@@ -162,6 +168,7 @@ export class HttpProxyService implements IBackendProxy {
 
       const proxyResponse = await this.fetchStandardProxyResponse({
         targetUrl,
+        fallbackTargetUrl,
         sourcePath: request.url,
         method: request.method,
         headers,
@@ -212,6 +219,7 @@ export class HttpProxyService implements IBackendProxy {
 
   private async fetchStandardProxyResponse(input: {
     targetUrl: string;
+    fallbackTargetUrl?: string;
     sourcePath: string;
     method: string;
     headers: Record<string, string>;
@@ -234,15 +242,16 @@ export class HttpProxyService implements IBackendProxy {
         });
       } catch (error) {
         lastError = error;
+        const retryableClosedSocket = this.isRetryableClosedSocketError(error, input.method);
 
-        if (
-          attempt < STANDARD_PROXY_MAX_ATTEMPTS &&
-          this.isRetryableClosedSocketError(error, input.method)
-        ) {
-          this.logger.warn(
-            `Retrying ${input.method.toUpperCase()} ${input.sourcePath} after upstream socket closed before request write`,
-          );
-          continue;
+        if (retryableClosedSocket) {
+          if (attempt < STANDARD_PROXY_MAX_ATTEMPTS) {
+            this.logger.warn(
+              `Retrying ${input.method.toUpperCase()} ${input.sourcePath} after upstream socket closed before request write`,
+            );
+            continue;
+          }
+          break;
         }
 
         throw error;
@@ -251,7 +260,76 @@ export class HttpProxyService implements IBackendProxy {
       }
     }
 
+    if (input.fallbackTargetUrl && this.isRetryableClosedSocketError(lastError, input.method)) {
+      this.logger.warn(
+        `Falling back to public Railway URL for ${input.method.toUpperCase()} ${input.sourcePath} after private upstream socket closed before request write`,
+      );
+
+      for (let attempt = 1; attempt <= FALLBACK_PROXY_MAX_ATTEMPTS; attempt += 1) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), input.timeoutMs);
+
+        try {
+          return await fetch(input.fallbackTargetUrl, {
+            method: input.method,
+            headers: input.headers,
+            body: input.body,
+            redirect: 'manual',
+            signal: controller.signal,
+          });
+        } catch (error) {
+          lastError = error;
+          throw error;
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      }
+    }
+
     throw lastError;
+  }
+
+  private getRailwayPublicFallbackTargetUrl(
+    service: 'meeting' | 'task' | 'communication',
+    targetUrl: string,
+    backendPath: string,
+  ): string | undefined {
+    const parsedTarget = this.tryParseUrl(targetUrl);
+    if (!parsedTarget || !parsedTarget.hostname.endsWith('.railway.internal')) {
+      return undefined;
+    }
+
+    const publicHost = this.getRailwayPublicHostForService(service);
+    if (!publicHost) {
+      return undefined;
+    }
+
+    return `${publicHost}${backendPath}`;
+  }
+
+  private getRailwayPublicHostForService(
+    service: 'meeting' | 'task' | 'communication',
+  ): string | undefined {
+    const envKeyByService = {
+      meeting: 'RAILWAY_SERVICE_COLLABUTE_MEETING_SERVICE_URL',
+      task: 'RAILWAY_SERVICE_COLLABUTE_TASK_MANAGEMENT_SERVICE_URL',
+      communication: 'RAILWAY_SERVICE_COLLABUTE_COMMUNICATION_SERVICE_URL',
+    } as const;
+
+    const host = process.env[envKeyByService[service]];
+    if (!host) {
+      return undefined;
+    }
+
+    return /^https?:\/\//i.test(host) ? host : `https://${host}`;
+  }
+
+  private tryParseUrl(value: string): URL | undefined {
+    try {
+      return new URL(value);
+    } catch {
+      return undefined;
+    }
   }
 
   private isRetryableClosedSocketError(error: unknown, method: string): boolean {
@@ -454,6 +532,7 @@ export class HttpProxyService implements IBackendProxy {
     const lowerName = headerName.toLowerCase();
     const skipHeaders = [
       'host',
+      'content-length',
       'connection',
       'keep-alive',
       'transfer-encoding',
