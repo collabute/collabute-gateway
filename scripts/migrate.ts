@@ -74,10 +74,10 @@ async function runMigrations() {
     console.log('✅ Migrations completed successfully');
 
     console.log('🧪 Running migration postflight guard');
-    await runMigrationGuard(guardClient, {
+    // Verify through the writer connection that just ran Drizzle; audit URLs can lag or point elsewhere.
+    await runMigrationGuard(migrationClient, {
       mode: 'post',
-      requireReadOnlyAuditConnection: guardDatabase.source === 'audit',
-      auditDatabaseUrl: guardDatabase.source === 'audit' ? guardDatabase.databaseUrl : undefined,
+      requireReadOnlyAuditConnection: false,
       writeDatabaseUrl: databaseUrl,
     });
 

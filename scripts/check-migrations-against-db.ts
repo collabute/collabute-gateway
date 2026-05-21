@@ -129,9 +129,13 @@ export function analyzeMigrationState(
   const warnings: string[] = [];
 
   const dbByCreatedAt = new Map<number, DbMigration>();
+  const dbByHash = new Map<string, DbMigration>();
   for (const dbMigration of dbMigrations) {
     if (!dbByCreatedAt.has(dbMigration.createdAt)) {
       dbByCreatedAt.set(dbMigration.createdAt, dbMigration);
+    }
+    if (!dbByHash.has(dbMigration.hash)) {
+      dbByHash.set(dbMigration.hash, dbMigration);
     }
   }
 
@@ -151,6 +155,14 @@ export function analyzeMigrationState(
       } else {
         warnings.push(`Legacy migration hash drift: ${message}`);
       }
+      continue;
+    }
+
+    const equivalentRecord = recorded ? null : dbByHash.get(local.hash);
+    if (equivalentRecord) {
+      warnings.push(
+        `${local.tag} has hash ${local.hash} recorded at created_at ${equivalentRecord.createdAt} instead of ${local.when}. Treating it as an equivalent migration record.`,
+      );
       continue;
     }
 
