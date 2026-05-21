@@ -1,4 +1,4 @@
-# Run from collabute-gateway: docker compose -f docker-compose.local.yml up --build
+# Run from collabute-gateway: bun run local
 # Requires INTERNAL_SERVICE_KEY in .env (min 32 chars) for service-to-service auth
 services:
   db-migrate:
@@ -77,6 +77,7 @@ services:
 
   memgraph:
     image: memgraph/memgraph-mage:3.9.0
+    pull_policy: never
     container_name: collabute-memgraph-local
     restart: unless-stopped
     ports:

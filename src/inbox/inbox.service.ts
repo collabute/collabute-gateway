@@ -1,7 +1,12 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { count, eq, and, desc, inArray } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
-import { userNotifications } from '@/database/schema';
+import {
+  notificationDigestQueue,
+  userNotifications,
+  type UserNotificationType,
+  type NotificationCategory,
+} from '@/database/schema';
 import { PushProducerService } from '@/push-producer/push-producer.service';
 import type {
   CreateNotificationInput,
@@ -9,8 +14,14 @@ import type {
   InboxNotificationResponse,
 } from './inbox.types';
 import { formatNotificationResponse } from './inbox.types';
+import { NotificationPreferencesService } from './notification-preferences.service';
 
 const PG_FK_VIOLATION = '23503';
+
+export type CreateNotificationResult =
+  | { notification: InboxNotificationResponse }
+  | { queued: true; deliveryMode: 'BATCHED' }
+  | { skipped: true; reason: 'delivery_mode_off' | 'referenced_user_or_org_not_found' };
 
 @Injectable()
 export class InboxService {
@@ -18,6 +29,7 @@ export class InboxService {
 
   constructor(
     private readonly drizzle: DrizzleService,
+    private readonly preferences: NotificationPreferencesService,
     // Optional so tests don't have to wire PushProducer; when unavailable the
     // fan-out is silently skipped.
     @Optional() private readonly pushProducer?: PushProducerService,
@@ -35,16 +47,31 @@ export class InboxService {
 
   async create(
     input: CreateNotificationInput,
-  ): Promise<InboxNotificationResponse | null> {
+  ): Promise<CreateNotificationResult> {
     const db = this.drizzle.db;
 
     try {
+      const deliveryMode = input.category
+        ? await this.preferences.getDeliveryMode(input.userId, input.category)
+        : 'IMMEDIATE';
+
+      if (deliveryMode === 'OFF') {
+        this.logger.log(`Skipped notification for user ${input.userId}: ${input.category} is off`);
+        return { skipped: true, reason: 'delivery_mode_off' };
+      }
+
+      if (deliveryMode === 'BATCHED') {
+        await this.enqueueDigest(input);
+        return { queued: true, deliveryMode };
+      }
+
       const [notification] = await db
         .insert(userNotifications)
         .values({
           userId: input.userId,
           organizationId: input.organizationId,
           type: input.type,
+          category: input.category ?? null,
           title: input.title,
           description: input.description ?? null,
           sourceType: input.sourceType ?? null,
@@ -65,16 +92,77 @@ export class InboxService {
         );
       });
 
-      return formatNotificationResponse(notification);
+      return { notification: formatNotificationResponse(notification) };
     } catch (error) {
       if (this.extractPgErrorCode(error) === PG_FK_VIOLATION) {
         this.logger.warn(
           `Skipped inbox notification for user ${input.userId}: FK violation (user or organization no longer exists)`,
         );
-        return null;
+        return { skipped: true, reason: 'referenced_user_or_org_not_found' };
       }
       throw error;
     }
+  }
+
+  private async enqueueDigest(input: CreateNotificationInput): Promise<void> {
+    if (!input.category) return;
+
+    await this.drizzle.db.insert(notificationDigestQueue).values({
+      userId: input.userId,
+      organizationId: input.organizationId,
+      category: input.category,
+      type: input.type,
+      title: input.title,
+      description: input.description ?? null,
+      sourceType: input.sourceType ?? null,
+      sourceId: input.sourceId ?? null,
+      actionUrl: input.actionUrl ?? null,
+      metadata: input.metadata ?? null,
+    });
+
+    this.logger.log(`Queued batched notification for user ${input.userId}: ${input.category}`);
+  }
+
+  async createImmediateDigestNotification(input: {
+    userId: string;
+    organizationId: string;
+    category: NotificationCategory;
+    title: string;
+    description: string;
+    metadata: Record<string, unknown>;
+  }): Promise<InboxNotificationResponse | null> {
+    const [notification] = await this.drizzle.db
+      .insert(userNotifications)
+      .values({
+        userId: input.userId,
+        organizationId: input.organizationId,
+        type: getDigestNotificationType(input.category),
+        category: input.category,
+        title: input.title,
+        description: input.description,
+        sourceType: 'SYSTEM',
+        metadata: input.metadata,
+      })
+      .returning();
+
+    if (!notification) return null;
+
+    this.fanOutPush(notification.id, {
+      userId: input.userId,
+      organizationId: input.organizationId,
+      type: notification.type,
+      category: notification.category ?? undefined,
+      title: input.title,
+      description: input.description,
+      sourceType: 'SYSTEM',
+      metadata: input.metadata,
+    }).catch((err) => {
+      this.logger.error(
+        `Push fan-out failed for digest notification ${notification.id}: ${(err as Error).message}`,
+      );
+    });
+
+    return formatNotificationResponse(notification);
   }
 
   private async fanOutPush(
@@ -195,4 +283,10 @@ export class InboxService {
 
     return result.length > 0;
   }
+}
+
+function getDigestNotificationType(category: string): UserNotificationType {
+  if (category === 'MEETING_SUMMARY') return 'MEETING_COMPLETED';
+  if (category === 'TICKET_UPDATE') return 'TASK_UPDATED';
+  return 'SYNC_COMPLETED';
 }

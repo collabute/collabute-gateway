@@ -3,6 +3,7 @@ import type {
   UserNotificationType,
   NotificationSourceType,
   UserNotification,
+  NotificationCategory,
 } from '@/database/schema';
 
 export interface InboxNotificationResponse {
@@ -10,6 +11,7 @@ export interface InboxNotificationResponse {
   title: string;
   description: string | null;
   type: UserNotificationType;
+  category: NotificationCategory | null;
   sourceType: NotificationSourceType | null;
   sourceId: string | null;
   actionUrl: string | null;
@@ -22,6 +24,7 @@ export interface CreateNotificationInput {
   userId: string;
   organizationId: string;
   type: UserNotificationType;
+  category?: NotificationCategory;
   title: string;
   description?: string;
   sourceType?: NotificationSourceType;
@@ -54,6 +57,9 @@ export const createNotificationSchema = z.object({
     'TRANSCRIPT_READY',
     'SYNC_COMPLETED',
   ]),
+  category: z
+    .enum(['MEETING_SUMMARY', 'TICKET_UPDATE', 'BLOCKER_ALERT'])
+    .optional(),
   title: z.string(),
   description: z.string().optional(),
   sourceType: z.enum(['MEETING', 'EXTERNAL_TASK', 'SYSTEM']).optional(),
@@ -72,6 +78,7 @@ export function formatNotificationResponse(
     title: notification.title,
     description: notification.description,
     type: notification.type,
+    category: (notification.category as NotificationCategory | null) ?? null,
     sourceType: notification.sourceType,
     sourceId: notification.sourceId,
     actionUrl: notification.actionUrl,

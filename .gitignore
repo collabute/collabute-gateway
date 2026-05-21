@@ -6,6 +6,7 @@ coverage
 .DS_Store
 .agents
 .graph/
+.docker-images/
 
 # Environment
 .env

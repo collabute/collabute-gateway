@@ -1,6 +1,10 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
 import { boolean, index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
-import { userNotificationTypeEnum, notificationSourceTypeEnum } from './enums';
+import {
+  userNotificationTypeEnum,
+  notificationSourceTypeEnum,
+  type NotificationCategory,
+} from './enums';
 import { organizations, users } from './auth';
 import { createId } from './utils';
 
@@ -26,6 +30,7 @@ export const userNotifications = pgTable(
 
     // Event context
     type: userNotificationTypeEnum('type').notNull(),
+    category: text('category').$type<NotificationCategory | null>(),
     sourceType: notificationSourceTypeEnum('source_type'),
     sourceId: text('source_id'), // meetingId, suggestionId, taskId
 
@@ -43,6 +48,7 @@ export const userNotifications = pgTable(
     userUnreadIdx: index('user_notifications_user_unread_idx').on(table.userId, table.read),
     orgIdIdx: index('user_notifications_org_id_idx').on(table.organizationId),
     typeIdx: index('user_notifications_type_idx').on(table.type),
+    categoryIdx: index('user_notifications_category_idx').on(table.category),
     sourceIdx: index('user_notifications_source_idx').on(table.sourceType, table.sourceId),
     createdAtIdx: index('user_notifications_created_at_idx').on(table.createdAt),
   }),

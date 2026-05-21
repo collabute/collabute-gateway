@@ -97,6 +97,14 @@ export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
   'SYNC_COMPLETED',
 ]);
 
+export const NOTIFICATION_CATEGORIES = [
+  'MEETING_SUMMARY',
+  'TICKET_UPDATE',
+  'BLOCKER_ALERT',
+] as const;
+
+export const NOTIFICATION_DELIVERY_MODES = ['IMMEDIATE', 'BATCHED', 'OFF'] as const;
+
 // Source type for notifications
 export const notificationSourceTypeEnum = pgEnum('NotificationSourceType', [
   'MEETING',
@@ -147,6 +155,8 @@ export type SuggestionType = (typeof suggestionTypeEnum.enumValues)[number];
 export type SuggestionStatus = (typeof suggestionStatusEnum.enumValues)[number];
 export type UserNotificationType = (typeof userNotificationTypeEnum.enumValues)[number];
 export type NotificationSourceType = (typeof notificationSourceTypeEnum.enumValues)[number];
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+export type NotificationDeliveryMode = (typeof NOTIFICATION_DELIVERY_MODES)[number];
 export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[number];
 export type MeetingMode = (typeof meetingModeEnum.enumValues)[number];
 export type TriageTier = (typeof triageTierEnum.enumValues)[number];
