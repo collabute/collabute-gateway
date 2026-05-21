@@ -64,6 +64,21 @@ describe('analyzeMigrationState', () => {
     expect(result.errors).toContain('0002_future was not recorded after migration completed.');
   });
 
+  it('accepts an equivalent migration hash recorded under a different timestamp', () => {
+    const migrations = [local('0001_init', 100), local('0002_renamed', 200, 'same-sql-hash')];
+    const result = analyzeMigrationState(
+      migrations,
+      [db(100, '0001_init-hash'), db(250, 'same-sql-hash')],
+      'post',
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toContain(
+      '0002_renamed has hash same-sql-hash recorded at created_at 250 instead of 200. Treating it as an equivalent migration record.',
+    );
+  });
+
   it('warns on legacy hash mismatches before the strict baseline', () => {
     const migrations = [local('0001_init', 100, 'local-hash')];
     const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre', 200);
