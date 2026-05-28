@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import type {
   DecisionLifecycle,
   DecisionLifecycleStatus,
@@ -11,16 +11,16 @@ import type {
 export class DecisionTrackerService {
   private readonly logger = new Logger(DecisionTrackerService.name);
 
-  constructor(private readonly neo4j: Neo4jService) {}
+  constructor(private readonly graphDb: GraphDbService) {}
 
   async listDecisions(
     organizationId: string,
     options?: { status?: DecisionLifecycleStatus; limit?: number },
   ): Promise<DecisionLifecycle[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (d:Decision {organizationId: $orgId})
 
@@ -89,10 +89,10 @@ export class DecisionTrackerService {
   }
 
   async getTimeline(decisionId: string, organizationId: string): Promise<DecisionTimeline | null> {
-    if (!this.neo4j.isAvailable()) return null;
+    if (!this.graphDb.isAvailable()) return null;
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (d:Decision {id: $decisionId, organizationId: $orgId})
 

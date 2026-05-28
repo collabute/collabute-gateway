@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService } from '../graph-db.service';
 import { ContextPublisherService } from './context-publisher.service';
 import { createId } from '@/database/schema/utils';
 
@@ -17,7 +17,7 @@ export class UserActionService {
   private readonly logger = new Logger(UserActionService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly publisher: ContextPublisherService,
   ) {}
 
@@ -39,9 +39,9 @@ export class UserActionService {
     });
 
     // If the context graph is available, also write directly for immediate consistency.
-    if (this.neo4j.isAvailable()) {
+    if (this.graphDb.isAvailable()) {
       try {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (u:User {id: $userId})
           CREATE (a:Action {
@@ -93,12 +93,12 @@ export class UserActionService {
     name: string | null,
     organizationId?: string,
   ): Promise<void> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return;
     }
 
     try {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MERGE (u:User {id: $userId})
         ON CREATE SET
@@ -132,12 +132,12 @@ export class UserActionService {
   }
 
   async ensureOrganizationNode(organizationId: string, name: string, slug?: string): Promise<void> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return;
     }
 
     try {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MERGE (o:Organization {id: $organizationId})
         ON CREATE SET

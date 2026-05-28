@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import { OrgContextService } from '@/context-graph/services/org-context.service';
 import { toNumber } from '../utils';
 import type {
@@ -15,7 +15,7 @@ export class MemoryAnalyticsService {
   private readonly logger = new Logger(MemoryAnalyticsService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly orgContext: OrgContextService,
   ) {}
 
@@ -46,9 +46,9 @@ export class MemoryAnalyticsService {
 
     // Fetch lastUpdated from the node directly
     let lastUpdated = '';
-    if (this.neo4j.isAvailable()) {
+    if (this.graphDb.isAvailable()) {
       try {
-        const result = await this.neo4j.runQuery(
+        const result = await this.graphDb.runQuery(
           `MATCH (oc:OrganizationContext {organizationId: $orgId}) RETURN oc.updatedAt AS updatedAt`,
           { orgId: organizationId },
         );
@@ -71,7 +71,7 @@ export class MemoryAnalyticsService {
   }
 
   async getMemoryHealth(organizationId: string): Promise<MemoryHealth> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return {
         totalNodes: 0,
         nodesByType: [],
@@ -83,7 +83,7 @@ export class MemoryAnalyticsService {
 
     try {
       // Node counts by type and tier
-      const nodeResult = await this.neo4j.runQuery(
+      const nodeResult = await this.graphDb.runQuery(
         `
         MATCH (n {organizationId: $orgId})
         WHERE n:Meeting OR n:Decision OR n:Task OR n:Topic OR n:Outcome OR n:TranscriptSegment OR n:AITrace OR n:ToolCall OR n:Action
@@ -137,7 +137,7 @@ export class MemoryAnalyticsService {
       // Expiring in 7 days
       let expiringIn7Days = 0;
       try {
-        const expiryResult = await this.neo4j.runQuery(
+        const expiryResult = await this.graphDb.runQuery(
           `
           MATCH (n {organizationId: $orgId})
           WHERE n.expiresAt IS NOT NULL
@@ -174,12 +174,12 @@ export class MemoryAnalyticsService {
   }
 
   async getFeedbackStats(organizationId: string, days = 30): Promise<FeedbackStats> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return { totalOutcomes: 0, overallAcceptanceRate: 0, byRule: [] };
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (o:Outcome {organizationId: $orgId})
         WHERE o.ruleId IS NOT NULL AND o.createdAt > datetime() - duration('P' + $days + 'D')
@@ -231,10 +231,10 @@ export class MemoryAnalyticsService {
   }
 
   async getPreferenceDrift(organizationId: string, days = 30): Promise<PreferenceDrift[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (o:Outcome {organizationId: $orgId})
         WHERE o.ruleId IS NOT NULL

@@ -1,12 +1,11 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import neo4j from 'neo4j-driver';
 import { PosthogAnalyticsService } from '@/ai/posthog-analytics.service';
 import {
   GATEWAY_ANALYTICS_EVENTS,
   hasMeaningfulPreferences,
   trackGatewayEvent,
 } from '@/analytics/collabute-analytics';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService, graphInt } from '../graph-db.service';
 import { RedisService } from '@/redis/redis.service';
 import { AgentPreferencesService } from '@/agent-preferences/agent-preferences.service';
 import { OrgContextService, type OrganizationContextData } from './org-context.service';
@@ -41,7 +40,7 @@ export class MemoryInjectorService {
   private readonly logger = new Logger(MemoryInjectorService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly redis: RedisService,
     private readonly orgContext: OrgContextService,
     private readonly embeddingService: EmbeddingService,
@@ -638,10 +637,10 @@ export class MemoryInjectorService {
     days: number,
     limit: number,
   ): Promise<DecisionContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (d:Decision {organizationId: $orgId})
         WHERE d.memoryTier = 'long'
@@ -650,7 +649,7 @@ export class MemoryInjectorService {
         ORDER BY d.madeAt DESC
         LIMIT $limit
         `,
-        { orgId, days: days.toString(), limit: neo4j.int(limit) },
+        { orgId, days: days.toString(), limit: graphInt(limit) },
       );
 
       return result.records.map((r) => {
@@ -677,18 +676,18 @@ export class MemoryInjectorService {
     embedding: number[],
     limit: number,
   ): Promise<DecisionContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
-        ${this.neo4j.vectorSearchClause('decision_embedding', 'd', 'score')}
+        ${this.graphDb.vectorSearchClause('decision_embedding', 'd', 'score')}
         WHERE d.organizationId = $orgId AND d.memoryTier = 'long'
         RETURN d, score
         ORDER BY score DESC
         LIMIT $limit
         `,
-        { orgId, embedding, k: neo4j.int(limit * 2), limit: neo4j.int(limit) },
+        { orgId, embedding, k: graphInt(limit * 2), limit: graphInt(limit) },
       );
 
       return result.records.map((r) => {
@@ -716,19 +715,19 @@ export class MemoryInjectorService {
     limit: number,
     includeShortTerm = false,
   ): Promise<MeetingContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
-        ${this.neo4j.vectorSearchClause('meeting_embedding', 'm', 'score')}
+        ${this.graphDb.vectorSearchClause('meeting_embedding', 'm', 'score')}
         WHERE m.organizationId = $orgId AND m.memoryTier IN $tiers
         RETURN m, score
         ORDER BY score DESC
         LIMIT $limit
         `,
-        { orgId, embedding, k: neo4j.int(limit * 2), limit: neo4j.int(limit), tiers },
+        { orgId, embedding, k: graphInt(limit * 2), limit: graphInt(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -753,11 +752,11 @@ export class MemoryInjectorService {
     limit: number,
     includeShortTerm = false,
   ): Promise<MeetingContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {organizationId: $orgId})
         WHERE m.memoryTier IN $tiers
@@ -765,7 +764,7 @@ export class MemoryInjectorService {
         ORDER BY m.startTime DESC
         LIMIT $limit
         `,
-        { orgId, limit: neo4j.int(limit), tiers },
+        { orgId, limit: graphInt(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -790,11 +789,11 @@ export class MemoryInjectorService {
     limit: number,
     includeShortTerm = false,
   ): Promise<string[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {organizationId: $orgId})
         WHERE m.memoryTier IN $tiers AND m.title IS NOT NULL
@@ -802,7 +801,7 @@ export class MemoryInjectorService {
         ORDER BY m.startTime DESC
         LIMIT $limit
         `,
-        { orgId, limit: neo4j.int(limit), tiers },
+        { orgId, limit: graphInt(limit), tiers },
       );
 
       return result.records.map((r) => r.get('title') as string);
@@ -817,11 +816,11 @@ export class MemoryInjectorService {
     limit: number,
     includeShortTerm = false,
   ): Promise<TopicContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (t:Topic {organizationId: $orgId})
         WHERE t.memoryTier IN $tiers
@@ -831,7 +830,7 @@ export class MemoryInjectorService {
         ORDER BY mentions DESC
         LIMIT $limit
         `,
-        { orgId, limit: neo4j.int(limit), tiers },
+        { orgId, limit: graphInt(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -851,10 +850,10 @@ export class MemoryInjectorService {
   }
 
   private async getUserTasks(userId: string, orgId: string, limit: number): Promise<TaskContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User {id: $userId})-[:ASSIGNED_TO]->(t:Task {organizationId: $orgId})
         WHERE t.status IN ['TODO', 'IN_PROGRESS']
@@ -862,7 +861,7 @@ export class MemoryInjectorService {
         ORDER BY t.createdAt DESC
         LIMIT $limit
         `,
-        { userId, orgId, limit: neo4j.int(limit) },
+        { userId, orgId, limit: graphInt(limit) },
       );
 
       return result.records.map((r) => {
@@ -882,10 +881,10 @@ export class MemoryInjectorService {
   }
 
   private async getOrgTasks(orgId: string, limit: number): Promise<TaskContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (t:Task {organizationId: $orgId})
         WHERE t.status IN ['TODO', 'IN_PROGRESS']
@@ -893,7 +892,7 @@ export class MemoryInjectorService {
         ORDER BY t.createdAt DESC
         LIMIT $limit
         `,
-        { orgId, limit: neo4j.int(limit) },
+        { orgId, limit: graphInt(limit) },
       );
 
       return result.records.map((r) => {
@@ -913,10 +912,10 @@ export class MemoryInjectorService {
   }
 
   private async getMeetingAttendeeTasks(meetingId: string, orgId: string): Promise<TaskContext[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User)-[:ATTENDED]->(m:Meeting {id: $meetingId, organizationId: $orgId})
         MATCH (u)-[:ASSIGNED_TO]->(t:Task {organizationId: $orgId})
@@ -955,10 +954,10 @@ export class MemoryInjectorService {
       if (cached) return cached;
     }
 
-    if (!this.neo4j.isAvailable()) return undefined;
+    if (!this.graphDb.isAvailable()) return undefined;
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User {id: $userId})-[:REVIEWED]->(o:Outcome {organizationId: $orgId})
         WITH count(o) AS total,

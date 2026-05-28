@@ -7,7 +7,7 @@ export const sendInvitationSchema = z.object({
 export type SendInvitationDto = z.infer<typeof sendInvitationSchema>;
 
 export const updateMemberRoleSchema = z.object({
-  role: z.enum(['member', 'admin', 'owner']),
+  role: z.enum(['member', 'pm', 'admin', 'owner']),
 });
 
 export type UpdateMemberRoleDto = z.infer<typeof updateMemberRoleSchema>;

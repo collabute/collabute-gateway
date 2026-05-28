@@ -47,17 +47,10 @@ export const ConfigSchema = z
     // Redis (for integration codes, caching)
     REDIS_URL: z.string().url().optional(),
 
-    // Graph database (for context graph). GRAPH_DB_* is canonical; NEO4J_* is
-    // kept for one-release rollback compatibility.
-    GRAPH_DB_PROVIDER: z.enum(['neo4j', 'memgraph']).optional(),
+    // Memgraph context graph (Bolt protocol)
     GRAPH_DB_URI: z.string().optional(),
     GRAPH_DB_USERNAME: z.string().optional(),
     GRAPH_DB_PASSWORD: z.string().optional(),
-
-    // Legacy Neo4j context graph configuration.
-    NEO4J_URI: z.string().optional(),
-    NEO4J_USERNAME: z.string().optional(),
-    NEO4J_PASSWORD: z.string().optional(),
 
     // OpenAI (for embeddings)
     OPENAI_API_KEY: z.string().min(1).optional(),

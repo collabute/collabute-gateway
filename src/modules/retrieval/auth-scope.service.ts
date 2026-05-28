@@ -7,12 +7,12 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { RequestUser } from '@/session/types';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import { RETRIEVAL_ERROR_CODES } from './retrieval.types';
 
 @Injectable()
 export class AuthScopeService {
-  constructor(private readonly neo4j: Neo4jService) {}
+  constructor(private readonly graphDb: GraphDbService) {}
 
   requireOrganization(user: RequestUser, requestId: string): string {
     if (!user.activeOrganizationId) {
@@ -53,7 +53,7 @@ export class AuthScopeService {
       });
     }
 
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       throw new BadRequestException({
         message: 'Context graph is not available',
         details: {
@@ -63,7 +63,7 @@ export class AuthScopeService {
       });
     }
 
-    const result = await this.neo4j.runQuery(
+    const result = await this.graphDb.runQuery(
       `
       MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
       OPTIONAL MATCH (u:User)-[:ATTENDED]->(m)

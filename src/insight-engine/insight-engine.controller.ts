@@ -1,13 +1,18 @@
 import {
   Controller,
   Get,
+  Headers,
+  HttpStatus,
   Param,
   Query,
+  Res,
   ForbiddenException,
   NotFoundException,
   BadRequestException,
   Logger,
 } from '@nestjs/common';
+import type { Response } from 'express';
+import { resolveBriefingProfile } from '@/common/briefing-profiles';
 import { PosthogAnalyticsService } from '@/ai';
 import {
   GATEWAY_ANALYTICS_EVENTS,
@@ -22,6 +27,8 @@ import { TopicIntelligenceService } from './services/topic-intelligence.service'
 import { DigestGeneratorService } from './services/digest-generator.service';
 import { TeamInsightsService } from './services/team-insights.service';
 import { MemoryAnalyticsService } from './services/memory-analytics.service';
+import { MorningBriefingService } from './services/morning-briefing.service';
+import { ProactiveDeckService } from './services/proactive-deck.service';
 import type { DecisionLifecycleStatus } from './insight-engine.types';
 
 const VALID_DECISION_STATUSES: DecisionLifecycleStatus[] = [
@@ -43,6 +50,8 @@ export class InsightEngineController {
     private readonly digestGenerator: DigestGeneratorService,
     private readonly teamInsights: TeamInsightsService,
     private readonly memoryAnalytics: MemoryAnalyticsService,
+    private readonly morningBriefing: MorningBriefingService,
+    private readonly proactiveDeck: ProactiveDeckService,
     private readonly redis: RedisService,
     private readonly analytics: PosthogAnalyticsService,
   ) {}
@@ -121,6 +130,126 @@ export class InsightEngineController {
       surface: 'digest',
     });
     return digest;
+  }
+
+  @Get('morning-briefing')
+  async getMorningBriefing(
+    @CurrentUser() user: RequestUser,
+    @Headers('x-collabute-timezone') timezone?: string,
+    @Headers('x-collabute-ui-layout') uiLayout?: string,
+  ) {
+    const organizationId = this.requireOrg(user);
+    const profile = resolveBriefingProfile({
+      jobTitle: user.jobTitle,
+      membershipRole: user.membership?.role,
+    });
+    if (profile !== 'pm') {
+      throw new ForbiddenException('PM role required');
+    }
+
+    if (timezone) {
+      await this.morningBriefing.updateUserTimezone({ userId: user.id, timezone });
+    }
+
+    const briefing = await this.morningBriefing.getMorningBriefing({
+      userId: user.id,
+      organizationId,
+      timezone,
+      uiLayout,
+    });
+
+    this.trackInsightDisplayed(user.id, organizationId, 'morning_briefing', {
+      freshness: briefing.freshness,
+      actions: briefing.actions.length,
+      activeBlockerCount: briefing.activeBlockerCount,
+      hasPendingDecision: Boolean(briefing.pendingDecision),
+    });
+
+    return briefing;
+  }
+
+  @Get('daily-briefing')
+  async getDailyBriefing(
+    @CurrentUser() user: RequestUser,
+    @Headers('x-collabute-timezone') timezone: string | undefined,
+    @Headers('x-collabute-ui-layout') uiLayout: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const organizationId = this.requireOrg(user);
+    const profile = resolveBriefingProfile({
+      jobTitle: user.jobTitle,
+      membershipRole: user.membership?.role,
+    });
+
+    if (!profile) {
+      response.status(HttpStatus.NO_CONTENT);
+      return undefined;
+    }
+
+    if (timezone) {
+      await this.morningBriefing.updateUserTimezone({ userId: user.id, timezone });
+    }
+
+    const briefing = await this.morningBriefing.getDailyBriefing({
+      userId: user.id,
+      organizationId,
+      profile,
+      timezone,
+      uiLayout,
+    });
+
+    this.trackInsightDisplayed(user.id, organizationId, 'daily_briefing', {
+      profile,
+      freshness: briefing.freshness,
+      actions: briefing.actions.length,
+      activeBlockerCount: briefing.activeBlockerCount,
+      hasPendingDecision: Boolean(briefing.pendingDecision),
+    });
+
+    return briefing;
+  }
+
+  @Get('proactive-deck')
+  async getProactiveDeck(
+    @CurrentUser() user: RequestUser,
+    @Headers('x-collabute-timezone') timezone: string | undefined,
+    @Headers('x-collabute-ui-layout') uiLayout: string | undefined,
+    @Query('refreshReason') refreshReason: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const organizationId = this.requireOrg(user);
+    const profile = resolveBriefingProfile({
+      jobTitle: user.jobTitle,
+      membershipRole: user.membership?.role,
+    });
+
+    if (!profile) {
+      response.status(HttpStatus.NO_CONTENT);
+      return undefined;
+    }
+
+    if (timezone) {
+      await this.morningBriefing.updateUserTimezone({ userId: user.id, timezone });
+    }
+
+    const deck = await this.proactiveDeck.getProactiveDeck({
+      userId: user.id,
+      organizationId,
+      profile,
+      timezone,
+      uiLayout,
+      refreshReason: refreshReason === 'calendar_check' ? 'calendar_check' : null,
+    });
+
+    this.trackInsightDisplayed(user.id, organizationId, 'proactive_deck', {
+      profile,
+      slot: deck.slot,
+      freshness: deck.freshness,
+      featuredCard: Boolean(deck.featuredCard),
+      cards: deck.cards.length,
+    });
+
+    return deck;
   }
 
   // --- Team Insights (admin) ---

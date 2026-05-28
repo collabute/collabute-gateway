@@ -1,13 +1,19 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@/config/config.service';
-import neo4j, { Driver, ManagedTransaction, QueryResult, RecordShape, Session } from 'neo4j-driver';
+import neo4j, {
+  Driver,
+  Integer,
+  ManagedTransaction,
+  QueryResult,
+  Record as GraphRecord,
+  RecordShape,
+  Session,
+} from 'neo4j-driver';
 
-export type GraphDbProvider = 'neo4j' | 'memgraph';
-export type Neo4jQueryResult = QueryResult<RecordShape>;
-export type GraphQueryResult = Neo4jQueryResult;
+export type GraphQueryResult = QueryResult<RecordShape>;
+export { GraphRecord };
 
 interface GraphDbConfig {
-  provider: GraphDbProvider;
   uri: string;
   username?: string;
   password?: string;
@@ -35,6 +41,8 @@ interface VectorIndexSpec {
   label: string;
   property: string;
 }
+
+const DEFAULT_LOCAL_URI = 'bolt://localhost:7687';
 
 const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
   { name: 'user_id', label: 'User', property: 'id' },
@@ -129,11 +137,15 @@ const VECTOR_INDEXES: VectorIndexSpec[] = [
 
 const MEMGRAPH_VECTOR_CAPACITY = 100_000;
 
+/** Memgraph Bolt driver expects integer params for LIMIT-style clauses. */
+export function graphInt(value: number): Integer {
+  return neo4j.int(value);
+}
+
 @Injectable()
-export class Neo4jService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(Neo4jService.name);
+export class GraphDbService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(GraphDbService.name);
   private driver: Driver | null = null;
-  private provider: GraphDbProvider = 'neo4j';
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -142,12 +154,10 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
 
     if (!config) {
       this.logger.warn(
-        'Context graph database not configured (GRAPH_DB_URI or legacy NEO4J_URI required) - context graph features disabled',
+        'Memgraph not configured (GRAPH_DB_URI required in non-development) - context graph features disabled',
       );
       return;
     }
-
-    this.provider = config.provider;
 
     try {
       const authToken =
@@ -162,18 +172,29 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
       });
 
       await this.driver.verifyConnectivity();
-      this.logger.log(`Context graph connected successfully (${this.provider})`);
+      this.logger.log(`Memgraph connected successfully (${config.uri})`);
 
       await this.initializeSchema();
     } catch (error) {
-      this.logger.error(`Failed to connect to context graph (${this.provider})`, error);
+      this.logger.error('Failed to connect to Memgraph', error);
+      if (this.driver) {
+        await this.driver.close().catch(() => undefined);
+      }
       this.driver = null;
+
+      const isProduction = this.configService.get('NODE_ENV') === 'production';
+      const graphExplicitlyConfigured = Boolean(
+        this.nonEmpty(this.configService.get('GRAPH_DB_URI')),
+      );
+      if (isProduction && graphExplicitlyConfigured) {
+        throw error;
+      }
     }
   }
 
   async onModuleDestroy(): Promise<void> {
     if (this.driver) {
-      this.logger.log('Closing context graph connection');
+      this.logger.log('Closing Memgraph connection');
       await this.driver.close();
     }
   }
@@ -182,27 +203,15 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     return this.driver !== null;
   }
 
-  getProvider(): GraphDbProvider {
-    return this.provider;
-  }
-
-  isMemgraph(): boolean {
-    return this.provider === 'memgraph';
-  }
-
-  session(database?: string): Session {
+  session(): Session {
     if (!this.driver) {
-      throw new Error('Context graph database is not configured');
+      throw new Error('Memgraph is not configured');
     }
 
-    if (this.provider === 'memgraph') {
-      return this.driver.session();
-    }
-
-    return this.driver.session({ database: database ?? 'neo4j' });
+    return this.driver.session();
   }
 
-  async runQuery(cypher: string, params?: Record<string, unknown>): Promise<Neo4jQueryResult> {
+  async runQuery(cypher: string, params?: Record<string, unknown>): Promise<GraphQueryResult> {
     const session = this.session();
     try {
       return await session.run(cypher, params);
@@ -211,7 +220,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async runWriteQuery(cypher: string, params?: Record<string, unknown>): Promise<Neo4jQueryResult> {
+  async runWriteQuery(cypher: string, params?: Record<string, unknown>): Promise<GraphQueryResult> {
     const session = this.session();
     try {
       return await session.executeWrite((tx: ManagedTransaction) => tx.run(cypher, params));
@@ -221,42 +230,28 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   }
 
   vectorSearchClause(indexName: string, nodeAlias = 'node', scoreAlias = 'score'): string {
-    if (this.provider === 'memgraph') {
-      return `CALL vector_search.search('${indexName}', $k, $embedding)
+    return `CALL vector_search.search('${indexName}', $k, $embedding)
       YIELD node AS ${nodeAlias}, similarity AS ${scoreAlias}`;
-    }
-
-    return `CALL db.index.vector.queryNodes('${indexName}', $k, $embedding)
-      YIELD node AS ${nodeAlias}, score AS ${scoreAlias}`;
   }
 
-  getMemgraphTextIndexes(): TextIndexSpec[] {
+  getTextIndexes(): TextIndexSpec[] {
     return TEXT_INDEXES;
   }
 
   private resolveGraphConfig(): GraphDbConfig | null {
-    const graphUri = this.nonEmpty(this.configService.get('GRAPH_DB_URI'));
-    const legacyUri = this.nonEmpty(this.configService.get('NEO4J_URI'));
+    const configuredUri = this.nonEmpty(this.configService.get('GRAPH_DB_URI'));
+    const isDevelopment = this.configService.get('NODE_ENV') === 'development';
+    const uri = configuredUri ?? (isDevelopment ? DEFAULT_LOCAL_URI : undefined);
 
-    if (graphUri) {
-      return {
-        provider: this.configService.get('GRAPH_DB_PROVIDER') ?? 'memgraph',
-        uri: graphUri,
-        username: this.nonEmpty(this.configService.get('GRAPH_DB_USERNAME')),
-        password: this.nonEmpty(this.configService.get('GRAPH_DB_PASSWORD')),
-      };
+    if (!uri) {
+      return null;
     }
 
-    if (legacyUri) {
-      return {
-        provider: 'neo4j',
-        uri: legacyUri,
-        username: this.nonEmpty(this.configService.get('NEO4J_USERNAME')),
-        password: this.nonEmpty(this.configService.get('NEO4J_PASSWORD')),
-      };
-    }
-
-    return null;
+    return {
+      uri,
+      username: this.nonEmpty(this.configService.get('GRAPH_DB_USERNAME')),
+      password: this.nonEmpty(this.configService.get('GRAPH_DB_PASSWORD')),
+    };
   }
 
   private nonEmpty(value: string | undefined): string | undefined {
@@ -264,46 +259,8 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async initializeSchema(): Promise<void> {
-    this.logger.log(`Initializing context graph schema (${this.provider})...`);
+    this.logger.log('Initializing Memgraph schema...');
 
-    if (this.provider === 'memgraph') {
-      await this.initializeMemgraphSchema();
-      return;
-    }
-
-    await this.initializeNeo4jSchema();
-  }
-
-  private async initializeNeo4jSchema(): Promise<void> {
-    const constraints = UNIQUE_CONSTRAINTS.map(
-      ({ name, label, property }) =>
-        `CREATE CONSTRAINT ${name} IF NOT EXISTS FOR (n:${label}) REQUIRE n.${property} IS UNIQUE`,
-    );
-
-    const indexes = [
-      ...PROPERTY_INDEXES.map(
-        ({ label, property }) =>
-          `CREATE INDEX ${label.toLowerCase()}_${property.toLowerCase()} IF NOT EXISTS FOR (n:${label}) ON (n.${property})`,
-      ),
-      `CREATE FULLTEXT INDEX memory_fulltext IF NOT EXISTS
-       FOR (n:Meeting|Decision|Topic|Task|Outcome|Feedback|TranscriptSegment)
-       ON EACH [n.title, n.summary, n.description, n.name, n.text]`,
-    ];
-
-    const vectorIndexes = VECTOR_INDEXES.map(
-      ({ name, label, property }) => `CREATE VECTOR INDEX ${name} IF NOT EXISTS
-       FOR (n:${label}) ON n.${property}
-       OPTIONS {indexConfig: {
-         \`vector.dimensions\`: 1536,
-         \`vector.similarity_function\`: 'cosine'
-       }}`,
-    );
-
-    await this.runSchemaStatements([...constraints, ...indexes, ...vectorIndexes]);
-    this.logger.log('Neo4j schema initialized');
-  }
-
-  private async initializeMemgraphSchema(): Promise<void> {
     const constraints = UNIQUE_CONSTRAINTS.map(
       ({ label, property }) =>
         `CREATE CONSTRAINT ON (n:${label}) ASSERT n.${property} IS UNIQUE`,
@@ -328,7 +285,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     );
 
     await this.runSchemaStatements([...constraints, ...indexes, ...textIndexes, ...vectorIndexes]);
-    await this.verifyMemgraphSearchIndexes();
+    await this.verifySearchIndexes();
     this.logger.log('Memgraph schema initialized');
   }
 
@@ -347,7 +304,7 @@ export class Neo4jService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async verifyMemgraphSearchIndexes(): Promise<void> {
+  private async verifySearchIndexes(): Promise<void> {
     const session = this.session();
     const zeroEmbedding = Array.from({ length: 1536 }, () => 0);
 

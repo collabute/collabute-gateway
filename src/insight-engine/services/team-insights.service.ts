@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import { DecisionTrackerService } from './decision-tracker.service';
 import { TopicIntelligenceService } from './topic-intelligence.service';
 import type { TeamInsights } from '../insight-engine.types';
@@ -10,20 +10,20 @@ export class TeamInsightsService {
   private readonly logger = new Logger(TeamInsightsService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly decisionTracker: DecisionTrackerService,
     private readonly topicIntelligence: TopicIntelligenceService,
   ) {}
 
   async getTeamInsights(organizationId: string, daysBack = 7): Promise<TeamInsights | null> {
-    if (!this.neo4j.isAvailable()) return null;
+    if (!this.graphDb.isAvailable()) return null;
 
     try {
       const periodStart = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString();
       const periodEnd = new Date().toISOString();
 
       // Fetch team-wide activity
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         // Total meetings and decisions in period
         OPTIONAL MATCH (m:Meeting {organizationId: $orgId})

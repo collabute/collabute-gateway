@@ -1041,7 +1041,6 @@ interface MeetingEvidenceResponse {
       score: number;
       source:
         | 'graph_memory'
-        | 'neo4j_memory'
         | 'meeting_transcript'
         | 'feedback_store'
         | 'task_service';

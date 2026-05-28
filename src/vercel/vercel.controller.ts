@@ -276,8 +276,8 @@ export class VercelController {
     return error.message;
   }
 
-  private userRole(user: RequestUser): 'member' | 'admin' | 'owner' {
-    return (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner';
+  private userRole(user: RequestUser): 'member' | 'pm' | 'admin' | 'owner' {
+    return (user.membership?.role ?? 'member') as 'member' | 'pm' | 'admin' | 'owner';
   }
 
   private renderPendingLinkPage(

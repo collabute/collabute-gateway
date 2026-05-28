@@ -1,3 +1,5 @@
+import type { BriefingProfile } from '@/common/briefing-profiles';
+
 /** Decision lifecycle status derived from context graph + Linear cross-reference */
 export type DecisionLifecycleStatus =
   | 'made'
@@ -128,4 +130,152 @@ export interface TeamInsights {
     decisionsMade: number;
     tasksCompleted: number;
   }[];
+}
+
+export type MorningBriefingFreshness = 'cached' | 'generated' | 'stale';
+
+export interface MorningBriefingSource {
+  type: 'task' | 'meeting' | 'decision' | 'blocker' | 'topic';
+  id: string;
+  title: string;
+  url?: string;
+}
+
+export interface MorningBriefingAction {
+  id: string;
+  title: string;
+  reason: string;
+  priority: 'urgent' | 'high' | 'medium';
+  actionType:
+    | 'review_blocker'
+    | 'respond_decision'
+    | 'prioritize_task'
+    | 'follow_up'
+    | 'schedule_discussion';
+  cta: {
+    label: string;
+    targetType: 'task' | 'meeting' | 'decision' | 'chat';
+    targetId?: string;
+    prompt?: string;
+  };
+  sources: MorningBriefingSource[];
+  confidence: number;
+}
+
+export interface MorningBriefingPendingDecision {
+  id: string;
+  title: string;
+  question: string;
+  requestedByName: string | null;
+  sourceMeetingId: string | null;
+  sources: Array<{ type: 'meeting' | 'decision'; id: string; title: string }>;
+}
+
+export interface MorningBriefingResponse {
+  id: string;
+  localDate: string;
+  timezone: string;
+  generatedAt: string;
+  freshness: MorningBriefingFreshness;
+  actions: MorningBriefingAction[];
+  activeBlockerCount: number;
+  pendingDecision: MorningBriefingPendingDecision | null;
+}
+
+export interface DailyBriefingResponse extends MorningBriefingResponse {
+  profile: BriefingProfile;
+  profileLabel: 'Product Manager' | 'CTO' | 'CEO' | 'Founder';
+  title: string;
+}
+
+export type ProactiveDeckSlot = 'morning' | 'afternoon' | 'night';
+
+export type ProactiveCardKind =
+  | 'info'
+  | 'action'
+  | 'decision'
+  | 'command'
+  | 'meeting_prep'
+  | 'continuation'
+  | 'project_task';
+
+export type ProjectHealthSignal = 'on_track' | 'at_risk' | 'blocked';
+
+export interface ProactiveProjectTaskContent {
+  projectId: string;
+  projectName: string;
+  provider: 'linear' | 'jira';
+  health: ProjectHealthSignal;
+  sprintStatus: string;
+  sprintDetail?: string;
+  topBlocker?: { id: string; title: string; description?: string };
+  overdueCount: number;
+  openTaskCount: number;
+}
+
+export interface ProactiveCardRichContent {
+  projectTask?: ProactiveProjectTaskContent;
+}
+
+export type ProactiveCardPriority = 'critical' | 'high' | 'normal' | 'low';
+
+export type ProactiveCardSourceType =
+  | 'meeting'
+  | 'calendar'
+  | 'slack'
+  | 'linear'
+  | 'jira'
+  | 'integration'
+  | 'mcp'
+  | 'chat'
+  | 'memory';
+
+export interface ProactiveCardSource {
+  type: string;
+  id: string;
+  title: string;
+  url?: string;
+}
+
+export interface ProactiveCardTarget {
+  label?: string;
+  targetType:
+    | 'task'
+    | 'meeting'
+    | 'calendar'
+    | 'integration_settings'
+    | 'chat'
+    | 'mcp_setup'
+    | 'url';
+  targetId?: string;
+  prompt?: string;
+  url?: string;
+}
+
+export interface ProactiveCard {
+  id: string;
+  kind: ProactiveCardKind;
+  title: string;
+  body: string;
+  priority: ProactiveCardPriority;
+  confidence: number;
+  sourceTypes: ProactiveCardSourceType[];
+  sources: ProactiveCardSource[];
+  cta?: ProactiveCardTarget;
+  clickTarget: ProactiveCardTarget;
+  richContent?: ProactiveCardRichContent;
+}
+
+export interface ProactiveDeckResponse {
+  id: string;
+  profile: BriefingProfile;
+  profileLabel: 'Product Manager' | 'CTO' | 'CEO' | 'Founder';
+  localDate: string;
+  timezone: string;
+  slot: ProactiveDeckSlot;
+  generatedAt: string;
+  freshness: MorningBriefingFreshness;
+  featuredCard: ProactiveCard | null;
+  cards: ProactiveCard[];
+  projectTaskCards: ProactiveCard[];
 }

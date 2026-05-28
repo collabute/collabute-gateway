@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import neo4j from 'neo4j-driver';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService, graphInt } from '@/context-graph/graph-db.service';
 import { AuthScopeService } from './auth-scope.service';
 import type {
   CandidateNode,
@@ -10,11 +9,11 @@ import type {
 } from './retrieval.types';
 
 @Injectable()
-export class Neo4jRetrieverService {
-  private readonly logger = new Logger(Neo4jRetrieverService.name);
+export class GraphRetrieverService {
+  private readonly logger = new Logger(GraphRetrieverService.name);
 
   constructor(
-    private readonly neo4jService: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly authScope: AuthScopeService,
   ) {}
 
@@ -32,7 +31,7 @@ export class Neo4jRetrieverService {
       until?: string;
     };
   }): Promise<CandidateNode[]> {
-    if (!this.neo4jService.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return [];
     }
 
@@ -71,7 +70,7 @@ export class Neo4jRetrieverService {
       until?: string;
     };
   }): Promise<CandidateNode[]> {
-    if (!this.neo4jService.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return [];
     }
 
@@ -86,11 +85,11 @@ export class Neo4jRetrieverService {
     meetingId: string;
     limit: number;
   }): Promise<MeetingConnectionsResponse | null> {
-    if (!this.neo4jService.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return null;
     }
 
-    const meetingResult = await this.neo4jService.runQuery(
+    const meetingResult = await this.graphDb.runQuery(
       `
       MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
       RETURN m.id AS id,
@@ -111,7 +110,7 @@ export class Neo4jRetrieverService {
       date: String(meetingResult.records[0].get('date') ?? ''),
     };
 
-    const nodeResult = await this.neo4jService.runQuery(
+    const nodeResult = await this.graphDb.runQuery(
       `
       MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
       OPTIONAL MATCH p=(m)-[*1..2]-(n)
@@ -136,11 +135,11 @@ export class Neo4jRetrieverService {
         meetingId: input.meetingId,
         orgId: input.organizationId,
         userId: input.userId,
-        limit: neo4j.int(input.limit),
+        limit: graphInt(input.limit),
       },
     );
 
-    const edgeResult = await this.neo4jService.runQuery(
+    const edgeResult = await this.graphDb.runQuery(
       `
       MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
       OPTIONAL MATCH p=(m)-[*1..2]-(n)
@@ -159,7 +158,7 @@ export class Neo4jRetrieverService {
         meetingId: input.meetingId,
         orgId: input.organizationId,
         userId: input.userId,
-        limit: neo4j.int(input.limit * 4),
+        limit: graphInt(input.limit * 4),
       },
     );
 
@@ -217,10 +216,10 @@ export class Neo4jRetrieverService {
     topKRaw: number;
   }): Promise<CandidateNode[]> {
     try {
-      const result = await this.neo4jService.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         CALL {
-          ${this.neo4jService.vectorSearchClause('meeting_embedding')}
+          ${this.graphDb.vectorSearchClause('meeting_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
             AND ($scope <> 'home' OR COALESCE(node.memoryTier, 'short') = 'long')
@@ -228,7 +227,7 @@ export class Neo4jRetrieverService {
 
           UNION ALL
 
-          ${this.neo4jService.vectorSearchClause('decision_embedding')}
+          ${this.graphDb.vectorSearchClause('decision_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
             AND ($scope <> 'home' OR COALESCE(node.memoryTier, 'short') = 'long')
@@ -236,14 +235,14 @@ export class Neo4jRetrieverService {
 
           UNION ALL
 
-          ${this.neo4jService.vectorSearchClause('topic_embedding')}
+          ${this.graphDb.vectorSearchClause('topic_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
           RETURN node, score, 'topic' AS type, 'graph_memory' AS source
 
           UNION ALL
 
-          ${this.neo4jService.vectorSearchClause('feedback_embedding')}
+          ${this.graphDb.vectorSearchClause('feedback_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
           RETURN node, score, 'feedback' AS type, 'feedback_store' AS source
@@ -264,8 +263,8 @@ export class Neo4jRetrieverService {
         {
           orgId: input.organizationId,
           embedding: input.embedding,
-          k: neo4j.int(Math.max(5, Math.min(20, input.topKRaw))),
-          limit: neo4j.int(input.topKRaw),
+          k: graphInt(Math.max(5, Math.min(20, input.topKRaw))),
+          limit: graphInt(input.topKRaw),
           scope: input.contextScope,
           userId: input.userId,
         },
@@ -298,7 +297,7 @@ export class Neo4jRetrieverService {
     meetingId: string,
   ): Promise<CandidateNode[]> {
     try {
-      const result = await this.neo4jService.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
         OPTIONAL MATCH (m)-[rel]-(n)
@@ -358,55 +357,9 @@ export class Neo4jRetrieverService {
     limit: number;
   }): Promise<CandidateNode[]> {
     try {
-      const fullTextResult = this.neo4jService.isMemgraph()
-        ? await this.memgraphFullTextCandidates(input)
-        : await this.neo4jService.runQuery(
-        `
-        CALL db.index.fulltext.queryNodes('memory_fulltext', $query, { limit: $limit })
-        YIELD node, score
-        WHERE node.organizationId = $orgId
-          AND (${this.authScope.buildVisibilityPredicate('node')})
-          AND ANY(label IN labels(node) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
-        RETURN
-          node.id AS id,
-          labels(node)[0] AS label,
-          COALESCE(node.title, node.name, node.id) AS title,
-          COALESCE(node.summary, node.description, node.text, '') AS textSnippet,
-          toString(COALESCE(node.madeAt, node.startTime, node.createdAt, node.updatedAt)) AS date,
-          score
-        ORDER BY score DESC
-        LIMIT $limit
-        `,
-        {
-          orgId: input.organizationId,
-          userId: input.userId,
-          query: input.query,
-          limit: neo4j.int(input.limit),
-        },
-      );
-
-      if (Array.isArray(fullTextResult)) {
-        return fullTextResult;
-      }
-
-      return fullTextResult.records.map((record) => {
-        const label = String(record.get('label') ?? 'Topic');
-        return {
-          id: String(record.get('id')),
-          type: this.labelToType(label),
-          title: String(record.get('title') ?? 'Untitled'),
-          textSnippet: String(record.get('textSnippet') ?? ''),
-          source: label === 'Feedback' ? 'feedback_store' : 'graph_memory',
-          date: String(record.get('date') ?? ''),
-          semanticScore: Math.min(1, Number(record.get('score') ?? 0) / 10),
-          relationDistance: 3,
-          sourceConfidence: 0.65,
-          whySelected: 'Lexical full-text fallback match',
-        };
-      });
+      return await this.memgraphFullTextCandidates(input);
     } catch (_error) {
-      // Fallback when full-text index is unavailable.
-      const fallback = await this.neo4jService.runQuery(
+      const fallback = await this.graphDb.runQuery(
         `
         MATCH (n)
         WHERE n.organizationId = $orgId
@@ -430,7 +383,7 @@ export class Neo4jRetrieverService {
           orgId: input.organizationId,
           userId: input.userId,
           query: input.query,
-          limit: neo4j.int(input.limit),
+          limit: graphInt(input.limit),
         },
       );
 
@@ -458,8 +411,8 @@ export class Neo4jRetrieverService {
     query: string;
     limit: number;
   }): Promise<CandidateNode[]> {
-    const branches = this.neo4jService
-      .getMemgraphTextIndexes()
+    const branches = this.graphDb
+      .getTextIndexes()
       .filter(({ label }) =>
         ['Meeting', 'Decision', 'Topic', 'Task', 'Outcome', 'Feedback'].includes(label),
       )
@@ -472,7 +425,7 @@ export class Neo4jRetrieverService {
       )
       .join('\nUNION ALL\n');
 
-    const result = await this.neo4jService.runQuery(
+    const result = await this.graphDb.runQuery(
       `
       CALL {
         ${branches}
@@ -494,7 +447,7 @@ export class Neo4jRetrieverService {
         orgId: input.organizationId,
         userId: input.userId,
         query: input.query,
-        limit: neo4j.int(input.limit),
+        limit: graphInt(input.limit),
       },
     );
 

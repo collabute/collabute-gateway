@@ -330,6 +330,48 @@
       "when": 1779346560000,
       "tag": "0043_add_notification_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1779432960000,
+      "tag": "0044_add_morning_briefings",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1779433860000,
+      "tag": "0045_add_user_timezone",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1779434760000,
+      "tag": "0046_add_daily_briefing_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1779692160000,
+      "tag": "0047_add_proactive_decks",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1779953924200,
+      "tag": "0048_classy_loa",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1779955000000,
+      "tag": "0049_add_project_task_cards_column",
+      "breakpoints": true
     }
   ]
 }

@@ -338,7 +338,7 @@ function resolveMode(opts: CliOptions): Exclude<Mode, 'auto'> {
   }
 
   loadLocalEnv(opts);
-  const graphUri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
+  const graphUri = process.env.GRAPH_DB_URI;
   if (graphUri && !graphUri.includes('.railway.internal')) {
     return 'direct';
   }
@@ -357,7 +357,7 @@ async function runDirectQuery(
 ): Promise<QueryResult> {
   loadLocalEnv(opts);
 
-  const uri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
+  const uri = process.env.GRAPH_DB_URI ?? (process.env.NODE_ENV === 'development' ? 'bolt://localhost:7687' : undefined);
   if (!uri) {
     throw new Error('GRAPH_DB_URI is not set. Use --railway for private Railway Memgraph.');
   }
@@ -366,8 +366,8 @@ async function runDirectQuery(
     throw new Error('Railway private DNS is not reachable locally. Use --railway.');
   }
 
-  const username = process.env.GRAPH_DB_USERNAME || process.env.NEO4J_USERNAME || '';
-  const password = process.env.GRAPH_DB_PASSWORD || process.env.NEO4J_PASSWORD || '';
+  const username = process.env.GRAPH_DB_USERNAME || '';
+  const password = process.env.GRAPH_DB_PASSWORD || '';
   const auth = username || password ? neo4j.auth.basic(username, password) : undefined;
   const driver = neo4j.driver(uri, auth);
   const session = driver.session();
@@ -443,7 +443,7 @@ const querySpecs = JSON.parse(Buffer.from(process.env.GRAPH_QUERIES_B64, "base64
 const auth = process.env.GRAPH_DB_USERNAME || process.env.GRAPH_DB_PASSWORD
   ? neo4j.auth.basic(process.env.GRAPH_DB_USERNAME || "", process.env.GRAPH_DB_PASSWORD || "")
   : undefined;
-const driver = neo4j.driver(process.env.GRAPH_DB_URI || process.env.NEO4J_URI, auth);
+const driver = neo4j.driver(process.env.GRAPH_DB_URI || "bolt://localhost:7687", auth);
 const session = driver.session();
 const isInt = (value) => neo4j.isInt?.(value) || (value && typeof value.toNumber === "function" && typeof value.low === "number" && typeof value.high === "number");
 const normalize = (value) => {

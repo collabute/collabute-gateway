@@ -27,6 +27,15 @@ function encodeLoginState(payload: Record<string, unknown>): string {
 const validMobileChallenge = 'a'.repeat(43);
 const validMobileState = 'b'.repeat(22);
 
+function createSelectChain(result: unknown[] = []) {
+  return {
+    from: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    limit: jest.fn().mockResolvedValue(result),
+  };
+}
+
 describe('AuthController (desktop org assignment)', () => {
   let controller: AuthController;
   let dbMock: {
@@ -63,9 +72,25 @@ describe('AuthController (desktop org assignment)', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     sessionValidatorMock.getVerifiedSessionId.mockResolvedValue(null);
+    jitProvisioningMock.resolveUserId.mockResolvedValue(null);
+    jitProvisioningMock.provisionUser.mockImplementation(
+      async (
+        userId: string,
+        email: string,
+        name: string | null,
+        _image: string | null,
+        organizationId?: string,
+      ) => ({
+        id: userId,
+        email,
+        name,
+        organizationId: organizationId ?? null,
+        membership: null,
+      }),
+    );
     dbMock = {
       insert: jest.fn().mockReturnValue({ values: jest.fn().mockResolvedValue(undefined) }),
-      select: jest.fn(),
+      select: jest.fn(() => createSelectChain()),
       delete: jest.fn(),
     };
 
@@ -322,6 +347,116 @@ describe('AuthController (desktop org assignment)', () => {
     expect(redirectMock).toHaveBeenCalledTimes(1);
     expect(redirectMock.mock.calls[0][0]).toContain('collabute://auth/callback?exchange_code=');
     expect(redirectMock.mock.calls[0][0]).toContain(`state=${TEST_CLIENT_STATE}`);
+  });
+
+  it('stages desktop auth with the internal user id and briefing profile from the resolved user', async () => {
+    const accessToken = createJwt({
+      sub: 'workos-user-cto',
+      org_id: 'org-existing',
+    });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: accessToken,
+        refresh_token: 'refresh-token',
+        user: {
+          id: 'workos-user-cto',
+          email: 'cto@acme.com',
+          first_name: 'Tech',
+          last_name: 'Lead',
+        },
+      }),
+    }) as unknown as typeof fetch;
+
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships = jest.fn().mockResolvedValue({
+      autoPagination: jest
+        .fn()
+        .mockResolvedValue([{ organizationId: 'org-existing', organizationName: 'Existing Org' }]),
+    });
+
+    jitProvisioningMock.provisionUser.mockResolvedValue({
+      id: 'local-user-cto',
+      email: 'cto@acme.com',
+      name: 'Tech Lead',
+      organizationId: 'org-existing',
+      membership: null,
+    });
+
+    const checkOnboardingStatusMock = jest
+      .spyOn(
+        controller as unknown as {
+          checkOnboardingStatus: (
+            userId: string,
+            organizationId: string | null,
+            userInfo?: {
+              email: string;
+              name: string | null;
+              image: string | null;
+            },
+          ) => Promise<{
+            needsOnboarding: boolean;
+            needsPersonalOnboarding: boolean;
+          }>;
+        },
+        'checkOnboardingStatus',
+      )
+      .mockResolvedValue({
+        needsOnboarding: false,
+        needsPersonalOnboarding: false,
+      });
+
+    dbMock.select.mockReturnValue(
+      createSelectChain([
+        {
+          role: 'member',
+          timezone: 'Asia/Dubai',
+          jobTitle: 'CTO',
+        },
+      ]),
+    );
+
+    const insertValuesMock = jest.fn().mockResolvedValue(undefined);
+    dbMock.insert.mockReturnValue({ values: insertValuesMock });
+
+    const request = {
+      query: {
+        code: 'desktop-auth-code',
+        state: encodeState({
+          code_challenge: TEST_CODE_CHALLENGE,
+          code_challenge_method: 'S256',
+          desktop_state: TEST_CLIENT_STATE,
+        }),
+      },
+    } as unknown as Request;
+
+    await controller.desktopCallback(request, { redirect: jest.fn() } as unknown as Response);
+
+    expect(checkOnboardingStatusMock).toHaveBeenCalledWith(
+      'local-user-cto',
+      'org-existing',
+      expect.objectContaining({ email: 'cto@acme.com' }),
+    );
+    expect(insertValuesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userPayload: expect.any(String),
+      }),
+    );
+    const stagedPayload = JSON.parse(insertValuesMock.mock.calls[0][0].userPayload);
+    expect(stagedPayload).toEqual(
+      expect.objectContaining({
+        id: 'local-user-cto',
+        email: 'cto@acme.com',
+        organizationId: 'org-existing',
+        role: 'member',
+        jobTitle: 'CTO',
+        briefingProfile: 'cto',
+        timezone: 'Asia/Dubai',
+      }),
+    );
   });
 
   it('mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri', async () => {

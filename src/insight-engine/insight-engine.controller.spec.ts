@@ -50,6 +50,8 @@ describe('InsightEngineController', () => {
         getFeedbackStats: jest.fn(),
         getPreferenceDrift: jest.fn(),
       } as never,
+      { getMorningBriefing: jest.fn() } as never,
+      { getProactiveDeck: jest.fn() } as never,
       redisMock as never,
       analyticsMock as never,
     );
@@ -101,6 +103,8 @@ describe('InsightEngineController', () => {
         getFeedbackStats: jest.fn(),
         getPreferenceDrift: jest.fn(),
       } as never,
+      { getMorningBriefing: jest.fn() } as never,
+      { getProactiveDeck: jest.fn() } as never,
       redisMock as never,
       analyticsMock as never,
     );
@@ -118,5 +122,111 @@ describe('InsightEngineController', () => {
         ([payload]) => payload.event === GATEWAY_ANALYTICS_EVENTS.INSIGHT_DISPLAYED,
       ),
     ).toHaveLength(2);
+  });
+
+  it('returns a proactive deck for supported briefing profiles', async () => {
+    const proactiveDeck = {
+      getProactiveDeck: jest.fn().mockResolvedValue({
+        id: 'deck_1',
+        profile: 'cto',
+        profileLabel: 'CTO',
+        localDate: '2026-05-24',
+        timezone: 'Asia/Dubai',
+        slot: 'morning',
+        generatedAt: new Date().toISOString(),
+        freshness: 'generated',
+        featuredCard: null,
+        cards: [],
+      }),
+    };
+    const morningBriefing = {
+      getMorningBriefing: jest.fn(),
+      updateUserTimezone: jest.fn(),
+    };
+    const redisMock = createRedisMock();
+    const controller = new InsightEngineController(
+      { listDecisions: jest.fn(), getTimeline: jest.fn() } as never,
+      { getTopicClusters: jest.fn() } as never,
+      { generatePersonalDigest: jest.fn() } as never,
+      { getTeamInsights: jest.fn() } as never,
+      {
+        getMemoryDashboard: jest.fn(),
+        getOrgMemoryProfile: jest.fn(),
+        getMemoryHealth: jest.fn(),
+        getFeedbackStats: jest.fn(),
+        getPreferenceDrift: jest.fn(),
+      } as never,
+      morningBriefing as never,
+      proactiveDeck as never,
+      redisMock as never,
+      analyticsMock as never,
+    );
+
+    const response = { status: jest.fn() };
+    const result = await controller.getProactiveDeck(
+      {
+        ...buildUser('user_1'),
+        jobTitle: 'CTO',
+      },
+      'Asia/Dubai',
+      undefined,
+      undefined,
+      response as never,
+    );
+
+    expect(response.status).not.toHaveBeenCalled();
+    expect(morningBriefing.updateUserTimezone).toHaveBeenCalledWith({
+      userId: 'user_1',
+      timezone: 'Asia/Dubai',
+    });
+    expect(proactiveDeck.getProactiveDeck).toHaveBeenCalledWith({
+      userId: 'user_1',
+      organizationId: 'org_123',
+      profile: 'cto',
+      timezone: 'Asia/Dubai',
+      uiLayout: undefined,
+      refreshReason: null,
+    });
+    expect(result).toEqual(expect.objectContaining({ id: 'deck_1' }));
+  });
+
+  it('returns no content for proactive deck users without a supported profile', async () => {
+    const proactiveDeck = {
+      getProactiveDeck: jest.fn(),
+    };
+    const redisMock = createRedisMock();
+    const controller = new InsightEngineController(
+      { listDecisions: jest.fn(), getTimeline: jest.fn() } as never,
+      { getTopicClusters: jest.fn() } as never,
+      { generatePersonalDigest: jest.fn() } as never,
+      { getTeamInsights: jest.fn() } as never,
+      {
+        getMemoryDashboard: jest.fn(),
+        getOrgMemoryProfile: jest.fn(),
+        getMemoryHealth: jest.fn(),
+        getFeedbackStats: jest.fn(),
+        getPreferenceDrift: jest.fn(),
+      } as never,
+      { getMorningBriefing: jest.fn(), updateUserTimezone: jest.fn() } as never,
+      proactiveDeck as never,
+      redisMock as never,
+      analyticsMock as never,
+    );
+
+    const response = { status: jest.fn() };
+    const result = await controller.getProactiveDeck(
+      {
+        ...buildUser('user_1'),
+        jobTitle: 'Accountant',
+      },
+      'Asia/Dubai',
+      undefined,
+      undefined,
+      response as never,
+    );
+
+    expect(result).toBeUndefined();
+    expect(response.status).toHaveBeenCalledWith(204);
+    expect(proactiveDeck.getProactiveDeck).not.toHaveBeenCalled();
   });
 });

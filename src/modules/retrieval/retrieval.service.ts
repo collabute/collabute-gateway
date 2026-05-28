@@ -8,7 +8,7 @@ import {
   type RetrievalSearchResponse,
 } from './retrieval.types';
 import { QueryExpansionService } from './query-expansion.service';
-import { Neo4jRetrieverService } from './neo4j-retriever.service';
+import { GraphRetrieverService } from './graph-retriever.service';
 import { RerankerService } from './reranker.service';
 import { RetrievalMetricsService } from './retrieval.metrics';
 import { AuthScopeService } from './auth-scope.service';
@@ -17,7 +17,7 @@ import { AuthScopeService } from './auth-scope.service';
 export class RetrievalService {
   constructor(
     private readonly expansion: QueryExpansionService,
-    private readonly retriever: Neo4jRetrieverService,
+    private readonly retriever: GraphRetrieverService,
     private readonly reranker: RerankerService,
     private readonly metrics: RetrievalMetricsService,
     private readonly embedding: EmbeddingService,

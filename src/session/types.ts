@@ -18,6 +18,7 @@ export interface RequestUser {
   id: string;
   email: string;
   name: string | null;
+  jobTitle?: string | null;
   image: string | null;
   emailVerified: boolean | null;
   createdAt: Date;

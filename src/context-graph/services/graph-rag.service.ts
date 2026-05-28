@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Record as Neo4jRecord, RecordShape } from 'neo4j-driver';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService, GraphRecord } from '../graph-db.service';
 
 export interface ContextQuery {
   query: string;
@@ -121,10 +120,10 @@ export interface TeamMemberAssignmentContext {
 export class GraphRAGService {
   private readonly logger = new Logger(GraphRAGService.name);
 
-  constructor(private readonly neo4j: Neo4jService) {}
+  constructor(private readonly graphDb: GraphDbService) {}
 
   async retrieveContext(query: ContextQuery): Promise<RetrievedContext> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       this.logger.warn('Context graph not available - returning empty context');
       return this.emptyContext();
     }
@@ -155,10 +154,10 @@ export class GraphRAGService {
     const { embedding, organizationId, maxResults = 10 } = query;
     const k = Math.min(maxResults, 20);
 
-    const result = await this.neo4j.runQuery(
+    const result = await this.graphDb.runQuery(
       `
       // Search meetings by embedding similarity
-      ${this.neo4j.vectorSearchClause('meeting_embedding', 'meeting', 'meetingScore')}
+      ${this.graphDb.vectorSearchClause('meeting_embedding', 'meeting', 'meetingScore')}
       WHERE meeting.organizationId = $orgId
       WITH collect({
         id: meeting.id,
@@ -168,7 +167,7 @@ export class GraphRAGService {
       }) AS meetings
 
       // Search decisions by embedding similarity
-      ${this.neo4j.vectorSearchClause('decision_embedding', 'decision', 'decisionScore')}
+      ${this.graphDb.vectorSearchClause('decision_embedding', 'decision', 'decisionScore')}
       WHERE decision.organizationId = $orgId
       WITH meetings, collect({
         id: decision.id,
@@ -178,7 +177,7 @@ export class GraphRAGService {
       }) AS decisions
 
       // Search topics by embedding similarity
-      ${this.neo4j.vectorSearchClause('topic_embedding', 'topic', 'topicScore')}
+      ${this.graphDb.vectorSearchClause('topic_embedding', 'topic', 'topicScore')}
       WHERE topic.organizationId = $orgId
       WITH meetings + decisions + collect({
         id: topic.id,
@@ -200,7 +199,7 @@ export class GraphRAGService {
       },
     );
 
-    return result.records.map((r: Neo4jRecord<RecordShape>) => {
+    return result.records.map((r: GraphRecord) => {
       const record = r.toObject();
       return {
         id: record.id as string,
@@ -218,7 +217,7 @@ export class GraphRAGService {
     const { organizationId, maxHops = 2, timeWindowDays = 30 } = query;
     const seedIds = seedNodes.map((n) => n.id);
 
-    const result = await this.neo4j.runQuery(
+    const result = await this.graphDb.runQuery(
       `
       UNWIND $seedIds AS seedId
 
@@ -383,7 +382,7 @@ export class GraphRAGService {
     recentDecisions: DecisionContext[];
     frequentTopics: TopicContext[];
   }> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return {
         recentMeetings: [],
         pendingTasks: [],
@@ -393,7 +392,7 @@ export class GraphRAGService {
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User {id: $userId})
 
@@ -500,7 +499,7 @@ export class GraphRAGService {
     organizationId: string,
     meetingId: string,
   ): Promise<SuggestionContext> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return {
         recentDecisions: [],
         pastOutcomes: [],
@@ -509,7 +508,7 @@ export class GraphRAGService {
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         // Recent decisions from organization (last 30 days)
         OPTIONAL MATCH (d:Decision {organizationId: $orgId})
@@ -627,13 +626,13 @@ export class GraphRAGService {
     organizationId: string,
     _taskEmbedding: number[] | null,
   ): Promise<TeamMemberAssignmentContext[]> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       this.logger.warn('Context graph not available - returning empty auto-assign context');
       return [];
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User {organizationId: $orgId})
         WHERE u.active = true OR u.active IS NULL
@@ -674,7 +673,7 @@ export class GraphRAGService {
         { orgId: organizationId },
       );
 
-      return result.records.map((r: Neo4jRecord<RecordShape>) => {
+      return result.records.map((r: GraphRecord) => {
         const record = r.toObject();
         return {
           userId: record.userId as string,
@@ -706,12 +705,12 @@ export class GraphRAGService {
     timeWindowDays: number,
     limit: number,
   ): Promise<ExistingDecision[]> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return [];
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (d:Decision {organizationId: $orgId})
         WHERE d.madeAt > datetime() - duration('P' + $days + 'D')
@@ -733,7 +732,7 @@ export class GraphRAGService {
         },
       );
 
-      return result.records.map((r: Neo4jRecord<RecordShape>) => {
+      return result.records.map((r: GraphRecord) => {
         const record = r.toObject();
         return {
           id: record.id as string,

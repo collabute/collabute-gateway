@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import type { TopicCluster } from '../insight-engine.types';
 import { toNumber } from '../utils';
 
@@ -7,13 +7,13 @@ import { toNumber } from '../utils';
 export class TopicIntelligenceService {
   private readonly logger = new Logger(TopicIntelligenceService.name);
 
-  constructor(private readonly neo4j: Neo4jService) {}
+  constructor(private readonly graphDb: GraphDbService) {}
 
   async getTopicClusters(
     organizationId: string,
     options?: { userId?: string; daysBack?: number },
   ): Promise<TopicCluster[]> {
-    if (!this.neo4j.isAvailable()) return [];
+    if (!this.graphDb.isAvailable()) return [];
 
     const daysBack = options?.daysBack ?? 30;
 
@@ -27,7 +27,7 @@ export class TopicIntelligenceService {
       const userFilter = options?.userId ? 'AND (user:User {id: $userId})-[:ATTENDED]->(m)' : '';
       if (options?.userId) params.userId = options.userId;
 
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {organizationId: $orgId})-[:DISCUSSED]->(t:Topic)
         WHERE m.startTime > datetime() - duration('P' + $days + 'D')

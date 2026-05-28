@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService } from '../graph-db.service';
 import type { OrganizationContextNode } from '../interfaces';
 
 /** Thresholds for auto-learning triggers */
@@ -25,14 +25,14 @@ export class OrgContextService {
   private reviewCounters = new Map<string, number>();
   private decisionCounters = new Map<string, number>();
 
-  constructor(private readonly neo4j: Neo4jService) {}
+  constructor(private readonly graphDb: GraphDbService) {}
 
   /** Get or create organization context */
   async getContext(organizationId: string): Promise<OrganizationContextData | null> {
-    if (!this.neo4j.isAvailable()) return null;
+    if (!this.graphDb.isAvailable()) return null;
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (oc:OrganizationContext {organizationId: $orgId})
         RETURN oc
@@ -92,10 +92,10 @@ export class OrgContextService {
 
   /** Recalculate common topics and terminology from graph data */
   private async recalculateTopicsAndTerminology(organizationId: string): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         // Gather top topics by mention frequency
         OPTIONAL MATCH (t:Topic {organizationId: $orgId})<-[:DISCUSSED]-(m:Meeting)
@@ -137,11 +137,11 @@ export class OrgContextService {
 
   /** Recalculate communication preferences from suggestion outcomes, including per-rule effectiveness */
   private async recalculateCommunicationPreferences(organizationId: string): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
       // Overall stats
-      const overallResult = await this.neo4j.runQuery(
+      const overallResult = await this.graphDb.runQuery(
         `
         MATCH (o:Outcome {organizationId: $orgId})
         WITH
@@ -170,7 +170,7 @@ export class OrgContextService {
       else if (modificationRate < 0.1) priorityBias = 'decrease';
 
       // Per-rule effectiveness
-      const ruleResult = await this.neo4j.runQuery(
+      const ruleResult = await this.graphDb.runQuery(
         `
         MATCH (o:Outcome {organizationId: $orgId})
         WHERE o.ruleId IS NOT NULL
@@ -212,7 +212,7 @@ export class OrgContextService {
         ruleEffectiveness,
       });
 
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MERGE (oc:OrganizationContext {organizationId: $orgId})
         ON CREATE SET
@@ -244,10 +244,10 @@ export class OrgContextService {
 
   /** Recalculate decision framework from decision patterns */
   private async recalculateDecisionFramework(organizationId: string): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (d:Decision {organizationId: $orgId})
         WITH d.decisionType AS dtype, count(*) AS cnt,
@@ -263,7 +263,7 @@ export class OrgContextService {
       const distribution = result.records[0].get('distribution');
       const framework = JSON.stringify(distribution);
 
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MERGE (oc:OrganizationContext {organizationId: $orgId})
         ON CREATE SET

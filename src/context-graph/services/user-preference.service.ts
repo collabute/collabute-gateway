@@ -6,7 +6,7 @@ import {
   hasMeaningfulPreferences,
   trackGatewayEvent,
 } from '@/analytics/collabute-analytics';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService } from '../graph-db.service';
 import { RedisService } from '@/redis/redis.service';
 import type { UserPreferenceData } from '../interfaces/user-preference.interface';
 
@@ -21,7 +21,7 @@ export class UserPreferenceService {
   private readonly logger = new Logger(UserPreferenceService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly redis: RedisService,
     private readonly analytics: PosthogAnalyticsService,
   ) {}
@@ -34,10 +34,10 @@ export class UserPreferenceService {
       if (cached) return cached;
     }
 
-    if (!this.neo4j.isAvailable()) return null;
+    if (!this.graphDb.isAvailable()) return null;
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User {id: $userId})-[:REVIEWED]->(o:Outcome {organizationId: $orgId})
         WHERE o.ruleId IS NOT NULL

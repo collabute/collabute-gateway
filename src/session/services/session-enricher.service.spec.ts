@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { SessionEnricherService } from './session-enricher.service';
 import { DrizzleService } from '@/database/drizzle.service';
+import { JITProvisioningService } from './jit-provisioning.service';
 import type { SessionUser } from '../types';
 
 describe('SessionEnricherService', () => {
@@ -11,20 +12,40 @@ describe('SessionEnricherService', () => {
   beforeEach(async () => {
     mockLimit = jest.fn();
 
+    const queryWithLimit = {
+      where: jest.fn().mockReturnValue({
+        limit: mockLimit,
+      }),
+    };
     const mockDb = {
       select: jest.fn().mockReturnValue({
         from: jest.fn().mockReturnValue({
-          leftJoin: jest.fn().mockReturnValue({
-            where: jest.fn().mockReturnValue({
-              limit: mockLimit,
-            }),
-          }),
+          ...queryWithLimit,
+          leftJoin: jest.fn().mockReturnValue(queryWithLimit),
         }),
       }),
     };
 
     const mockDrizzleService = {
       db: mockDb,
+    };
+    const mockJitProvisioningService = {
+      resolveUserId: jest.fn().mockResolvedValue(null),
+      provisionUser: jest.fn().mockImplementation(
+        (
+          id: string,
+          email: string,
+          name: string | null,
+          _image: string | null,
+          organizationId?: string,
+        ) => ({
+          id,
+          email,
+          name,
+          organizationId: organizationId ?? null,
+          membership: null,
+        }),
+      ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -33,6 +54,10 @@ describe('SessionEnricherService', () => {
         {
           provide: DrizzleService,
           useValue: mockDrizzleService,
+        },
+        {
+          provide: JITProvisioningService,
+          useValue: mockJitProvisioningService,
         },
       ],
     }).compile();
@@ -44,7 +69,7 @@ describe('SessionEnricherService', () => {
     expect(service).toBeDefined();
   });
 
-  it('should return null when user not found', async () => {
+  it('falls back to provisioned user when user is not found', async () => {
     const sessionUser: SessionUser = {
       id: 'user-123',
       workosId: 'workos-123',
@@ -56,7 +81,9 @@ describe('SessionEnricherService', () => {
     mockLimit.mockResolvedValueOnce([]);
 
     const result = await service.enrichUser(sessionUser);
-    expect(result).toBeNull();
+    expect(result).toBeDefined();
+    expect(result?.id).toBe(sessionUser.id);
+    expect(result?.email).toBe(sessionUser.email);
   });
 
   it('should enrich user with membership and slack identity', async () => {
@@ -144,7 +171,7 @@ describe('SessionEnricherService', () => {
     expect(result?.slackIdentity).toBeNull();
   });
 
-  it('should return null on database error', async () => {
+  it('falls back to session user on database error', async () => {
     const sessionUser: SessionUser = {
       id: 'user-123',
       workosId: 'workos-123',
@@ -156,6 +183,8 @@ describe('SessionEnricherService', () => {
     mockLimit.mockRejectedValue(new Error('Database error'));
 
     const result = await service.enrichUser(sessionUser);
-    expect(result).toBeNull();
+    expect(result).toBeDefined();
+    expect(result?.id).toBe(sessionUser.id);
+    expect(result?.membership).toBeNull();
   });
 });

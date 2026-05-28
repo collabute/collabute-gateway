@@ -57,6 +57,7 @@ export type PermissionValue = (typeof Permission)[PermissionKey];
  */
 export const Role = {
   MEMBER: 'member',
+  PM: 'pm',
   ADMIN: 'admin',
   OWNER: 'owner',
 } as const;
@@ -80,6 +81,19 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
     Permission.TASK_SYNC,
+  ],
+  [Role.PM]: [
+    Permission.ORG_VIEW,
+    Permission.MEMBER_VIEW,
+    Permission.INTEGRATION_VIEW,
+    Permission.MEETING_VIEW,
+    Permission.MEETING_CREATE,
+    Permission.MEETING_EXPORT,
+    Permission.MEETING_SHARE,
+    Permission.TASK_VIEW,
+    Permission.TASK_CREATE,
+    Permission.TASK_SYNC,
+    Permission.ACTIVITY_VIEW,
   ],
   [Role.ADMIN]: [
     // All member permissions
@@ -187,6 +201,6 @@ export function getPermissionsForRole(role: RoleValue): readonly PermissionValue
  * Check if role1 is at least as privileged as role2.
  */
 export function isRoleAtLeast(role1: RoleValue, role2: RoleValue): boolean {
-  const roleOrder: RoleValue[] = [Role.MEMBER, Role.ADMIN, Role.OWNER];
+  const roleOrder: RoleValue[] = [Role.MEMBER, Role.PM, Role.ADMIN, Role.OWNER];
   return roleOrder.indexOf(role1) >= roleOrder.indexOf(role2);
 }

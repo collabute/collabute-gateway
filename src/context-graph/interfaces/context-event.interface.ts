@@ -216,6 +216,39 @@ export interface RecommendationGeneratedEvent {
   };
 }
 
+export interface BlockerSignalEvent {
+  type: 'blocker.signal';
+  timestamp: string;
+  data: {
+    id: string;
+    organizationId: string;
+    title: string;
+    description: string;
+    severity: 'low' | 'medium' | 'high' | 'urgent';
+    sourceType: 'meeting' | 'task' | 'decision';
+    sourceId: string;
+    detectedBy?: string;
+    evidenceSnippet?: string;
+  };
+}
+
+export interface DecisionRequestEvent {
+  type: 'decision.requested';
+  timestamp: string;
+  data: {
+    id: string;
+    organizationId: string;
+    title: string;
+    question: string;
+    sourceMeetingId?: string;
+    sourceDecisionId?: string;
+    requestedByUserId?: string;
+    requestedByName?: string;
+    requestedForUserId?: string;
+    requestedForProfile?: 'pm' | 'cto' | 'ceo' | 'founder';
+  };
+}
+
 export type ContextEvent =
   | MeetingCompletedEvent
   | DecisionExtractedEvent
@@ -227,7 +260,9 @@ export type ContextEvent =
   | TopicExtractedEvent
   | SuggestionFeedbackEvent
   | FeedbackProcessedEvent
-  | RecommendationGeneratedEvent;
+  | RecommendationGeneratedEvent
+  | BlockerSignalEvent
+  | DecisionRequestEvent;
 
 export function isMeetingCompletedEvent(event: ContextEvent): event is MeetingCompletedEvent {
   return event.type === 'meeting.completed';
@@ -263,4 +298,12 @@ export function isTopicExtractedEvent(event: ContextEvent): event is TopicExtrac
 
 export function isSuggestionFeedbackEvent(event: ContextEvent): event is SuggestionFeedbackEvent {
   return event.type === 'suggestion.feedback';
+}
+
+export function isBlockerSignalEvent(event: ContextEvent): event is BlockerSignalEvent {
+  return event.type === 'blocker.signal';
+}
+
+export function isDecisionRequestEvent(event: ContextEvent): event is DecisionRequestEvent {
+  return event.type === 'decision.requested';
 }

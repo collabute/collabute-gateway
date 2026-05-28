@@ -6,7 +6,7 @@ import {
   TaskContext,
   TopicContext,
 } from './graph-rag.service';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService } from '../graph-db.service';
 
 export interface AgentContextRequest {
   userId: string;
@@ -41,7 +41,7 @@ export class AgentContextService {
 
   constructor(
     private readonly graphRAG: GraphRAGService,
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
   ) {}
 
   async assembleContext(request: AgentContextRequest): Promise<AssembledContext> {
@@ -102,12 +102,12 @@ export class AgentContextService {
     meetingId: string,
     organizationId: string,
   ): Promise<MeetingContext[]> {
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       return [];
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
 

@@ -1,7 +1,7 @@
 import { Global, Module, forwardRef } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AiModule } from '@/ai/ai.module';
-import { Neo4jService } from './neo4j.service';
+import { GraphDbService } from './graph-db.service';
 import { ContextPublisherService } from './services/context-publisher.service';
 import { ContextGraphConsumerService } from './services/context-graph-consumer.service';
 import { UserActionService } from './services/user-action.service';
@@ -23,7 +23,7 @@ import { AgentPreferencesModule } from '@/agent-preferences/agent-preferences.mo
   imports: [ScheduleModule.forRoot(), forwardRef(() => AiModule), AgentPreferencesModule],
   controllers: [InternalContextController, BehaviorEventsController],
   providers: [
-    Neo4jService,
+    GraphDbService,
     ContextPublisherService,
     ContextGraphConsumerService,
     UserActionService,
@@ -41,7 +41,7 @@ import { AgentPreferencesModule } from '@/agent-preferences/agent-preferences.mo
     },
   ],
   exports: [
-    Neo4jService,
+    GraphDbService,
     ContextPublisherService,
     UserActionService,
     GraphRAGService,

@@ -10,6 +10,8 @@ import type {
   SuggestionFeedbackEvent,
   FeedbackProcessedEvent,
   RecommendationGeneratedEvent,
+  BlockerSignalEvent,
+  DecisionRequestEvent,
 } from '../interfaces';
 
 const CONTEXT_GRAPH_CHANNEL = 'context-graph-events';
@@ -101,6 +103,22 @@ export class ContextPublisherService {
   async publishRecommendationGenerated(data: RecommendationGeneratedEvent['data']): Promise<void> {
     await this.publish({
       type: 'recommendation.generated',
+      timestamp: new Date().toISOString(),
+      data,
+    });
+  }
+
+  async publishBlockerSignal(data: BlockerSignalEvent['data']): Promise<void> {
+    await this.publish({
+      type: 'blocker.signal',
+      timestamp: new Date().toISOString(),
+      data,
+    });
+  }
+
+  async publishDecisionRequest(data: DecisionRequestEvent['data']): Promise<void> {
+    await this.publish({
+      type: 'decision.requested',
       timestamp: new Date().toISOString(),
       data,
     });

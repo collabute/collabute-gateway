@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService } from '../graph-db.service';
 import { EmbeddingService } from './embedding.service';
 import type { MemoryTier } from '../interfaces';
 
@@ -22,7 +22,7 @@ export class MemoryLifecycleService {
   private readonly logger = new Logger(MemoryLifecycleService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly embedding: EmbeddingService,
   ) {}
 
@@ -39,12 +39,12 @@ export class MemoryLifecycleService {
    */
   @Cron(CronExpression.EVERY_DAY_AT_3AM)
   async cleanupExpiredNodes(): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
       let totalDeleted = 0;
       while (true) {
-        const result = await this.neo4j.runWriteQuery(`
+        const result = await this.graphDb.runWriteQuery(`
           MATCH (n)
           WHERE n.expiresAt IS NOT NULL AND n.expiresAt < datetime()
           WITH n LIMIT 500
@@ -71,10 +71,10 @@ export class MemoryLifecycleService {
    * Called when USED_CONTEXT relationship is created.
    */
   async promoteToLongTerm(nodeId: string): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MATCH (n {id: $nodeId})
         WHERE n.memoryTier = 'short'
@@ -99,10 +99,10 @@ export class MemoryLifecycleService {
    */
   @Cron(CronExpression.EVERY_WEEK)
   async recalculateTopicWeights(): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      await this.neo4j.runWriteQuery(`
+      await this.graphDb.runWriteQuery(`
         MATCH (t:Topic)<-[:DISCUSSED]-(m:Meeting)
         WITH t, count(m) AS mentions
         WITH t, mentions,
@@ -132,10 +132,10 @@ export class MemoryLifecycleService {
    */
   @Cron(CronExpression.EVERY_DAY_AT_2AM)
   async normalizeAliasesAndDedupeEntities(): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
@@ -152,7 +152,7 @@ export class MemoryLifecycleService {
         `,
       );
 
-      const dedupeResult = await this.neo4j.runWriteQuery(
+      const dedupeResult = await this.graphDb.runWriteQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
@@ -191,10 +191,10 @@ export class MemoryLifecycleService {
    */
   @Cron(CronExpression.EVERY_DAY_AT_1AM)
   async backfillRequiredMetadata(): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      const result = await this.neo4j.runWriteQuery(
+      const result = await this.graphDb.runWriteQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Task','Feedback','Outcome'])
@@ -221,10 +221,10 @@ export class MemoryLifecycleService {
    */
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
   async applyStaleNodeDecay(): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
 
     try {
-      const decayResult = await this.neo4j.runWriteQuery(
+      const decayResult = await this.graphDb.runWriteQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
@@ -241,7 +241,7 @@ export class MemoryLifecycleService {
         `,
       );
 
-      const archiveResult = await this.neo4j.runWriteQuery(
+      const archiveResult = await this.graphDb.runWriteQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
@@ -271,14 +271,14 @@ export class MemoryLifecycleService {
    */
   @Cron(CronExpression.EVERY_6_HOURS)
   async refreshEmbeddingsForChangedNodes(): Promise<void> {
-    if (!this.neo4j.isAvailable()) return;
+    if (!this.graphDb.isAvailable()) return;
     if (!this.embedding.isAvailable()) {
       this.logger.warn('Embedding refresh skipped: embedding service unavailable');
       return;
     }
 
     try {
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
@@ -318,7 +318,7 @@ export class MemoryLifecycleService {
           const embedding = embeddings[idx];
           if (!embedding) continue;
 
-          await this.neo4j.runWriteQuery(
+          await this.graphDb.runWriteQuery(
             `
             MATCH (n {id: $id})
             SET n.embedding = $embedding,

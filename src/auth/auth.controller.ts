@@ -1,9 +1,24 @@
-import { Controller, Get, Post, Body, Inject, Req, Res, Logger, HttpStatus } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpStatus,
+  Inject,
+  Logger,
+  Patch,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { WorkOS } from '@workos-inc/node';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { z } from 'zod';
 import { ConfigService } from '@/config/config.service';
 import { Public } from '@/common/decorators/public.decorator';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { resolveBriefingProfile } from '@/common/briefing-profiles';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   organization,
@@ -19,6 +34,7 @@ import {
   SESSION_VALIDATOR,
   type ISessionValidator,
 } from '@/session/interfaces/session-validator.interface';
+import type { RequestUser } from '@/session/types';
 
 interface LoginStatePayload {
   return_to?: string;
@@ -55,6 +71,21 @@ interface ClientFlowConfig {
   scheme: string;
 }
 
+interface SessionUserInfoPayload {
+  id: string;
+  email: string;
+  name: string | null;
+  organizationId: string | null;
+  organizationName: string | null;
+  needsOnboarding: boolean;
+  needsPersonalOnboarding: boolean;
+  role: string | null;
+  jobTitle: string | null;
+  briefingProfile: ReturnType<typeof resolveBriefingProfile>;
+  timezone: string | null;
+  plan?: string | null;
+}
+
 const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
   desktop: {
     callbackPath: '/api/auth/desktop/callback',
@@ -67,6 +98,10 @@ const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
     scheme: 'collabute-mobile',
   },
 };
+
+const updateTimezoneSchema = z.object({
+  timezone: z.string().min(1).max(80),
+});
 
 @Controller('api/auth')
 export class AuthController {
@@ -158,68 +193,19 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
-      if (organizationId) {
-        try {
-          await this.jitProvisioning.provisionUser(
-            user.id,
-            userInfo.email,
-            userInfo.name,
-            userInfo.image,
-            organizationId,
-          );
-        } catch (jitError) {
-          this.logger.warn('JIT provisioning failed in session check:', jitError);
-        }
-      }
-
-      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
-        payload.sub,
+      const sessionUserInfo = await this.buildSessionUserInfo({
+        workosUserId: user.id,
+        email: user.email,
+        name: userName,
+        image: userInfo.image,
         organizationId,
-        userInfo,
-      );
-
-      // Fetch user's role in their organization
-      let userRole: string | null = null;
-      if (organizationId) {
-        try {
-          const [memberRecord] = await this.drizzle.db
-            .select({ role: member.role })
-            .from(member)
-            .where(and(eq(member.organizationId, organizationId), eq(member.userId, user.id)))
-            .limit(1);
-          userRole = memberRecord?.role ?? null;
-        } catch {
-          // Ignore role fetch errors
-        }
-      }
-
-      // Fetch organization's plan tier
-      let planTier: string | null = null;
-      if (organizationId) {
-        try {
-          const [billingRecord] = await this.drizzle.db
-            .select({ currentTier: organizationBilling.currentTier })
-            .from(organizationBilling)
-            .where(eq(organizationBilling.organizationId, organizationId))
-            .limit(1);
-          planTier = billingRecord?.currentTier ?? null;
-        } catch {
-          // Ignore billing fetch errors
-        }
-      }
+        organizationName,
+        includePlan: true,
+        logContext: 'session check',
+      });
 
       return response.json({
-        user: {
-          id: user.id,
-          email: user.email,
-          name: userName,
-          organizationId,
-          organizationName,
-          needsOnboarding,
-          needsPersonalOnboarding,
-          role: userRole,
-          plan: planTier,
-        },
+        user: sessionUserInfo,
       });
     } catch (error) {
       this.logger.error('Session validation error:', error);
@@ -228,6 +214,27 @@ export class AuthController {
         message: 'Token validation failed',
       });
     }
+  }
+
+  @Patch('timezone')
+  async updateTimezone(@CurrentUser() user: RequestUser, @Body() body: { timezone?: string }) {
+    const parsed = updateTimezoneSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: parsed.data.timezone }).format(new Date());
+    } catch {
+      throw new BadRequestException('Invalid timezone');
+    }
+
+    await this.drizzle.db
+      .update(userTable)
+      .set({ timezone: parsed.data.timezone })
+      .where(eq(userTable.id, user.id));
+
+    return { success: true, timezone: parsed.data.timezone };
   }
 
   @Get('session/refresh')
@@ -512,35 +519,15 @@ export class AuthController {
         image: null,
       };
 
-      if (organizationId) {
-        try {
-          await this.jitProvisioning.provisionUser(
-            tokenData.user.id,
-            userProfile.email,
-            userProfile.name,
-            userProfile.image,
-            organizationId,
-          );
-        } catch (jitError) {
-          this.logger.warn('JIT provisioning failed in desktop callback:', jitError);
-        }
-      }
-
-      const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
-        tokenData.user.id,
-        organizationId,
-        userProfile,
-      );
-
-      const sessionUserInfo = {
-        id: tokenData.user.id,
+      const sessionUserInfo = await this.buildSessionUserInfo({
+        workosUserId: tokenData.user.id,
         email: tokenData.user.email,
         name: userName,
+        image: userProfile.image,
         organizationId,
         organizationName,
-        needsOnboarding,
-        needsPersonalOnboarding,
-      };
+        logContext: `${client} callback`,
+      });
 
       const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
@@ -592,7 +579,7 @@ export class AuthController {
       }
 
       this.logger.log(
-        `Auth success (${client}): ${sessionUserInfo.email}, hasRefreshToken: ${!!tokenData.refresh_token}, needsOnboarding: ${needsOnboarding}`,
+        `Auth success (${client}): ${sessionUserInfo.email}, hasRefreshToken: ${!!tokenData.refresh_token}, needsOnboarding: ${sessionUserInfo.needsOnboarding}`,
       );
       return response.redirect(successUrl);
     } catch (err) {
@@ -766,6 +753,111 @@ export class AuthController {
     return { needsOnboarding, needsPersonalOnboarding };
   }
 
+  private async buildSessionUserInfo(input: {
+    workosUserId: string;
+    email: string;
+    name: string | null;
+    image: string | null;
+    organizationId: string | null;
+    organizationName: string | null;
+    includePlan?: boolean;
+    logContext: string;
+  }): Promise<SessionUserInfoPayload> {
+    let resolvedUserId = input.workosUserId;
+    const userInfo = {
+      email: input.email,
+      name: input.name,
+      image: input.image,
+    };
+
+    if (input.organizationId) {
+      try {
+        const provisioned = await this.jitProvisioning.provisionUser(
+          input.workosUserId,
+          input.email,
+          input.name,
+          input.image,
+          input.organizationId,
+        );
+        resolvedUserId = provisioned.id;
+      } catch (jitError) {
+        this.logger.warn(`JIT provisioning failed in ${input.logContext}:`, jitError);
+        try {
+          const resolved = await this.jitProvisioning.resolveUserId(input.workosUserId);
+          if (resolved) resolvedUserId = resolved;
+        } catch {
+          // Keep the WorkOS id fallback.
+        }
+      }
+    } else {
+      try {
+        const resolved = await this.jitProvisioning.resolveUserId(input.workosUserId);
+        if (resolved) resolvedUserId = resolved;
+      } catch {
+        // Keep the WorkOS id fallback.
+      }
+    }
+
+    const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+      resolvedUserId,
+      input.organizationId,
+      userInfo,
+    );
+
+    let userRole: string | null = null;
+    let userTimezone: string | null = null;
+    let userJobTitle: string | null = null;
+    if (input.organizationId) {
+      try {
+        const [memberRecord] = await this.drizzle.db
+          .select({ role: member.role, timezone: userTable.timezone, jobTitle: userTable.jobTitle })
+          .from(member)
+          .innerJoin(userTable, eq(userTable.id, member.userId))
+          .where(
+            and(eq(member.organizationId, input.organizationId), eq(member.userId, resolvedUserId)),
+          )
+          .limit(1);
+        userRole = memberRecord?.role ?? null;
+        userTimezone = memberRecord?.timezone ?? null;
+        userJobTitle = memberRecord?.jobTitle ?? null;
+      } catch {
+        // Ignore role/profile fetch errors.
+      }
+    }
+
+    let planTier: string | null | undefined;
+    if (input.includePlan && input.organizationId) {
+      try {
+        const [billingRecord] = await this.drizzle.db
+          .select({ currentTier: organizationBilling.currentTier })
+          .from(organizationBilling)
+          .where(eq(organizationBilling.organizationId, input.organizationId))
+          .limit(1);
+        planTier = billingRecord?.currentTier ?? null;
+      } catch {
+        planTier = null;
+      }
+    }
+
+    return {
+      id: resolvedUserId,
+      email: input.email,
+      name: input.name,
+      organizationId: input.organizationId,
+      organizationName: input.organizationName,
+      needsOnboarding,
+      needsPersonalOnboarding,
+      role: userRole,
+      jobTitle: userJobTitle,
+      briefingProfile: resolveBriefingProfile({
+        jobTitle: userJobTitle,
+        membershipRole: userRole,
+      }),
+      timezone: userTimezone,
+      ...(input.includePlan ? { plan: planTier ?? null } : {}),
+    };
+  }
+
   @Post('mobile/exchange')
   @Public()
   async exchangeMobileCode(
@@ -933,15 +1025,44 @@ export class AuthController {
 
       this.logger.log(`Token refreshed: ${tokenData.user.email}`);
 
+      const userName =
+        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+      const userProfile = {
+        email: tokenData.user.email,
+        name: userName,
+        image: null,
+      };
+      let organizationId: string | null = null;
+      let organizationName: string | null = null;
+
+      try {
+        const memberships = await this.workos.userManagement.listOrganizationMemberships({
+          userId: tokenData.user.id,
+          statuses: ['active'],
+        });
+        const allMemberships = await memberships.autoPagination();
+        if (allMemberships.length >= 1) {
+          organizationId = allMemberships[0].organizationId;
+          organizationName = allMemberships[0].organizationName;
+        }
+      } catch (membershipError) {
+        this.logger.warn('Could not fetch organization memberships during token refresh:', membershipError);
+      }
+
+      const sessionUserInfo = await this.buildSessionUserInfo({
+        workosUserId: tokenData.user.id,
+        email: tokenData.user.email,
+        name: userName,
+        image: userProfile.image,
+        organizationId,
+        organizationName,
+        logContext: 'token refresh',
+      });
+
       return response.json({
         token: tokenData.access_token,
         refreshToken: tokenData.refresh_token,
-        user: {
-          id: tokenData.user.id,
-          email: tokenData.user.email,
-          name:
-            [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null,
-        },
+        user: sessionUserInfo,
       });
     } catch (error) {
       this.logger.error('Token refresh error:', error);

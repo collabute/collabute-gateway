@@ -6,7 +6,7 @@ import { FeedbackAiService } from '@/ai/feedback-ai.service';
 import { FileStorageService } from '@/storage/file-storage.service';
 import { InngestService } from '@/inngest/inngest.service';
 import { ContextPublisherService } from '@/context-graph/services/context-publisher.service';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import type {
   UploadFeedbackInput,
   SyncFeedbackInput,
@@ -26,7 +26,7 @@ export class FeedbackService {
     private readonly fileStorage: FileStorageService,
     private readonly inngest: InngestService,
     private readonly contextPublisher: ContextPublisherService,
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
   ) {}
 
   /**
@@ -462,7 +462,7 @@ export class FeedbackService {
 
     const limit = options.limit ?? 20;
 
-    if (!this.neo4j.isAvailable()) {
+    if (!this.graphDb.isAvailable()) {
       this.logger.warn('Context graph not available, falling back to text search');
       return this.listFeedback({
         organizationId,
@@ -477,9 +477,9 @@ export class FeedbackService {
     try {
       const k = Math.min(limit * 2, 40);
       const sourceTypeFilter = options.sourceType != null ? ' AND f.sourceType = $sourceType' : '';
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
-        ${this.neo4j.vectorSearchClause('feedback_embedding', 'f', 'score')}
+        ${this.graphDb.vectorSearchClause('feedback_embedding', 'f', 'score')}
         WHERE f.organizationId = $orgId${sourceTypeFilter}
         RETURN f.id AS id
         ORDER BY score DESC

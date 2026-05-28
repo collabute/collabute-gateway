@@ -1,14 +1,17 @@
 import { Module } from '@nestjs/common';
 import { AiModule } from '@/ai/ai.module';
+import { ConfigModule } from '@/config/config.module';
 import { InsightEngineController } from './insight-engine.controller';
 import { DecisionTrackerService } from './services/decision-tracker.service';
 import { TopicIntelligenceService } from './services/topic-intelligence.service';
 import { DigestGeneratorService } from './services/digest-generator.service';
 import { TeamInsightsService } from './services/team-insights.service';
 import { MemoryAnalyticsService } from './services/memory-analytics.service';
+import { MorningBriefingService } from './services/morning-briefing.service';
+import { ProactiveDeckService } from './services/proactive-deck.service';
 
 @Module({
-  imports: [AiModule],
+  imports: [ConfigModule, AiModule],
   controllers: [InsightEngineController],
   providers: [
     DecisionTrackerService,
@@ -16,6 +19,8 @@ import { MemoryAnalyticsService } from './services/memory-analytics.service';
     DigestGeneratorService,
     TeamInsightsService,
     MemoryAnalyticsService,
+    MorningBriefingService,
+    ProactiveDeckService,
   ],
   exports: [
     DecisionTrackerService,
@@ -23,6 +28,8 @@ import { MemoryAnalyticsService } from './services/memory-analytics.service';
     DigestGeneratorService,
     TeamInsightsService,
     MemoryAnalyticsService,
+    MorningBriefingService,
+    ProactiveDeckService,
   ],
 })
 export class InsightEngineModule {}

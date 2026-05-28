@@ -137,9 +137,9 @@ export class PosthogMcpController {
     }
   }
 
-  private userRole(user: RequestUser): 'member' | 'admin' | 'owner' {
+  private userRole(user: RequestUser): 'member' | 'pm' | 'admin' | 'owner' {
     const role = user.membership?.role;
-    return role === 'owner' || role === 'admin' ? role : 'member';
+    return role === 'owner' || role === 'admin' || role === 'pm' ? role : 'member';
   }
 
   private describeError(error: unknown): string {

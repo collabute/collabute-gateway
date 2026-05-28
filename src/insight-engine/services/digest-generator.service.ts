@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Neo4jService } from '@/context-graph/neo4j.service';
+import { GraphDbService } from '@/context-graph/graph-db.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { DecisionTrackerService } from './decision-tracker.service';
 import { TopicIntelligenceService } from './topic-intelligence.service';
@@ -10,7 +10,7 @@ export class DigestGeneratorService {
   private readonly logger = new Logger(DigestGeneratorService.name);
 
   constructor(
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly drizzle: DrizzleService,
     private readonly decisionTracker: DecisionTrackerService,
     private readonly topicIntelligence: TopicIntelligenceService,
@@ -21,14 +21,14 @@ export class DigestGeneratorService {
     organizationId: string,
     daysBack = 7,
   ): Promise<PersonalDigest | null> {
-    if (!this.neo4j.isAvailable()) return null;
+    if (!this.graphDb.isAvailable()) return null;
 
     try {
       const periodEnd = new Date().toISOString();
       const periodStart = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString();
 
       // Fetch weekly activity from context graph.
-      const result = await this.neo4j.runQuery(
+      const result = await this.graphDb.runQuery(
         `
         MATCH (u:User {id: $userId})
 

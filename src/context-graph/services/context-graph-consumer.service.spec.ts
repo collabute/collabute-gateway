@@ -7,7 +7,7 @@ describe('ContextGraphConsumerService', () => {
       subscribe: jest.fn(),
       unsubscribe: jest.fn(),
     };
-    const neo4j = {
+    const graphDb = {
       runWriteQuery: jest.fn(async () => ({})),
       isAvailable: jest.fn(() => true),
     };
@@ -18,16 +18,16 @@ describe('ContextGraphConsumerService', () => {
 
     const service = new ContextGraphConsumerService(
       redis as never,
-      neo4j as never,
+      graphDb as never,
       memoryLifecycle as never,
       orgContext as never,
     );
 
-    return { service, redis, neo4j, orgContext };
+    return { service, redis, graphDb, orgContext };
   }
 
   it('persists speakerId and creates a SPOKE edge for attributed transcript segments', async () => {
-    const { service, neo4j, orgContext } = createService();
+    const { service, graphDb, orgContext } = createService();
 
     await (service as any).handleMeetingCompleted({
       type: 'meeting.completed',
@@ -52,9 +52,9 @@ describe('ContextGraphConsumerService', () => {
       },
     });
 
-    expect(neo4j.runWriteQuery).toHaveBeenCalledTimes(4);
+    expect(graphDb.runWriteQuery).toHaveBeenCalledTimes(4);
 
-    const segmentCall = (neo4j.runWriteQuery as jest.Mock).mock.calls.slice(-1)[0];
+    const segmentCall = (graphDb.runWriteQuery as jest.Mock).mock.calls.slice(-1)[0];
     const segmentQuery = segmentCall[0] as string;
     const segmentParams = segmentCall[1] as {
       meetingId: string;
@@ -69,7 +69,7 @@ describe('ContextGraphConsumerService', () => {
   });
 
   it('keeps transcript segments backward compatible when speakerId is absent', async () => {
-    const { service, neo4j } = createService();
+    const { service, graphDb } = createService();
 
     await (service as any).handleMeetingCompleted({
       type: 'meeting.completed',
@@ -93,9 +93,9 @@ describe('ContextGraphConsumerService', () => {
       },
     });
 
-    expect(neo4j.runWriteQuery).toHaveBeenCalledTimes(2);
+    expect(graphDb.runWriteQuery).toHaveBeenCalledTimes(2);
 
-    const segmentCall = (neo4j.runWriteQuery as jest.Mock).mock.calls.slice(-1)[0];
+    const segmentCall = (graphDb.runWriteQuery as jest.Mock).mock.calls.slice(-1)[0];
     const segmentQuery = segmentCall[0] as string;
     const segmentParams = segmentCall[1] as {
       segments: Array<{ speakerId: string | null }>;

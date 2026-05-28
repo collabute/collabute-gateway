@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { RedisService } from '@/redis/redis.service';
-import { Neo4jService } from '../neo4j.service';
+import { GraphDbService } from '../graph-db.service';
 import { MemoryLifecycleService } from './memory-lifecycle.service';
 import { OrgContextService } from './org-context.service';
 import type {
@@ -11,6 +11,8 @@ import type {
   SuggestionReviewedEvent,
   SuggestionFeedbackEvent,
   FeedbackProcessedEvent,
+  BlockerSignalEvent,
+  DecisionRequestEvent,
   UserActionEvent,
   SlackConversationEvent,
   SlackAgentCompletedEvent,
@@ -30,13 +32,13 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
   constructor(
     private readonly redis: RedisService,
-    private readonly neo4j: Neo4jService,
+    private readonly graphDb: GraphDbService,
     private readonly memoryLifecycle: MemoryLifecycleService,
     private readonly orgContext: OrgContextService,
   ) {}
 
   async onModuleInit(): Promise<void> {
-    if (!this.redis.isAvailable() || !this.neo4j.isAvailable()) {
+    if (!this.redis.isAvailable() || !this.graphDb.isAvailable()) {
       this.logger.warn('Redis or context graph not available - context graph consumer disabled');
       return;
     }
@@ -95,6 +97,12 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         case 'feedback.processed':
           await this.handleFeedbackProcessed(event as FeedbackProcessedEvent);
           break;
+        case 'blocker.signal':
+          await this.handleBlockerSignal(event as BlockerSignalEvent);
+          break;
+        case 'decision.requested':
+          await this.handleDecisionRequest(event as DecisionRequestEvent);
+          break;
         default: {
           const unknownEvent = event as { type: string };
           this.logger.debug(`Unhandled event type: ${unknownEvent.type}`);
@@ -103,6 +111,139 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     } catch (error) {
       this.logger.error(`Failed to process event ${(event as { type: string }).type}`, error);
     }
+  }
+
+  private async handleBlockerSignal(event: BlockerSignalEvent): Promise<void> {
+    const {
+      id,
+      organizationId,
+      title,
+      description,
+      severity,
+      sourceType,
+      sourceId,
+      detectedBy,
+      evidenceSnippet,
+    } = event.data;
+
+    await this.graphDb.runWriteQuery(
+      `
+      MERGE (b:BlockerSignal {id: $id})
+      SET b.title = $title,
+          b.description = $description,
+          b.severity = $severity,
+          b.status = 'ACTIVE',
+          b.organizationId = $orgId,
+          b.detectedBy = $detectedBy,
+          b.evidenceSnippet = $evidenceSnippet,
+          b.detectedAt = datetime($detectedAt),
+          b.memoryWeight = CASE $severity WHEN 'urgent' THEN 0.95 WHEN 'high' THEN 0.9 WHEN 'medium' THEN 0.75 ELSE 0.6 END,
+          b.memoryTier = 'long',
+          b.expiresAt = datetime() + duration('${LONG_TTL}'),
+          b.updatedAt = datetime()
+
+      WITH b
+      MERGE (o:Organization {id: $orgId})
+      MERGE (b)-[:BELONGS_TO]->(o)
+
+      WITH b
+      OPTIONAL MATCH (source {id: $sourceId})
+      FOREACH (_ IN CASE WHEN source IS NOT NULL THEN [1] ELSE [] END |
+        MERGE (b)-[:BLOCKS {sourceType: $sourceType}]->(source)
+      )
+
+      RETURN b.id
+      `,
+      {
+        id,
+        title,
+        description,
+        severity,
+        orgId: organizationId,
+        detectedBy: detectedBy ?? null,
+        evidenceSnippet: evidenceSnippet ?? null,
+        sourceId,
+        sourceType,
+        detectedAt: event.timestamp,
+      },
+    );
+
+    void this.orgContext.onMeetingCompleted(organizationId);
+    this.logger.log(`Created BlockerSignal node: ${id}`);
+  }
+
+  private async handleDecisionRequest(event: DecisionRequestEvent): Promise<void> {
+    const {
+      id,
+      organizationId,
+      title,
+      question,
+      sourceMeetingId,
+      sourceDecisionId,
+      requestedByUserId,
+      requestedByName,
+      requestedForUserId,
+      requestedForProfile,
+    } = event.data;
+
+    await this.graphDb.runWriteQuery(
+      `
+      MERGE (r:DecisionRequest {id: $id})
+      SET r.title = $title,
+          r.question = $question,
+          r.description = $question,
+          r.status = 'OPEN',
+          r.organizationId = $orgId,
+          r.requestedByName = $requestedByName,
+          r.requestedForUserId = $requestedForUserId,
+          r.requestedForProfile = $requestedForProfile,
+          r.requestedAt = datetime($requestedAt),
+          r.memoryWeight = 0.9,
+          r.memoryTier = 'long',
+          r.expiresAt = datetime() + duration('${LONG_TTL}'),
+          r.updatedAt = datetime()
+
+      WITH r
+      MERGE (o:Organization {id: $orgId})
+      MERGE (r)-[:BELONGS_TO]->(o)
+
+      WITH r
+      OPTIONAL MATCH (m:Meeting {id: $sourceMeetingId})
+      FOREACH (_ IN CASE WHEN m IS NOT NULL THEN [1] ELSE [] END |
+        MERGE (r)-[:RAISED_IN]->(m)
+      )
+
+      WITH r
+      OPTIONAL MATCH (d:Decision {id: $sourceDecisionId})
+      FOREACH (_ IN CASE WHEN d IS NOT NULL THEN [1] ELSE [] END |
+        MERGE (r)-[:REQUESTS_RESPONSE_FOR]->(d)
+      )
+
+      WITH r
+      FOREACH (_ IN CASE WHEN $requestedByUserId IS NULL THEN [] ELSE [1] END |
+        MERGE (u:User {id: $requestedByUserId})
+        MERGE (u)-[:REQUESTED]->(r)
+      )
+
+      RETURN r.id
+      `,
+      {
+        id,
+        title,
+        question,
+        orgId: organizationId,
+        requestedByName: requestedByName ?? null,
+        sourceMeetingId: sourceMeetingId ?? null,
+        sourceDecisionId: sourceDecisionId ?? null,
+        requestedByUserId: requestedByUserId ?? null,
+        requestedForUserId: requestedForUserId ?? null,
+        requestedForProfile: requestedForProfile ?? null,
+        requestedAt: event.timestamp,
+      },
+    );
+
+    void this.orgContext.onDecisionExtracted(organizationId);
+    this.logger.log(`Created DecisionRequest node: ${id}`);
   }
 
   private async handleMeetingCompleted(event: MeetingCompletedEvent): Promise<void> {
@@ -121,7 +262,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // Default weight 0.5 (moderate), will be updated by quality analysis
     const { weight, tier, ttl } = this.meetingMemoryDefaults();
 
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       MERGE (m:Meeting {id: $meetingId})
       SET m.title = $title,
@@ -159,7 +300,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // Add participants
     if (participantIds?.length) {
       for (const participantId of participantIds) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (m:Meeting {id: $meetingId})
           MERGE (u:User {id: $userId})
@@ -173,7 +314,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // Add transcript segments with memory weights
     if (transcriptSegments?.length) {
       const segmentBatch = transcriptSegments.slice(0, 50);
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MATCH (m:Meeting {id: $meetingId})
         UNWIND $segments AS seg
@@ -236,7 +377,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     const tier = weight >= 0.6 ? 'long' : 'short';
     const ttl = tier === 'long' ? LONG_TTL : SHORT_TTL;
 
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       MERGE (d:Decision {id: $decisionId})
       SET d.title = $title,
@@ -283,7 +424,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     );
 
     if (madeByUserId) {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MATCH (d:Decision {id: $decisionId})
         MERGE (u:User {id: $madeBy})
@@ -295,7 +436,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
     if (agreedByUserIds?.length) {
       for (const userId of agreedByUserIds) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (d:Decision {id: $decisionId})
           MERGE (u:User {id: $userId})
@@ -308,7 +449,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
     if (topicIds?.length) {
       for (const topicId of topicIds) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (d:Decision {id: $decisionId})
           MERGE (t:Topic {id: $topicId})
@@ -340,7 +481,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     } = event.data;
 
     // AITrace: always short-term (operational data)
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       MERGE (t:AITrace {id: $traceId})
       SET t.traceType = 'chat',
@@ -386,7 +527,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // ToolCall nodes: always short-term
     if (toolCalls?.length) {
       for (const tc of toolCalls) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (t:AITrace {id: $traceId})
           CREATE (tc:ToolCall {
@@ -419,7 +560,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // Link to context sources + promote referenced nodes
     if (contextSources?.length) {
       for (const source of contextSources) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (t:AITrace {id: $traceId})
           OPTIONAL MATCH (n {id: $sourceId})
@@ -459,7 +600,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     } = event.data;
 
     // Outcome nodes: always long-term (feedback is valuable)
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       CREATE (o:Outcome {
         id: $suggestionId + '_outcome',
@@ -507,7 +648,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     );
 
     if (sourceMeetingId) {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MATCH (o:Outcome {id: $outcomeId})
         MATCH (m:Meeting {id: $meetingId})
@@ -521,7 +662,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     }
 
     if (createdExternalTaskId && action === 'approved') {
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MATCH (o:Outcome {id: $outcomeId})
         MERGE (t:Task {externalId: $externalId})
@@ -547,7 +688,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       );
 
       if (assigneeUserId) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (t:Task {externalId: $externalId})
           MERGE (u:User {id: $assigneeId})
@@ -575,7 +716,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     const tier = weight >= 0.6 ? 'long' : 'short';
     const ttl = tier === 'long' ? LONG_TTL : SHORT_TTL;
 
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       CREATE (a:Action {
         id: $actionId,
@@ -628,7 +769,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
   private async handleSlackConversation(event: SlackConversationEvent): Promise<void> {
     const { conversationId, organizationId, channelId, threadTs, userId, channelType } = event.data;
 
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       MERGE (c:Conversation {id: $conversationId})
       SET c.type = 'slack',
@@ -682,7 +823,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     } = event.data;
 
     // AITrace: always short-term
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       MERGE (t:AITrace {id: $traceId})
       SET t.traceType = 'slack_agent',
@@ -735,7 +876,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     // ToolCall nodes: always short-term
     if (toolCalls?.length) {
       for (const tc of toolCalls) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (t:AITrace {id: $traceId})
           CREATE (tc:ToolCall {
@@ -767,7 +908,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
     if (contextSources?.length) {
       for (const source of contextSources) {
-        await this.neo4j.runWriteQuery(
+        await this.graphDb.runWriteQuery(
           `
           MATCH (t:AITrace {id: $traceId})
           OPTIONAL MATCH (n {id: $sourceId})
@@ -794,7 +935,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
 
     for (const topic of topics) {
       // Topic weight starts at 0.5, recalculated by MemoryLifecycleService based on frequency
-      await this.neo4j.runWriteQuery(
+      await this.graphDb.runWriteQuery(
         `
         MERGE (t:Topic {id: $topicId})
         SET t.name = $name,
@@ -839,7 +980,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
   private async handleSuggestionFeedback(event: SuggestionFeedbackEvent): Promise<void> {
     const { suggestionId, organizationId, userId, action, ruleId, suggestionType } = event.data;
 
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       CREATE (o:Outcome {
         id: $suggestionId + '_feedback',
@@ -892,7 +1033,7 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       return;
     }
 
-    await this.neo4j.runWriteQuery(
+    await this.graphDb.runWriteQuery(
       `
       MERGE (f:Feedback {id: $feedbackId})
       SET f.organizationId = $orgId,

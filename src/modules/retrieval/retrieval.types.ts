@@ -18,7 +18,6 @@ export type RetrievalItemType =
 
 export type RetrievalItemSource =
   | 'graph_memory'
-  | 'neo4j_memory'
   | 'meeting_transcript'
   | 'task_service'
   | 'feedback_store';
@@ -191,6 +190,5 @@ export const RETRIEVAL_ERROR_CODES = {
   RETRIEVAL_MEETING_NOT_FOUND: 'RETRIEVAL_MEETING_NOT_FOUND',
   RETRIEVAL_EXPANSION_TIMEOUT: 'RETRIEVAL_EXPANSION_TIMEOUT',
   RETRIEVAL_GRAPH_QUERY_FAILED: 'RETRIEVAL_GRAPH_QUERY_FAILED',
-  RETRIEVAL_NEO4J_QUERY_FAILED: 'RETRIEVAL_NEO4J_QUERY_FAILED',
   RETRIEVAL_RERANK_FAILED: 'RETRIEVAL_RERANK_FAILED',
 } as const;

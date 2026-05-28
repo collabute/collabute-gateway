@@ -20,19 +20,57 @@ All services are located in `/Users/behroozshahabedin/Documents/builds/`:
 
 **IMPORTANT: This service (gateway) is the single source of truth for database schema.**
 
+All Collabute services (meeting, task, communication, desktop) share one PostgreSQL database. Only this repo creates and applies migration SQL.
+
+### Production / staging / DEV — migrations are automatic
+
+Railway runs migrations on **every gateway deploy** — no manual step:
+
+```json
+// railway.json
+"preDeployCommand": "bun run migrate:deploy"
+```
+
+That executes [`scripts/migrate.ts`](scripts/migrate.ts), which:
+
+1. Acquires a Postgres advisory lock (safe with multiple instances)
+2. Runs preflight checks ([`scripts/check-migrations-against-db.ts`](scripts/check-migrations-against-db.ts))
+3. Applies pending files in `./drizzle` via Drizzle migrator
+4. Runs postflight checks that new migrations were recorded
+
+**Agents must NOT:**
+
+- Tell users to run `bun run migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal deploy/merge step
+- Put "run migrations manually before merge" in PR checklists, ship plans, or agent todos
+- Suggest SSH + SQL unless **debugging a failed preDeploy** with the user
+
+If a deploy fails at preDeploy, inspect **Railway deploy logs** for `scripts/migrate.ts` output.
+
 ### Rules
 
-1. **All schema changes happen here** - Edit files in `src/database/schema/`
-2. **All migrations run from here** - Use `bun drizzle-kit push` or `bun drizzle-kit generate`
-3. **Other services copy schema** - They maintain their own schema files but NEVER run migrations
-4. **Shared database** - All services connect to the same PostgreSQL database (`collabute`)
+1. **All schema changes happen here** — Edit files in `src/database/schema/`
+2. **Generate versioned migrations** — `bun run db:generate` (includes idempotent SQL post-process)
+3. **Other services copy schema only** — They maintain schema files for types/ORM but **NEVER** run migrations
+4. **Shared database** — All services connect to the same PostgreSQL (`collabute`)
 
-### Adding New Tables
+### Adding or changing tables (agent workflow)
 
-1. Create or edit schema file in `src/database/schema/`
-2. Export from `src/database/schema/index.ts`
-3. Run `bun drizzle-kit push` to apply changes
-4. Copy the schema file to other services that need it (meeting-service, task-service, etc.)
+1. Edit schema in `src/database/schema/` and export from `index.ts`
+2. Run `bun run db:generate` — commit new SQL under `drizzle/` and journal updates
+3. Copy changed schema files to services that need them (task-service, meeting-service, etc.)
+4. **Deploy gateway** — Railway preDeploy applies migrations automatically
+5. Deploy other services that depend on new columns (after gateway deploy succeeds)
+
+### Local development only
+
+| Command | Use |
+|---------|-----|
+| `bun run db:generate` | Generate migration SQL from schema diff |
+| `bun drizzle-kit push` | Fast local schema sync — **not** production path |
+| `bun drizzle-kit studio` | Inspect DB |
+| `docker compose -f docker-compose.local.yml up` | Local stack; `db-migrate` runs `scripts/migrate.ts` |
+
+Optional debugging (not a deploy step): [`scripts/debug/migration-state-queries.sql`](scripts/debug/migration-state-queries.sql)
 
 ### Schema Files
 
@@ -63,9 +101,9 @@ src/database/schema/
 ## Common Commands
 
 ```bash
-bun install          # Install dependencies
-bun run dev          # Start development server
-bun run build        # Build for production
-bun drizzle-kit push # Push schema changes to database
+bun install            # Install dependencies
+bun run dev            # Start development server
+bun run build          # Build for production
+bun run db:generate    # Generate migration SQL from schema changes
 bun drizzle-kit studio # Open Drizzle Studio
 ```
