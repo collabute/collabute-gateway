@@ -7,7 +7,7 @@
  *   TARGET_URI=bolt://... TARGET_USER=... TARGET_PASSWORD=... \
  *   bun run infra/aws/memgraph/migrate-graph.ts
  *
- * For Railway PROD: enable TCP proxy on GraphDB service, then use the public proxy URL as SOURCE_URI.
+ * Copy between any two Bolt endpoints (e.g. AWS dev → AWS prod).
  */
 import neo4j, { type Driver, type Integer } from 'neo4j-driver';
 

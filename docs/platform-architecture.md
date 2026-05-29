@@ -1002,9 +1002,9 @@ CREATE INDEX trace_org IF NOT EXISTS FOR (t:AITrace) ON (t.organizationId);
 
 | Service | File | Purpose |
 |---------|------|---------|
-| `Neo4jService` | `src/context-graph/neo4j.service.ts` | Driver wrapper, connection pooling |
+| `GraphDbService` | `src/context-graph/graph-db.service.ts` | Memgraph driver wrapper, connection pooling |
 | `ContextPublisherService` | `src/context-graph/services/context-publisher.service.ts` | Publish events to Redis |
-| `ContextGraphConsumerService` | `src/context-graph/services/context-graph-consumer.service.ts` | Subscribe to Redis, write to Neo4j |
+| `ContextGraphConsumerService` | `src/context-graph/services/context-graph-consumer.service.ts` | Subscribe to Redis, write to Memgraph |
 | `GraphRAGService` | `src/context-graph/services/graph-rag.service.ts` | Hybrid vector + graph retrieval |
 | `AgentContextService` | `src/context-graph/services/agent-context.service.ts` | Assemble context for AI |
 | `UserActionService` | `src/context-graph/services/user-action.service.ts` | Track user actions |
@@ -1096,10 +1096,10 @@ const context = await graphRAGService.retrieveContext({
 ### Environment Variables
 
 ```env
-# Neo4j Aura (managed cloud)
-NEO4J_URI=neo4j+s://xxx.databases.neo4j.io
-NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=xxx
+# Memgraph on AWS (Bolt protocol; uses neo4j-driver npm package)
+GRAPH_DB_URI=bolt://100.56.133.25:7687
+GRAPH_DB_USERNAME=gateway
+GRAPH_DB_PASSWORD=xxx
 ```
 
 ### Decision Extraction
@@ -1125,13 +1125,13 @@ type DecisionType = 'technical' | 'process' | 'resource' | 'strategic';
 2. AI extracts decisions → publishes decision.extracted events
 3. Meeting processor → publishes meeting.completed event
 4. Chat interaction → publishes chat.completed event
-5. Gateway consumer → writes all events to Neo4j
+5. Gateway consumer → writes all events to Memgraph
 6. GraphRAG → retrieves relevant context for future chats
 ```
 
 ### Graceful Degradation
 
 All context graph services are optional:
-- If `NEO4J_URI` not set → Neo4j features disabled
+- If `GRAPH_DB_URI` not set → context graph features disabled
 - If `REDIS_URL` not set → Redis pub/sub disabled
 - Chat and meetings continue to work without context graph

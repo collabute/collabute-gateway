@@ -24,6 +24,7 @@ describe('GoogleOAuthService', () => {
         'https://www.googleapis.com/auth/calendar.events.readonly',
         'https://www.googleapis.com/auth/userinfo.email',
         'https://www.googleapis.com/auth/contacts.readonly',
+        'https://www.googleapis.com/auth/contacts.other.readonly',
       ].join(' '),
     );
     expect(scope).not.toContain('gmail');
@@ -67,7 +68,18 @@ describe('GoogleOAuthService', () => {
   });
 
   it('recovers missing email from Google and persists it during status check', async () => {
-    const limitMock = jest.fn().mockResolvedValue([{ email: null, expiresAt: new Date(Date.now() + 3600000) }]);
+    const limitMock = jest.fn().mockResolvedValue([
+      {
+        email: null,
+        expiresAt: new Date(Date.now() + 3600000),
+        scopes: [
+          'https://www.googleapis.com/auth/calendar.events.readonly',
+          'https://www.googleapis.com/auth/userinfo.email',
+          'https://www.googleapis.com/auth/contacts.readonly',
+          'https://www.googleapis.com/auth/contacts.other.readonly',
+        ].join(' '),
+      },
+    ]);
     const whereMock = jest.fn().mockReturnValue({ limit: limitMock });
     const fromMock = jest.fn().mockReturnValue({ where: whereMock });
     const selectMock = jest.fn().mockReturnValue({ from: fromMock });
@@ -91,10 +103,38 @@ describe('GoogleOAuthService', () => {
     await expect(service.isConnected('user_123')).resolves.toEqual({
       connected: true,
       email: 'calendar@example.com',
+      needsReauth: false,
     });
 
     expect(updateMock).toHaveBeenCalled();
     expect(updateSetMock).toHaveBeenCalledWith({ email: 'calendar@example.com' });
+  });
+
+  it('flags needsReauth when stored scopes are missing contacts.other.readonly', async () => {
+    const limitMock = jest.fn().mockResolvedValue([
+      {
+        email: 'calendar@example.com',
+        expiresAt: new Date(Date.now() + 3600000),
+        scopes: [
+          'https://www.googleapis.com/auth/calendar.events.readonly',
+          'https://www.googleapis.com/auth/userinfo.email',
+          'https://www.googleapis.com/auth/contacts.readonly',
+        ].join(' '),
+      },
+    ]);
+    const whereMock = jest.fn().mockReturnValue({ limit: limitMock });
+    const fromMock = jest.fn().mockReturnValue({ where: whereMock });
+    const selectMock = jest.fn().mockReturnValue({ from: fromMock });
+    const service = new GoogleOAuthService(
+      { db: { select: selectMock } } as never,
+      configMock as never,
+    );
+
+    await expect(service.isConnected('user_123')).resolves.toEqual({
+      connected: true,
+      email: 'calendar@example.com',
+      needsReauth: true,
+    });
   });
 
   it('activates meeting-service calendar after Google connect', async () => {

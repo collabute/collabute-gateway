@@ -105,4 +105,36 @@ describe('ContextGraphConsumerService', () => {
     expect(segmentQuery).toContain('MERGE (u)-[:SPOKE]->(s)');
     expect(segmentParams.segments[0]).toMatchObject({ speakerId: null });
   });
+
+  it('creates action without null literal properties when targetType and targetId are omitted', async () => {
+    const { service, graphDb } = createService();
+
+    await (service as any).handleUserAction({
+      type: 'user.action',
+      timestamp: new Date().toISOString(),
+      data: {
+        id: 'action-1',
+        userId: 'user-1',
+        organizationId: 'org-1',
+        actionType: 'behavior.navigation.page_view',
+      },
+    });
+
+    expect(graphDb.runWriteQuery).toHaveBeenCalledTimes(1);
+
+    const actionCall = (graphDb.runWriteQuery as jest.Mock).mock.calls[0];
+    const actionQuery = actionCall[0] as string;
+    const actionParams = actionCall[1] as {
+      targetType: string | null;
+      targetId: string | null;
+      metadata: string | null;
+    };
+
+    expect(actionQuery).not.toContain('targetType: $targetType');
+    expect(actionQuery).not.toContain('targetId: $targetId');
+    expect(actionQuery).toContain('FOREACH (_ IN CASE WHEN $targetType IS NOT NULL');
+    expect(actionParams.targetType).toBeNull();
+    expect(actionParams.targetId).toBeNull();
+    expect(actionParams.metadata).toBeNull();
+  });
 });

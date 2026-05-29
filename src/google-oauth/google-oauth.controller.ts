@@ -177,6 +177,7 @@ export class GoogleOAuthController {
     return {
       connected: status.connected,
       email: status.email,
+      needsReauth: status.needsReauth ?? false,
     };
   }
 

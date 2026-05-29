@@ -43,8 +43,21 @@ That executes [`scripts/migrate.ts`](scripts/migrate.ts), which:
 - Tell users to run `bun run migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal deploy/merge step
 - Put "run migrations manually before merge" in PR checklists, ship plans, or agent todos
 - Suggest SSH + SQL unless **debugging a failed preDeploy** with the user
+- **Edit migration SQL after it has been applied** to any environment (DEV, staging, or PROD)
 
 If a deploy fails at preDeploy, inspect **Railway deploy logs** for `scripts/migrate.ts` output.
+
+### Immutable migration files
+
+**Never edit files under `drizzle/` after they have been applied** to an environment. `scripts/check-migrations-against-db.ts` compares each migration file's SHA256 hash to `public.__drizzle_migrations`; changing applied SQL causes **preflight hash drift** and blocks gateway deploys.
+
+If the schema needs to change after a migration shipped:
+
+1. Edit `src/database/schema/` only
+2. Run `bun run db:generate` to create a **new forward migration** (e.g. `0050_...`)
+3. Commit the new SQL + journal entry — do not rewrite `0046_...`, squash into an existing file, or post-process an already-applied migration in place
+
+Exception: editing a migration is only acceptable if it has **never** been applied anywhere (local only, not yet merged/deployed). When in doubt, add a forward migration.
 
 ### Rules
 

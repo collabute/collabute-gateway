@@ -1,6 +1,6 @@
 # Memgraph on AWS (EC2 + EBS)
 
-Persistent Memgraph for Collabute context graph. Railway apps stay on Railway; graph storage moves to AWS.
+Persistent Memgraph for Collabute context graph. Railway apps stay on Railway; graph storage is on AWS EC2.
 
 ## Provision
 
@@ -25,39 +25,49 @@ Wait ~2 minutes after deploy for Docker pull, then:
 ./verify.sh
 ```
 
-## Migrate from Railway PROD
+## Security hardening (Railway ↔ AWS)
 
-Railway GraphDB is private (`*.railway.internal`). Enable **TCP proxy** on the GraphDB service in Railway dashboard, then:
+Memgraph Bolt must **not** stay open to `0.0.0.0/0` in production.
+
+1. Enable **Static Outbound IPs** on `collabute-gateway` (DEV + PROD) in Railway Settings → Networking.
+2. Redeploy gateway after enabling static IPs.
+3. Lock the AWS security group:
 
 ```bash
-cd ../../..  # collabute-gateway root
-SOURCE_URI=bolt://<railway-tcp-proxy-host>:<port> \
-SOURCE_USER=gateway \
-SOURCE_PASSWORD='<railway-prod-password>' \
-TARGET_URI=bolt://<aws-prod-eip>:7687 \
-TARGET_USER=gateway \
-TARGET_PASSWORD="$(aws ssm get-parameter --name /collabute/memgraph/prod/password --with-decryption --query Parameter.Value --output text)" \
-bun run infra/aws/memgraph/migrate-graph.ts
+export MEMGRAPH_OPS_CIDRS="YOUR.VPN.OR.HOME.IP/32"  # optional admin access
+./fetch-railway-egress-ips.sh
+./harden-security-group.sh
 ```
 
-Compare node counts before cutover. Gateway re-runs `initializeSchema()` on connect.
+See [SECURITY.md](./SECURITY.md) for the full runbook.
 
-## Railway cutover (DEV first)
+## Gateway variables (DEV first)
 
 From `.state.json` → `railwayCutover.dev`, set on **collabute-gateway** DEV:
 
 | Variable | Value |
 |----------|-------|
-| `GRAPH_DB_PROVIDER` | `memgraph` |
 | `GRAPH_DB_URI` | `bolt://<dev-eip>:7687` |
 | `GRAPH_DB_USERNAME` | `gateway` |
 | `GRAPH_DB_PASSWORD` | from SSM or `.state.json` |
 
-Redeploy gateway. Repeat for PROD after migration verified.
+Redeploy gateway. Repeat for PROD after verified.
+
+## Copy graph between Bolt endpoints
+
+Use `migrate-graph.ts` to copy nodes/relationships between any two Bolt URIs (e.g. dev → prod on AWS):
+
+```bash
+cd ../../..  # collabute-gateway root
+SOURCE_URI=bolt://... SOURCE_USER=... SOURCE_PASSWORD=... \
+TARGET_URI=bolt://... TARGET_USER=... TARGET_PASSWORD=... \
+bun run infra/aws/memgraph/migrate-graph.ts
+```
+
+Compare node counts before cutover. Gateway re-runs `initializeSchema()` on connect.
 
 ## Notes
 
 - Bootstrap sets `chown 101:101 /data/memgraph` before Docker start — without this, bind-mounted EBS causes Memgraph crash loops.
-- Do **not** use Railway volumes at `/var/lib/memgraph` (vm.max_map_count limit).
-- Restrict security group 7687 to Railway egress IPs when stable (currently open for setup).
+- Restrict security group 7687 to Railway static outbound IPs + ops CIDRs (see `harden-security-group.sh`).
 - S3 backup cron: future work via `collabute-cron`.

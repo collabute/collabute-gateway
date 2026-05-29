@@ -23,6 +23,12 @@ This repo owns the shared PostgreSQL schema for all Collabute services.
 4. Copy affected schema files to other services (task, meeting) for types only.
 5. Deploy gateway — migrations apply automatically.
 
+## Immutable migration files
+
+**Do not edit migration SQL after it has been applied** to any environment. Preflight checks hash each `drizzle/*.sql` file against `public.__drizzle_migrations`; rewriting applied migrations causes deploy failures (hash drift).
+
+Need a schema fix after ship? Edit schema → `bun run db:generate` → commit a **new forward migration** (e.g. `0050_...`). Never rewrite or squash already-applied files.
+
 ## Local development only
 
 - `bun drizzle-kit push` — local/experimental schema sync; **not** the production path.

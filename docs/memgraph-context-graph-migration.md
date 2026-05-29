@@ -1,20 +1,31 @@
 # Memgraph Context Graph
 
-Collabute uses self-hosted Memgraph Community for the context graph. Configure the gateway with `GRAPH_DB_*` variables.
+Collabute uses self-hosted Memgraph for the context graph. **Production and DEV graph storage run on AWS EC2**; the gateway on Railway connects over Bolt using static outbound IPs.
 
-## Required Variables
+## Required Variables (Railway gateway)
 
 ```env
-GRAPH_DB_URI=bolt://memgraph.railway.internal:7687
-GRAPH_DB_USERNAME=
-GRAPH_DB_PASSWORD=
+GRAPH_DB_URI=bolt://<aws-memgraph-elastic-ip>:7687
+GRAPH_DB_USERNAME=gateway
+GRAPH_DB_PASSWORD=<from-ssm-or-state-file>
 ```
 
-## Railway Setup
+See `infra/aws/memgraph/.state.json` for DEV/PROD Elastic IPs after provisioning.
 
-1. Create a service from image `memgraph/memgraph-mage:3.9.0`.
-2. Mount a persistent volume at `/var/lib/memgraph`.
-3. Use Railway private networking from gateway to Memgraph on Bolt port `7687`.
+## AWS Setup
+
+Provision and harden Memgraph on AWS:
+
+```bash
+cd infra/aws/memgraph
+./deploy.sh
+./fetch-railway-egress-ips.sh
+./harden-security-group.sh
+```
+
+Full runbook: [infra/aws/memgraph/README.md](../infra/aws/memgraph/README.md) and [SECURITY.md](../infra/aws/memgraph/SECURITY.md).
+
+Set the `GRAPH_DB_*` variables on **collabute-gateway** (DEV and PROD) and redeploy.
 
 ## Local Development
 
@@ -28,6 +39,15 @@ The compose stack starts `memgraph/memgraph-mage:3.9.0`, exposes Bolt on `localh
 
 For host-machine `bun run dev`, the gateway defaults to `bolt://localhost:7687` when `GRAPH_DB_URI` is unset.
 
+## Visualize / query the graph
+
+```bash
+bun graph --railway --env PROD
+bun graph:query --railway --env PROD 'MATCH (n) RETURN count(n)'
+```
+
+Uses Railway SSH into gateway, which connects to AWS Memgraph.
+
 ## Backups
 
-Run `CREATE SNAPSHOT` from a Memgraph client and copy `/var/lib/memgraph/snapshots` to external storage.
+Run `CREATE SNAPSHOT` from a Memgraph client and copy `/var/lib/memgraph/snapshots` to external storage (on AWS: EBS volume at `/data/memgraph`).

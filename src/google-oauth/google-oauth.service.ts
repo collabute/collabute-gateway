@@ -39,7 +39,21 @@ export class GoogleOAuthService {
     'https://www.googleapis.com/auth/calendar.events.readonly',
     'https://www.googleapis.com/auth/userinfo.email',
     'https://www.googleapis.com/auth/contacts.readonly',
-  ];
+    'https://www.googleapis.com/auth/contacts.other.readonly',
+  ] as const;
+
+  hasRequiredScopes(grantedScopeString: string | null | undefined): boolean {
+    if (!grantedScopeString?.trim()) {
+      return false;
+    }
+
+    const granted = new Set(grantedScopeString.split(/\s+/).filter(Boolean));
+    return this.scopes.every((scope) => granted.has(scope));
+  }
+
+  getRequiredScopes(): readonly string[] {
+    return this.scopes;
+  }
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -308,6 +322,7 @@ export class GoogleOAuthService {
         .set({
           accessToken: tokens.access_token,
           expiresAt,
+          ...(tokens.scope ? { scopes: tokens.scope } : {}),
         })
         .where(eq(googleOAuthTokens.userId, userId));
 
@@ -322,13 +337,18 @@ export class GoogleOAuthService {
   /**
    * Check if user has a valid connection
    */
-  async isConnected(userId: string): Promise<{ connected: boolean; email?: string }> {
+  async isConnected(userId: string): Promise<{
+    connected: boolean;
+    email?: string;
+    needsReauth?: boolean;
+  }> {
     const db = this.drizzle.db;
 
     const [record] = await db
       .select({
         email: googleOAuthTokens.email,
         expiresAt: googleOAuthTokens.expiresAt,
+        scopes: googleOAuthTokens.scopes,
       })
       .from(googleOAuthTokens)
       .where(eq(googleOAuthTokens.userId, userId))
@@ -338,14 +358,20 @@ export class GoogleOAuthService {
       return { connected: false };
     }
 
+    const needsReauth = !this.hasRequiredScopes(record.scopes);
+
     if (!record.email) {
       const recoveredEmail = await this.recoverMissingEmail(userId);
       if (recoveredEmail) {
-        return { connected: true, email: recoveredEmail };
+        return { connected: true, email: recoveredEmail, needsReauth };
       }
     }
 
-    return { connected: true, email: record.email ?? undefined };
+    return {
+      connected: true,
+      email: record.email ?? undefined,
+      needsReauth,
+    };
   }
 
   /**

@@ -721,9 +721,6 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       CREATE (a:Action {
         id: $actionId,
         actionType: $actionType,
-        targetType: $targetType,
-        targetId: $targetId,
-        metadata: $metadata,
         organizationId: $orgId,
         userId: $userId,
         memoryWeight: $weight,
@@ -731,6 +728,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         expiresAt: datetime() + duration($ttl),
         createdAt: datetime()
       })
+
+      WITH a
+      FOREACH (_ IN CASE WHEN $targetType IS NOT NULL THEN [1] ELSE [] END | SET a.targetType = $targetType)
+      FOREACH (_ IN CASE WHEN $targetId IS NOT NULL THEN [1] ELSE [] END | SET a.targetId = $targetId)
+      FOREACH (_ IN CASE WHEN $metadata IS NOT NULL THEN [1] ELSE [] END | SET a.metadata = $metadata)
 
       WITH a
       MERGE (u:User {id: $userId})

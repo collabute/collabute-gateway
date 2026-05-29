@@ -23,6 +23,9 @@ import {
   users,
 } from '@/database/schema';
 import { MorningBriefingService } from './morning-briefing.service';
+import {
+  buildCalendarProactiveCandidate,
+} from '../utils/calendar-briefing.util';
 import type {
   DailyBriefingResponse,
   MorningBriefingAction,
@@ -351,7 +354,11 @@ export class ProactiveDeckService {
     dailyBriefing: DailyBriefingResponse;
   }): Promise<ProactiveCardCandidate[]> {
     const [calendar, slack, integration, mcp] = await Promise.all([
-      this.buildCalendarCandidates(input),
+      this.buildCalendarCandidates({
+        userId: input.userId,
+        organizationId: input.organizationId,
+        timezone: input.timezone,
+      }),
       this.buildSlackCandidates(input),
       this.buildIntegrationCandidates(input),
       this.buildMcpCandidates(input),
@@ -372,6 +379,7 @@ export class ProactiveDeckService {
   private async buildCalendarCandidates(input: {
     userId: string;
     organizationId: string;
+    timezone: string;
   }): Promise<ProactiveCardCandidate[]> {
     const now = new Date();
     const nextDay = new Date(now.getTime() + 24 * 60 * 60 * 1000);
@@ -390,36 +398,25 @@ export class ProactiveDeckService {
       .orderBy(asc(calendarEvents.startTime))
       .limit(8);
 
-    return events.slice(0, 3).map((event, index) => {
-      const attendeeCount = event.attendees?.length ?? 0;
-      const startsAt = event.startTime.toISOString();
-      const important = attendeeCount >= 3 || Boolean(event.meetingUrl);
-      return {
-        id: `calendar:${event.id}`,
-        kind: 'meeting_prep',
-        title: important ? `Prep for ${event.title}` : event.title,
-        body:
-          attendeeCount > 0
-            ? `${attendeeCount} attendees. Starts ${startsAt}.`
-            : `Upcoming calendar event starts ${startsAt}.`,
-        priority: index === 0 && important ? 'high' : 'normal',
-        confidence: important ? 0.82 : 0.68,
-        sourceTypes: ['calendar'],
-        sources: [{ type: 'calendar', id: event.id, title: event.title }],
-        cta: {
-          label: important ? 'Prep' : 'Open',
-          targetType: 'calendar',
-          targetId: event.id,
-          prompt: `Help me prepare for the upcoming meeting "${event.title}".`,
+    return events.slice(0, 3).map((event, index) =>
+      buildCalendarProactiveCandidate(
+        {
+          id: event.id,
+          title: event.title,
+          startTime: event.startTime,
+          endTime: event.endTime,
+          location: event.location,
+          meetingUrl: event.meetingUrl,
+          attendees: event.attendees,
+          attendeeProfiles: event.attendeeProfiles,
         },
-        clickTarget: {
-          targetType: 'calendar',
-          targetId: event.id,
-          prompt: `Help me prepare for the upcoming meeting "${event.title}".`,
+        {
+          timezone: input.timezone,
+          index,
+          referenceDate: now,
         },
-        score: important ? 74 : 52,
-      } satisfies ProactiveCardCandidate;
-    });
+      ),
+    );
   }
 
   private async buildProjectTaskCards(input: {

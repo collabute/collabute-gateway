@@ -339,7 +339,7 @@ function resolveMode(opts: CliOptions): Exclude<Mode, 'auto'> {
 
   loadLocalEnv(opts);
   const graphUri = process.env.GRAPH_DB_URI;
-  if (graphUri && !graphUri.includes('.railway.internal')) {
+  if (graphUri) {
     return 'direct';
   }
 
@@ -359,11 +359,7 @@ async function runDirectQuery(
 
   const uri = process.env.GRAPH_DB_URI ?? (process.env.NODE_ENV === 'development' ? 'bolt://localhost:7687' : undefined);
   if (!uri) {
-    throw new Error('GRAPH_DB_URI is not set. Use --railway for private Railway Memgraph.');
-  }
-
-  if (uri.includes('.railway.internal')) {
-    throw new Error('Railway private DNS is not reachable locally. Use --railway.');
+    throw new Error('GRAPH_DB_URI is not set. Use --railway to query via gateway SSH, or set GRAPH_DB_URI for direct Bolt.');
   }
 
   const username = process.env.GRAPH_DB_USERNAME || '';
@@ -424,9 +420,10 @@ function runRailwayQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] 
   }
 
   const payload = JSON.parse(match[1]) as
-    | { records: Record<string, unknown>[] }
-    | { results: { records: Record<string, unknown>[] }[] };
-  const source = `railway:${opts.environment}:${opts.service}`;
+    | { graphUri?: string; records: Record<string, unknown>[] }
+    | { graphUri?: string; results: { records: Record<string, unknown>[] }[] };
+  const graphUri = payload.graphUri ?? 'unknown';
+  const source = `${graphUri} via railway:${opts.environment}:${opts.service}`;
   if ('records' in payload) {
     return [{ source, records: payload.records }];
   }
@@ -479,7 +476,7 @@ try {
     }
   }
   console.log("__GRAPH_RESULT_START__");
-  console.log(JSON.stringify({ results }));
+  console.log(JSON.stringify({ graphUri: process.env.GRAPH_DB_URI || "bolt://localhost:7687", results }));
   console.log("__GRAPH_RESULT_END__");
 } finally {
   await session.close();
@@ -1016,7 +1013,7 @@ Usage:
 
 Defaults:
   bun graph opens a local HTML snapshot at ${DEFAULT_OUTPUT}.
-  Auto mode uses direct Bolt when GRAPH_DB_URI is local, otherwise Railway SSH.
+  Auto mode uses direct Bolt when GRAPH_DB_URI is set locally, otherwise Railway SSH into gateway (AWS Memgraph).
 
 Examples:
   bun graph --railway

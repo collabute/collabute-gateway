@@ -240,13 +240,11 @@ cat > "$STATE_FILE" <<EOF
   },
   "railwayCutover": {
     "dev": {
-      "GRAPH_DB_PROVIDER": "memgraph",
       "GRAPH_DB_URI": "bolt://${DEV_PUBLIC_IP}:7687",
       "GRAPH_DB_USERNAME": "gateway",
       "GRAPH_DB_PASSWORD": "${DEV_PASSWORD}"
     },
     "prod": {
-      "GRAPH_DB_PROVIDER": "memgraph",
       "GRAPH_DB_URI": "bolt://${PROD_PUBLIC_IP}:7687",
       "GRAPH_DB_USERNAME": "gateway",
       "GRAPH_DB_PASSWORD": "${PROD_PASSWORD}"

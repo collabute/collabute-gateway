@@ -47,13 +47,14 @@ export class UserActionService {
           CREATE (a:Action {
             id: $actionId,
             actionType: $actionType,
-            metadata: $metadata,
             timestamp: datetime($timestamp),
             userId: $userId,
-            organizationId: $organizationId,
-            targetType: $targetType,
-            targetId: $targetId
+            organizationId: $organizationId
           })
+          WITH u, a
+          FOREACH (_ IN CASE WHEN $metadata IS NOT NULL THEN [1] ELSE [] END | SET a.metadata = $metadata)
+          FOREACH (_ IN CASE WHEN $targetType IS NOT NULL THEN [1] ELSE [] END | SET a.targetType = $targetType)
+          FOREACH (_ IN CASE WHEN $targetId IS NOT NULL THEN [1] ELSE [] END | SET a.targetId = $targetId)
           CREATE (u)-[:PERFORMED]->(a)
 
           WITH a
@@ -73,7 +74,7 @@ export class UserActionService {
             userId,
             actionId,
             actionType,
-            metadata: JSON.stringify(metadata),
+            metadata: Object.keys(metadata).length > 0 ? JSON.stringify(metadata) : null,
             timestamp,
             organizationId,
             targetType: targetType ?? null,

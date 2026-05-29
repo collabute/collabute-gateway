@@ -57,10 +57,11 @@ const EXCHANGE_CODE_TTL_MS = 60_000;
  * OAuth flow variants. Controls the WorkOS callback path and the final
  * deep-link scheme used to return tokens to the native app.
  *
- * - `desktop` → `/api/auth/desktop/callback` → `collabute://auth/callback`
- * - `mobile`  → `/api/auth/mobile/callback`  → `collabute-mobile://auth/callback`
+ * - `desktop`     → `/api/auth/desktop/callback` → `collabute://auth/callback`
+ * - `desktop-dev` → `/api/auth/desktop/callback` → `collabute-dev://auth/callback`
+ * - `mobile`      → `/api/auth/mobile/callback`  → `collabute-mobile://auth/callback`
  */
-type ClientKind = 'desktop' | 'mobile';
+type ClientKind = 'desktop' | 'desktop-dev' | 'mobile';
 
 interface ClientFlowConfig {
   /** WorkOS `redirect_uri` path; also the public callback route. */
@@ -91,6 +92,11 @@ const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
     callbackPath: '/api/auth/desktop/callback',
     loginPath: '/api/auth/desktop/login',
     scheme: 'collabute',
+  },
+  'desktop-dev': {
+    callbackPath: '/api/auth/desktop/callback',
+    loginPath: '/api/auth/desktop-dev/login',
+    scheme: 'collabute-dev',
   },
   mobile: {
     callbackPath: '/api/auth/mobile/callback',
@@ -278,10 +284,19 @@ export class AuthController {
     return this.beginWorkOSLogin(request, response, 'desktop');
   }
 
+  @Get('desktop-dev/login')
+  @Public()
+  async desktopDevLogin(@Req() request: Request, @Res() response: Response) {
+    return this.beginWorkOSLogin(request, response, 'desktop-dev');
+  }
+
   @Get('desktop/callback')
   @Public()
   async desktopCallback(@Req() request: Request, @Res() response: Response) {
-    return this.completeWorkOSLogin(request, response, 'desktop');
+    const state = this.coerceQueryString(request.query.state);
+    const loginState = this.decodeLoginState(state);
+    const client: ClientKind = loginState?.client === 'desktop-dev' ? 'desktop-dev' : 'desktop';
+    return this.completeWorkOSLogin(request, response, client);
   }
 
   @Get('mobile/login')
@@ -327,7 +342,10 @@ export class AuthController {
     }
 
     const mobilePkce = client === 'mobile' ? this.extractMobilePkce(request) : undefined;
-    const desktopPkce = client === 'desktop' ? this.extractDesktopPkce(request) : undefined;
+    const desktopPkce =
+      client === 'desktop' || client === 'desktop-dev'
+        ? this.extractDesktopPkce(request)
+        : undefined;
     if (client === 'mobile' && !mobilePkce) {
       this.logger.warn('Mobile login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
@@ -335,7 +353,7 @@ export class AuthController {
         message: 'code_challenge (S256) and state are required for mobile login',
       });
     }
-    if (client === 'desktop' && !desktopPkce) {
+    if ((client === 'desktop' || client === 'desktop-dev') && !desktopPkce) {
       this.logger.warn('Desktop login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
         error: 'Bad Request',
@@ -536,7 +554,7 @@ export class AuthController {
         return response.redirect(returnTo);
       }
 
-      if (client === 'mobile' || client === 'desktop') {
+      if (client === 'mobile' || client === 'desktop' || client === 'desktop-dev') {
         if (!loginState?.code_challenge || loginState.code_challenge_method !== 'S256') {
           this.logger.error(`${client} callback is missing PKCE state - refusing to ship tokens`);
           const errorUrl = `${flow.scheme}://auth/callback?error=pkce_missing&message=Authentication state was invalid`;
