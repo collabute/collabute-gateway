@@ -497,6 +497,13 @@ export class ProactiveDeckService {
           projectTaskKeys,
         });
 
+        const sourceMeeting = topBlocker
+          ? await this.morningBriefing.resolveBlockerSourceMeeting(
+              input.organizationId,
+              topBlocker,
+            )
+          : null;
+
         const sprint = await this.fetchProjectSprintSummary({
           organizationId: input.organizationId,
           projectId,
@@ -553,6 +560,7 @@ export class ProactiveDeckService {
                     id: topBlocker.id,
                     title: topBlocker.title,
                     description: topBlocker.description || undefined,
+                    sourceMeeting: sourceMeeting ?? undefined,
                   }
                 : undefined,
               overdueCount: row.overdue_count,

@@ -538,6 +538,146 @@ export class MorningBriefingService {
     return this.getActiveBlockers(organizationId, profile);
   }
 
+  async resolveBlockerSourceMeeting(
+    organizationId: string,
+    blocker: BlockerRecord,
+  ): Promise<{ id: string; title: string; dateLabel?: string } | null> {
+    const normalizedSourceType = String(blocker.sourceType ?? '').toLowerCase();
+    if (normalizedSourceType.includes('meeting') && blocker.sourceId) {
+      const fromSource = await this.getMeetingSummaryForBlocker(
+        organizationId,
+        blocker.sourceId,
+        blocker.sourceTitle,
+      );
+      if (fromSource) return fromSource;
+    }
+
+    const keywords = this.extractBlockerSearchKeywords(blocker);
+    if (keywords.length === 0) return null;
+
+    return this.findRecentMeetingMentioningBlocker(organizationId, keywords);
+  }
+
+  private extractBlockerSearchKeywords(blocker: BlockerRecord): string[] {
+    const raw = [blocker.title, blocker.description, blocker.sourceTitle ?? '']
+      .join(' ')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((word) => word.length > 3);
+    return [...new Set(raw)].slice(0, 8);
+  }
+
+  private async getMeetingSummaryForBlocker(
+    organizationId: string,
+    meetingId: string,
+    fallbackTitle: string | null,
+  ): Promise<{ id: string; title: string; dateLabel?: string } | null> {
+    if (!this.graphDb.isAvailable()) {
+      if (!meetingId) return null;
+      return {
+        id: meetingId,
+        title: fallbackTitle?.trim() || 'Source meeting',
+      };
+    }
+
+    try {
+      const result = await this.graphDb.runQuery(
+        `
+        MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
+        RETURN
+          m.id AS id,
+          coalesce(m.title, $fallbackTitle, 'Source meeting') AS title,
+          coalesce(m.startTime, m.createdAt) AS startTime
+        LIMIT 1
+        `,
+        {
+          meetingId,
+          orgId: organizationId,
+          fallbackTitle: fallbackTitle ?? 'Source meeting',
+        },
+      );
+
+      if (result.records.length === 0) {
+        return {
+          id: meetingId,
+          title: fallbackTitle?.trim() || 'Source meeting',
+        };
+      }
+
+      const record = result.records[0].toObject() as {
+        id: string;
+        title: string;
+        startTime?: string | null;
+      };
+
+      return {
+        id: record.id,
+        title: record.title,
+        dateLabel: this.formatMeetingDateLabel(record.startTime),
+      };
+    } catch (error) {
+      this.logger.warn(`Failed to resolve blocker meeting ${meetingId}: ${error}`);
+      return {
+        id: meetingId,
+        title: fallbackTitle?.trim() || 'Source meeting',
+      };
+    }
+  }
+
+  private async findRecentMeetingMentioningBlocker(
+    organizationId: string,
+    keywords: string[],
+  ): Promise<{ id: string; title: string; dateLabel?: string } | null> {
+    if (!this.graphDb.isAvailable() || keywords.length === 0) return null;
+
+    try {
+      const result = await this.graphDb.runQuery(
+        `
+        MATCH (m:Meeting {organizationId: $orgId})
+        WHERE m.summary IS NOT NULL OR m.title IS NOT NULL
+        WITH m,
+          toLower(coalesce(m.summary, '') + ' ' + coalesce(m.title, '')) AS haystack
+        WHERE any(keyword IN $keywords WHERE haystack CONTAINS keyword)
+        RETURN
+          m.id AS id,
+          coalesce(m.title, 'Meeting') AS title,
+          coalesce(m.startTime, m.createdAt) AS startTime
+        ORDER BY coalesce(m.startTime, m.createdAt) DESC
+        LIMIT 1
+        `,
+        { orgId: organizationId, keywords },
+      );
+
+      if (result.records.length === 0) return null;
+
+      const record = result.records[0].toObject() as {
+        id: string;
+        title: string;
+        startTime?: string | null;
+      };
+
+      return {
+        id: record.id,
+        title: record.title,
+        dateLabel: this.formatMeetingDateLabel(record.startTime),
+      };
+    } catch (error) {
+      this.logger.warn(`Failed to find meeting for blocker keywords: ${error}`);
+      return null;
+    }
+  }
+
+  private formatMeetingDateLabel(value?: string | null): string | undefined {
+    if (!value) return undefined;
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return undefined;
+    return parsed.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    });
+  }
+
   private async getActiveBlockers(
     organizationId: string,
     profile: BriefingProfile,
