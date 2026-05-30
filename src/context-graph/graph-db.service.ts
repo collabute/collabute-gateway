@@ -147,7 +147,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GraphDbService.name);
   private driver: Driver | null = null;
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(private readonly configService: ConfigService) { }
 
   async onModuleInit(): Promise<void> {
     const config = this.resolveGraphConfig();
@@ -320,9 +320,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
             { embedding: zeroEmbedding },
           );
         } catch (error) {
-          throw new Error(`Required Memgraph vector index is unavailable: ${name}`, {
-            cause: error,
-          });
+          throw new Error(`Required Memgraph vector index is unavailable: ${name} (${error})`);
         }
       }
 
@@ -334,9 +332,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
             RETURN count(node) AS checked
           `);
         } catch (error) {
-          throw new Error(`Required Memgraph text index is unavailable: ${name}`, {
-            cause: error,
-          });
+          throw new Error(`Required Memgraph text index is unavailable: ${name} (${error})`);
         }
       }
     } finally {
