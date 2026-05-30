@@ -214,7 +214,7 @@ function parseJsonObject(value: string, flag: string): Record<string, unknown> {
 async function runQueryCommand(opts: CliOptions): Promise<void> {
   const query = opts.query?.trim();
   if (!query) {
-    throw new Error(`Missing Cypher query. Example: bun graph:query 'MATCH (n) RETURN count(n)'`);
+    throw new Error(`Missing Cypher query. Example: pnpm run graph:query 'MATCH (n) RETURN count(n)'`);
   }
 
   const result = await executeQuery(opts, query, opts.params);
@@ -393,7 +393,7 @@ function runRailwayQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] 
   const remoteScript = buildRemoteScript();
   const remoteCommand = [
     `GRAPH_QUERIES_B64=${shellQuote(queriesB64)}`,
-    `bun -e ${shellQuote(remoteScript)}`,
+    `pnpm exec tsx -e ${shellQuote(remoteScript)}`,
   ].join(' ');
 
   const argsForRailway = ['ssh', '-e', opts.environment, '-s', opts.service];
@@ -1008,19 +1008,19 @@ function printHelp(): void {
 Collabute graph CLI
 
 Usage:
-  bun graph [--railway] [--env PROD] [--layout components] [--limit 80] [--rel-limit 160]
-  bun graph:query [--railway] [--json] 'MATCH (n) RETURN count(n)'
+  pnpm run graph [--railway] [--env PROD] [--layout components] [--limit 80] [--rel-limit 160]
+  pnpm run graph:query [--railway] [--json] 'MATCH (n) RETURN count(n)'
 
 Defaults:
-  bun graph opens a local HTML snapshot at ${DEFAULT_OUTPUT}.
+  pnpm run graph opens a local HTML snapshot at ${DEFAULT_OUTPUT}.
   Auto mode uses direct Bolt when GRAPH_DB_URI is set locally, otherwise Railway SSH into gateway (AWS Memgraph).
 
 Examples:
-  bun graph --railway
-  bun graph --railway --layout components --limit 120 --no-open
-  bun graph --railway --layout single --limit 120 --no-open
-  bun graph:query --railway 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(n) AS count'
-  bun graph:query --direct --env-file .env.development --json 'MATCH (n) RETURN count(n)'
+  pnpm run graph --railway
+  pnpm run graph --railway --layout components --limit 120 --no-open
+  pnpm run graph --railway --layout single --limit 120 --no-open
+  pnpm run graph:query --railway 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(n) AS count'
+  pnpm run graph:query --direct --env-file .env.development --json 'MATCH (n) RETURN count(n)'
 
 Railway options:
   --env PROD

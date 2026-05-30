@@ -63,7 +63,7 @@ The API Gateway is the single entry point for all client requests. It handles au
 - **Database:** PostgreSQL with Drizzle ORM
 - **Auth:** WorkOS (SSO, OAuth)
 - **Cache:** Redis
-- **Package Manager:** bun
+- **Package Manager:** pnpm
 
 ### Key Responsibilities
 
@@ -695,7 +695,7 @@ collabute://auth/google/callback?code=...           # Google OAuth callback
 **Important:** The gateway service is the single source of truth for database schema.
 
 1. All schema changes happen in `collabute-gateway/src/database/schema/`
-2. All migrations run from gateway using `bun drizzle-kit push`
+2. All migrations run from gateway using `pnpm run db:generate` and deploy (`pnpm run migrate:deploy` on Railway)
 3. Other services copy schema files but NEVER run migrations
 4. All services connect to the same PostgreSQL database
 
@@ -782,7 +782,7 @@ All services use Inngest for reliable background job processing.
 ### Prerequisites
 
 - Node.js 22.x
-- bun (package manager)
+- pnpm (package manager)
 - PostgreSQL 15+
 - Redis 7+
 
@@ -801,14 +801,15 @@ git clone <desktop-repo> collabute-desktop
 cd collabute-gateway
 docker-compose -f docker-compose.dev.yml up -d
 
-# Install dependencies (each service)
-bun install
+# Install dependencies (each backend service)
+pnpm install
 
-# Push database schema (gateway only)
-bun drizzle-kit push
+# Generate and apply database migrations (gateway only)
+pnpm run db:generate
+pnpm run migrate:dev
 
-# Start services
-bun run dev
+# Start gateway
+pnpm run start:dev
 ```
 
 ### Service Ports
@@ -826,20 +827,19 @@ bun run dev
 
 ```bash
 # Gateway
-bun run dev              # Start development server
-bun drizzle-kit push     # Push schema changes
-bun drizzle-kit studio   # Open Drizzle Studio
+pnpm run start:dev       # Start development server
+pnpm run db:generate     # Generate migration SQL from schema
+pnpm run db:studio       # Open Drizzle Studio
 
-# All Services
-bun run build            # Build for production
-bun run start:prod       # Start production server
-bun run lint             # Run ESLint
-bun run test             # Run tests
+# All backend services
+pnpm run build           # Build for production
+pnpm run start:prod      # Start production server
+pnpm run lint            # Run oxlint
+pnpm test                # Run tests
 
-# Desktop
-bun run start            # Start Electron dev
-bun run package          # Package app
-bun run make             # Create distributable
+# Desktop (collabute-desktop — separate repo)
+bun run dev              # Start Electron dev
+bun run build:mac        # Build macOS app
 ```
 
 ---
@@ -916,7 +916,7 @@ GET /healthz   # Kubernetes-style probe
 | **Jobs** | Inngest |
 | **Observability** | Langfuse, Pino |
 | **Graph Database** | Memgraph Community self-hosted, with Neo4j fallback during rollback window |
-| **Package Manager** | bun |
+| **Package Manager** | pnpm (backend services); bun (desktop app) |
 
 ---
 

@@ -291,7 +291,7 @@ Body: { userId: string, reason?: string }
 
 ## Migration Notes
 
-1. Run `bun drizzle-kit push` in gateway to create new tables
+1. Run `pnpm run db:generate` in gateway to create new tables
 2. Copy schema files to task service after migration
 3. Configure `LINEAR_WEBHOOK_SECRET` for webhook verification
 4. Set up Linear webhook to point to `/api/webhooks/linear`

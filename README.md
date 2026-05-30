@@ -103,11 +103,11 @@ LoggingInterceptor (logs response with duration)
 
 ```bash
 # Development
-bun run start:dev
+pnpm run start:dev
 
 # Production
-bun run build
-bun run start:prod
+pnpm run build
+pnpm run start:prod
 ```
 
 ### Docker
@@ -138,24 +138,24 @@ docker-compose -f docker-compose.dev.yml logs -f gateway-dev
 docker-compose -f docker-compose.dev.yml down
 ```
 
-#### Full Stack Local (`bun local`)
+#### Full Stack Local (`pnpm run local`)
 
 Runs gateway, meeting, task, communication, and Inngest services via Docker.
 It does **not** start local Postgres/Redis; it expects cloud-backed `DATABASE_URL` and `REDIS_URL` from your env files:
 
 ```bash
-bun run local
+pnpm run local
 ```
 
 **Clean restart** (use when you hit `EADDRINUSE` or port conflicts):
 
 ```bash
-bun run local:clean
+pnpm run local:clean
 ```
 
 This runs `docker compose down` first to release ports, then starts fresh.
 
-**Workflow tip:** When editing gateway code while the stack is under load, Nest watch mode can trigger restarts that race with the old process. If you see `EADDRINUSE` or `ForkTsCheckerWebpackPlugin` OOM errors, stop `bun local` (Ctrl+C), wait a few seconds, then run `bun run local:clean` for a clean start.
+**Workflow tip:** When editing gateway code while the stack is under load, Nest watch mode can trigger restarts that race with the old process. If you see `EADDRINUSE` or `ForkTsCheckerWebpackPlugin` OOM errors, stop the stack (Ctrl+C), wait a few seconds, then run `pnpm run local:clean` for a clean start.
 
 #### Build Docker Image Only
 
@@ -174,13 +174,13 @@ docker run -p 3000:3000 --env-file .env collabute-gateway:latest
 
 ```bash
 # Unit tests
-bun test
+pnpm test
 
 # Coverage (requires 80%+)
-bun run test:cov
+pnpm run test:cov
 
 # E2E tests
-bun run test:e2e
+pnpm run test:e2e
 ```
 
 ## Architecture

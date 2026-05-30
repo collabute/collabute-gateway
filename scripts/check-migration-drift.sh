@@ -10,12 +10,12 @@ if [[ ! -d "drizzle" ]]; then
 fi
 
 echo "Checking migration drift against schema..."
-bun run db:generate
+pnpm run db:generate
 
 if ! git diff --quiet -- drizzle drizzle/meta; then
   echo ""
   echo "Schema/migration drift detected."
-  echo "Run 'bun run db:generate' and commit updated drizzle files."
+  echo "Run 'pnpm run db:generate' and commit updated drizzle files."
   echo ""
   git --no-pager diff -- drizzle drizzle/meta
   exit 1
@@ -27,6 +27,6 @@ if [[ -n "$duplicates" ]]; then
   echo "warning: this is currently informational, but avoid introducing new duplicates."
 fi
 
-bun run db:doctor
+pnpm run db:doctor
 
 echo "Migration drift check passed."

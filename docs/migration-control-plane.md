@@ -19,13 +19,13 @@ execution for the shared PostgreSQL database.
 Use the doctor when schema files change:
 
 ```bash
-bun run db:doctor
+pnpm run db:doctor
 ```
 
 If a branch is stale or a migration was generated out of order:
 
 ```bash
-bun run db:doctor:fix
+pnpm run db:doctor:fix
 ```
 
 The fix mode removes newly-added migrations that are older than the target
@@ -39,9 +39,9 @@ expand/contract plan instead of shipping an accidental drop.
 Gateway CI runs:
 
 ```bash
-bun run typecheck
-bun run db:doctor
-bun run db:check
+pnpm run typecheck
+pnpm run db:doctor
+pnpm run db:check
 ```
 
 `db:doctor` is the static migration gate. `db:check` verifies Drizzle generation
@@ -90,7 +90,7 @@ the write-capable `DATABASE_URL`.
 
 ## Production Workflow
 
-Railway runs `bun run migrate:deploy` as the gateway pre-deploy command. The
+Railway runs `pnpm run migrate:deploy` as the gateway pre-deploy command. The
 migration script:
 
 1. Acquires a PostgreSQL advisory lock.

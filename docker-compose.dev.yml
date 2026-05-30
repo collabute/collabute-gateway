@@ -33,7 +33,7 @@ services:
     depends_on:
       - postgres
       - memgraph
-    command: bun run start:dev
+    command: pnpm run start:dev
 
   memgraph:
     image: memgraph/memgraph-mage:3.9.0

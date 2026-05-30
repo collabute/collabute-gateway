@@ -34,7 +34,7 @@ Ensure every schema change is:
 - `db:check`: `bash scripts/check-migration-drift.sh`
 - `db:generate`: `drizzle-kit generate`
 - `db:migrate`: `drizzle-kit migrate`
-- `migrate`: `bun run scripts/migrate.ts` (advisory lock)
+- `migrate`: `pnpm run migrate` (advisory lock via `tsx scripts/migrate.ts`)
 
 ---
 
@@ -95,8 +95,8 @@ Triggers:
 Runs:
 
 1. install dependencies
-2. `bun run typecheck`
-3. `bun run db:check`
+2. `pnpm run typecheck`
+3. `pnpm run db:check`
 
 `db:check` fails if:
 
@@ -115,9 +115,9 @@ Runs:
 
 1. preflight: `typecheck` + `db:check`
 2. resolve branch -> environment -> `DATABASE_URL`
-3. run `bun run migrate`
+3. run `pnpm run migrate`
 
-`bun run migrate` uses advisory lock (`scripts/migrate.ts`) so concurrent runners cannot race migrations.
+`pnpm run migrate` uses advisory lock (`scripts/migrate.ts`) so concurrent runners cannot race migrations.
 
 ---
 
@@ -126,7 +126,7 @@ Runs:
 For every DB schema feature:
 
 1. edit schema in `src/database/schema/*`
-2. run `bun run db:generate`
+2. run `pnpm run db:generate`
 3. commit all of:
    - schema code changes
    - `drizzle/*.sql`
@@ -136,7 +136,7 @@ For every DB schema feature:
 
 If `db:check` fails locally or in CI:
 
-1. run `bun run db:generate`
+1. run `pnpm run db:generate`
 2. commit changed `drizzle` artifacts
 3. re-run checks
 
@@ -185,7 +185,7 @@ Cause:
 
 Fix:
 
-1. run `bun run db:generate`
+1. run `pnpm run db:generate`
 2. commit updated drizzle files
 
 ## Migration workflow fails with missing DB secret
@@ -216,10 +216,10 @@ Fix:
 
 Before merging any schema PR:
 
-1. `bun run db:generate` executed
+1. `pnpm run db:generate` executed
 2. drizzle files committed
-3. `bun run db:check` passes
-4. `bun run typecheck` passes
+3. `pnpm run db:check` passes
+4. `pnpm run typecheck` passes
 5. PR green on `Validate Code + Migrations`
 
 Before promoting to production:

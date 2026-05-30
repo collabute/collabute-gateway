@@ -6,7 +6,7 @@ import neo4j from 'neo4j-driver';
  * One-time batch migration: read all meeting_summaries from Postgres,
  * regenerate embeddings at 1536-dim, upsert into context graph Meeting nodes.
  *
- * Usage: bun run scripts/migrate-embeddings.ts
+ * Usage: pnpm exec tsx scripts/migrate-embeddings.ts
  *
  * Required env vars: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI.
  * GRAPH_DB_USERNAME/GRAPH_DB_PASSWORD are optional for unauthenticated local Memgraph.

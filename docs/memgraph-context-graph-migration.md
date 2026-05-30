@@ -32,18 +32,18 @@ Set the `GRAPH_DB_*` variables on **collabute-gateway** (DEV and PROD) and redep
 Run the local stack with Memgraph included:
 
 ```bash
-bun run local
+pnpm run local
 ```
 
 The compose stack starts `memgraph/memgraph-mage:3.9.0`, exposes Bolt on `localhost:7687`, and configures gateway with `GRAPH_DB_URI=bolt://memgraph:7687`.
 
-For host-machine `bun run dev`, the gateway defaults to `bolt://localhost:7687` when `GRAPH_DB_URI` is unset.
+For host-machine `pnpm run dev`, the gateway defaults to `bolt://localhost:7687` when `GRAPH_DB_URI` is unset.
 
 ## Visualize / query the graph
 
 ```bash
-bun graph --railway --env PROD
-bun graph:query --railway --env PROD 'MATCH (n) RETURN count(n)'
+pnpm run graph --railway --env PROD
+pnpm run graph:query --railway --env PROD 'MATCH (n) RETURN count(n)'
 ```
 
 Uses Railway SSH into gateway, which connects to AWS Memgraph.

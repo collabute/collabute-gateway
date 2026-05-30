@@ -27,7 +27,7 @@
 
 ### ESLint
 - **Status**: ✅ PASS
-- **Command**: `bun run lint`
+- **Command**: `pnpm run lint`
 - **Result**: No linting errors
 
 ---
@@ -41,7 +41,7 @@
 
 ### ESLint
 - **Status**: ❌ **4 ERRORS**
-- **Command**: `bun run lint`
+- **Command**: `pnpm run lint`
 - **Errors**:
 
 1. **`src/ai/vercel-ai.service.ts:3:51`**
@@ -75,7 +75,7 @@
 
 ### ESLint
 - **Status**: ❌ **7 ERRORS**
-- **Command**: `bun run lint`
+- **Command**: `pnpm run lint`
 - **Errors**:
 
 1. **`src/database/schema/external-tasks.ts:1:10`**
@@ -124,7 +124,7 @@
 
 ### ESLint
 - **Status**: ❌ **26 ERRORS**
-- **Command**: `bun run lint`
+- **Command**: `pnpm run lint`
 - **Errors**:
 
 #### Unused Variables (18 errors)
@@ -213,12 +213,12 @@
 
 ### TypeScript
 - **Status**: ✅ PASS
-- **Command**: `bun run typecheck` (tsc --noEmit)
+- **Command**: `pnpm run typecheck` (tsc --noEmit)
 - **Result**: No type errors
 
 ### ESLint
 - **Status**: ✅ PASS
-- **Command**: `bun run lint`
+- **Command**: `pnpm run lint`
 - **Result**: No linting errors
 
 ---

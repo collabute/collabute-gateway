@@ -61,7 +61,7 @@ Use `migrate-graph.ts` to copy nodes/relationships between any two Bolt URIs (e.
 cd ../../..  # collabute-gateway root
 SOURCE_URI=bolt://... SOURCE_USER=... SOURCE_PASSWORD=... \
 TARGET_URI=bolt://... TARGET_USER=... TARGET_PASSWORD=... \
-bun run infra/aws/memgraph/migrate-graph.ts
+pnpm tsx infra/aws/memgraph/migrate-graph.ts
 ```
 
 Compare node counts before cutover. Gateway re-runs `initializeSchema()` on connect.

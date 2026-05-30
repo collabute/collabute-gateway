@@ -114,13 +114,13 @@ Run migrations to create the agent tables:
 ```bash
 # In collabute-task-management-service
 cd /path/to/collabute-task-management-service
-bun run db:generate  # Generate migration files if not already done
-bun run db:migrate   # Apply migrations
+pnpm run db:generate  # Generate migration files if not already done
+pnpm run db:migrate   # Apply migrations
 
 # In collabute-gateway (if using separate DB)
 cd /path/to/collabute-gateway
-bun run db:generate
-bun run db:migrate
+pnpm run db:generate
+pnpm run db:migrate
 ```
 
 The migrations create:

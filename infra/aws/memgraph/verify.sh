@@ -24,7 +24,7 @@ check_env() {
 
   echo "Checking ${env_name} at ${uri}..."
   cd "$GATEWAY_DIR"
-  bun -e "
+  pnpm exec tsx -e "
     import neo4j from 'neo4j-driver';
     const driver = neo4j.driver('${uri}', neo4j.auth.basic('${username}', '${password}'));
     const session = driver.session();
