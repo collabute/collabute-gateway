@@ -54,7 +54,7 @@ src/
 ## Installation
 
 ```bash
-bun install
+pnpm install
 ```
 
 ## Configuration

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DrizzleService } from '@/database/drizzle.service';
-import { users, member, slackIdentities } from '@/database/schema';
+import { users, member, slackIdentities, organization } from '@/database/schema';
 import { eq } from 'drizzle-orm';
 import type { ISessionEnricher } from '../interfaces/session-validator.interface';
 import type { SessionUser, RequestUser } from '../types';
@@ -78,6 +78,16 @@ export class SessionEnricherService implements ISessionEnricher {
         .where(eq(member.userId, resolvedUserId))
         .limit(1);
 
+      let organizationName: string | null = null;
+      if (membership?.organizationId) {
+        const [org] = await this.drizzle.db
+          .select({ name: organization.name })
+          .from(organization)
+          .where(eq(organization.id, membership.organizationId))
+          .limit(1);
+        organizationName = org?.name ?? null;
+      }
+
       // Get effective permissions based on role
       const role = (membership?.role ?? 'member') as RoleValue;
       const permissions = getPermissionsForRole(role);
@@ -96,6 +106,7 @@ export class SessionEnricherService implements ISessionEnricher {
           activeOrganizationId: membership?.organizationId ?? null,
         },
         activeOrganizationId: membership?.organizationId ?? null,
+        organizationName,
         membership: membership ?? null,
         permissions,
         slackIdentity: userWithRelations.slackIdentity ?? null,

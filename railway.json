@@ -5,8 +5,8 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "bun run migrate:deploy",
-    "startCommand": "bun run start:prod",
+    "preDeployCommand": "pnpm run migrate:deploy",
+    "startCommand": "pnpm run start:prod",
     "healthcheckPath": "/healthz",
     "healthcheckTimeout": 120,
     "restartPolicyType": "ON_FAILURE",

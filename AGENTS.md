@@ -28,7 +28,7 @@ Railway runs migrations on **every gateway deploy** — no manual step:
 
 ```json
 // railway.json
-"preDeployCommand": "bun run migrate:deploy"
+"preDeployCommand": "pnpm run migrate:deploy"
 ```
 
 That executes [`scripts/migrate.ts`](scripts/migrate.ts), which:
@@ -40,7 +40,7 @@ That executes [`scripts/migrate.ts`](scripts/migrate.ts), which:
 
 **Agents must NOT:**
 
-- Tell users to run `bun run migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal deploy/merge step
+- Tell users to run `pnpm run migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal deploy/merge step
 - Put "run migrations manually before merge" in PR checklists, ship plans, or agent todos
 - Suggest SSH + SQL unless **debugging a failed preDeploy** with the user
 - **Edit migration SQL after it has been applied** to any environment (DEV, staging, or PROD)
@@ -54,7 +54,7 @@ If a deploy fails at preDeploy, inspect **Railway deploy logs** for `scripts/mig
 If the schema needs to change after a migration shipped:
 
 1. Edit `src/database/schema/` only
-2. Run `bun run db:generate` to create a **new forward migration** (e.g. `0050_...`)
+2. Run `pnpm run db:generate` to create a **new forward migration** (e.g. `0050_...`)
 3. Commit the new SQL + journal entry — do not rewrite `0046_...`, squash into an existing file, or post-process an already-applied migration in place
 
 Exception: editing a migration is only acceptable if it has **never** been applied anywhere (local only, not yet merged/deployed). When in doubt, add a forward migration.
@@ -62,14 +62,14 @@ Exception: editing a migration is only acceptable if it has **never** been appli
 ### Rules
 
 1. **All schema changes happen here** — Edit files in `src/database/schema/`
-2. **Generate versioned migrations** — `bun run db:generate` (includes idempotent SQL post-process)
+2. **Generate versioned migrations** — `pnpm run db:generate` (includes idempotent SQL post-process)
 3. **Other services copy schema only** — They maintain schema files for types/ORM but **NEVER** run migrations
 4. **Shared database** — All services connect to the same PostgreSQL (`collabute`)
 
 ### Adding or changing tables (agent workflow)
 
 1. Edit schema in `src/database/schema/` and export from `index.ts`
-2. Run `bun run db:generate` — commit new SQL under `drizzle/` and journal updates
+2. Run `pnpm run db:generate` — commit new SQL under `drizzle/` and journal updates
 3. Copy changed schema files to services that need them (task-service, meeting-service, etc.)
 4. **Deploy gateway** — Railway preDeploy applies migrations automatically
 5. Deploy other services that depend on new columns (after gateway deploy succeeds)
@@ -78,9 +78,9 @@ Exception: editing a migration is only acceptable if it has **never** been appli
 
 | Command | Use |
 |---------|-----|
-| `bun run db:generate` | Generate migration SQL from schema diff |
-| `bun drizzle-kit push` | Fast local schema sync — **not** production path |
-| `bun drizzle-kit studio` | Inspect DB |
+| `pnpm run db:generate` | Generate migration SQL from schema diff |
+| `pnpm exec drizzle-kit push` | Fast local schema sync — **not** production path |
+| `pnpm exec drizzle-kit studio` | Inspect DB |
 | `docker compose -f docker-compose.local.yml up` | Local stack; `db-migrate` runs `scripts/migrate.ts` |
 
 Optional debugging (not a deploy step): [`scripts/debug/migration-state-queries.sql`](scripts/debug/migration-state-queries.sql)
@@ -109,14 +109,15 @@ src/database/schema/
 - **Framework**: NestJS
 - **Database**: PostgreSQL with Drizzle ORM
 - **Auth**: WorkOS
-- **Package Manager**: bun
+- **Package Manager**: pnpm
+- **Runtime**: Node.js 22
 
 ## Common Commands
 
 ```bash
-bun install            # Install dependencies
-bun run dev            # Start development server
-bun run build          # Build for production
-bun run db:generate    # Generate migration SQL from schema changes
-bun drizzle-kit studio # Open Drizzle Studio
+pnpm install            # Install dependencies
+pnpm run start:dev      # Start development server
+pnpm run build          # Build for production
+pnpm run db:generate    # Generate migration SQL from schema changes
+pnpm exec drizzle-kit studio # Open Drizzle Studio
 ```

@@ -1,4 +1,4 @@
-# Run from collabute-gateway: bun run local
+# Run from collabute-gateway: pnpm run local
 # Requires INTERNAL_SERVICE_KEY in .env (min 32 chars) for service-to-service auth
 services:
   db-migrate:
@@ -13,7 +13,7 @@ services:
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
     networks:
       - collabute-local
-    command: ["bun", "run", "scripts/migrate.ts"]
+    command: ["pnpm", "exec", "tsx", "scripts/migrate.ts"]
 
   gateway:
     build:
@@ -72,7 +72,7 @@ services:
         condition: service_started
       memgraph:
         condition: service_started
-    command: ["bun", "src/main.ts"]
+    command: ["pnpm", "exec", "tsx", "src/main.ts"]
 
   memgraph:
     image: memgraph/memgraph-mage:3.9.0

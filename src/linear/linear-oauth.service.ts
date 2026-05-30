@@ -14,6 +14,7 @@ import {
 } from '@/database/schema';
 import { getTaskProviderSyncMeta } from '@/common/utils/task-provider-sync-meta.util';
 import { WebhookRegistrationService } from '@/common/services/webhook-registration.service';
+import { TokenEncryptionService } from '@/common/services/token-encryption.service';
 import { InngestService } from '@/inngest/inngest.service';
 import type {
   AgentInstallationStatus,

@@ -123,6 +123,8 @@ interface BlockerRecord {
   sourceType: string | null;
   sourceId: string | null;
   sourceTitle: string | null;
+  sourceUrl: string | null;
+  detectedAt: string | null;
 }
 
 interface ProjectSprintSummary {

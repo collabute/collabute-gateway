@@ -35,6 +35,7 @@ export interface RequestUser {
     activeOrganizationId: string | null;
   };
   activeOrganizationId: string | null;
+  organizationName?: string | null;
   membership: {
     id: string;
     organizationId: string;
