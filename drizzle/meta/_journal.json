@@ -372,6 +372,13 @@
       "when": 1779955000000,
       "tag": "0049_add_project_task_cards_column",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1780091974037,
+      "tag": "0050_minor_callisto",
+      "breakpoints": true
     }
   ]
 }
