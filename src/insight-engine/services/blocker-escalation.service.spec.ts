@@ -136,7 +136,7 @@ describe('BlockerEscalationService', () => {
           requiresConfirmation: true,
         },
       }),
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const taskSelect = createSelectLimitMock([{ id: 'conn_1' }]);
     const slackSelect = createSelectLimitMock([{ id: 'slack_1' }]);
@@ -184,7 +184,7 @@ describe('BlockerEscalationService', () => {
 
   it('returns missing task provider without calling meeting-service', async () => {
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = jest.fn() as typeof fetch;
+    globalThis.fetch = jest.fn() as unknown as typeof fetch;
 
     const taskSelect = createSelectLimitMock([]);
     const slackSelect = createSelectLimitMock([{ id: 'slack_1' }]);
@@ -232,7 +232,7 @@ describe('BlockerEscalationService', () => {
         message: 'Blocker escalated with PROJ-123',
         whySuggested: 'Ticket was created from a guided blocker escalation.',
       }),
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     redis.getJSON.mockResolvedValue({
       sessionId: 'session_1',
