@@ -64,6 +64,8 @@ export interface LinearWorkspaceStatus {
   defaultTeamId?: string;
   defaultTeamName?: string;
   installedAt?: Date;
+  lastSyncedAt?: string | null;
+  lastSyncError?: string | null;
 }
 
 export interface LinearTeamResponse {

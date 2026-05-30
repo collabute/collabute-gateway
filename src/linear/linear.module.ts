@@ -5,6 +5,7 @@ import { SessionModule } from '@/session/session.module';
 import { RoutingModule } from '@/routing/routing.module';
 import { TokenEncryptionService } from '@/common/services/token-encryption.service';
 import { WebhookRegistrationService } from '@/common/services/webhook-registration.service';
+import { InngestModule } from '@/inngest/inngest.module';
 import { LinearController } from './linear.controller';
 import { InternalLinearController } from './internal-linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
@@ -23,7 +24,7 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
  * Replaces the previous LinearAgentModule and moves OAuth logic from task-service.
  */
 @Module({
-  imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule],
+  imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule, InngestModule],
   controllers: [LinearController, InternalLinearController],
   providers: [
     TokenEncryptionService,

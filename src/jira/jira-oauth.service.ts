@@ -9,8 +9,9 @@ import {
   providerUserMappings,
   taskProviderConnections,
 } from '@/database/schema';
-import { TokenEncryptionService } from '@/common/services/token-encryption.service';
+import { getTaskProviderSyncMeta } from '@/common/utils/task-provider-sync-meta.util';
 import { WebhookRegistrationService } from '@/common/services/webhook-registration.service';
+import { InngestService } from '@/inngest/inngest.service';
 import type {
   JiraCloudResource,
   JiraOAuthState,
@@ -37,6 +38,7 @@ export class JiraOAuthService {
     private readonly drizzle: DrizzleService,
     private readonly tokenEncryption: TokenEncryptionService,
     private readonly webhookRegistration: WebhookRegistrationService,
+    private readonly inngestService: InngestService,
   ) {
     this.clientId = this.configService.get('JIRA_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('JIRA_CLIENT_SECRET') ?? '';
@@ -180,6 +182,12 @@ export class JiraOAuthService {
       state.organizationId,
     );
 
+    await this.inngestService.emitExternalTaskSyncRequested({
+      organizationId: state.organizationId,
+      providerType: 'JIRA',
+      fullSync: true,
+    });
+
     this.logger.log(
       `Jira site "${site.name}" connected to org ${state.organizationId}`,
     );
@@ -214,6 +222,12 @@ export class JiraOAuthService {
       return { isConnected: false };
     }
 
+    const syncMeta = await getTaskProviderSyncMeta(
+      this.drizzle,
+      organizationId,
+      'JIRA',
+    );
+
     return {
       isConnected: true,
       cloudId: site.jiraCloudId,
@@ -222,6 +236,8 @@ export class JiraOAuthService {
       defaultProjectId: site.defaultProjectId ?? undefined,
       defaultProjectName: site.defaultProjectName ?? undefined,
       installedAt: site.createdAt,
+      lastSyncedAt: syncMeta.lastSyncedAt,
+      lastSyncError: syncMeta.lastSyncError,
     };
   }
 
@@ -463,6 +479,10 @@ export class JiraOAuthService {
       this.logger.log(`Jira webhook registered for org ${organizationId}: ${result.webhookId}`);
     } catch (error) {
       this.logger.error(`Failed to register Jira webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      await this.inngestService.emitWebhookRegistrationRetry({
+        organizationId,
+        providerType: 'JIRA',
+      });
     }
   }
 

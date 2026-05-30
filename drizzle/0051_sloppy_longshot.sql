@@ -1,0 +1,2 @@
+ALTER TABLE "task_provider_connections" ADD COLUMN IF NOT EXISTS "last_sync_error" text;--> statement-breakpoint
+ALTER TABLE "task_provider_connections" ADD COLUMN IF NOT EXISTS "last_sync_succeeded_at" timestamp with time zone;

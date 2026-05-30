@@ -12,8 +12,9 @@ import {
   taskLinearIssues,
   taskProviderConnections,
 } from '@/database/schema';
-import { TokenEncryptionService } from '@/common/services/token-encryption.service';
+import { getTaskProviderSyncMeta } from '@/common/utils/task-provider-sync-meta.util';
 import { WebhookRegistrationService } from '@/common/services/webhook-registration.service';
+import { InngestService } from '@/inngest/inngest.service';
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
@@ -42,6 +43,7 @@ export class LinearOAuthService {
     private readonly drizzle: DrizzleService,
     private readonly tokenEncryption: TokenEncryptionService,
     private readonly webhookRegistration: WebhookRegistrationService,
+    private readonly inngestService: InngestService,
   ) {
     this.clientId = this.configService.get('LINEAR_CLIENT_ID') ?? '';
     this.clientSecret = this.configService.get('LINEAR_CLIENT_SECRET') ?? '';
@@ -286,6 +288,12 @@ export class LinearOAuthService {
       state.organizationId,
     );
 
+    await this.inngestService.emitExternalTaskSyncRequested({
+      organizationId: state.organizationId,
+      providerType: 'LINEAR',
+      fullSync: true,
+    });
+
     this.logger.log(
       `Linear workspace ${linearOrg.name} connected to org ${state.organizationId} (flow=user, connectionId=${connectionId})`,
     );
@@ -355,12 +363,20 @@ export class LinearOAuthService {
       return { isConnected: false };
     }
 
+    const syncMeta = await getTaskProviderSyncMeta(
+      this.drizzle,
+      organizationId,
+      'LINEAR',
+    );
+
     return {
       isConnected: true,
       organizationName: workspace.linearOrganizationName ?? undefined,
       defaultTeamId: workspace.defaultTeamId ?? undefined,
       defaultTeamName: workspace.defaultTeamName ?? undefined,
       installedAt: workspace.createdAt,
+      lastSyncedAt: syncMeta.lastSyncedAt,
+      lastSyncError: syncMeta.lastSyncError,
     };
   }
 
@@ -591,6 +607,10 @@ export class LinearOAuthService {
       this.logger.log(`Linear webhook registered for org ${organizationId}: ${result.webhookId}`);
     } catch (error) {
       this.logger.error(`Failed to register Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      await this.inngestService.emitWebhookRegistrationRetry({
+        organizationId,
+        providerType: 'LINEAR',
+      });
     }
   }
 

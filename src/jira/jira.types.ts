@@ -40,6 +40,8 @@ export interface JiraWorkspaceStatus {
   defaultProjectId?: string;
   defaultProjectName?: string;
   installedAt?: Date;
+  lastSyncedAt?: string | null;
+  lastSyncError?: string | null;
 }
 
 export interface JiraProjectResponse {
