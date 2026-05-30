@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'bun:test';
 import type { DbMigration, LocalMigration } from './check-migrations-against-db';
 import {
   analyzeMigrationState,

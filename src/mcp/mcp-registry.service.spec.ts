@@ -1,12 +1,11 @@
-import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { ForbiddenException } from '@nestjs/common';
 import type { McpAuthContext } from './mcp.types';
 
-mock.module('@paralleldrive/cuid2', () => ({
+jest.mock('@paralleldrive/cuid2', () => ({
   createId: () => 'mock_id',
 }));
 
-mock.module('@/context-graph/services/memory-injector.service', () => ({
+jest.mock('@/context-graph/services/memory-injector.service', () => ({
   MemoryInjectorService: class MemoryInjectorService {},
 }));
 

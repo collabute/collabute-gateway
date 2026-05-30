@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'bun:test';
 import { normalizeBriefingProfile, resolveBriefingProfile } from './briefing-profiles';
 
 describe('briefing profiles', () => {

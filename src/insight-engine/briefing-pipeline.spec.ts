@@ -1,4 +1,3 @@
-import { describe, expect, it, jest, beforeEach } from 'bun:test';
 import { MorningBriefingService } from './services/morning-briefing.service';
 import { ProactiveDeckService } from './services/proactive-deck.service';
 import { buildCalendarProactiveCandidate } from './utils/calendar-briefing.util';

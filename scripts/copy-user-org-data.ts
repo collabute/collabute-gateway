@@ -1,8 +1,8 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S npx tsx
 /**
  * Copy org-scoped + user-scoped rows from a source Postgres DB to a target DB.
  * Usage:
- *   SOURCE_DATABASE_URL=... TARGET_DATABASE_URL=... bun run scripts/copy-user-org-data.ts \
+ *   SOURCE_DATABASE_URL=... TARGET_DATABASE_URL=... pnpm tsx scripts/copy-user-org-data.ts \
  *     --email sadi@collabute.com
  */
 

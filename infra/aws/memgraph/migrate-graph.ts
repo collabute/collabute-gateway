@@ -1,11 +1,11 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S npx tsx
 /**
  * Copy Memgraph data from source Bolt URI to target Bolt URI.
  *
  * Usage:
  *   SOURCE_URI=bolt://... SOURCE_USER=... SOURCE_PASSWORD=... \
  *   TARGET_URI=bolt://... TARGET_USER=... TARGET_PASSWORD=... \
- *   bun run infra/aws/memgraph/migrate-graph.ts
+ *   pnpm tsx infra/aws/memgraph/migrate-graph.ts
  *
  * Copy between any two Bolt endpoints (e.g. AWS dev → AWS prod).
  */
