@@ -1,5 +1,5 @@
 # Build stage
-FROM node:22-slim AS builder
+FROM node:24-slim AS builder
 
 RUN corepack enable
 
@@ -14,7 +14,7 @@ COPY . .
 RUN pnpm run build
 
 # Production stage — Node only (no Bun runtime)
-FROM node:22-slim AS production
+FROM node:24-slim AS production
 
 RUN corepack enable
 
