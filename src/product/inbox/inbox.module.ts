@@ -1,0 +1,15 @@
+import { Module } from '@nestjs/common';
+import { InboxController } from './inbox.controller';
+import { InboxService } from './inbox.service';
+import { PushProducerModule } from '@/product/push-producer/push-producer.module';
+import { NotificationPreferencesController } from './notification-preferences.controller';
+import { NotificationPreferencesService } from './notification-preferences.service';
+import { NotificationDigestService } from './notification-digest.service';
+
+@Module({
+  imports: [PushProducerModule],
+  controllers: [InboxController, NotificationPreferencesController],
+  providers: [InboxService, NotificationPreferencesService, NotificationDigestService],
+  exports: [InboxService, NotificationPreferencesService],
+})
+export class InboxModule {}

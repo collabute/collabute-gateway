@@ -1,0 +1,146 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@/core/config/config.service';
+import { RedisService } from '@/core/redis/redis.service';
+import OpenAI from 'openai';
+import crypto from 'crypto';
+import { PostHog } from 'posthog-node';
+
+const EMBEDDING_MODEL = 'text-embedding-3-large';
+const EMBEDDING_DIMENSIONS = 1536;
+const MAX_BATCH_SIZE = 20;
+const CACHE_PREFIX = 'emb:';
+
+@Injectable()
+export class EmbeddingService {
+  private readonly logger = new Logger(EmbeddingService.name);
+  private readonly client: OpenAI | null;
+  private readonly posthogClient: PostHog | null;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly redis: RedisService,
+  ) {
+    const apiKey = this.configService.get('OPENAI_API_KEY') as string | undefined;
+    this.client = apiKey ? new OpenAI({ apiKey }) : null;
+    const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as string | undefined;
+    const posthogHost =
+      (this.configService.get('POSTHOG_HOST') as string | undefined) ?? 'https://us.i.posthog.com';
+    this.posthogClient = posthogApiKey ? new PostHog(posthogApiKey, { host: posthogHost }) : null;
+
+    if (!this.client) {
+      this.logger.warn('OPENAI_API_KEY not configured - embedding service disabled');
+    }
+  }
+
+  isAvailable(): boolean {
+    return this.client !== null;
+  }
+
+  /** Generate embeddings for multiple texts with caching */
+  async embedBatch(texts: string[]): Promise<number[][]> {
+    if (!this.client) {
+      throw new Error('Embedding service not configured');
+    }
+
+    if (texts.length === 0) return [];
+    if (texts.length > MAX_BATCH_SIZE) {
+      throw new Error(`Batch size ${texts.length} exceeds max ${MAX_BATCH_SIZE}`);
+    }
+
+    // Check cache for all texts
+    const results: (number[] | null)[] = await Promise.all(
+      texts.map((text) => this.getCachedEmbedding(text)),
+    );
+
+    // Identify uncached texts
+    const uncachedIndices: number[] = [];
+    const uncachedTexts: string[] = [];
+    for (let i = 0; i < texts.length; i++) {
+      if (!results[i]) {
+        uncachedIndices.push(i);
+        uncachedTexts.push(texts[i]);
+      }
+    }
+
+    // Generate embeddings for uncached texts
+    if (uncachedTexts.length > 0) {
+      try {
+        const startedAt = Date.now();
+        const response = await this.client.embeddings.create({
+          model: EMBEDDING_MODEL,
+          input: uncachedTexts,
+          dimensions: EMBEDDING_DIMENSIONS,
+        });
+        this.posthogClient?.capture({
+          event: 'ai_embedding_batch_completed',
+          distinctId: 'system',
+          properties: {
+            aiSurface: 'gateway-context-graph-embedding',
+            model: EMBEDDING_MODEL,
+            dimensions: EMBEDDING_DIMENSIONS,
+            batchSize: uncachedTexts.length,
+            durationMs: Date.now() - startedAt,
+          },
+        });
+
+        // Map results back and cache
+        for (let i = 0; i < response.data.length; i++) {
+          const embedding = response.data[i].embedding;
+          const originalIndex = uncachedIndices[i];
+          results[originalIndex] = embedding;
+
+          // Cache permanently (same text = same embedding)
+          void this.cacheEmbedding(texts[originalIndex], embedding);
+        }
+      } catch (error) {
+        this.logger.error('Embedding generation failed', error);
+        this.posthogClient?.capture({
+          event: 'ai_embedding_batch_failed',
+          distinctId: 'system',
+          properties: {
+            aiSurface: 'gateway-context-graph-embedding',
+            model: EMBEDDING_MODEL,
+            dimensions: EMBEDDING_DIMENSIONS,
+            batchSize: uncachedTexts.length,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
+        throw error;
+      }
+    }
+
+    return results as number[][];
+  }
+
+  /** Generate embedding for a single text with caching */
+  async embed(text: string): Promise<number[]> {
+    const [result] = await this.embedBatch([text]);
+    return result;
+  }
+
+  private cacheKey(text: string): string {
+    const hash = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+    return `${CACHE_PREFIX}${EMBEDDING_MODEL}:${EMBEDDING_DIMENSIONS}:${hash}`;
+  }
+
+  private async getCachedEmbedding(text: string): Promise<number[] | null> {
+    if (!this.redis.isAvailable()) return null;
+
+    try {
+      return await this.redis.getJSON<number[]>(this.cacheKey(text));
+    } catch {
+      return null;
+    }
+  }
+
+  private async cacheEmbedding(text: string, embedding: number[]): Promise<void> {
+    if (!this.redis.isAvailable()) return;
+
+    try {
+      // No TTL — permanent cache (same text always produces same embedding)
+      await this.redis.setJSON(this.cacheKey(text), embedding);
+    } catch (error) {
+      this.logger.debug('Failed to cache embedding', error);
+    }
+  }
+}

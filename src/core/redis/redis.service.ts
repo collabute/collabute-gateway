@@ -1,0 +1,131 @@
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { ConfigService } from '@/core/config/config.service';
+import Redis from 'ioredis';
+
+export type RedisMessageHandler = (channel: string, message: string) => void;
+
+@Injectable()
+export class RedisService implements OnModuleDestroy {
+  private readonly logger = new Logger(RedisService.name);
+  private readonly client: Redis | null;
+  private subscriber: Redis | null = null;
+  private readonly subscriptions = new Map<string, RedisMessageHandler[]>();
+
+  constructor(private readonly configService: ConfigService) {
+    const redisUrl = this.configService.get('REDIS_URL');
+
+    if (!redisUrl) {
+      this.logger.warn('REDIS_URL not configured - Redis features disabled');
+      this.client = null;
+      return;
+    }
+
+    this.client = new Redis(redisUrl, {
+      lazyConnect: false,
+      maxRetriesPerRequest: 3,
+    });
+
+    this.client.on('connect', () => {
+      this.logger.log('Redis connected');
+    });
+
+    this.client.on('error', (error: Error) => {
+      this.logger.error('Redis connection error', error);
+    });
+  }
+
+  isAvailable(): boolean {
+    return this.client !== null;
+  }
+
+  onModuleDestroy(): void {
+    if (this.subscriber) {
+      void this.subscriber.quit();
+    }
+    if (this.client) {
+      void this.client.quit();
+    }
+  }
+
+  async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+    if (!this.client) throw new Error('Redis is not configured');
+
+    if (ttlSeconds) {
+      await this.client.setex(key, ttlSeconds, value);
+    } else {
+      await this.client.set(key, value);
+    }
+  }
+
+  async get(key: string): Promise<string | null> {
+    if (!this.client) throw new Error('Redis is not configured');
+    return this.client.get(key);
+  }
+
+  async del(key: string): Promise<void> {
+    if (!this.client) throw new Error('Redis is not configured');
+    await this.client.del(key);
+  }
+
+  async setJSON<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
+    await this.set(key, JSON.stringify(value), ttlSeconds);
+  }
+
+  async getJSON<T>(key: string): Promise<T | null> {
+    const raw = await this.get(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async publish(channel: string, message: string): Promise<void> {
+    if (!this.client) throw new Error('Redis is not configured');
+    await this.client.publish(channel, message);
+  }
+
+  async subscribe(channel: string, handler: RedisMessageHandler): Promise<void> {
+    if (!this.client) throw new Error('Redis is not configured');
+
+    // Create subscriber connection if not exists (pub/sub requires separate connection)
+    if (!this.subscriber) {
+      const redisUrl = this.configService.get('REDIS_URL');
+      this.subscriber = new Redis(redisUrl!, {
+        lazyConnect: false,
+        maxRetriesPerRequest: 3,
+      });
+
+      this.subscriber.on('message', (ch: string, msg: string) => {
+        const handlers = this.subscriptions.get(ch) || [];
+        for (const h of handlers) {
+          try {
+            h(ch, msg);
+          } catch (error) {
+            this.logger.error(`Error in message handler for ${ch}`, error);
+          }
+        }
+      });
+    }
+
+    // Track handlers
+    const existing = this.subscriptions.get(channel) || [];
+    existing.push(handler);
+    this.subscriptions.set(channel, existing);
+
+    // Subscribe if this is the first handler for this channel
+    if (existing.length === 1) {
+      await this.subscriber.subscribe(channel);
+      this.logger.log(`Subscribed to Redis channel: ${channel}`);
+    }
+  }
+
+  async unsubscribe(channel: string): Promise<void> {
+    if (this.subscriber) {
+      await this.subscriber.unsubscribe(channel);
+      this.subscriptions.delete(channel);
+      this.logger.log(`Unsubscribed from Redis channel: ${channel}`);
+    }
+  }
+}

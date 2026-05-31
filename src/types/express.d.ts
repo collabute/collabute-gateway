@@ -1,4 +1,4 @@
-import { RequestUser } from '@/session/types';
+import { RequestUser } from '@/identity/session/types';
 
 declare global {
   namespace Express {

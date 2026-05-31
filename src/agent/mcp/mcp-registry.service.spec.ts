@@ -1,0 +1,411 @@
+import { ForbiddenException } from '@nestjs/common';
+import type { McpAuthContext } from './mcp.types';
+
+jest.mock('@paralleldrive/cuid2', () => ({
+  createId: () => 'mock_id',
+}));
+
+jest.mock('@/intelligence/context-graph/services/memory-injector.service', () => ({
+  MemoryInjectorService: class MemoryInjectorService {},
+}));
+
+const { McpRegistryService, McpScopeError } = require('./mcp-registry.service') as typeof import(
+  './mcp-registry.service'
+);
+
+function createService(overrides?: {
+  drizzle?: { db: { select: (...args: unknown[]) => unknown } };
+  permissions?: {
+    hasPermission: (...args: unknown[]) => boolean;
+    canUseIntegration?: (...args: unknown[]) => boolean | Promise<boolean>;
+  };
+  posthog?: {
+    isReady: (...args: unknown[]) => boolean | Promise<boolean>;
+    callAllowedTool: (...args: unknown[]) => unknown | Promise<unknown>;
+    getProjects: (...args: unknown[]) => unknown | Promise<unknown>;
+  };
+  vercel?: {
+    getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
+    getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
+  };
+}) {
+  const drizzle =
+    overrides?.drizzle ??
+    ({
+      db: {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: async () => [],
+            }),
+          }),
+        }),
+      },
+    } as const);
+  const permissions =
+    overrides?.permissions ??
+    ({
+      hasPermission: () => false,
+      canUseIntegration: () => true,
+    } as const);
+  const posthog =
+    overrides?.posthog ??
+    ({
+      isReady: async () => false,
+      callAllowedTool: async () => ({}),
+      getProjects: async () => [],
+    } as const);
+  const vercel =
+    overrides?.vercel ??
+    ({
+      getStatus: async () => ({ isConnected: false }),
+      getAccessToken: async () => null,
+    } as const);
+
+  return new McpRegistryService(
+    {} as never,
+    {} as never,
+    drizzle as never,
+    permissions as never,
+    vercel as never,
+    {} as never,
+    posthog as never,
+  );
+}
+
+function auth(scopes: string[]): McpAuthContext {
+  return {
+    tokenId: 'tok_1',
+    userId: 'usr_1',
+    organizationId: 'org_1',
+    scopes,
+  };
+}
+
+describe('McpRegistryService meeting tools', () => {
+  it('includes meeting tools in tools/list when meeting:read is granted', () => {
+    const service = createService();
+    const tools = service.listTools(['meeting:read']).tools.map((tool) => tool.name);
+
+    expect(tools).toContain('meeting.list_recent');
+    expect(tools).toContain('meeting.get');
+    expect(tools).toContain('meeting.get_transcript');
+  });
+
+  it('accepts transcript-ready meetings in the recent meeting status filter', () => {
+    const service = createService();
+    const tool = service
+      .listTools(['meeting:read'])
+      .tools.find((candidate) => candidate.name === 'meeting.list_recent');
+    const inputSchema = tool?.inputSchema as
+      | { properties?: { statuses?: { items?: { enum?: string[] } } } }
+      | undefined;
+    const statusesProperty = inputSchema?.properties?.statuses as
+      | { items?: { enum?: string[] } }
+      | undefined;
+
+    expect(statusesProperty?.items?.enum).toContain('TRANSCRIPT_READY');
+  });
+
+  it('hides meeting tools in tools/list when meeting:read is missing', () => {
+    const service = createService();
+    const tools = service.listTools(['memory:read']).tools.map((tool) => tool.name);
+
+    expect(tools).not.toContain('meeting.list_recent');
+    expect(tools).not.toContain('meeting.get');
+    expect(tools).not.toContain('meeting.get_transcript');
+  });
+
+  it('rejects meeting read tools when meeting:read scope is missing', async () => {
+    const service = createService();
+
+    await expect(
+      service.callTool({
+        name: 'meeting.list_recent',
+        args: {},
+        auth: auth(['memory:read']),
+      }),
+    ).rejects.toBeInstanceOf(McpScopeError);
+  });
+
+  it('rejects meeting proposal tool when write:propose scope is missing', async () => {
+    const service = createService();
+
+    await expect(
+      service.callTool({
+        name: 'meeting.propose_task_from_meeting',
+        args: { meetingId: 'mtg_1', title: 'Create task' },
+        auth: auth(['meeting:read']),
+      }),
+    ).rejects.toBeInstanceOf(McpScopeError);
+  });
+
+  it('validates meeting transcript pagination bounds', async () => {
+    const service = createService();
+
+    await expect(
+      service.callTool({
+        name: 'meeting.get_transcript',
+        args: { meetingId: 'mtg_1', limit: 500 },
+        auth: auth(['meeting:read']),
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('dispatches meeting.list_recent with default args when scope is granted', async () => {
+    const queryResponses: unknown[][] = [[{ role: 'member' }], []];
+    const queryBuilder = {
+      from: () => queryBuilder,
+      where: () => queryBuilder,
+      orderBy: () => queryBuilder,
+      limit: async () => (queryResponses.shift() ?? []) as unknown[],
+    };
+
+    const service = createService({
+      drizzle: {
+        db: {
+          select: () => queryBuilder,
+        },
+      },
+      permissions: {
+        hasPermission: () => true,
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'meeting.list_recent',
+      args: {},
+      auth: auth(['meeting:read']),
+    });
+
+    expect(result.isError).toBe(false);
+    const data = result.data as { count: number; items: unknown[] };
+    expect(data.count).toBe(0);
+    expect(data.items).toEqual([]);
+  });
+
+  it('lists guidance resources and templates', () => {
+    const service = createService();
+    const resources = service.listResources().resources.map((resource) => resource.uri);
+    const templates = service
+      .listResourceTemplates()
+      .resourceTemplates.map((template) => template.uriTemplate);
+
+    expect(resources).toContain('collabute://capabilities');
+    expect(resources).toContain('collabute://playbooks');
+    expect(resources).toContain('collabute://tool-guidance');
+    expect(templates).toContain('collabute://playbooks/{workflow}');
+    expect(templates).toContain('collabute://tool-guidance/{toolName}');
+  });
+
+  it('reads playbook and tool guidance resources', () => {
+    const service = createService();
+
+    const playbookResource = service.readResource('collabute://playbooks/meeting-to-task');
+    const playbookText = (playbookResource.contents as Array<{ text: string }>)[0]?.text;
+    expect(playbookText).toContain('meeting.propose_task_from_meeting');
+
+    const toolResource = service.readResource('collabute://tool-guidance/meeting.get');
+    const toolText = (toolResource.contents as Array<{ text: string }>)[0]?.text;
+    expect(toolText).toContain('meetingId');
+    expect(toolText).toContain('meeting:read');
+  });
+});
+
+describe('McpRegistryService PostHog tools', () => {
+  it('hides PostHog tools when the user cannot use the integration', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => false,
+      },
+      posthog: {
+        isReady: async () => true,
+        callAllowedTool: async () => ({}),
+        getProjects: async () => [{ id: '305636', name: 'Collabute-Desktop' }],
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['posthog:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools.some((tool) => tool.startsWith('posthog.'))).toBe(false);
+  });
+
+  it('rejects PostHog tool execution when the user cannot use the integration', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => false,
+      },
+      posthog: {
+        isReady: async () => true,
+        callAllowedTool: async () => ({}),
+        getProjects: async () => [{ id: '305636', name: 'Collabute-Desktop' }],
+      },
+    });
+
+    await expect(
+      service.callTool({
+        name: 'posthog.list_projects',
+        args: {},
+        auth: auth(['posthog:read']),
+      }),
+    ).rejects.toThrow('You do not have access to posthog integration');
+  });
+});
+
+describe('McpRegistryService GitHub tools', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete (global as Record<string, unknown>).fetch;
+  });
+
+  function dbWithSelectResults(results: unknown[][]) {
+    const queryBuilder = {
+      from: () => queryBuilder,
+      where: () => queryBuilder,
+      orderBy: () => queryBuilder,
+      limit: async () => (results.shift() ?? []) as unknown[],
+    };
+
+    return {
+      db: {
+        select: () => queryBuilder,
+      },
+    };
+  }
+
+  it('rejects issue searches outside the connected repository allowlist', async () => {
+    const service = createService({
+      drizzle: dbWithSelectResults([
+        [{ role: 'member' }],
+        [
+          {
+            accessToken: 'github-token',
+            config: { repositories: ['collabute/allowed-repo'] },
+          },
+        ],
+      ]),
+    });
+    (global as Record<string, unknown>).fetch = jest.fn();
+
+    await expect(
+      service.callTool({
+        name: 'github.search_issues',
+        args: {
+          query: 'bug',
+          repository: 'collabute/private-repo',
+        },
+        auth: auth(['github:read']),
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('adds the allowed repository qualifier before calling GitHub search', async () => {
+    const service = createService({
+      drizzle: dbWithSelectResults([
+        [{ role: 'member' }],
+        [
+          {
+            accessToken: 'github-token',
+            config: { repositories: ['collabute/allowed-repo'] },
+          },
+        ],
+      ]),
+    });
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ total_count: 0, items: [] }),
+    });
+    (global as Record<string, unknown>).fetch = fetchMock;
+
+    const result = await service.callTool({
+      name: 'github.search_issues',
+      args: {
+        query: 'bug',
+        repository: 'Collabute/Allowed-Repo',
+      },
+      auth: auth(['github:read']),
+    });
+
+    expect(result.isError).toBe(false);
+    const requestedUrl = fetchMock.mock.calls[0][0] as string;
+    const query = new URL(requestedUrl).searchParams.get('q');
+    expect(query).toContain('repo:collabute/allowed-repo');
+  });
+});
+
+describe('McpRegistryService integration tool filtering', () => {
+  it('hides Vercel tools when the provider is not connected', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      vercel: {
+        getStatus: async () => ({ isConnected: false }),
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['vercel:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools.some((tool) => tool.startsWith('vercel.'))).toBe(false);
+  });
+
+  it('keeps Vercel tools when the provider is connected and allowed', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      vercel: {
+        getStatus: async () => ({ isConnected: true }),
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['vercel:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools).toEqual(expect.arrayContaining(['vercel.list_projects']));
+  });
+
+  it('returns connect prompt metadata for Vercel MCP_NOT_CONNECTED results', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      vercel: {
+        getStatus: async () => ({ isConnected: true }),
+        getAccessToken: async () => null,
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'vercel.list_projects',
+      args: { limit: 5 },
+      auth: auth(['vercel:read']),
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      data: {
+        code: 'MCP_NOT_CONNECTED',
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: 'vercel',
+        integrationName: 'Vercel',
+        reason: 'not_connected',
+        requiredAction: 'connect',
+        message: 'Connect Vercel to continue.',
+      },
+    });
+  });
+});

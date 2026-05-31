@@ -4,11 +4,11 @@ import cookieParser from 'cookie-parser';
 import { json, Request, Response, NextFunction, urlencoded } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
-import { loadEnv } from './config/env';
+import { loadEnv } from './core/config/env';
 import { AppModule } from './app.module';
-import { ConfigService } from './config/config.service';
-import { WebSocketProxyService } from './proxy/services/websocket-proxy.service';
-import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './common/cors';
+import { ConfigService } from './core/config/config.service';
+import { WebSocketProxyService } from './edge/proxy/services/websocket-proxy.service';
+import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './core/common/cors';
 
 loadEnv();
 
