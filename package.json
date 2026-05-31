@@ -5,7 +5,7 @@
   "main": "dist/main.js",
   "packageManager": "pnpm@10.12.4",
   "engines": {
-    "node": "24.x",
+    "node": "22.x",
     "pnpm": ">=10"
   },
   "scripts": {
