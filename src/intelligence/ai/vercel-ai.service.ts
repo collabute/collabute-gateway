@@ -184,6 +184,17 @@ export class VercelAiService implements OnModuleDestroy {
       throw new Error('AI model did not return structured output');
     }
 
-    return output as T;
+    // Re-validate against the precise schema. The output spec above is pinned to
+    // `unknown` to stay within TypeScript's recursion limit, so this is the only
+    // place the full schema enforces the runtime contract for `T`.
+    const parsed = request.schema.safeParse(output);
+    if (!parsed.success) {
+      this.logger.warn(
+        `Structured output failed schema validation: ${parsed.error.message}`,
+      );
+      throw new Error('AI model returned output that failed schema validation');
+    }
+
+    return parsed.data;
   }
 }
