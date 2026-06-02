@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
 import { createGateway, generateText, Output } from 'ai';
+import type { FlexibleSchema } from 'ai';
 import { PostHog } from 'posthog-node';
 import type { ZodSchema } from 'zod';
 
@@ -163,11 +164,19 @@ export class VercelAiService implements OnModuleDestroy {
 
     const model = await this.getLanguageModel(request.model, request.analytics);
 
+    // Pin the output spec to a shallow `unknown` instantiation. `Output.object`
+    // returns `Output<OBJECT, DeepPartial<OBJECT>, never>`, and `DeepPartial`
+    // over a deeply-nested schema `T` exceeds TypeScript's generic recursion
+    // limit under whole-program type-checking. The runtime schema is unchanged;
+    // we restore the precise `T` on the returned value.
+    const objectOutput = Output.object<unknown>({
+      schema: request.schema as unknown as FlexibleSchema<unknown>,
+    });
+
     const { output } = await generateText({
       model,
       messages: request.messages,
-      // @ts-expect-error - AI SDK generic depth exceeds TypeScript recursion limits
-      output: Output.object({ schema: request.schema }),
+      output: objectOutput,
       temperature: request.temperature,
     });
 
@@ -175,6 +184,6 @@ export class VercelAiService implements OnModuleDestroy {
       throw new Error('AI model did not return structured output');
     }
 
-    return output;
+    return output as T;
   }
 }

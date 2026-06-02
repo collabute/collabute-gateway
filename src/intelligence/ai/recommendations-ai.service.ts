@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { generateText, Output } from 'ai';
+import type { FlexibleSchema } from 'ai';
 import { z } from 'zod';
 import { VercelAiService } from './vercel-ai.service';
 import type { ProductInsight, FeedbackItem } from '@/database/schema';
@@ -102,8 +103,11 @@ export class RecommendationsAiService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        // @ts-expect-error - AI SDK generic depth exceeds TypeScript recursion limits
-        output: Output.array({ element: RecommendationSchema }),
+        // Shallow `unknown` instantiation avoids the deep generic recursion
+        // limit; the result is validated with Zod (`safeParse`) below.
+        output: Output.array<unknown>({
+          element: RecommendationSchema as unknown as FlexibleSchema<unknown>,
+        }),
         temperature: 0.4,
       });
 

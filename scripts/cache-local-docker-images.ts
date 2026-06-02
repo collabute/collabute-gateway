@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,22 +12,22 @@ const images = [
 const cacheDir = join(process.cwd(), '.docker-images');
 
 function run(command: string, args: string[]): void {
-  const proc = Bun.spawnSync([command, ...args], {
-    stdout: 'inherit',
-    stderr: 'inherit',
+  const result = spawnSync(command, args, {
+    stdio: 'inherit',
+    env: process.env,
   });
 
-  if (!proc.success) {
+  if (result.status !== 0) {
     throw new Error(`Command failed: ${command} ${args.join(' ')}`);
   }
 }
 
 function succeeds(command: string, args: string[]): boolean {
-  const proc = Bun.spawnSync([command, ...args], {
-    stdout: 'ignore',
-    stderr: 'ignore',
+  const result = spawnSync(command, args, {
+    stdio: 'ignore',
+    env: process.env,
   });
-  return proc.success;
+  return result.status === 0;
 }
 
 mkdirSync(cacheDir, { recursive: true });

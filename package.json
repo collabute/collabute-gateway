@@ -3,9 +3,9 @@
   "version": "2026.02.1",
   "description": "API Gateway for Collabute AI",
   "main": "dist/main.js",
-  "packageManager": "pnpm@10.12.4",
+  "packageManager": "pnpm@11.5.0+sha512.dbfcc4f81cf48597afd4bc391ffdf12c11f1a9fb83a395bfa6b0a2d9cc2fd8ffebafdb1ccbd529632153f793904c2615b7f09fe1a345473fd1c35845172a8eb1",
   "engines": {
-    "node": "22.x",
+    "node": "24.x",
     "pnpm": ">=10"
   },
   "scripts": {
@@ -16,6 +16,7 @@
     "start:dev": "nest start",
     "start:debug": "nest start --debug --watch",
     "start:prod": "sh scripts/start.sh",
+    "start:docker": "ts-node src/main.ts",
     "migrate:deploy": "tsx scripts/migrate.ts",
     "migrate:prod": "node --env-file=.env.production --import tsx scripts/migrate.ts",
     "migrate:staging": "node --env-file=.env.staging --import tsx scripts/migrate.ts",
@@ -115,13 +116,6 @@
     "tsconfig-paths": "^4.2.0",
     "tsx": "^4.20.3",
     "typescript": "^5.9.3"
-  },
-  "pnpm": {
-    "overrides": {
-      "lodash": "4.18.1",
-      "path-to-regexp": "8.4.2",
-      "uuid": "14.0.0"
-    }
   },
   "jest": {
     "collectCoverageFrom": [

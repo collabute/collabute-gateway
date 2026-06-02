@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { ProactiveDeckService } from './proactive-deck.service';
 import type { DailyBriefingResponse, ProactiveDeckResponse } from '../insight-engine.types';
 
@@ -249,5 +250,78 @@ describe('ProactiveDeckService', () => {
     expect(result.featuredCard?.id).toBe('calendar:evt_cal_1');
     expect(result.featuredCard?.richContent?.calendar?.attendeeCount).toBe(3);
     expect(result.featuredCard?.richContent?.calendar?.attendees).toHaveLength(3);
+  });
+
+  it('signs the internal context header when fetching the task service sprint summary', async () => {
+    const internalKey = 'test-internal-key';
+    config.get.mockImplementation((key: string) => {
+      if (key === 'INTERNAL_SERVICE_KEY') return internalKey;
+      if (key === 'TASK_SERVICE_URL') return 'http://task.internal:3004';
+      return undefined;
+    });
+
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          sprintStatus: 'Cycle 5 · 3 days left',
+          sprintDetail: '10 open · 4 in progress · ends Fri',
+          daysRemaining: 3,
+          openIssueCount: 10,
+          inProgressCount: 4,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const service = new ProactiveDeckService(
+      {} as never,
+      morningBriefing as never,
+      ai as never,
+      config as never,
+    );
+
+    const summary = await (
+      service as unknown as {
+        fetchProjectSprintSummary: (input: {
+          organizationId: string;
+          userId: string;
+          projectId: string;
+          providerType: string;
+        }) => Promise<{ sprintStatus: string }>;
+      }
+    ).fetchProjectSprintSummary({
+      organizationId: 'org_1',
+      userId: 'user_1',
+      projectId: 'team_123',
+      providerType: 'LINEAR',
+    });
+
+    expect(summary.sprintStatus).toBe('Cycle 5 · 3 days left');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [, requestInit] = fetchMock.mock.calls[0];
+    const headers = (requestInit?.headers ?? {}) as Record<string, string>;
+    expect(headers['x-internal-service-key']).toBe(internalKey);
+    expect(headers['x-organization-id']).toBe('org_1');
+    expect(headers['x-provider-type']).toBe('LINEAR');
+
+    const signed = headers['x-collabute-internal-context'];
+    expect(signed).toBeDefined();
+
+    const [encodedPayload, signature] = signed.split('.');
+    const expectedSignature = createHmac('sha256', internalKey)
+      .update(encodedPayload)
+      .digest('base64url');
+    expect(signature).toBe(expectedSignature);
+
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8'),
+    ) as { organizationId?: string; userId?: string; iat?: number; exp?: number };
+    expect(payload.organizationId).toBe('org_1');
+    expect(payload.userId).toBe('user_1');
+    expect(typeof payload.iat).toBe('number');
+    expect(typeof payload.exp).toBe('number');
+
+    fetchMock.mockRestore();
   });
 });

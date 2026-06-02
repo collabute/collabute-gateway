@@ -22,6 +22,11 @@ import {
   taskProviderConnections,
   users,
 } from '@/database/schema';
+import {
+  INTERNAL_CONTEXT_HEADER,
+  INTERNAL_CONTEXT_TTL_MS,
+  signInternalContext,
+} from '@/edge/proxy/internal-context';
 import { MorningBriefingService } from './morning-briefing.service';
 import {
   buildCalendarProactiveCandidate,
@@ -508,6 +513,7 @@ export class ProactiveDeckService {
 
         const sprint = await this.fetchProjectSprintSummary({
           organizationId: input.organizationId,
+          userId: input.userId,
           projectId,
           providerType: row.provider_type,
         });
@@ -667,15 +673,45 @@ export class ProactiveDeckService {
     return 'normal';
   }
 
+  private buildTaskServiceInternalHeaders(input: {
+    organizationId: string;
+    userId: string;
+  }): Record<string, string> | null {
+    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
+    if (!internalKey) return null;
+
+    const now = Date.now();
+    const signedContext = signInternalContext(
+      {
+        userId: input.userId,
+        organizationId: input.organizationId,
+        requestId: `proactive_deck_${input.organizationId}_${input.userId}_${now}`,
+        iat: now,
+        exp: now + INTERNAL_CONTEXT_TTL_MS,
+      },
+      internalKey,
+    );
+
+    return {
+      'x-internal-service-key': internalKey,
+      'x-organization-id': input.organizationId,
+      [INTERNAL_CONTEXT_HEADER]: signedContext,
+    };
+  }
+
   private async fetchProjectSprintSummary(input: {
     organizationId: string;
+    userId: string;
     projectId: string;
     providerType: string;
   }): Promise<ProjectSprintSummary> {
     const taskServiceUrl =
       this.config.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
-    if (!internalKey) {
+    const headers = this.buildTaskServiceInternalHeaders({
+      organizationId: input.organizationId,
+      userId: input.userId,
+    });
+    if (!headers) {
       return {
         sprintStatus: 'Sprint status unavailable',
         sprintDetail: 'Task service is not configured',
@@ -690,8 +726,7 @@ export class ProactiveDeckService {
         `${taskServiceUrl}/internal/projects/${encodeURIComponent(input.projectId)}/sprint-summary`,
         {
           headers: {
-            'x-internal-service-key': internalKey,
-            'x-organization-id': input.organizationId,
+            ...headers,
             'x-provider-type': input.providerType,
           },
           signal: AbortSignal.timeout(5000),
@@ -720,11 +755,14 @@ export class ProactiveDeckService {
           error instanceof Error ? error.message : 'Unknown'
         }`,
       );
-      const fallback =
+      const fallbackStatus =
         input.providerType === 'JIRA' ? 'Active sprint' : 'Sprint status unavailable';
       return {
-        sprintStatus: fallback,
-        sprintDetail: fallback,
+        sprintStatus: fallbackStatus,
+        sprintDetail:
+          input.providerType === 'JIRA'
+            ? 'Sprint details unavailable for Jira'
+            : 'Could not load sprint data from Linear',
         daysRemaining: 0,
         openIssueCount: 0,
         inProgressCount: 0,
