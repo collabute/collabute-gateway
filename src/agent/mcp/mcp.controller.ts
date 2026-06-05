@@ -302,6 +302,8 @@ export class McpController {
     switch (provider) {
       case 'google_calendar':
         return 'Google Calendar';
+      case 'outlook_calendar':
+        return 'Outlook Calendar';
       case 'linear':
         return 'Linear';
       case 'jira':

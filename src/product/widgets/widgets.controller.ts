@@ -249,7 +249,7 @@ export class WidgetsController {
       throw new HttpException('Invalid token', HttpStatus.UNAUTHORIZED);
     }
 
-    const providers = ['google_calendar'];
+    const providers = ['google_calendar', 'outlook_calendar'];
     const results: Record<string, unknown> = {
       userId: user.id,
       organizationId: user.organizationId,

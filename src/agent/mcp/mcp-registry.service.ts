@@ -7,6 +7,7 @@ import {
   externalTasks,
   feedbackIntegrations,
   googleOAuthTokens,
+  microsoftOAuthTokens,
   calendarEvents,
   meetings,
   meetingParticipants,
@@ -26,6 +27,7 @@ import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
+import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
 import type { AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
 import type {
   McpAuthContext,
@@ -102,6 +104,33 @@ const calendarListEventsArgsSchema = z.object({
   to: z.string().datetime({ offset: true }).optional(),
   limit: z.number().int().min(1).max(100).default(20),
 });
+
+const calendarCreateEventArgsSchema = z.object({
+  title: z.string().trim().min(1),
+  startTime: z.string().datetime({ offset: true }),
+  endTime: z.string().datetime({ offset: true }),
+  attendees: z.array(z.string().email()).optional(),
+  description: z.string().optional(),
+  location: z.string().optional(),
+});
+
+const calendarUpdateEventArgsSchema = calendarCreateEventArgsSchema
+  .partial()
+  .extend({
+    externalEventId: z.string().trim().min(1),
+  })
+  .refine(
+    (value) =>
+      Boolean(
+        value.title ||
+          value.startTime ||
+          value.endTime ||
+          value.attendees ||
+          value.description ||
+          value.location,
+      ),
+    { message: 'At least one calendar field must be provided' },
+  );
 
 const vercelListProjectsArgsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
@@ -246,6 +275,8 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'slack.search_threads': 'slack:read',
   'slack.list_suggestions': 'slack:read',
   'calendar.list_events': 'calendar:read',
+  'calendar.create_event': 'calendar:write',
+  'calendar.update_event': 'calendar:write',
   'vercel.list_projects': 'vercel:read',
   'vercel.list_deployments': 'vercel:read',
   'vercel.get_deployment': 'vercel:read',
@@ -275,6 +306,7 @@ export type McpIntegrationProvider =
   | 'jira'
   | 'slack'
   | 'google_calendar'
+  | 'outlook_calendar'
   | 'vercel'
   | 'github'
   | 'posthog';
@@ -284,6 +316,7 @@ const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   jira: 'jira.',
   slack: 'slack.',
   google_calendar: 'calendar.',
+  outlook_calendar: 'calendar.',
   vercel: 'vercel.',
   github: 'github.',
   posthog: 'posthog.',
@@ -294,6 +327,7 @@ const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
   jira: 'jira:read',
   slack: 'slack:read',
   google_calendar: 'calendar:read',
+  outlook_calendar: 'calendar:read',
   vercel: 'vercel:read',
   github: 'github:read',
   posthog: 'posthog:read',
@@ -304,6 +338,7 @@ const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
   jira: 'Jira',
   slack: 'Slack',
   google_calendar: 'Google Calendar',
+  outlook_calendar: 'Outlook Calendar',
   vercel: 'Vercel',
   github: 'GitHub',
   posthog: 'PostHog',
@@ -425,6 +460,7 @@ export class McpRegistryService {
     private readonly vercelOAuth: VercelOAuthService,
     private readonly agentProposals: AgentProposalsService,
     private readonly posthog: PosthogMcpOAuthService,
+    private readonly microsoftOAuth: MicrosoftOAuthService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -676,7 +712,7 @@ export class McpRegistryService {
       {
         name: 'calendar.list_events',
         description:
-          'List upcoming Google Calendar events for the authenticated user from Collabute synced calendar data.',
+          'List upcoming Google and Outlook calendar events for the authenticated user from Collabute synced calendar data.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -691,6 +727,55 @@ export class McpRegistryService {
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
+        },
+      },
+      {
+        name: 'calendar.create_event',
+        description:
+          'Create an Outlook Calendar event for the authenticated user. Requires a connected Outlook calendar.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            startTime: { type: 'string', format: 'date-time' },
+            endTime: { type: 'string', format: 'date-time' },
+            attendees: { type: 'array', items: { type: 'string', format: 'email' } },
+            description: { type: 'string' },
+            location: { type: 'string' },
+          },
+          required: ['title', 'startTime', 'endTime'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Create Outlook Calendar Event',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'calendar.update_event',
+        description:
+          'Update an Outlook Calendar event by external Outlook event id. Google Calendar writes are not enabled.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            externalEventId: { type: 'string' },
+            title: { type: 'string' },
+            startTime: { type: 'string', format: 'date-time' },
+            endTime: { type: 'string', format: 'date-time' },
+            attendees: { type: 'array', items: { type: 'string', format: 'email' } },
+            description: { type: 'string' },
+            location: { type: 'string' },
+          },
+          required: ['externalEventId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Update Outlook Calendar Event',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
         },
       },
       {
@@ -1200,6 +1285,20 @@ export class McpRegistryService {
       case 'calendar.list_events':
         return this.ok(
           await this.calendarListEvents(calendarListEventsArgsSchema.parse(input.args), input.auth),
+        );
+      case 'calendar.create_event':
+        return this.ok(
+          await this.calendarCreateEvent(
+            calendarCreateEventArgsSchema.parse(input.args),
+            input.auth,
+          ),
+        );
+      case 'calendar.update_event':
+        return this.ok(
+          await this.calendarUpdateEvent(
+            calendarUpdateEventArgsSchema.parse(input.args),
+            input.auth,
+          ),
         );
       case 'vercel.list_projects':
         return this.ok(
@@ -2436,7 +2535,11 @@ export class McpRegistryService {
     args: z.infer<typeof calendarListEventsArgsSchema>,
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'google_calendar');
+    const canUseGoogle = await this.hasConnectedIntegrationForAuth(auth, 'google_calendar');
+    const canUseOutlook = await this.hasConnectedIntegrationForAuth(auth, 'outlook_calendar');
+    if (!canUseGoogle && !canUseOutlook) {
+      return this.integrationNotConnected('outlook_calendar');
+    }
 
     const from = args.from ? new Date(args.from) : new Date();
     const to = args.to ? new Date(args.to) : new Date(from.getTime() + 14 * 24 * 60 * 60 * 1000);
@@ -2456,18 +2559,115 @@ export class McpRegistryService {
       .limit(args.limit);
 
     return {
-      provider: 'google_calendar',
+      provider: 'calendar',
       count: rows.length,
       items: rows.map((event) => ({
         id: event.id,
+        provider: event.provider,
+        externalEventId: event.externalEventId,
         title: event.title,
         startTime: event.startTime,
         endTime: event.endTime,
         meetingUrl: event.meetingUrl,
+        sourceUrl: event.sourceUrl,
         attendees: event.attendees,
         isDismissed: event.isDismissed,
       })),
     };
+  }
+
+  private async calendarCreateEvent(
+    args: z.infer<typeof calendarCreateEventArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'outlook_calendar');
+    const accessToken = await this.microsoftOAuth.getAccessToken(auth.userId);
+    if (!accessToken) {
+      return this.integrationNotConnected('outlook_calendar');
+    }
+
+    const event = await this.microsoftGraphRequest<Record<string, unknown>>(
+      accessToken,
+      '/me/events',
+      {
+        method: 'POST',
+        body: this.buildMicrosoftEventBody(args),
+      },
+    );
+
+    return { provider: 'outlook_calendar', event };
+  }
+
+  private async calendarUpdateEvent(
+    args: z.infer<typeof calendarUpdateEventArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'outlook_calendar');
+    const accessToken = await this.microsoftOAuth.getAccessToken(auth.userId);
+    if (!accessToken) {
+      return this.integrationNotConnected('outlook_calendar');
+    }
+
+    const { externalEventId, ...changes } = args;
+    const event = await this.microsoftGraphRequest<Record<string, unknown>>(
+      accessToken,
+      `/me/events/${encodeURIComponent(externalEventId)}`,
+      {
+        method: 'PATCH',
+        body: this.buildMicrosoftEventBody(changes),
+      },
+    );
+
+    return { provider: 'outlook_calendar', event };
+  }
+
+  private buildMicrosoftEventBody(input: {
+    title?: string;
+    startTime?: string;
+    endTime?: string;
+    attendees?: string[];
+    description?: string;
+    location?: string;
+  }): Record<string, unknown> {
+    return {
+      ...(input.title && { subject: input.title }),
+      ...(input.description && {
+        body: { contentType: 'text', content: input.description },
+      }),
+      ...(input.location && { location: { displayName: input.location } }),
+      ...(input.startTime && {
+        start: { dateTime: new Date(input.startTime).toISOString(), timeZone: 'UTC' },
+      }),
+      ...(input.endTime && {
+        end: { dateTime: new Date(input.endTime).toISOString(), timeZone: 'UTC' },
+      }),
+      ...(input.attendees && {
+        attendees: input.attendees.map((email) => ({
+          emailAddress: { address: email },
+          type: 'required',
+        })),
+      }),
+    };
+  }
+
+  private async microsoftGraphRequest<T>(
+    accessToken: string,
+    path: string,
+    options: { method: 'POST' | 'PATCH'; body: Record<string, unknown> },
+  ): Promise<T> {
+    const response = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
+      method: options.method,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(options.body),
+    });
+    const payload = (await response.json().catch(() => ({}))) as T;
+    if (!response.ok) {
+      throw new Error(`Microsoft Graph request failed (${response.status})`);
+    }
+    return payload;
   }
 
   private async vercelListProjects(
@@ -2972,6 +3172,14 @@ export class McpRegistryService {
           .select({ id: googleOAuthTokens.id })
           .from(googleOAuthTokens)
           .where(eq(googleOAuthTokens.userId, auth.userId))
+          .limit(1);
+        return Boolean(token);
+      }
+      case 'outlook_calendar': {
+        const [token] = await this.drizzle.db
+          .select({ id: microsoftOAuthTokens.id })
+          .from(microsoftOAuthTokens)
+          .where(eq(microsoftOAuthTokens.userId, auth.userId))
           .limit(1);
         return Boolean(token);
       }

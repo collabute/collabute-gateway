@@ -44,6 +44,11 @@ export const ConfigSchema = z
     GOOGLE_CLIENT_ID: z.string().min(1).optional(),
     GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
 
+    // Microsoft OAuth (for Outlook calendar integration)
+    MICROSOFT_CLIENT_ID: z.string().min(1).optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().min(1).optional(),
+    MICROSOFT_TENANT_ID: z.string().min(1).default('common'),
+
     // Redis (for integration codes, caching)
     REDIS_URL: z.string().url().optional(),
 

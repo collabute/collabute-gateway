@@ -386,6 +386,27 @@
       "when": 1780137459232,
       "tag": "0051_sloppy_longshot",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1780200000000,
+      "tag": "0052_add_transcript_citation_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1780290000000,
+      "tag": "0053_melodic_the_enforcers",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1780679582871,
+      "tag": "0055_goofy_mach_iv",
+      "breakpoints": true
     }
   ]
 }

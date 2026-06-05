@@ -412,6 +412,7 @@ export class GoogleOAuthService {
         body: JSON.stringify({
           userId,
           organizationId: organizationId ?? undefined,
+          provider: 'google',
         }),
       });
 
@@ -445,6 +446,7 @@ export class GoogleOAuthService {
       const response = await fetch(`${meetingServiceUrl}/calendar/internal/cleanup`, {
         method: 'POST',
         headers,
+        body: JSON.stringify({ userId, provider: 'google' }),
       });
 
       if (!response.ok) {

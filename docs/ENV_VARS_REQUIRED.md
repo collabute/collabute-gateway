@@ -58,6 +58,11 @@ These have defaults or are only needed for specific features:
 - `GOOGLE_CLIENT_ID` - Google OAuth client ID
 - `GOOGLE_CLIENT_SECRET` - Google OAuth client secret
 
+#### Microsoft OAuth (optional - only if using Outlook calendar integration)
+- `MICROSOFT_CLIENT_ID` - Microsoft Entra app client ID
+- `MICROSOFT_CLIENT_SECRET` - Microsoft Entra app client secret
+- `MICROSOFT_TENANT_ID` - OAuth tenant, defaults to `common` for work and personal accounts
+
 #### Vercel OAuth (optional - required for Vercel integration)
 - `VERCEL_CLIENT_ID` - Vercel OAuth client ID
 - `VERCEL_CLIENT_SECRET` - Vercel OAuth client secret

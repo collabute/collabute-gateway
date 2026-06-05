@@ -4,6 +4,7 @@ import { RetrievalModule } from '@/intelligence/retrieval/retrieval.module';
 import { PermissionsModule } from '@/identity/permissions/permissions.module';
 import { VercelModule } from '@/integrations/vercel/vercel.module';
 import { PosthogMcpModule } from '@/integrations/posthog-mcp';
+import { MicrosoftOAuthModule } from '@/integrations/microsoft-oauth/microsoft-oauth.module';
 import { AgentProposalsModule } from '@/agent/agent-proposals/agent-proposals.module';
 import { McpController } from './mcp.controller';
 import { McpOAuthController } from './mcp-oauth.controller';
@@ -24,6 +25,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     PermissionsModule,
     VercelModule,
     PosthogMcpModule,
+    MicrosoftOAuthModule,
     AgentProposalsModule,
     AiModule,
   ],

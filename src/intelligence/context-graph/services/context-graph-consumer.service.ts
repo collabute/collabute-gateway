@@ -370,6 +370,10 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
       madeByUserId,
       agreedByUserIds,
       topicIds,
+      sourceQuote,
+      sourceSegmentId,
+      sourceStartTime,
+      sourceEndTime,
     } = event.data;
 
     // Decision weight = confidence score
@@ -390,6 +394,10 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
           d.embedding = $embedding,
           d.sourceType = $sourceType,
           d.sourceId = $sourceId,
+          d.sourceQuote = $sourceQuote,
+          d.sourceSegmentId = $sourceSegmentId,
+          d.sourceStartTime = $sourceStartTime,
+          d.sourceEndTime = $sourceEndTime,
           d.memoryWeight = $weight,
           d.memoryTier = $tier,
           d.expiresAt = datetime() + duration($ttl),
@@ -417,6 +425,10 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
         embedding: embedding || null,
         sourceType,
         sourceId,
+        sourceQuote: sourceQuote ?? null,
+        sourceSegmentId: sourceSegmentId ?? null,
+        sourceStartTime: sourceStartTime ?? null,
+        sourceEndTime: sourceEndTime ?? null,
         weight,
         tier,
         ttl,

@@ -53,6 +53,10 @@ export interface DecisionExtractedEvent {
     madeByUserId?: string;
     agreedByUserIds?: string[];
     topicIds?: string[];
+    sourceQuote?: string;
+    sourceSegmentId?: string;
+    sourceStartTime?: number;
+    sourceEndTime?: number;
   };
 }
 

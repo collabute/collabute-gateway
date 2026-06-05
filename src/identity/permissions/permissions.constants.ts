@@ -158,6 +158,7 @@ export const IntegrationType = {
   JIRA: 'jira',
   SLACK: 'slack',
   GOOGLE_CALENDAR: 'google_calendar',
+  OUTLOOK_CALENDAR: 'outlook_calendar',
   GMAIL: 'gmail',
   VERCEL: 'vercel',
   GITHUB: 'github',
