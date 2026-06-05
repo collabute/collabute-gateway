@@ -178,6 +178,7 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.JIRA]: 'org',
   [IntegrationType.SLACK]: 'org',
   [IntegrationType.GOOGLE_CALENDAR]: 'user',
+  [IntegrationType.OUTLOOK_CALENDAR]: 'user',
   [IntegrationType.GMAIL]: 'user',
   [IntegrationType.VERCEL]: 'org',
   [IntegrationType.GITHUB]: 'org',
