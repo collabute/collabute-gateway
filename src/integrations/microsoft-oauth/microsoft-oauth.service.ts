@@ -5,6 +5,7 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
+  calendarSyncState,
   microsoftOAuthStates,
   microsoftOAuthTokens,
   type MicrosoftOAuthToken,
@@ -13,6 +14,19 @@ import {
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_COMPLETION_URI = 'collabute://integrations/outlook/complete';
 const MOBILE_COMPLETION_URI = 'collabute-mobile://integrations/oauth-complete';
+const MICROSOFT_CALENDAR_NOT_ACCESSIBLE_ERROR = 'calendar_not_accessible';
+const CALENDAR_ACCESS_UNAVAILABLE_ERROR = 'calendar_unavailable';
+const DISABLED_WATCH_STATUS = 'disabled';
+
+class MicrosoftCalendarAccessError extends Error {
+  constructor(
+    public readonly code: typeof MICROSOFT_CALENDAR_NOT_ACCESSIBLE_ERROR,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'MicrosoftCalendarAccessError';
+  }
+}
 
 interface MicrosoftTokenResponse {
   access_token: string;
@@ -59,11 +73,13 @@ export class MicrosoftOAuthService {
     return `Microsoft OAuth is not configured. Missing ${missing.join(', ')}.`;
   }
 
-  hasRequiredScopes(grantedScopeString: string | null | undefined): boolean {
+  hasRequiredScopes(grantedScopeString: string | null | undefined, hasRefreshToken: boolean): boolean {
     if (!grantedScopeString?.trim()) return false;
 
     const granted = new Set(grantedScopeString.split(/\s+/).filter(Boolean));
-    return this.scopes.every((scope) => granted.has(scope));
+    return this.scopes
+      .filter((scope) => scope !== 'offline_access')
+      .every((scope) => granted.has(scope)) && hasRefreshToken;
   }
 
   async getAuthUrl(
@@ -136,11 +152,19 @@ export class MicrosoftOAuthService {
         codeVerifier,
       });
       const email = await this.getEmail(tokens.access_token);
+      await this.assertCalendarAccess(tokens.access_token);
       await this.saveTokens(stateRow.userId, tokens, email ?? undefined);
       void this.activateMeetingServiceCalendar(stateRow.userId, stateRow.organizationId);
 
       return this.completeRedirect(stateRow.returnUri, 'success');
     } catch (error) {
+      if (error instanceof MicrosoftCalendarAccessError) {
+        this.logger.warn(
+          `Microsoft OAuth callback rejected account without calendar access: ${error.message}`,
+        );
+        return this.completeRedirect(stateRow.returnUri, 'error', error.code);
+      }
+
       this.logger.error(`Microsoft OAuth callback failed: ${String(error)}`);
       return this.completeRedirect(stateRow.returnUri, 'error', 'oauth_exchange_failed');
     }
@@ -276,6 +300,7 @@ export class MicrosoftOAuthService {
       .select({
         email: microsoftOAuthTokens.email,
         scopes: microsoftOAuthTokens.scopes,
+        refreshToken: microsoftOAuthTokens.refreshToken,
       })
       .from(microsoftOAuthTokens)
       .where(eq(microsoftOAuthTokens.userId, userId))
@@ -283,7 +308,22 @@ export class MicrosoftOAuthService {
 
     if (!record) return { connected: false };
 
-    const needsReauth = !this.hasRequiredScopes(record.scopes);
+    const [syncState] = await this.drizzle.db
+      .select({
+        watchStatus: calendarSyncState.watchStatus,
+        lastError: calendarSyncState.lastError,
+      })
+      .from(calendarSyncState)
+      .where(
+        and(eq(calendarSyncState.userId, userId), eq(calendarSyncState.provider, 'outlook')),
+      )
+      .limit(1);
+    const calendarAccessUnavailable =
+      syncState?.watchStatus === DISABLED_WATCH_STATUS ||
+      Boolean(syncState?.lastError?.includes(CALENDAR_ACCESS_UNAVAILABLE_ERROR));
+    const needsReauth =
+      !this.hasRequiredScopes(record.scopes, Boolean(record.refreshToken)) ||
+      calendarAccessUnavailable;
     if (!record.email) {
       const recoveredEmail = await this.recoverMissingEmail(userId);
       if (recoveredEmail) return { connected: true, email: recoveredEmail, needsReauth };
@@ -379,6 +419,26 @@ export class MicrosoftOAuthService {
       );
       return null;
     }
+  }
+
+  private async assertCalendarAccess(accessToken: string): Promise<void> {
+    const response = await fetch('https://graph.microsoft.com/v1.0/me/calendars?$top=1', {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (response.ok) return;
+
+    if (response.status === 401 || response.status === 403) {
+      throw new MicrosoftCalendarAccessError(
+        MICROSOFT_CALENDAR_NOT_ACCESSIBLE_ERROR,
+        `Calendar access probe failed with ${response.status}`,
+      );
+    }
+
+    const error = await response.text();
+    throw new Error(`Microsoft calendar access probe failed: ${response.status} - ${error}`);
   }
 
   private async recoverMissingEmail(userId: string): Promise<string | null> {
