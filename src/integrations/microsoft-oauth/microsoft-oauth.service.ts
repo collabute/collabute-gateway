@@ -1,9 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { eq } from 'drizzle-orm';
+import { createHash, randomBytes } from 'crypto';
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import { microsoftOAuthTokens, type MicrosoftOAuthToken } from '@/database/schema';
+import {
+  microsoftOAuthStates,
+  microsoftOAuthTokens,
+  type MicrosoftOAuthToken,
+} from '@/database/schema';
+
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const DESKTOP_COMPLETION_URI = 'collabute://integrations/outlook/complete';
+const MOBILE_COMPLETION_URI = 'collabute-mobile://integrations/oauth-complete';
 
 interface MicrosoftTokenResponse {
   access_token: string;
@@ -19,13 +28,7 @@ interface MicrosoftUserInfo {
   displayName?: string | null;
 }
 
-interface MicrosoftMobileOAuthState {
-  provider: 'microsoft';
-  userId: string;
-  returnTo: 'mobile';
-  nonce: string;
-  signature: string;
-}
+type MicrosoftOAuthReturnTarget = 'desktop' | 'mobile';
 
 @Injectable()
 export class MicrosoftOAuthService {
@@ -33,18 +36,17 @@ export class MicrosoftOAuthService {
   private readonly clientId: string;
   private readonly clientSecret: string;
   private readonly tenantId: string;
-  private readonly hmacSecret: string;
   private readonly appUrl: string;
   private readonly scopes = ['offline_access', 'User.Read', 'Calendars.ReadWrite'] as const;
 
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
+    private readonly tokenEncryption: TokenEncryptionService,
   ) {
     this.clientId = this.config.get('MICROSOFT_CLIENT_ID') ?? '';
     this.clientSecret = this.config.get('MICROSOFT_CLIENT_SECRET') ?? '';
     this.tenantId = this.config.get('MICROSOFT_TENANT_ID') ?? 'common';
-    this.hmacSecret = this.config.get('INTERNAL_SERVICE_KEY') ?? '';
     this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
   }
 
@@ -64,60 +66,90 @@ export class MicrosoftOAuthService {
     return this.scopes.every((scope) => granted.has(scope));
   }
 
-  getAuthUrl(userId: string, redirectUri: string): { url: string; state: string } {
-    const state = Buffer.from(JSON.stringify({ userId, redirectUri, ts: Date.now() })).toString(
-      'base64url',
-    );
-
-    const params = new URLSearchParams({
-      client_id: this.clientId,
-      redirect_uri: redirectUri,
-      response_type: 'code',
-      response_mode: 'query',
-      scope: this.scopes.join(' '),
-      prompt: 'select_account',
-      state,
+  async getAuthUrl(
+    userId: string,
+    organizationId?: string | null,
+    returnUri = DESKTOP_COMPLETION_URI,
+  ): Promise<{ url: string; state: string }> {
+    return this.createAuthUrl({
+      userId,
+      organizationId,
+      returnTo: 'desktop',
+      returnUri,
     });
-
-    return {
-      url: `${this.authorizationBaseUrl}/authorize?${params.toString()}`,
-      state,
-    };
   }
 
-  getMobileAuthUrl(userId: string): { url: string; state: string } {
-    if (!this.hmacSecret) {
-      throw new Error('INTERNAL_SERVICE_KEY must be configured for mobile Microsoft OAuth');
+  async getMobileAuthUrl(
+    userId: string,
+    organizationId?: string | null,
+  ): Promise<{ url: string; state: string }> {
+    return this.createAuthUrl({
+      userId,
+      organizationId,
+      returnTo: 'mobile',
+      returnUri: MOBILE_COMPLETION_URI,
+    });
+  }
+
+  async handleOAuthCallback(input: {
+    code?: string;
+    state?: string;
+    error?: string;
+  }): Promise<string> {
+    if (!input.state) {
+      return this.completeRedirect(DESKTOP_COMPLETION_URI, 'error', 'missing_params');
     }
 
-    const redirectUri = `${this.appUrl}/api/microsoft-oauth/oauth/callback`;
-    const state = this.createMobileState(userId);
-    const params = new URLSearchParams({
-      client_id: this.clientId,
-      redirect_uri: redirectUri,
-      response_type: 'code',
-      response_mode: 'query',
-      scope: this.scopes.join(' '),
-      prompt: 'select_account',
-      state,
-    });
+    const [stateRow] = await this.drizzle.db
+      .select()
+      .from(microsoftOAuthStates)
+      .where(
+        and(
+          eq(microsoftOAuthStates.stateHash, this.hashSecret(input.state)),
+          isNull(microsoftOAuthStates.consumedAt),
+          gt(microsoftOAuthStates.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
 
-    return {
-      url: `${this.authorizationBaseUrl}/authorize?${params.toString()}`,
-      state,
-    };
+    if (!stateRow) {
+      return this.completeRedirect(DESKTOP_COMPLETION_URI, 'error', 'expired_or_invalid_state');
+    }
+
+    await this.drizzle.db
+      .update(microsoftOAuthStates)
+      .set({ consumedAt: new Date() })
+      .where(eq(microsoftOAuthStates.id, stateRow.id));
+
+    if (input.error) {
+      return this.completeRedirect(stateRow.returnUri, 'error', input.error);
+    }
+
+    if (!input.code) {
+      return this.completeRedirect(stateRow.returnUri, 'error', 'missing_params');
+    }
+
+    try {
+      const codeVerifier = this.tokenEncryption.decrypt(stateRow.codeVerifierEncrypted);
+      const tokens = await this.exchangeCode(input.code, {
+        redirectUri: stateRow.redirectUri,
+        codeVerifier,
+      });
+      const email = await this.getEmail(tokens.access_token);
+      await this.saveTokens(stateRow.userId, tokens, email ?? undefined);
+      void this.activateMeetingServiceCalendar(stateRow.userId, stateRow.organizationId);
+
+      return this.completeRedirect(stateRow.returnUri, 'success');
+    } catch (error) {
+      this.logger.error(`Microsoft OAuth callback failed: ${String(error)}`);
+      return this.completeRedirect(stateRow.returnUri, 'error', 'oauth_exchange_failed');
+    }
   }
 
-  async handleMobileCallback(code: string, stateParam: string): Promise<{ email?: string }> {
-    const state = this.parseMobileState(stateParam);
-    const redirectUri = `${this.appUrl}/api/microsoft-oauth/oauth/callback`;
-    const tokens = await this.exchangeCode(code, redirectUri);
-    const email = await this.getEmail(tokens.access_token);
-    await this.saveTokens(state.userId, tokens, email ?? undefined);
-    return { email: email ?? undefined };
-  }
-
-  async exchangeCode(code: string, redirectUri: string): Promise<MicrosoftTokenResponse> {
+  async exchangeCode(
+    code: string,
+    options: { redirectUri: string; codeVerifier?: string },
+  ): Promise<MicrosoftTokenResponse> {
     const response = await fetch(this.tokenUrl, {
       method: 'POST',
       headers: {
@@ -128,7 +160,8 @@ export class MicrosoftOAuthService {
         client_secret: this.clientSecret,
         code,
         grant_type: 'authorization_code',
-        redirect_uri: redirectUri,
+        redirect_uri: options.redirectUri,
+        ...(options.codeVerifier ? { code_verifier: options.codeVerifier } : {}),
       }),
     });
 
@@ -388,44 +421,61 @@ export class MicrosoftOAuthService {
     }
   }
 
-  private createMobileState(userId: string): string {
-    const nonce = randomBytes(16).toString('hex');
-    const payload = `microsoft:${userId}:mobile:${nonce}`;
-    const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
-    const state: MicrosoftMobileOAuthState = {
-      provider: 'microsoft',
-      userId,
-      returnTo: 'mobile',
-      nonce,
-      signature,
+  private async createAuthUrl(input: {
+    userId: string;
+    organizationId?: string | null;
+    returnTo: MicrosoftOAuthReturnTarget;
+    returnUri: string;
+  }): Promise<{ url: string; state: string }> {
+    const redirectUri = `${this.trimTrailingSlash(this.appUrl)}/api/microsoft-oauth/oauth/callback`;
+    const codeVerifier = randomBytes(48).toString('base64url');
+    const state = randomBytes(32).toString('base64url');
+
+    await this.drizzle.db.insert(microsoftOAuthStates).values({
+      stateHash: this.hashSecret(state),
+      userId: input.userId,
+      organizationId: input.organizationId ?? null,
+      codeVerifierEncrypted: this.tokenEncryption.encrypt(codeVerifier),
+      redirectUri,
+      returnTo: input.returnTo,
+      returnUri: input.returnUri,
+      expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
+    });
+
+    const params = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      response_mode: 'query',
+      scope: this.scopes.join(' '),
+      prompt: 'select_account',
+      state,
+      code_challenge: this.base64UrlSha256(codeVerifier),
+      code_challenge_method: 'S256',
+    });
+
+    return {
+      url: `${this.authorizationBaseUrl}/authorize?${params.toString()}`,
+      state,
     };
-    return Buffer.from(JSON.stringify(state)).toString('base64url');
   }
 
-  private parseMobileState(stateParam: string): MicrosoftMobileOAuthState {
-    const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
-    const state = JSON.parse(decoded) as Partial<MicrosoftMobileOAuthState>;
-    if (
-      state.provider !== 'microsoft' ||
-      state.returnTo !== 'mobile' ||
-      !state.userId ||
-      !state.nonce ||
-      !state.signature
-    ) {
-      throw new Error('Invalid Microsoft OAuth state');
-    }
+  private completeRedirect(returnUri: string, status: 'success' | 'error', error?: string): string {
+    const separator = returnUri.includes('?') ? '&' : '?';
+    const params = new URLSearchParams({ provider: 'microsoft', status });
+    if (error) params.set('error', error);
+    return `${returnUri}${separator}${params.toString()}`;
+  }
 
-    const payload = `microsoft:${state.userId}:mobile:${state.nonce}`;
-    const expected = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
-    const actualBuffer = Buffer.from(state.signature, 'hex');
-    const expectedBuffer = Buffer.from(expected, 'hex');
-    if (
-      actualBuffer.length !== expectedBuffer.length ||
-      !timingSafeEqual(actualBuffer, expectedBuffer)
-    ) {
-      throw new Error('Invalid Microsoft OAuth state signature');
-    }
+  private base64UrlSha256(value: string): string {
+    return createHash('sha256').update(value).digest('base64url');
+  }
 
-    return state as MicrosoftMobileOAuthState;
+  private hashSecret(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
+  }
+
+  private trimTrailingSlash(value: string): string {
+    return value.replace(/\/+$/, '');
   }
 }

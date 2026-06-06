@@ -62,6 +62,9 @@ These have defaults or are only needed for specific features:
 - `MICROSOFT_CLIENT_ID` - Microsoft Entra app client ID
 - `MICROSOFT_CLIENT_SECRET` - Microsoft Entra app client secret
 - `MICROSOFT_TENANT_ID` - OAuth tenant, defaults to `common` for work and personal accounts
+- Azure redirect URI must be registered as a **Web** redirect:
+  `${APP_URL}/api/microsoft-oauth/oauth/callback`
+- Desktop completion returns through the Collabute app protocol after the gateway stores tokens.
 
 #### Vercel OAuth (optional - required for Vercel integration)
 - `VERCEL_CLIENT_ID` - Vercel OAuth client ID

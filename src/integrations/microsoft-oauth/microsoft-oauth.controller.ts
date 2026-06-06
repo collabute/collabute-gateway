@@ -5,7 +5,6 @@ import {
   Headers,
   HttpException,
   HttpStatus,
-  Logger,
   Post,
   Query,
   Res,
@@ -17,53 +16,53 @@ import { ConfigService } from '@/core/config/config.service';
 import type { RequestUser } from '@/identity/session/types';
 import { MicrosoftOAuthService } from './microsoft-oauth.service';
 
-interface AuthUrlRequest {
-  redirectUri: string;
-}
-
-interface CallbackRequest {
-  code: string;
-  redirectUri: string;
-}
-
 interface GetAccessTokenRequest {
   userId: string;
 }
 
-function mobileOAuthRedirect(status: 'success' | 'error', error?: string): string {
-  const params = new URLSearchParams({ provider: 'microsoft', status });
-  if (error) params.set('error', error);
-  return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
+interface AuthUrlRequest {
+  returnUri?: string;
+}
+
+function isAllowedDesktopReturnUri(returnUri: string): boolean {
+  try {
+    const parsed = new URL(returnUri);
+    const isCollabuteScheme =
+      parsed.protocol === 'collabute:' || /^collabute-[a-z0-9-]+:$/.test(parsed.protocol);
+    return (
+      isCollabuteScheme &&
+      parsed.host === 'integrations' &&
+      parsed.pathname === '/outlook/complete'
+    );
+  } catch {
+    return false;
+  }
 }
 
 @Controller('api/microsoft-oauth')
 export class MicrosoftOAuthController {
-  private readonly logger = new Logger(MicrosoftOAuthController.name);
-
   constructor(
     private readonly microsoftOAuth: MicrosoftOAuthService,
     private readonly config: ConfigService,
   ) {}
 
   @Post('auth-url')
-  async getAuthUrl(@CurrentUser() user: RequestUser, @Body() body: AuthUrlRequest) {
-    if (!body.redirectUri) {
-      throw new HttpException('redirectUri is required', HttpStatus.BAD_REQUEST);
-    }
-
-    if (
-      !body.redirectUri.startsWith('http://127.0.0.1:') &&
-      !body.redirectUri.startsWith('http://localhost:')
-    ) {
-      throw new HttpException('redirectUri must be localhost', HttpStatus.BAD_REQUEST);
-    }
-
+  async getAuthUrl(@CurrentUser() user: RequestUser, @Body() body: AuthUrlRequest = {}) {
     const configurationError = this.microsoftOAuth.getConfigurationError();
     if (configurationError) {
       throw new HttpException(configurationError, HttpStatus.SERVICE_UNAVAILABLE);
     }
 
-    return this.microsoftOAuth.getAuthUrl(user.id, body.redirectUri);
+    const returnUri = body?.returnUri;
+    if (returnUri && !isAllowedDesktopReturnUri(returnUri)) {
+      throw new HttpException('returnUri is not allowed', HttpStatus.BAD_REQUEST);
+    }
+
+    return this.microsoftOAuth.getAuthUrl(
+      user.id,
+      user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
+      returnUri,
+    );
   }
 
   @Get('oauth/url')
@@ -80,72 +79,26 @@ export class MicrosoftOAuthController {
       throw new HttpException(configurationError, HttpStatus.SERVICE_UNAVAILABLE);
     }
 
-    return this.microsoftOAuth.getMobileAuthUrl(user.id);
+    return this.microsoftOAuth.getMobileAuthUrl(
+      user.id,
+      user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
+    );
   }
 
   @Get('oauth/callback')
   @Public()
-  async handleMobileCallback(
+  async handleOAuthCallback(
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
-    if (error) {
-      res.redirect(mobileOAuthRedirect('error', error));
-      return;
-    }
-
-    if (!code || !state) {
-      res.redirect(mobileOAuthRedirect('error', 'missing_params'));
-      return;
-    }
-
-    try {
-      await this.microsoftOAuth.handleMobileCallback(code, state);
-      res.redirect(mobileOAuthRedirect('success'));
-    } catch (callbackError) {
-      this.logger.error('Mobile Microsoft OAuth callback failed:', callbackError);
-      const message = callbackError instanceof Error ? callbackError.message : 'callback_failed';
-      res.redirect(mobileOAuthRedirect('error', message));
-    }
+    res.redirect(await this.microsoftOAuth.handleOAuthCallback({ code, state, error }));
   }
 
   @Post('callback')
-  async handleCallback(@CurrentUser() user: RequestUser, @Body() body: CallbackRequest) {
-    if (!body.code) {
-      throw new HttpException('Authorization code is required', HttpStatus.BAD_REQUEST);
-    }
-    if (!body.redirectUri) {
-      throw new HttpException('redirectUri is required', HttpStatus.BAD_REQUEST);
-    }
-
-    try {
-      const tokens = await this.microsoftOAuth.exchangeCode(body.code, body.redirectUri);
-      const email = await this.microsoftOAuth
-        .getUserInfo(tokens.access_token)
-        .then((profile) => profile.mail ?? profile.userPrincipalName ?? undefined)
-        .catch((error: unknown) => {
-          this.logger.warn(
-            `Microsoft user info unavailable for user ${user.id}; continuing without email: ${error instanceof Error ? error.message : String(error)}`,
-          );
-          return undefined;
-        });
-
-      await this.microsoftOAuth.saveTokens(user.id, tokens, email);
-      void this.microsoftOAuth.activateMeetingServiceCalendar(
-        user.id,
-        user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
-      );
-
-      return { success: true, email };
-    } catch (error) {
-      this.logger.error(`Microsoft OAuth callback failed for user ${user.id}:`, error);
-      throw new HttpException(
-        'Failed to complete Microsoft OAuth',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
+  handleCallback() {
+    throw new HttpException('Use /api/microsoft-oauth/oauth/callback', HttpStatus.GONE);
   }
 
   @Get('status')
