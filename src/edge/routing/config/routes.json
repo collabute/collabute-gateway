@@ -11,6 +11,8 @@
     "/api/auth/session/refresh",
     "/api/auth/desktop/login",
     "/api/auth/desktop/callback",
+    "/api/auth/web/login",
+    "/api/auth/web/callback",
     "/api/auth/mobile/login",
     "/api/auth/mobile/callback",
     "/api/internal/push/deliver",
