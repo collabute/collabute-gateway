@@ -179,7 +179,7 @@ describe('AuthController (desktop org assignment)', () => {
     expect(redirected.searchParams.get('state')).toBe(TEST_CLIENT_STATE);
   });
 
-  it('maps /api/auth/login redirect param to desktop login return_to', async () => {
+  it('maps /api/auth/login redirect param to web login return_to', async () => {
     const request = {
       query: { redirect: 'https://collabute.ai/share/abc123' },
     } as unknown as Request;
@@ -192,7 +192,7 @@ describe('AuthController (desktop org assignment)', () => {
     await controller.login(request, response);
 
     expect(redirectMock).toHaveBeenCalledWith(
-      '/api/auth/desktop/login?return_to=https%3A%2F%2Fcollabute.ai%2Fshare%2Fabc123',
+      '/api/auth/web/login?return_to=https%3A%2F%2Fcollabute.ai%2Fshare%2Fabc123',
     );
   });
 

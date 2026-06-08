@@ -60,8 +60,9 @@ const EXCHANGE_CODE_TTL_MS = 60_000;
  * - `desktop`     → `/api/auth/desktop/callback` → `collabute://auth/callback`
  * - `desktop-dev` → `/api/auth/desktop/callback` → `collabute-dev://auth/callback`
  * - `mobile`      → `/api/auth/mobile/callback`  → `collabute-mobile://auth/callback`
+ * - `web`         → `/api/auth/web/callback`     → browser redirect + `wos-session` cookie
  */
-type ClientKind = 'desktop' | 'desktop-dev' | 'mobile';
+type ClientKind = 'desktop' | 'desktop-dev' | 'mobile' | 'web';
 
 interface ClientFlowConfig {
   /** WorkOS `redirect_uri` path; also the public callback route. */
@@ -102,6 +103,11 @@ const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
     callbackPath: '/api/auth/mobile/callback',
     loginPath: '/api/auth/mobile/login',
     scheme: 'collabute-mobile',
+  },
+  web: {
+    callbackPath: '/api/auth/web/callback',
+    loginPath: '/api/auth/web/login',
+    scheme: '',
   },
 };
 
@@ -267,8 +273,8 @@ export class AuthController {
     }
 
     const loginPath = params.size
-      ? `/api/auth/desktop/login?${params.toString()}`
-      : '/api/auth/desktop/login';
+      ? `/api/auth/web/login?${params.toString()}`
+      : '/api/auth/web/login';
     return response.redirect(loginPath);
   }
 
@@ -311,6 +317,18 @@ export class AuthController {
     return this.completeWorkOSLogin(request, response, 'mobile');
   }
 
+  @Get('web/login')
+  @Public()
+  async webLogin(@Req() request: Request, @Res() response: Response) {
+    return this.beginWorkOSLogin(request, response, 'web');
+  }
+
+  @Get('web/callback')
+  @Public()
+  async webCallback(@Req() request: Request, @Res() response: Response) {
+    return this.completeWorkOSLogin(request, response, 'web');
+  }
+
   private async beginWorkOSLogin(request: Request, response: Response, client: ClientKind) {
     const flow = CLIENT_FLOWS[client];
     const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
@@ -321,7 +339,9 @@ export class AuthController {
       request.query.return_to,
       this.coerceQueryString(request.query.redirect),
     );
-    const sanitizedReturnTo = this.sanitizeReturnTo(requestedReturnTo, request);
+    const sanitizedReturnTo =
+      this.sanitizeReturnTo(requestedReturnTo, request) ??
+      (client === 'web' ? this.defaultWebReturnTo(request) : undefined);
 
     if (!workosClientId) {
       this.logger.error('WORKOS_CLIENT_ID not configured');
@@ -341,6 +361,11 @@ export class AuthController {
       authUrl.searchParams.set('organization_id', organizationId);
     }
 
+    const screenHint = this.coerceQueryString(request.query.screen_hint);
+    if (screenHint === 'sign-up') {
+      authUrl.searchParams.set('screen_hint', 'sign-up');
+    }
+
     const mobilePkce = client === 'mobile' ? this.extractMobilePkce(request) : undefined;
     const desktopPkce =
       client === 'desktop' || client === 'desktop-dev'
@@ -358,6 +383,14 @@ export class AuthController {
       return response.status(HttpStatus.BAD_REQUEST).json({
         error: 'Bad Request',
         message: 'code_challenge (S256) and state are required for desktop login',
+      });
+    }
+
+    if (client === 'web' && !sanitizedReturnTo) {
+      this.logger.warn('Web login rejected: missing return_to');
+      return response.status(HttpStatus.BAD_REQUEST).json({
+        error: 'Bad Request',
+        message: 'return_to is required for web login',
       });
     }
 
@@ -381,7 +414,7 @@ export class AuthController {
     const { code, error, error_description } = request.query;
     const state = this.coerceQueryString(request.query.state);
     const loginState = this.decodeLoginState(state);
-    const returnTo = this.sanitizeReturnTo(loginState?.return_to, request);
+    const returnTo = this.resolveClientReturnTo(client, loginState?.return_to, request);
 
     if (error) {
       this.logger.error(`${client} auth error: ${error} - ${error_description}`);
@@ -549,9 +582,9 @@ export class AuthController {
 
       const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
-      if (returnTo) {
+      if (returnTo || client === 'web') {
         this.setSessionCookie(response, tokenData.access_token);
-        return response.redirect(returnTo);
+        return response.redirect(returnTo ?? this.defaultWebReturnTo(request));
       }
 
       if (client === 'mobile' || client === 'desktop' || client === 'desktop-dev') {
@@ -1236,6 +1269,28 @@ export class AuthController {
     }
   }
 
+  private defaultWebReturnTo(request: Request): string {
+    const landingUrl = this.configService.get('LANDING_URL') ?? 'https://collabute.ai';
+    try {
+      return new URL('/app', landingUrl).toString();
+    } catch {
+      return 'https://collabute.ai/app';
+    }
+  }
+
+  private resolveClientReturnTo(
+    client: ClientKind,
+    candidate: string | undefined,
+    request: Request,
+  ): string | undefined {
+    const sanitized = this.sanitizeReturnTo(candidate, request);
+    if (client === 'web') {
+      return sanitized ?? this.defaultWebReturnTo(request);
+    }
+
+    return sanitized;
+  }
+
   private sanitizeReturnTo(candidate: string | undefined, request: Request): string | undefined {
     if (!candidate) return undefined;
     const trimmed = candidate.trim();
@@ -1254,12 +1309,24 @@ export class AuthController {
     }
 
     const allowedOrigins = this.allowedReturnOrigins(request);
-    if (!allowedOrigins.has(url.origin)) {
+    if (!allowedOrigins.has(url.origin) && !this.isDevReturnToOrigin(url)) {
       this.logger.warn(`Discarded untrusted return_to origin: ${url.origin}`);
       return undefined;
     }
 
     return url.toString();
+  }
+
+  private isDevReturnToOrigin(url: URL): boolean {
+    if (this.configService.isProduction) {
+      return false;
+    }
+
+    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+      return true;
+    }
+
+    return url.hostname.endsWith('.vercel.app');
   }
 
   private allowedReturnOrigins(request: Request): Set<string> {
