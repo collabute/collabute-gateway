@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Neo4jService } from '@/context-graph/neo4j.service';
 import { EmbeddingService } from '@/context-graph/services/embedding.service';
 import type { RequestUser } from '@/session/types';
 import {
@@ -22,6 +23,7 @@ export class RetrievalService {
     private readonly metrics: RetrievalMetricsService,
     private readonly embedding: EmbeddingService,
     private readonly authScope: AuthScopeService,
+    private readonly neo4j: Neo4jService,
   ) {}
 
   async search(options: {
@@ -205,6 +207,30 @@ export class RetrievalService {
       user: options.user,
       requestId: options.requestId,
     });
+
+    if (!this.neo4j.isAvailable()) {
+      const meeting = await this.authScope.getMeetingBasicsForConnections(
+        options.meetingId,
+        options.organizationId,
+      );
+
+      if (!meeting) {
+        return null;
+      }
+
+      return {
+        meeting,
+        nodes: [],
+        edges: [],
+        paths: [],
+        summary: {
+          totalNodes: 0,
+          totalEdges: 0,
+          maxScore: 0,
+          generatedAt: new Date().toISOString(),
+        },
+      };
+    }
 
     return this.retriever.getMeetingConnections({
       organizationId: options.organizationId,
