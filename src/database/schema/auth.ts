@@ -10,6 +10,7 @@ export const user = pgTable('user', {
   emailVerified: boolean('email_verified').default(false).notNull(),
   image: text('image'),
   jobTitle: text('job_title'),
+  timezone: text('timezone'),
   referralCode: text('referral_code').unique(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')

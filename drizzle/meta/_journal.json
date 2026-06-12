@@ -337,6 +337,34 @@
       "when": 1781250000000,
       "tag": "0045_repair_calendar_events_google_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1781260000000,
+      "tag": "0046_add_user_timezone",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1781261000000,
+      "tag": "0047_add_morning_briefings",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1781262000000,
+      "tag": "0048_add_proactive_decks",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1781263000000,
+      "tag": "0049_add_external_task_project_columns",
+      "breakpoints": true
     }
   ]
 }

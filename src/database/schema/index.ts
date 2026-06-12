@@ -42,4 +42,6 @@ export * from './early-bird';
 export * from './website-signups';
 export * from './push-tokens';
 export * from './behavior-events';
+export * from './morning-briefings';
+export * from './proactive-decks';
 export { createId } from './utils';
