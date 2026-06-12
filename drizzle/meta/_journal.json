@@ -330,6 +330,13 @@
       "when": 1779346560000,
       "tag": "0043_add_notification_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1779984000000,
+      "tag": "0044_repair_calendar_events_google_columns",
+      "breakpoints": true
     }
   ]
 }
