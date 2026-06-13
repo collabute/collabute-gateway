@@ -238,6 +238,13 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
     return TEXT_INDEXES;
   }
 
+  /** Whole days since a node's updated/created timestamp (Memgraph lacks duration.between). */
+  ageInDaysExpression(nodeAlias = 'n'): string {
+    const ref = `coalesce(${nodeAlias}.updatedAt, ${nodeAlias}.createdAt, datetime())`;
+    return `(datetime() - ${ref}).day`;
+  }
+
+
   private resolveGraphConfig(): GraphDbConfig | null {
     const configuredUri = this.nonEmpty(this.configService.get('GRAPH_DB_URI'));
     const isDevelopment = this.configService.get('NODE_ENV') === 'development';
@@ -320,7 +327,11 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
             { embedding: zeroEmbedding },
           );
         } catch (error) {
-          throw new Error(`Required Memgraph vector index is unavailable: ${name} (${error})`);
+          const wrappedError = new Error(
+            `Required Memgraph vector index is unavailable: ${name}`,
+          );
+          (wrappedError as Error & { cause?: unknown }).cause = error;
+          throw wrappedError;
         }
       }
 
@@ -332,7 +343,11 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
             RETURN count(node) AS checked
           `);
         } catch (error) {
-          throw new Error(`Required Memgraph text index is unavailable: ${name} (${error})`);
+          const wrappedError = new Error(
+            `Required Memgraph text index is unavailable: ${name}`,
+          );
+          (wrappedError as Error & { cause?: unknown }).cause = error;
+          throw wrappedError;
         }
       }
     } finally {

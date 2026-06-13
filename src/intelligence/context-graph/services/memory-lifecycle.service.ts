@@ -224,12 +224,14 @@ export class MemoryLifecycleService {
     if (!this.graphDb.isAvailable()) return;
 
     try {
+      const ageDays = this.graphDb.ageInDaysExpression('n');
+
       const decayResult = await this.graphDb.runWriteQuery(
         `
         MATCH (n)
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
           AND coalesce(n.archived, false) = false
-        WITH n, duration.between(coalesce(n.updatedAt, n.createdAt, datetime()), datetime()).days AS ageDays
+        WITH n, ${ageDays} AS ageDays
         WITH n, ageDays,
              CASE
                WHEN ageDays < 30 THEN 1.0
@@ -247,7 +249,7 @@ export class MemoryLifecycleService {
         WHERE ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
           AND coalesce(n.archived, false) = false
           AND coalesce(n.memoryTier, 'short') = 'short'
-          AND duration.between(coalesce(n.updatedAt, n.createdAt, datetime()), datetime()).days >= 180
+          AND ${ageDays} >= 180
         SET n.archived = true,
             n.archivedReason = 'stale_decay',
             n.archivedAt = datetime()

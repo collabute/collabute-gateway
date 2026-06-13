@@ -38,6 +38,7 @@ function response(statusCode = 200): Response {
 
 describe('GatewayController subscription enforcement', () => {
   let backendProxy: jest.Mocked<IBackendProxy>;
+  let permissionsService: jest.Mocked<PermissionsService>;
   let entitlementService: jest.Mocked<EntitlementService>;
   let controller: GatewayController;
 
@@ -45,6 +46,9 @@ describe('GatewayController subscription enforcement', () => {
     backendProxy = {
       proxyRequest: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<IBackendProxy>;
+    permissionsService = {
+      canUseIntegration: jest.fn().mockResolvedValue(true),
+    } as unknown as jest.Mocked<PermissionsService>;
     entitlementService = {
       getEntitlement: jest.fn().mockResolvedValue(entitlement({})),
       incrementMeetingsUsed: jest.fn().mockResolvedValue(undefined),
@@ -53,7 +57,7 @@ describe('GatewayController subscription enforcement', () => {
 
     controller = new GatewayController(
       backendProxy,
-      { canUseIntegration: jest.fn() } as unknown as PermissionsService,
+      permissionsService,
       entitlementService,
     );
   });
@@ -67,6 +71,36 @@ describe('GatewayController subscription enforcement', () => {
       controller.handleRequest(request('GET', '/api/suggestions'), response()),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
+    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('treats Microsoft Teams as a premium route', async () => {
+    entitlementService.getEntitlement.mockResolvedValueOnce(
+      entitlement({ canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' }),
+    );
+
+    await expect(
+      controller.handleRequest(request('GET', '/api/teams/status'), response()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('checks Microsoft Teams integration access before proxying', async () => {
+    permissionsService.canUseIntegration.mockResolvedValueOnce(false);
+
+    await expect(
+      controller.handleRequest(request('GET', '/api/teams/status'), response()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        role: 'member',
+      },
+      'microsoft_teams',
+    );
     expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
   });
 

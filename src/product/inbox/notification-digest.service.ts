@@ -5,6 +5,16 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { notificationDigestQueue, type NotificationDigestQueueItem } from '@/database/schema';
 import { InboxService } from './inbox.service';
 
+const DIGEST_RETRY_ATTEMPTS = 3;
+const DIGEST_RETRY_BASE_DELAY_MS = 2_000;
+const TRANSIENT_DB_ERROR_CODES = new Set([
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ENETUNREACH',
+  'ECONNREFUSED',
+  'EPIPE',
+]);
+
 @Injectable()
 export class NotificationDigestService {
   private readonly logger = new Logger(NotificationDigestService.name);
@@ -21,20 +31,45 @@ export class NotificationDigestService {
     this.running = true;
 
     try {
-      const pending = await this.drizzle.db
-        .select()
-        .from(notificationDigestQueue)
-        .where(isNull(notificationDigestQueue.deliveredAt));
+      await this.withTransientDbRetry(async () => {
+        const pending = await this.drizzle.db
+          .select()
+          .from(notificationDigestQueue)
+          .where(isNull(notificationDigestQueue.deliveredAt));
 
-      const groups = groupDigestItems(pending);
-      for (const items of groups.values()) {
-        await this.deliverGroup(items);
-      }
+        const groups = groupDigestItems(pending);
+        for (const items of groups.values()) {
+          await this.deliverGroup(items);
+        }
+      });
     } catch (error) {
       this.logger.error('Failed to deliver notification digests', error);
     } finally {
       this.running = false;
     }
+  }
+
+  private async withTransientDbRetry<T>(operation: () => Promise<T>): Promise<T> {
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= DIGEST_RETRY_ATTEMPTS; attempt++) {
+      try {
+        return await operation();
+      } catch (error) {
+        lastError = error;
+        if (!isTransientDbError(error) || attempt === DIGEST_RETRY_ATTEMPTS) {
+          throw error;
+        }
+
+        const delayMs = DIGEST_RETRY_BASE_DELAY_MS * attempt;
+        this.logger.warn(
+          `Transient database error during digest delivery (attempt ${attempt}/${DIGEST_RETRY_ATTEMPTS}), retrying in ${delayMs}ms`,
+        );
+        await sleep(delayMs);
+      }
+    }
+
+    throw lastError;
   }
 
   private async deliverGroup(items: NotificationDigestQueueItem[]): Promise<void> {
@@ -87,6 +122,22 @@ export class NotificationDigestService {
       `Delivered ${first.category} digest for user ${first.userId} with ${items.length} items`,
     );
   }
+}
+
+function isTransientDbError(error: unknown): boolean {
+  let current: unknown = error;
+  while (current) {
+    const err = current as { code?: string; cause?: unknown };
+    if (typeof err.code === 'string' && TRANSIENT_DB_ERROR_CODES.has(err.code)) {
+      return true;
+    }
+    current = err.cause;
+  }
+  return false;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function groupDigestItems(items: NotificationDigestQueueItem[]) {

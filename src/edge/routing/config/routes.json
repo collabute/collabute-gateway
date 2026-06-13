@@ -25,6 +25,8 @@
     "/api/slack/events",
     "/api/slack/commands",
     "/api/slack/interactive",
+    "/api/teams/oauth/callback",
+    "/api/teams/webhook",
     "/slack/oauth/callback",
     "/slack/events",
     "/slack/commands",
@@ -155,6 +157,10 @@
       "service": "communication"
     },
     {
+      "pattern": "/api/teams*",
+      "service": "communication"
+    },
+    {
       "pattern": "/slack*",
       "service": "communication"
     },
@@ -176,6 +182,7 @@
     "/api/slack/events": "webhook",
     "/api/slack/commands": "webhook",
     "/api/slack/interactive": "webhook",
+    "/api/teams/webhook": "webhook",
     "/slack/events": "webhook",
     "/slack/commands": "webhook",
     "/slack/interactive": "webhook",

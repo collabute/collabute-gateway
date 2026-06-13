@@ -90,6 +90,21 @@ describe('StaticRouteRegistryService', () => {
       expect(match.backendUrl).toBe('http://localhost:3003');
     });
 
+    it('should route Microsoft Teams API requests to communication service', () => {
+      const match = service.getRouteMatch('/api/teams/status');
+      expect(match.isPublic).toBe(false);
+      expect(match.handlerType).toBe('standard');
+      expect(match.service).toBe('communication');
+      expect(match.backendUrl).toBe('http://localhost:3003');
+    });
+
+    it('should treat Microsoft Teams webhook as a public communication webhook', () => {
+      const match = service.getRouteMatch('/api/teams/webhook');
+      expect(match.isPublic).toBe(true);
+      expect(match.handlerType).toBe('webhook');
+      expect(match.service).toBe('communication');
+    });
+
     it('should return websocket handler type for meeting service', () => {
       const match = service.getRouteMatch('/ws/meetings/123');
       expect(match.handlerType).toBe('websocket');

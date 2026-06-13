@@ -34,6 +34,7 @@ export class GatewayController {
       /^\/api\/linear(?:\/|$)/i.test(path) ||
       /^\/api\/jira(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
+      /^\/api\/teams(?:\/|$)/i.test(path) ||
       /^\/api\/vercel(?:\/|$)/i.test(path) ||
       /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
       /^\/api\/tasks(?:\/|$)/i.test(path) ||
@@ -158,6 +159,23 @@ export class GatewayController {
         );
         if (!canUse) {
           throw new ForbiddenException('You do not have access to the Slack integration');
+        }
+      }
+    }
+
+    // Check canUseIntegration for Microsoft Teams routes proxied to communication service
+    if (user && /^\/api\/teams(?:\/|$)/i.test(path)) {
+      if (organizationId) {
+        const canUse = await this.permissionsService.canUseIntegration(
+          {
+            userId: user.id,
+            organizationId,
+            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+          },
+          'microsoft_teams',
+        );
+        if (!canUse) {
+          throw new ForbiddenException('You do not have access to the Microsoft Teams integration');
         }
       }
     }
