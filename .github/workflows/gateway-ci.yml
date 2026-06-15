@@ -30,9 +30,10 @@ jobs:
           fetch-depth: 0
 
       - name: Setup pnpm
+        # Version is read from the "packageManager" field in package.json.
+        # Do not also set "version:" here — pnpm/action-setup@v4 errors on
+        # duplicate version specs (ERR_PNPM_BAD_PM_VERSION).
         uses: pnpm/action-setup@v4
-        with:
-          version: 11.5.0
 
       - name: Setup Node
         uses: actions/setup-node@v4
