@@ -719,6 +719,30 @@ export class AuthController {
       needsPersonalOnboarding = true;
     }
 
+    // If the user already belongs to ANY fully-onboarded organization, they are
+    // an established user and must not be sent through org onboarding — even if
+    // the session resolved a different, incomplete org. WorkOS
+    // listOrganizationMemberships returns memberships in an unstable order, so a
+    // multi-org user (or one with a stray empty "My Organization" created by an
+    // earlier loop) could otherwise be handed an incomplete org where they are
+    // the sole member and get bounced into setup on every refresh. Personal
+    // onboarding is independent and still applies if their profile is missing.
+    try {
+      const [completedMembership] = await this.drizzle.db
+        .select({ organizationId: member.organizationId })
+        .from(member)
+        .innerJoin(organization, eq(organization.id, member.organizationId))
+        .where(
+          and(eq(member.userId, resolvedUserId), eq(organization.onboardingCompleted, true)),
+        )
+        .limit(1);
+      if (completedMembership) {
+        return { needsOnboarding: false, needsPersonalOnboarding };
+      }
+    } catch {
+      // Fall through to the per-org checks below.
+    }
+
     // The caller may hand us a null org even for a fully-onboarded user: the
     // session/refresh paths resolve the active org from WorkOS
     // (listOrganizationMemberships), which can come back empty, throw on a
