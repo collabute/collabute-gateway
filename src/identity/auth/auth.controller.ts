@@ -27,7 +27,7 @@ import {
   organizationBilling,
   mobileAuthExchangeCodes,
 } from '@/database/schema';
-import { eq, count, and, lt } from 'drizzle-orm';
+import { eq, count, and, lt, asc } from 'drizzle-orm';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { OnboardingService } from '@/identity/onboarding/onboarding.service';
 import {
@@ -719,8 +719,31 @@ export class AuthController {
       needsPersonalOnboarding = true;
     }
 
+    // The caller may hand us a null org even for a fully-onboarded user: the
+    // session/refresh paths resolve the active org from WorkOS
+    // (listOrganizationMemberships), which can come back empty, throw on a
+    // transient error, or return an unordered first row. Treating "org
+    // unresolved right now" as "needs onboarding" bounced established users
+    // back into the setup flow on a random token refresh. Fall back to the
+    // user's persisted memberships (DB is the source of truth) before
+    // concluding they need onboarding.
     if (!organizationId) {
-      // No org means they need full onboarding (profile + org setup)
+      try {
+        const fallbackMemberships = await this.drizzle.db
+          .select({ organizationId: member.organizationId })
+          .from(member)
+          .where(eq(member.userId, resolvedUserId))
+          .orderBy(asc(member.createdAt));
+        if (fallbackMemberships.length > 0) {
+          organizationId = fallbackMemberships[0].organizationId;
+        }
+      } catch {
+        // Fall through to the genuine no-org case below.
+      }
+    }
+
+    if (!organizationId) {
+      // Genuinely no membership anywhere — needs full onboarding (profile + org).
       return { needsOnboarding: true, needsPersonalOnboarding };
     }
 
