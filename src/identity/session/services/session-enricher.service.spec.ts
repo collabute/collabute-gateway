@@ -1,5 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { SessionEnricherService } from './session-enricher.service';
+import {
+  SessionEnricherService,
+  pickPreferredMembership,
+  type MembershipBillingRow,
+} from './session-enricher.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { JITProvisioningService } from './jit-provisioning.service';
 import type { SessionUser } from '../types';
@@ -169,6 +173,51 @@ describe('SessionEnricherService', () => {
     expect(result?.activeOrganizationId).toBeNull();
     expect(result?.membership).toBeNull();
     expect(result?.slackIdentity).toBeNull();
+  });
+
+  describe('pickPreferredMembership', () => {
+    const row = (over: Partial<MembershipBillingRow> & { id?: string }): MembershipBillingRow & { id: string } => ({
+      id: over.id ?? 'm',
+      role: over.role ?? 'member',
+      createdAt: over.createdAt ?? new Date('2026-01-01T00:00:00Z'),
+      billingStatus: over.billingStatus ?? null,
+      billingTier: over.billingTier ?? null,
+    });
+
+    it('returns null when there are no memberships', () => {
+      expect(pickPreferredMembership([])).toBeNull();
+    });
+
+    it('prefers a subscribed org over an unsubscribed one regardless of array order', () => {
+      // Regression for the billing bug: a subscribed user in a second
+      // free/canceled org was being resolved to the unsubscribed org.
+      const free = row({ id: 'free', billingStatus: 'canceled', billingTier: 'free' });
+      const paid = row({ id: 'paid', billingStatus: 'active', billingTier: 'small_teams' });
+      expect(pickPreferredMembership([free, paid])!.id).toBe('paid');
+      expect(pickPreferredMembership([paid, free])!.id).toBe('paid');
+    });
+
+    it('does not let a higher role on an unsubscribed org win over a subscribed org', () => {
+      const ownerFree = row({ id: 'ownerFree', role: 'owner', billingStatus: 'canceled', billingTier: 'free' });
+      const memberPaid = row({ id: 'memberPaid', role: 'member', billingStatus: 'active', billingTier: 'small_teams' });
+      expect(pickPreferredMembership([ownerFree, memberPaid])!.id).toBe('memberPaid');
+    });
+
+    it('breaks ties between subscribed orgs by role then oldest membership', () => {
+      const adminNew = row({ id: 'adminNew', role: 'admin', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-05-01T00:00:00Z') });
+      const ownerOld = row({ id: 'ownerOld', role: 'owner', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-02-01T00:00:00Z') });
+      expect(pickPreferredMembership([adminNew, ownerOld])!.id).toBe('ownerOld');
+
+      const ownerA = row({ id: 'older', role: 'owner', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-02-01T00:00:00Z') });
+      const ownerB = row({ id: 'newer', role: 'owner', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-03-01T00:00:00Z') });
+      expect(pickPreferredMembership([ownerB, ownerA])!.id).toBe('older');
+    });
+
+    it('treats trialing as a paid status', () => {
+      const free = row({ id: 'free', billingStatus: 'canceled', billingTier: 'free' });
+      const trial = row({ id: 'trial', billingStatus: 'trialing', billingTier: 'small_teams' });
+      expect(pickPreferredMembership([free, trial])!.id).toBe('trial');
+    });
   });
 
   it('falls back to session user on database error', async () => {

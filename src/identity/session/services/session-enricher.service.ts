@@ -1,11 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DrizzleService } from '@/database/drizzle.service';
-import { users, member, slackIdentities, organization } from '@/database/schema';
+import {
+  users,
+  member,
+  slackIdentities,
+  organization,
+  organizationBilling,
+} from '@/database/schema';
 import { eq } from 'drizzle-orm';
 import type { ISessionEnricher } from '../interfaces/session-validator.interface';
 import type { SessionUser, RequestUser } from '../types';
 import { JITProvisioningService } from './jit-provisioning.service';
 import { getPermissionsForRole, RoleValue } from '@/identity/permissions/permissions.constants';
+import { isPaidStatus } from '@/commerce/billing/billing-status';
 
 @Injectable()
 export class SessionEnricherService implements ISessionEnricher {
@@ -72,11 +79,42 @@ export class SessionEnricherService implements ISessionEnricher {
         return null;
       }
 
-      const [membership] = await this.drizzle.db
-        .select()
+      // A user may belong to several organizations. The entitlement gate
+      // (canUseAI, canRecord, …) is computed for whichever membership we
+      // resolve here, so the choice MUST be deterministic and prefer an org
+      // that actually unlocks the product. An unordered `LIMIT 1` returned an
+      // arbitrary row in Postgres heap order and flipped whenever a membership
+      // row was rewritten (e.g. a role change), which sent subscribed users in
+      // multi-org accounts to billing. Fetch all memberships and pick the
+      // preferred one in code.
+      const membershipRows = await this.drizzle.db
+        .select({
+          id: member.id,
+          organizationId: member.organizationId,
+          userId: member.userId,
+          role: member.role,
+          createdAt: member.createdAt,
+          billingStatus: organizationBilling.status,
+          billingTier: organizationBilling.currentTier,
+        })
         .from(member)
+        .leftJoin(
+          organizationBilling,
+          eq(organizationBilling.organizationId, member.organizationId),
+        )
         .where(eq(member.userId, resolvedUserId))
-        .limit(1);
+        .limit(MAX_MEMBERSHIPS_CONSIDERED);
+
+      const preferred = pickPreferredMembership(membershipRows);
+      const membership = preferred
+        ? {
+            id: preferred.id,
+            organizationId: preferred.organizationId,
+            userId: preferred.userId,
+            role: preferred.role,
+            createdAt: preferred.createdAt,
+          }
+        : null;
 
       let organizationName: string | null = null;
       if (membership?.organizationId) {
@@ -212,4 +250,59 @@ export class SessionEnricherService implements ISessionEnricher {
       slackIdentity: null,
     };
   }
+}
+
+/**
+ * Upper bound on memberships pulled before picking the active one. A user in
+ * more orgs than this is unexpected; the cap just protects the query.
+ */
+const MAX_MEMBERSHIPS_CONSIDERED = 50;
+
+const MEMBERSHIP_ROLE_PRIORITY: Record<string, number> = {
+  owner: 0,
+  admin: 1,
+  member: 2,
+};
+
+export interface MembershipBillingRow {
+  role: string;
+  createdAt: Date;
+  billingStatus: string | null;
+  billingTier: string | null;
+}
+
+/**
+ * Deterministically choose a user's active organization membership.
+ *
+ * Preference order:
+ *   1. Organizations with an active/trialing paid subscription.
+ *   2. Higher privilege role (owner > admin > member).
+ *   3. Oldest membership (stable tiebreaker).
+ *
+ * This replaces an unordered `LIMIT 1` whose result depended on Postgres heap
+ * order and flipped whenever a membership row was rewritten, sending subscribed
+ * multi-org users to billing.
+ */
+export function pickPreferredMembership<T extends MembershipBillingRow>(rows: T[]): T | null {
+  if (rows.length === 0) {
+    return null;
+  }
+  return [...rows].sort(compareMembershipPreference)[0];
+}
+
+function compareMembershipPreference(a: MembershipBillingRow, b: MembershipBillingRow): number {
+  const paidRank = (isPaidMembership(a) ? 0 : 1) - (isPaidMembership(b) ? 0 : 1);
+  if (paidRank !== 0) {
+    return paidRank;
+  }
+  const roleRank =
+    (MEMBERSHIP_ROLE_PRIORITY[a.role] ?? 3) - (MEMBERSHIP_ROLE_PRIORITY[b.role] ?? 3);
+  if (roleRank !== 0) {
+    return roleRank;
+  }
+  return a.createdAt.getTime() - b.createdAt.getTime();
+}
+
+function isPaidMembership(row: MembershipBillingRow): boolean {
+  return isPaidStatus(row.billingStatus) && row.billingTier !== null && row.billingTier !== 'free';
 }
