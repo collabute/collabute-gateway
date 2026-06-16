@@ -63,12 +63,8 @@ export const ConfigSchema = z
     // AI Gateway (for AI service calls)
     AI_GATEWAY_API_KEY: z.string().optional(),
 
-    // AI model overrides (optional — services fall back to hardcoded defaults)
-    AI_BRIEFING_MODEL: z.string().optional(),
-    AI_PROACTIVE_DECK_MODEL: z.string().optional(),
-    AI_RECOMMENDATION_MODEL: z.string().optional(),
-    AI_FEEDBACK_EXTRACTION_MODEL: z.string().optional(),
-    AI_QUERY_EXPANSION_MODEL: z.string().optional(),
+    // AI model override — set DEFAULT_MODEL to switch all LLM calls at once
+    DEFAULT_MODEL: z.string().optional(),
     AI_EMBEDDING_MODEL: z.string().optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
