@@ -10,8 +10,7 @@ import type {
   RecommendationEffort,
   SupportingQuote,
 } from '@/database/schema/build-recommendations';
-
-const RECOMMENDATION_MODEL = 'anthropic/claude-haiku-4.5';
+import { RECOMMENDATION_MODEL } from './model-constants';
 
 // Zod schema for structured AI output
 const RecommendationSchema = z.object({

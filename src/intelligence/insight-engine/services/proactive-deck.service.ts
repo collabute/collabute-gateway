@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { VercelAiService } from '@/intelligence/ai';
+import { VercelAiService, PROACTIVE_DECK_MODEL } from '@/intelligence/ai';
 import { ConfigService } from '@/core/config/config.service';
 import {
   getBriefingProfileConfig,
@@ -42,7 +42,6 @@ import type {
   ProjectHealthSignal,
 } from '../insight-engine.types';
 
-const PROACTIVE_DECK_MODEL = 'anthropic/claude-haiku-4.5';
 const MAX_VISIBLE_CARDS = 4;
 const MAX_PROJECT_TASK_CARDS = 3;
 const SCHEDULER_LOCK_KEY = 'collabute:proactive-deck-scheduler';

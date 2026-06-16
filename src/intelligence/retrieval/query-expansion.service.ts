@@ -5,6 +5,7 @@ import { RedisService } from '@/core/redis/redis.service';
 import { ConfigService } from '@/core/config/config.service';
 import { OrgContextService } from '@/intelligence/context-graph/services/org-context.service';
 import { RETRIEVAL_DEFAULTS, type QueryExpansionResult } from './retrieval.types';
+import { QUERY_EXPANSION_MODEL } from '@/intelligence/ai/model-constants';
 
 const EXPANSION_CACHE_TTL_SECONDS = 120;
 
@@ -49,7 +50,7 @@ export class QueryExpansionService {
     try {
       const completion = await this.withTimeout(
         this.client.chat.completions.create({
-          model: 'gpt-4o-mini',
+          model: QUERY_EXPANSION_MODEL,
           response_format: { type: 'json_object' },
           temperature: 0.2,
           messages: [

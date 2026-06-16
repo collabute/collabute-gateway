@@ -4,8 +4,8 @@ import { RedisService } from '@/core/redis/redis.service';
 import OpenAI from 'openai';
 import crypto from 'crypto';
 import { PostHog } from 'posthog-node';
+import { EMBEDDING_MODEL } from '@/intelligence/ai/model-constants';
 
-const EMBEDDING_MODEL = 'text-embedding-3-large';
 const EMBEDDING_DIMENSIONS = 1536;
 const MAX_BATCH_SIZE = 20;
 const CACHE_PREFIX = 'emb:';

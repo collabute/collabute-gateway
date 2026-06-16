@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { VercelAiService } from '@/intelligence/ai';
+import { VercelAiService, BRIEFING_MODEL } from '@/intelligence/ai';
 import {
   getBriefingProfileConfig,
   resolveBriefingProfile,
@@ -26,7 +26,6 @@ import type {
   DailyBriefingResponse,
 } from '../insight-engine.types';
 
-const BRIEFING_MODEL = 'anthropic/claude-haiku-4.5';
 const MAX_ACTIONS = 3;
 const SCHEDULER_LOCK_KEY = 'collabute:morning-briefing-scheduler';
 const DEFAULT_MORNING_WINDOW_START_MINUTE = 7 * 60;
