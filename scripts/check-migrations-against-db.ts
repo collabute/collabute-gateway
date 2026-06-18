@@ -50,8 +50,16 @@ interface GuardDatabaseUrlResolution {
 const DEFAULT_MIGRATIONS_FOLDER = './drizzle';
 const MIGRATIONS_TABLE_MISSING = '42P01';
 const LEGACY_HASH_DRIFT_BASELINE_CREATED_AT = 1777988603812;
+// 0055_goofy_mach_iv (created_at 1780679582871) was amended AFTER it had already been
+// applied to the develop DB: the original added calendar_events.external_event_id as
+// NOT NULL with no default and dropped google_event_id/google_calendar_id without a
+// backfill, which would abort (and lose data) on the populated prod table. The rewrite
+// adds the columns nullable, backfills from the google_* columns, then enforces NOT NULL,
+// and keeps google_* as nullable. That legitimately changes 0055's content hash, so drift
+// at/below its timestamp is a tolerated warning; migrations after it (0056+) stay strict.
+const AMENDED_MIGRATION_BASELINE_CREATED_AT = 1780679582871;
 const MIGRATION_HASH_STRICT_AFTER = Number(
-  process.env.MIGRATION_HASH_STRICT_AFTER ?? LEGACY_HASH_DRIFT_BASELINE_CREATED_AT,
+  process.env.MIGRATION_HASH_STRICT_AFTER ?? AMENDED_MIGRATION_BASELINE_CREATED_AT,
 );
 const AUDIT_SECRET_NAMES = 'DATABASE_AUDIT_URL or PROD_DATABASE_AUDIT_URL';
 
