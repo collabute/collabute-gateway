@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
+import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
 import type { RequestUser } from '@/identity/session/types';
 import {
   RETRIEVAL_DEFAULTS,
@@ -22,6 +23,7 @@ export class RetrievalService {
     private readonly metrics: RetrievalMetricsService,
     private readonly embedding: EmbeddingService,
     private readonly authScope: AuthScopeService,
+    private readonly graphDb: GraphDbService,
   ) {}
 
   async search(options: {
@@ -205,6 +207,30 @@ export class RetrievalService {
       user: options.user,
       requestId: options.requestId,
     });
+
+    if (!this.graphDb.isAvailable()) {
+      const meeting = await this.authScope.getMeetingBasicsForConnections(
+        options.meetingId,
+        options.organizationId,
+      );
+
+      if (!meeting) {
+        return null;
+      }
+
+      return {
+        meeting,
+        nodes: [],
+        edges: [],
+        paths: [],
+        summary: {
+          totalNodes: 0,
+          totalEdges: 0,
+          maxScore: 0,
+          generatedAt: new Date().toISOString(),
+        },
+      };
+    }
 
     return this.retriever.getMeetingConnections({
       organizationId: options.organizationId,
