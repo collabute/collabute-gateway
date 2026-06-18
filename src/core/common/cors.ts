@@ -29,7 +29,11 @@ export function buildAllowedCorsOrigins(configService: ConfigService): string[] 
 
   // Desktop app runs renderer on custom scheme in packaged builds.
   // Keep legacy schemes for backward compatibility.
-  origins.push('file://', 'collabute://', 'collabute-app://', 'null');
+  // NOTE: never include the literal 'null' origin here. Sandboxed iframes and
+  // other opaque-origin contexts send `Origin: null`; reflecting it back with
+  // credentials enabled would let those untrusted contexts make credentialed
+  // requests. Only explicit, trusted origins/schemes belong in this list.
+  origins.push('file://', 'collabute://', 'collabute-app://');
 
   return origins;
 }

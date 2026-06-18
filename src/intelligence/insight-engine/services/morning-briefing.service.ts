@@ -27,6 +27,8 @@ import type {
 } from '../insight-engine.types';
 
 const MAX_ACTIONS = 3;
+const FULL_BRIEFING_TTL_MS = 24 * 60 * 60 * 1000;
+const DEGRADED_BRIEFING_TTL_MS = 5 * 60 * 1000;
 const SCHEDULER_LOCK_KEY = 'collabute:morning-briefing-scheduler';
 const DEFAULT_MORNING_WINDOW_START_MINUTE = 7 * 60;
 const DEFAULT_MORNING_WINDOW_END_MINUTE = 9 * 60 + 30;
@@ -195,11 +197,41 @@ export class MorningBriefingService {
     }
 
     try {
-      const [blockers, pendingDecision, candidates] = await Promise.all([
+      // Use allSettled so one failing sub-fetch does not discard the others.
+      // A rejected sub-fetch degrades the briefing (partial data) rather than
+      // wiping it; degraded results are cached with a short TTL so they
+      // self-heal instead of poisoning the cache for the full 24h.
+      const [blockersResult, pendingDecisionResult, candidatesResult] = await Promise.allSettled([
         this.getActiveBlockers(input.organizationId, input.profile),
         this.getPendingDecision(input.organizationId, input.userId, input.profile),
         this.buildCandidates(input.organizationId, input.userId, input.profile),
       ]);
+
+      const degraded =
+        blockersResult.status === 'rejected' ||
+        pendingDecisionResult.status === 'rejected' ||
+        candidatesResult.status === 'rejected';
+
+      if (degraded) {
+        const failure =
+          (blockersResult.status === 'rejected' && blockersResult.reason) ||
+          (pendingDecisionResult.status === 'rejected' && pendingDecisionResult.reason) ||
+          (candidatesResult.status === 'rejected' && candidatesResult.reason);
+        this.logger.error(
+          `Morning briefing degraded (partial data): ${failure instanceof Error ? failure.message : String(failure)}`,
+        );
+      }
+
+      const blockers = blockersResult.status === 'fulfilled' ? blockersResult.value : [];
+      const pendingDecision =
+        pendingDecisionResult.status === 'fulfilled' ? pendingDecisionResult.value : null;
+      const candidates = candidatesResult.status === 'fulfilled' ? candidatesResult.value : [];
+
+      // If every sub-fetch failed and we already have a cached briefing, prefer
+      // serving the stale copy over persisting an empty one.
+      if (degraded && existing && blockers.length === 0 && !pendingDecision && candidates.length === 0) {
+        return this.toResponse(existing, 'stale');
+      }
 
       const blockerCandidates = blockers
         .slice(0, 5)
@@ -222,9 +254,12 @@ export class MorningBriefingService {
         actions: ranked,
         activeBlockerCount: blockers.length,
         pendingDecision: pendingDecision ? this.toPendingDecision(pendingDecision) : null,
+        degraded,
       });
     } catch (error) {
-      this.logger.error('Failed to generate morning briefing', error);
+      this.logger.error(
+        `Failed to generate morning briefing: ${error instanceof Error ? error.message : String(error)}`,
+      );
       if (existing) return this.toResponse(existing, 'stale');
       return this.persistAndReturn({
         organizationId: input.organizationId,
@@ -235,6 +270,7 @@ export class MorningBriefingService {
         actions: [],
         activeBlockerCount: 0,
         pendingDecision: null,
+        degraded: true,
       });
     }
   }
@@ -348,9 +384,12 @@ export class MorningBriefingService {
             result[briefing.freshness]++;
           } catch (error) {
             result.failed++;
+            const code =
+              error && typeof error === 'object' && 'code' in error
+                ? ` (code: ${String((error as { code?: unknown }).code)})`
+                : '';
             this.logger.error(
-              `Failed to prewarm ${profile} daily briefing for user ${eligibleUser.userId} in org ${eligibleUser.organizationId}`,
-              error,
+              `Failed to prewarm ${profile} daily briefing: ${error instanceof Error ? error.message : String(error)}${code}`,
             );
           }
 
@@ -492,9 +531,14 @@ export class MorningBriefingService {
     actions: MorningBriefingAction[];
     activeBlockerCount: number;
     pendingDecision: MorningBriefingPendingDecision | null;
+    degraded?: boolean;
   }): Promise<DailyBriefingResponse> {
     const generatedAt = new Date();
-    const expiresAt = new Date(generatedAt.getTime() + 24 * 60 * 60 * 1000);
+    // Degraded briefings (built from partial data after a sub-fetch failure)
+    // get a short TTL so the cache self-heals on the next request instead of
+    // serving an empty/incomplete briefing for the full day.
+    const ttlMs = input.degraded ? DEGRADED_BRIEFING_TTL_MS : FULL_BRIEFING_TTL_MS;
+    const expiresAt = new Date(generatedAt.getTime() + ttlMs);
     const [record] = await this.drizzle.db
       .insert(morningBriefings)
       .values({
@@ -760,10 +804,20 @@ export class MorningBriefingService {
     );
     if (decisions.length === 0) return null;
 
+    // Requests explicitly addressed to another user must never surface here,
+    // even via the profile/pm fallback. Only requests with no specific
+    // recipient (requestedForUserId null/unset) are eligible for the fallback.
+    const unaddressed = decisions.filter(
+      (decision) =>
+        decision.requestedForUserId === null ||
+        decision.requestedForUserId === undefined ||
+        decision.requestedForUserId === userId,
+    );
+
     return (
       decisions.find((decision) => decision.requestedForUserId === userId) ??
-      decisions.find((decision) => decision.requestedForProfile === profile) ??
-      decisions.find(
+      unaddressed.find((decision) => decision.requestedForProfile === profile) ??
+      unaddressed.find(
         (decision) =>
           profile === 'pm' ||
           this.profileKeywordHits(profile, [
