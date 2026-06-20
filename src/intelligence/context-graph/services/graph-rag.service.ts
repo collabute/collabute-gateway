@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GraphDbService, GraphRecord } from '../graph-db.service';
+import { GraphDbService, GraphRecord, graphInt } from '../graph-db.service';
 
 export interface ContextQuery {
   query: string;
@@ -194,8 +194,8 @@ export class GraphRAGService {
       {
         embedding,
         orgId: organizationId,
-        k,
-        limit: maxResults,
+        k: graphInt(k),
+        limit: graphInt(maxResults),
       },
     );
 
@@ -522,18 +522,22 @@ export class GraphRAGService {
         WITH recentDecisions, o ORDER BY o.createdAt DESC LIMIT 20
         WITH recentDecisions, collect(properties(o)) AS pastOutcomes
 
-        // Calculate user preferences from outcomes
+        // Calculate user preferences from outcomes.
+        // Memgraph forbids aggregations inside CASE, so aggregate first in a
+        // dedicated WITH, then derive the rates from the scalar counts.
         OPTIONAL MATCH (u:User {id: $userId})-[:REVIEWED]->(outcome:Outcome)
         WHERE outcome.organizationId = $orgId
         WITH recentDecisions, pastOutcomes,
-          CASE
-            WHEN count(outcome) > 0
-            THEN toFloat(count(CASE WHEN outcome.priorityModified THEN 1 END)) / count(outcome)
+          count(outcome) AS outcomeCount,
+          count(CASE WHEN outcome.priorityModified THEN 1 END) AS priorityModCount,
+          count(CASE WHEN outcome.titleModified THEN 1 END) AS titleModCount
+        WITH recentDecisions, pastOutcomes,
+          CASE WHEN outcomeCount > 0
+            THEN toFloat(priorityModCount) / outcomeCount
             ELSE 0
           END AS priorityModRate,
-          CASE
-            WHEN count(outcome) > 0
-            THEN toFloat(count(CASE WHEN outcome.titleModified THEN 1 END)) / count(outcome)
+          CASE WHEN outcomeCount > 0
+            THEN toFloat(titleModCount) / outcomeCount
             ELSE 0
           END AS titleModRate
 
@@ -728,7 +732,7 @@ export class GraphRAGService {
         {
           orgId: organizationId,
           days: timeWindowDays.toString(),
-          limit,
+          limit: graphInt(limit),
         },
       );
 
