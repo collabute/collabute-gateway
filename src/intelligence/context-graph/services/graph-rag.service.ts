@@ -565,8 +565,11 @@ export class GraphRAGService {
       const record = result.records[0].toObject();
       const decisions = (record.recentDecisions as Record<string, unknown>[]) || [];
       const outcomes = (record.pastOutcomes as Record<string, unknown>[]) || [];
-      const priorityModRate = (record.priorityModRate as number) || 0;
-      const titleModRate = (record.titleModRate as number) || 0;
+      // The driver returns integer CASE results (e.g. the ELSE 0 branch) as
+      // BigInt; coerce to a JS number before any arithmetic to avoid
+      // "Cannot mix BigInt and other types".
+      const priorityModRate = this.toNum(record.priorityModRate);
+      const titleModRate = this.toNum(record.titleModRate);
 
       // Derive user preferences from modification patterns
       const userPreferences: UserSuggestionPreferences = {};
@@ -698,6 +701,20 @@ export class GraphRAGService {
   /** Safely convert graph-driver integer to JS number */
   private toInt(value: unknown): number {
     if (typeof value === 'number') return value;
+    if (value && typeof value === 'object' && 'toNumber' in value) {
+      return (value as { toNumber: () => number }).toNumber();
+    }
+    return 0;
+  }
+
+  /**
+   * Coerce a graph-driver numeric (number | bigint | Integer) to a JS number,
+   * preserving fractional values. Use for floats/rates where toInt would
+   * truncate; tolerates the driver returning integer branches as BigInt.
+   */
+  private toNum(value: unknown): number {
+    if (typeof value === 'number') return value;
+    if (typeof value === 'bigint') return Number(value);
     if (value && typeof value === 'object' && 'toNumber' in value) {
       return (value as { toNumber: () => number }).toNumber();
     }
