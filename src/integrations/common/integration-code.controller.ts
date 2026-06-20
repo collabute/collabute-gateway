@@ -1,8 +1,8 @@
 import { Controller, Post, Body, Req, HttpStatus, HttpException } from '@nestjs/common';
 import type { Request } from 'express';
-import type { RequestUser } from '@/session/types';
+import type { RequestUser } from '@/identity/session/types';
 import { IntegrationCodeService, type IntegrationProvider } from './integration-code.service';
-import { ConfigService } from '@/config/config.service';
+import { ConfigService } from '@/core/config/config.service';
 
 interface GenerateCodeRequest {
   provider: IntegrationProvider;

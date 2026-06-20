@@ -1,4 +1,4 @@
-# Run from collabute-gateway: bun run local
+# Run from collabute-gateway: pnpm run local
 # Requires INTERNAL_SERVICE_KEY in .env (min 32 chars) for service-to-service auth
 services:
   db-migrate:
@@ -13,7 +13,7 @@ services:
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
     networks:
       - collabute-local
-    command: ["bun", "run", "scripts/migrate.ts"]
+    command: ["pnpm", "exec", "tsx", "scripts/migrate.ts"]
 
   gateway:
     build:
@@ -45,7 +45,6 @@ services:
       - WORKOS_ACTIONS_SECRET=${WORKOS_ACTIONS_SECRET}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
       - REDIS_URL=${REDIS_URL}
-      - GRAPH_DB_PROVIDER=${GRAPH_DB_PROVIDER:-memgraph}
       - GRAPH_DB_URI=${GRAPH_DB_URI:-bolt://memgraph:7687}
       - GRAPH_DB_USERNAME=${GRAPH_DB_USERNAME:-}
       - GRAPH_DB_PASSWORD=${GRAPH_DB_PASSWORD:-}
@@ -72,8 +71,8 @@ services:
       communication:
         condition: service_started
       memgraph:
-        condition: service_started
-    command: ["bun", "src/main.ts"]
+        condition: service_healthy
+    command: ["pnpm", "run", "start:docker"]
 
   memgraph:
     image: memgraph/memgraph-mage:3.9.0
@@ -88,6 +87,12 @@ services:
       - memgraph-local-log:/var/log/memgraph
     networks:
       - collabute-local
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'RETURN 1;' | mgconsole --host 127.0.0.1 --port 7687 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
 
   inngest:
     image: inngest/inngest:latest

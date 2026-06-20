@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { loadEnv } from '@/config/env';
+import { loadEnv } from '@/core/config/env';
 import { AppModule } from '@/app.module';
-import { MorningBriefingService } from '@/insight-engine/services/morning-briefing.service';
-import { ProactiveDeckService } from '@/insight-engine/services/proactive-deck.service';
+import { MorningBriefingService } from '@/intelligence/insight-engine/services/morning-briefing.service';
+import { ProactiveDeckService } from '@/intelligence/insight-engine/services/proactive-deck.service';
 
 loadEnv();
 

@@ -1,0 +1,43 @@
+import { Injectable } from '@nestjs/common';
+import { inngest } from './inngest.client';
+import type { InngestEvent } from './inngest.types';
+
+const EXTERNAL_TASK_SYNC_REQUESTED = 'task-management/external-task-sync.requested';
+const WEBHOOK_REGISTRATION_RETRY = 'webhook/registration-retry';
+
+@Injectable()
+export class InngestService {
+  async send<TData extends Record<string, unknown> = Record<string, unknown>>(
+    event: InngestEvent<TData>,
+  ): Promise<void> {
+    await inngest.send({
+      name: event.name,
+      data: event.data,
+    } as Parameters<typeof inngest.send>[0]);
+  }
+
+  async emitExternalTaskSyncRequested(input: {
+    organizationId: string;
+    providerType: 'LINEAR' | 'JIRA';
+    fullSync?: boolean;
+  }): Promise<void> {
+    await this.send({
+      name: EXTERNAL_TASK_SYNC_REQUESTED,
+      data: {
+        organizationId: input.organizationId,
+        providerType: input.providerType,
+        fullSync: input.fullSync ?? true,
+      },
+    });
+  }
+
+  async emitWebhookRegistrationRetry(input: {
+    organizationId: string;
+    providerType: 'LINEAR' | 'JIRA';
+  }): Promise<void> {
+    await this.send({
+      name: WEBHOOK_REGISTRATION_RETRY,
+      data: input,
+    });
+  }
+}

@@ -5,7 +5,6 @@ import {
   integer,
   boolean,
   timestamp,
-  index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { createId } from './utils';

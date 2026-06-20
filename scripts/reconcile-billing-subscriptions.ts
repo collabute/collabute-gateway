@@ -3,7 +3,7 @@ import { WorkOS } from '@workos-inc/node';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { organizationBilling } from '../src/database/schema/billing';
-import { isPaidStatus } from '../src/billing/billing-status';
+import { isPaidStatus } from '../src/commerce/billing/billing-status';
 import {
   findBillingPlanForPriceId,
   normalizeBillingInterval,
@@ -11,7 +11,7 @@ import {
   type BillingInterval,
   type BillingPriceMatrix,
   type BillingTier,
-} from '../src/billing/billing.types';
+} from '../src/commerce/billing/billing.types';
 
 interface BillingRow {
   organizationId: string;

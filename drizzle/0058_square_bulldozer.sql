@@ -1,0 +1,1 @@
+ALTER TABLE "meetings" ADD COLUMN IF NOT EXISTS "share_token" text;

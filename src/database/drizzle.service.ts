@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@/config/config.service';
+import { ConfigService } from '@/core/config/config.service';
 import { initializeDatabase, getPool, type Database } from './pool';
 
 @Injectable()
@@ -11,8 +11,11 @@ export class DrizzleService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     const connectionString = this.configService.get('DATABASE_URL');
-    const { db } = initializeDatabase(connectionString);
+    const { db, pool } = initializeDatabase(connectionString);
     this.db = db;
+    pool.on('error', (error) => {
+      this.logger.error('Unexpected idle database pool error', error);
+    });
     this.logger.log('Database connection initialized');
   }
 

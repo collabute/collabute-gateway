@@ -5,7 +5,7 @@ import { organization, user } from './auth';
 import type {
   BehaviorEventCategory,
   BehaviorEventSource,
-} from '@/context-graph/interfaces/behavior-learning.interface';
+} from '@/intelligence/context-graph/interfaces/behavior-learning.interface';
 
 export const behaviorEvents = pgTable(
   'behavior_events',

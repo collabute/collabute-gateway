@@ -28,13 +28,13 @@ export const agentAccessTokens = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
   },
-  (table) => ({
-    tokenPrefixUidx: uniqueIndex('agent_access_tokens_token_prefix_uidx').on(table.tokenPrefix),
-    organizationIdx: index('agent_access_tokens_org_idx').on(table.organizationId),
-    userIdx: index('agent_access_tokens_user_idx').on(table.userId),
-    expiresIdx: index('agent_access_tokens_expires_idx').on(table.expiresAt),
-    revokedIdx: index('agent_access_tokens_revoked_idx').on(table.revokedAt),
-  }),
+  (table) => [
+    uniqueIndex('agent_access_tokens_token_prefix_uidx').on(table.tokenPrefix),
+    index('agent_access_tokens_org_idx').on(table.organizationId),
+    index('agent_access_tokens_user_idx').on(table.userId),
+    index('agent_access_tokens_expires_idx').on(table.expiresAt),
+    index('agent_access_tokens_revoked_idx').on(table.revokedAt),
+  ],
 );
 
 export const agentAccessTokensRelations = relations(agentAccessTokens, ({ one }) => ({

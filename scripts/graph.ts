@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S npx tsx
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -214,7 +214,7 @@ function parseJsonObject(value: string, flag: string): Record<string, unknown> {
 async function runQueryCommand(opts: CliOptions): Promise<void> {
   const query = opts.query?.trim();
   if (!query) {
-    throw new Error(`Missing Cypher query. Example: bun graph:query 'MATCH (n) RETURN count(n)'`);
+    throw new Error(`Missing Cypher query. Example: pnpm run graph:query 'MATCH (n) RETURN count(n)'`);
   }
 
   const result = await executeQuery(opts, query, opts.params);
@@ -338,8 +338,8 @@ function resolveMode(opts: CliOptions): Exclude<Mode, 'auto'> {
   }
 
   loadLocalEnv(opts);
-  const graphUri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
-  if (graphUri && !graphUri.includes('.railway.internal')) {
+  const graphUri = process.env.GRAPH_DB_URI;
+  if (graphUri) {
     return 'direct';
   }
 
@@ -357,17 +357,13 @@ async function runDirectQuery(
 ): Promise<QueryResult> {
   loadLocalEnv(opts);
 
-  const uri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
+  const uri = process.env.GRAPH_DB_URI ?? (process.env.NODE_ENV === 'development' ? 'bolt://localhost:7687' : undefined);
   if (!uri) {
-    throw new Error('GRAPH_DB_URI is not set. Use --railway for private Railway Memgraph.');
+    throw new Error('GRAPH_DB_URI is not set. Use --railway to query via gateway SSH, or set GRAPH_DB_URI for direct Bolt.');
   }
 
-  if (uri.includes('.railway.internal')) {
-    throw new Error('Railway private DNS is not reachable locally. Use --railway.');
-  }
-
-  const username = process.env.GRAPH_DB_USERNAME || process.env.NEO4J_USERNAME || '';
-  const password = process.env.GRAPH_DB_PASSWORD || process.env.NEO4J_PASSWORD || '';
+  const username = process.env.GRAPH_DB_USERNAME || '';
+  const password = process.env.GRAPH_DB_PASSWORD || '';
   const auth = username || password ? neo4j.auth.basic(username, password) : undefined;
   const driver = neo4j.driver(uri, auth);
   const session = driver.session();
@@ -397,7 +393,7 @@ function runRailwayQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] 
   const remoteScript = buildRemoteScript();
   const remoteCommand = [
     `GRAPH_QUERIES_B64=${shellQuote(queriesB64)}`,
-    `bun -e ${shellQuote(remoteScript)}`,
+    `pnpm exec tsx -e ${shellQuote(remoteScript)}`,
   ].join(' ');
 
   const argsForRailway = ['ssh', '-e', opts.environment, '-s', opts.service];
@@ -424,9 +420,10 @@ function runRailwayQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] 
   }
 
   const payload = JSON.parse(match[1]) as
-    | { records: Record<string, unknown>[] }
-    | { results: { records: Record<string, unknown>[] }[] };
-  const source = `railway:${opts.environment}:${opts.service}`;
+    | { graphUri?: string; records: Record<string, unknown>[] }
+    | { graphUri?: string; results: { records: Record<string, unknown>[] }[] };
+  const graphUri = payload.graphUri ?? 'unknown';
+  const source = `${graphUri} via railway:${opts.environment}:${opts.service}`;
   if ('records' in payload) {
     return [{ source, records: payload.records }];
   }
@@ -443,7 +440,7 @@ const querySpecs = JSON.parse(Buffer.from(process.env.GRAPH_QUERIES_B64, "base64
 const auth = process.env.GRAPH_DB_USERNAME || process.env.GRAPH_DB_PASSWORD
   ? neo4j.auth.basic(process.env.GRAPH_DB_USERNAME || "", process.env.GRAPH_DB_PASSWORD || "")
   : undefined;
-const driver = neo4j.driver(process.env.GRAPH_DB_URI || process.env.NEO4J_URI, auth);
+const driver = neo4j.driver(process.env.GRAPH_DB_URI || "bolt://localhost:7687", auth);
 const session = driver.session();
 const isInt = (value) => neo4j.isInt?.(value) || (value && typeof value.toNumber === "function" && typeof value.low === "number" && typeof value.high === "number");
 const normalize = (value) => {
@@ -479,7 +476,7 @@ try {
     }
   }
   console.log("__GRAPH_RESULT_START__");
-  console.log(JSON.stringify({ results }));
+  console.log(JSON.stringify({ graphUri: process.env.GRAPH_DB_URI || "bolt://localhost:7687", results }));
   console.log("__GRAPH_RESULT_END__");
 } finally {
   await session.close();
@@ -1011,19 +1008,19 @@ function printHelp(): void {
 Collabute graph CLI
 
 Usage:
-  bun graph [--railway] [--env PROD] [--layout components] [--limit 80] [--rel-limit 160]
-  bun graph:query [--railway] [--json] 'MATCH (n) RETURN count(n)'
+  pnpm run graph [--railway] [--env PROD] [--layout components] [--limit 80] [--rel-limit 160]
+  pnpm run graph:query [--railway] [--json] 'MATCH (n) RETURN count(n)'
 
 Defaults:
-  bun graph opens a local HTML snapshot at ${DEFAULT_OUTPUT}.
-  Auto mode uses direct Bolt when GRAPH_DB_URI is local, otherwise Railway SSH.
+  pnpm run graph opens a local HTML snapshot at ${DEFAULT_OUTPUT}.
+  Auto mode uses direct Bolt when GRAPH_DB_URI is set locally, otherwise Railway SSH into gateway (AWS Memgraph).
 
 Examples:
-  bun graph --railway
-  bun graph --railway --layout components --limit 120 --no-open
-  bun graph --railway --layout single --limit 120 --no-open
-  bun graph:query --railway 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(n) AS count'
-  bun graph:query --direct --env-file .env.development --json 'MATCH (n) RETURN count(n)'
+  pnpm run graph --railway
+  pnpm run graph --railway --layout components --limit 120 --no-open
+  pnpm run graph --railway --layout single --limit 120 --no-open
+  pnpm run graph:query --railway 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(n) AS count'
+  pnpm run graph:query --direct --env-file .env.development --json 'MATCH (n) RETURN count(n)'
 
 Railway options:
   --env PROD

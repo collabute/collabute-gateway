@@ -5,8 +5,8 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "bun run migrate:deploy",
-    "startCommand": "bun run start:prod",
+    "preDeployCommand": "node --import tsx scripts/migrate.ts",
+    "startCommand": "sh scripts/start.sh",
     "healthcheckPath": "/healthz",
     "healthcheckTimeout": 120,
     "restartPolicyType": "ON_FAILURE",

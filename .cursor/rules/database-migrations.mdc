@@ -1,0 +1,41 @@
+---
+description: Collabute DB schema ownership and automatic Railway migrations — never instruct manual prod SQL/migrate
+alwaysApply: true
+---
+
+# Database migrations (gateway)
+
+This repo owns the shared PostgreSQL schema for all Collabute services.
+
+## Production / DEV / staging — automatic
+
+- Railway runs `pnpm run migrate:deploy` on **every deploy** via `preDeployCommand` in `railway.json`.
+- `scripts/migrate.ts` applies `./drizzle` with advisory locks + pre/post guards (`check-migrations-against-db`).
+- **Do NOT** tell users to run `migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal ship step.
+- **Do NOT** add "run migrations manually before merge" to PR checklists or agent plans.
+- If preDeploy fails, debug from **Railway deploy logs** — do not bypass with manual SQL unless explicitly debugging with the user.
+
+## Agent workflow for schema changes
+
+1. Edit `src/database/schema/` in **this repo only**.
+2. Generate migration: `pnpm run db:generate` (runs idempotent post-process).
+3. Commit SQL under `drizzle/` + journal update.
+4. Copy affected schema files to other services (task, meeting) for types only.
+5. Deploy gateway — migrations apply automatically.
+
+## Immutable migration files
+
+**Do not edit migration SQL after it has been applied** to any environment. Preflight checks hash each `drizzle/*.sql` file against `public.__drizzle_migrations`; rewriting applied migrations causes deploy failures (hash drift).
+
+Need a schema fix after ship? Edit schema → `pnpm run db:generate` → commit a **new forward migration** (e.g. `0050_...`). Never rewrite or squash already-applied files.
+
+## Local development only
+
+- `pnpm run db:push` — local/experimental schema sync; **not** the production path.
+- `docker-compose.local.yml` runs `scripts/migrate.ts` via the `db-migrate` service.
+- `scripts/debug/migration-state-queries.sql` — optional debugging queries only; not a deploy step.
+
+## Other services
+
+- Task/meeting/communication services **never** run migrations or `drizzle-kit push`.
+- They connect to the same DB and use schema **copies** for Drizzle types.

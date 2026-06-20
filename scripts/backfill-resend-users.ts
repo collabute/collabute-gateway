@@ -1,4 +1,4 @@
-import { loadEnv } from '../src/config/env';
+import { loadEnv } from '../src/core/config/env';
 import { Resend } from 'resend';
 import postgres from 'postgres';
 

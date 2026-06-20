@@ -31,11 +31,11 @@ export const tasks = pgTable(
     assigneeId: text('assignee_id'),
     createdById: text('created_by_id'),
   },
-  (table) => ({
-    meetingIdIdx: index('tasks_meeting_id_idx').on(table.meetingId),
-    assigneeIdIdx: index('tasks_assignee_id_idx').on(table.assigneeId),
-    statusIdx: index('tasks_status_idx').on(table.status),
-  }),
+  (table) => [
+    index('tasks_meeting_id_idx').on(table.meetingId),
+    index('tasks_assignee_id_idx').on(table.assigneeId),
+    index('tasks_status_idx').on(table.status),
+  ],
 );
 
 export const tasksRelations = relations(tasks, ({ one, many }) => ({

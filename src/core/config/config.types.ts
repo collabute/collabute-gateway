@@ -1,0 +1,185 @@
+import { z } from 'zod';
+
+export const ConfigSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+    PORT: z.string().default('8080').transform(Number),
+
+    DATABASE_URL: z.string().min(1),
+
+    WORKOS_API_KEY: z.string().min(1),
+    WORKOS_CLIENT_ID: z.string().min(1),
+    WORKOS_COOKIE_PASSWORD: z.string().min(32),
+    WORKOS_WEBHOOK_SECRET: z.string().min(1),
+    WORKOS_ACTIONS_SECRET: z.string().min(1),
+    WORKOS_JWT_ISSUER: z.string().url().optional(),
+    BLOCKED_EMAIL_DOMAINS: z
+      .string()
+      .default(
+        'gmail.com,googlemail.com,outlook.com,hotmail.com,live.com,yahoo.com,icloud.com,me.com,mac.com,protonmail.com,aol.com,mail.com,zoho.com,yandex.com,gmx.com',
+      ),
+
+    // Legacy support - will be overridden by routes.json
+    BACKEND_TIMEOUT: z.string().default('30000').transform(Number),
+    BACKEND_URL: z.string().url().default('http://localhost:3000'),
+
+    // Service URLs (optional - defaults are in routes.json)
+    MEETING_SERVICE_URL: z.string().url().optional(),
+    TASK_SERVICE_URL: z.string().url().optional(),
+    COMMUNICATION_SERVICE_URL: z.string().url().optional(),
+
+    FRONTEND_URL: z.string().url().optional(),
+    APP_URL: z.string().url().optional(),
+    LANDING_URL: z.string().url().default('https://collabute.ai'),
+
+    // Resend Contacts / Segments
+    RESEND_API_KEY: z.string().min(1).optional(),
+    RESEND_USER_SEGMENT_ID: z.string().min(1).optional(),
+    RESEND_AUDIENCE_ID: z.string().min(1).optional(),
+
+    // Internal service authentication (for service-to-service calls)
+    INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
+
+    // Google OAuth (for calendar integration)
+    GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+
+    // Microsoft OAuth (for Outlook calendar integration)
+    MICROSOFT_CLIENT_ID: z.string().min(1).optional(),
+    MICROSOFT_CLIENT_SECRET: z.string().min(1).optional(),
+    MICROSOFT_TENANT_ID: z.string().min(1).default('common'),
+
+    // Redis (for integration codes, caching)
+    REDIS_URL: z.string().url().optional(),
+
+    // Memgraph context graph (Bolt protocol)
+    GRAPH_DB_URI: z.string().optional(),
+    GRAPH_DB_USERNAME: z.string().optional(),
+    GRAPH_DB_PASSWORD: z.string().optional(),
+
+    // OpenAI (for embeddings)
+    OPENAI_API_KEY: z.string().min(1).optional(),
+
+    // AI Gateway (for AI service calls)
+    AI_GATEWAY_API_KEY: z.string().optional(),
+
+    // AI model override — set DEFAULT_MODEL to switch all LLM calls at once
+    DEFAULT_MODEL: z.string().optional(),
+    AI_EMBEDDING_MODEL: z.string().optional(),
+    POSTHOG_PROJECT_API_KEY: z.string().optional(),
+    POSTHOG_HOST: z.string().url().optional(),
+    POSTHOG_MCP_URL: z.string().url().default('https://mcp.posthog.com/mcp'),
+    POSTHOG_OAUTH_ISSUER: z.string().url().default('https://oauth.posthog.com'),
+    POSTHOG_OAUTH_REDIRECT_URI: z.string().url().optional(),
+    POSTHOG_OAUTH_SCOPES: z
+      .string()
+      .default(
+        [
+          'openid',
+          'profile',
+          'email',
+          'user:read',
+          'organization:read',
+          'project:read',
+          'dashboard:read',
+          'insight:read',
+          'query:read',
+          'error_tracking:read',
+          'llm_analytics:read',
+          'web_analytics:read',
+        ].join(' '),
+      ),
+    POSTHOG_MCP_RESULT_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(10_000)
+      .max(2_000_000)
+      .default(500_000),
+    POSTHOG_MCP_HTTP_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1_000)
+      .max(60_000)
+      .default(45_000),
+
+    // S3 Storage (for file uploads)
+    S3_ENDPOINT: z.string().url().optional(),
+    S3_REGION: z.string().optional(),
+    S3_ACCESS_KEY: z.string().optional(),
+    S3_SECRET_KEY: z.string().optional(),
+    S3_FEEDBACK_BUCKET: z.string().optional(),
+    S3_PUBLIC_URL: z.string().url().optional(),
+
+    // API URL (for external API calls)
+    API_URL: z.string().url().optional(),
+
+    // MCP OAuth (interactive auth for MCP clients)
+    MCP_OAUTH_ISSUER: z.string().url().optional(),
+    MCP_OAUTH_JWT_SECRET: z.string().min(32).optional(),
+    MCP_OAUTH_AUTH_CODE_TTL_SECONDS: z.coerce.number().int().min(60).max(1800).default(300),
+    MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+    MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    MCP_OAUTH_DEVICE_CODE_TTL_SECONDS: z.coerce.number().int().min(120).max(1800).default(600),
+    MCP_AUDIT_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+
+    // Token encryption (shared with task-service — must use same key)
+    ENCRYPTION_KEY: z.string().min(32),
+
+    // Linear OAuth (shared between user integration and agent)
+    LINEAR_CLIENT_ID: z.string().optional(),
+    LINEAR_CLIENT_SECRET: z.string().optional(),
+
+    // Jira OAuth (Atlassian Cloud)
+    JIRA_CLIENT_ID: z.string().optional(),
+    JIRA_CLIENT_SECRET: z.string().optional(),
+
+    // Vercel OAuth (org-level integration)
+    VERCEL_CLIENT_ID: z.string().optional(),
+    VERCEL_CLIENT_SECRET: z.string().optional(),
+    VERCEL_OAUTH_REDIRECT_URI: z.string().url().optional(),
+    VERCEL_OAUTH_SCOPES: z.string().optional(),
+    VERCEL_INTEGRATION_SLUG: z.string().optional(),
+    VERCEL_MARKETPLACE_LINKING_ENABLED: z
+      .union([z.string(), z.boolean()])
+      .optional()
+      .transform((value) => {
+        if (typeof value === 'boolean') return value;
+        if (!value) return false;
+        const normalized = value.trim().toLowerCase();
+        return ['1', 'true', 'yes', 'on'].includes(normalized);
+      }),
+    VERCEL_PENDING_LINK_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(600),
+
+    // Stripe Billing
+    STRIPE_SECRET_KEY: z.string().min(1).optional(),
+    STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),
+    STRIPE_PRO_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+    STRIPE_PRO_ANNUAL_PRICE_ID: z.string().min(1).optional(),
+    STRIPE_BUSINESS_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+    STRIPE_BUSINESS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
+
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+
+    // APNs (iOS push) — token-based auth with a .p8 key. All four must be set
+    // for push delivery to be enabled; otherwise the producer silently no-ops.
+    APNS_TEAM_ID: z.string().min(1).optional(),
+    APNS_KEY_ID: z.string().min(1).optional(),
+    /** PEM content of the .p8 file. Multiline OR `\n`-escaped single line is accepted. */
+    APNS_KEY_PEM: z.string().min(1).optional(),
+    APNS_BUNDLE_ID: z.string().min(1).optional(),
+    /** `api.push.apple.com` for production; defaults to sandbox. */
+    APNS_HOST: z
+      .enum(['api.push.apple.com', 'api.sandbox.push.apple.com'])
+      .default('api.sandbox.push.apple.com'),
+  })
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV === 'production' && !env.INTERNAL_SERVICE_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['INTERNAL_SERVICE_KEY'],
+        message: 'INTERNAL_SERVICE_KEY is required in production',
+      });
+    }
+  });
+
+export type Config = z.infer<typeof ConfigSchema>;

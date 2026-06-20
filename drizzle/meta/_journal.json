@@ -334,36 +334,99 @@
     {
       "idx": 44,
       "version": "7",
-      "when": 1781250000000,
-      "tag": "0045_repair_calendar_events_google_columns",
+      "when": 1779432960000,
+      "tag": "0044_add_morning_briefings",
       "breakpoints": true
     },
     {
       "idx": 45,
       "version": "7",
-      "when": 1781260000000,
-      "tag": "0046_add_user_timezone",
+      "when": 1779433860000,
+      "tag": "0045_add_user_timezone",
       "breakpoints": true
     },
     {
       "idx": 46,
       "version": "7",
-      "when": 1781261000000,
-      "tag": "0047_add_morning_briefings",
+      "when": 1779434760000,
+      "tag": "0046_add_daily_briefing_profiles",
       "breakpoints": true
     },
     {
       "idx": 47,
       "version": "7",
-      "when": 1781262000000,
-      "tag": "0048_add_proactive_decks",
+      "when": 1779692160000,
+      "tag": "0047_add_proactive_decks",
       "breakpoints": true
     },
     {
       "idx": 48,
       "version": "7",
-      "when": 1781263000000,
-      "tag": "0049_add_external_task_project_columns",
+      "when": 1779953924200,
+      "tag": "0048_classy_loa",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1779955000000,
+      "tag": "0049_add_project_task_cards_column",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1780091974037,
+      "tag": "0050_minor_callisto",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1780137459232,
+      "tag": "0051_sloppy_longshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1780200000000,
+      "tag": "0052_add_transcript_citation_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1780290000000,
+      "tag": "0053_melodic_the_enforcers",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1780679582871,
+      "tag": "0055_goofy_mach_iv",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1780718400000,
+      "tag": "0056_clean_outlook_oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1781519142847,
+      "tag": "0057_lucky_ken_ellis",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1781850361728,
+      "tag": "0058_square_bulldozer",
       "breakpoints": true
     }
   ]

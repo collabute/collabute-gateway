@@ -111,11 +111,10 @@ MEETING_SERVICE_URL=http://collabute-meeting-service.railway.internal:3001
 TASK_SERVICE_URL=http://collabute-task-service.railway.internal:3004
 COMMUNICATION_SERVICE_URL=http://collabute-communication-service.railway.internal:3003
 
-# Context Graph (Railway private Memgraph service)
-GRAPH_DB_PROVIDER=memgraph
-GRAPH_DB_URI=bolt://memgraph.railway.internal:7687
-GRAPH_DB_USERNAME=
-GRAPH_DB_PASSWORD=
+# Context Graph (AWS Memgraph Bolt)
+GRAPH_DB_URI=bolt://<aws-prod-elastic-ip>:7687
+GRAPH_DB_USERNAME=gateway
+GRAPH_DB_PASSWORD=<from-ssm>
 
 # Application URLs
 FRONTEND_URL=https://app.collabute.com
@@ -127,15 +126,24 @@ LOG_LEVEL=info
 
 > **Note:** Replace the service hostnames with your actual Railway internal DNS names.
 
-### 5. Add Memgraph Context Graph
+### 5. Context graph (AWS Memgraph)
 
-Create a private Railway service named `memgraph` from the Docker image `memgraph/memgraph-mage:3.9.0`.
+Memgraph does **not** run on Railway. Graph storage is on **AWS EC2**; gateway connects over the public internet using Railway static outbound IPs (allowlisted on the AWS security group).
 
-1. Add a persistent volume mounted at `/var/lib/memgraph`.
-2. Do not generate a public domain for the service.
-3. Use Railway private networking only and point the gateway at `bolt://memgraph.railway.internal:7687`.
-4. Keep the old `NEO4J_*` variables in Railway until migration validation passes, then remove them after the rollback window.
-5. Back up Memgraph with `CREATE SNAPSHOT` and copy snapshots from `/var/lib/memgraph/snapshots` to external storage.
+1. Provision AWS Memgraph: `infra/aws/memgraph/deploy.sh`
+2. Enable **Static Outbound IPs** on `collabute-gateway` (DEV + PROD)
+3. Run `infra/aws/memgraph/harden-security-group.sh`
+4. Set on **collabute-gateway** per environment:
+
+| Variable | Value |
+|----------|-------|
+| `GRAPH_DB_URI` | `bolt://<eip-from-.state.json>:7687` |
+| `GRAPH_DB_USERNAME` | `gateway` |
+| `GRAPH_DB_PASSWORD` | from SSM or `infra/aws/memgraph/.state.json` |
+
+5. Redeploy gateway
+
+See [infra/aws/memgraph/README.md](../infra/aws/memgraph/README.md).
 
 ### 6. Configure Custom Domain (Optional)
 

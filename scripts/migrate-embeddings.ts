@@ -6,11 +6,13 @@ import neo4j from 'neo4j-driver';
  * One-time batch migration: read all meeting_summaries from Postgres,
  * regenerate embeddings at 1536-dim, upsert into context graph Meeting nodes.
  *
- * Usage: bun run scripts/migrate-embeddings.ts
+ * Usage: pnpm exec tsx scripts/migrate-embeddings.ts
  *
- * Required env vars: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI (or legacy NEO4J_URI).
+ * Required env vars: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI.
  * GRAPH_DB_USERNAME/GRAPH_DB_PASSWORD are optional for unauthenticated local Memgraph.
  */
+
+const DEFAULT_LOCAL_URI = 'bolt://localhost:7687';
 
 const EMBEDDING_MODEL = 'text-embedding-3-large';
 const EMBEDDING_DIMENSIONS = 1536;
@@ -25,12 +27,14 @@ interface SummaryRow {
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
   const openaiKey = process.env.OPENAI_API_KEY;
-  const graphUri = process.env.GRAPH_DB_URI || process.env.NEO4J_URI;
-  const graphUser = process.env.GRAPH_DB_USERNAME || process.env.NEO4J_USERNAME;
-  const graphPass = process.env.GRAPH_DB_PASSWORD || process.env.NEO4J_PASSWORD;
+  const graphUri =
+    process.env.GRAPH_DB_URI ??
+    (process.env.NODE_ENV === 'development' ? DEFAULT_LOCAL_URI : undefined);
+  const graphUser = process.env.GRAPH_DB_USERNAME;
+  const graphPass = process.env.GRAPH_DB_PASSWORD;
 
   if (!databaseUrl || !openaiKey || !graphUri) {
-    console.error('Missing required env: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI (or legacy NEO4J_URI)');
+    console.error('Missing required env: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI');
     process.exit(1);
   }
 
