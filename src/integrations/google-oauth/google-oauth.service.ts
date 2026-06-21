@@ -39,7 +39,6 @@ export class GoogleOAuthService {
     'https://www.googleapis.com/auth/calendar.events.readonly',
     'https://www.googleapis.com/auth/userinfo.email',
     'https://www.googleapis.com/auth/contacts.readonly',
-    'https://www.googleapis.com/auth/contacts.other.readonly',
   ] as const;
 
   hasRequiredScopes(grantedScopeString: string | null | undefined): boolean {

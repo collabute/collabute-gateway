@@ -24,11 +24,11 @@ describe('GoogleOAuthService', () => {
         'https://www.googleapis.com/auth/calendar.events.readonly',
         'https://www.googleapis.com/auth/userinfo.email',
         'https://www.googleapis.com/auth/contacts.readonly',
-        'https://www.googleapis.com/auth/contacts.other.readonly',
       ].join(' '),
     );
     expect(scope).not.toContain('gmail');
     expect(scope).not.toContain('profile');
+    expect(scope).not.toContain('contacts.other.readonly');
   });
 
   it('generates mobile auth URL with hosted callback and signed state', async () => {
@@ -76,7 +76,6 @@ describe('GoogleOAuthService', () => {
           'https://www.googleapis.com/auth/calendar.events.readonly',
           'https://www.googleapis.com/auth/userinfo.email',
           'https://www.googleapis.com/auth/contacts.readonly',
-          'https://www.googleapis.com/auth/contacts.other.readonly',
         ].join(' '),
       },
     ]);
@@ -110,7 +109,7 @@ describe('GoogleOAuthService', () => {
     expect(updateSetMock).toHaveBeenCalledWith({ email: 'calendar@example.com' });
   });
 
-  it('flags needsReauth when stored scopes are missing contacts.other.readonly', async () => {
+  it('flags needsReauth when stored scopes are missing contacts.readonly', async () => {
     const limitMock = jest.fn().mockResolvedValue([
       {
         email: 'calendar@example.com',
@@ -118,7 +117,6 @@ describe('GoogleOAuthService', () => {
         scopes: [
           'https://www.googleapis.com/auth/calendar.events.readonly',
           'https://www.googleapis.com/auth/userinfo.email',
-          'https://www.googleapis.com/auth/contacts.readonly',
         ].join(' '),
       },
     ]);
