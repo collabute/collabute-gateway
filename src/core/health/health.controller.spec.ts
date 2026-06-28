@@ -77,8 +77,9 @@ describe('HealthController', () => {
       expect(result.checks.services.task).toBe('healthy');
       expect(result.checks.services.communication).toBe('healthy');
       expect(result).toHaveProperty('timestamp');
-      expect(result).toHaveProperty('uptime');
-      expect(result).toHaveProperty('version');
+      // Public payload is intentionally minimal — no build/runtime fingerprint.
+      expect(result).not.toHaveProperty('uptime');
+      expect(result).not.toHaveProperty('version');
     });
 
     it('should return unhealthy when database check fails', async () => {
