@@ -96,7 +96,10 @@ export class HealthController {
         return 'unknown';
       }
 
-      const response = await fetch(`${serviceUrl}/healthz`, {
+      // Probe `/health`: it is the one endpoint every downstream service
+      // exposes publicly. (`/healthz` is not registered on the task or
+      // communication services, so probing it gave false "unhealthy" results.)
+      const response = await fetch(`${serviceUrl}/health`, {
         method: 'GET',
         signal: AbortSignal.timeout(5000),
       });

@@ -2,6 +2,7 @@ export * from './context-publisher.service';
 export * from './context-graph-consumer.service';
 export * from './user-action.service';
 export * from './graph-rag.service';
+export * from './participant-context.service';
 export * from './agent-context.service';
 export * from './memory-lifecycle.service';
 export * from './org-context.service';

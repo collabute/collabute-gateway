@@ -48,4 +48,5 @@ export * from './push-tokens';
 export * from './behavior-events';
 export * from './morning-briefings';
 export * from './proactive-decks';
+export * from './meeting-detected-actions';
 export { createId } from './utils';

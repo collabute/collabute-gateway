@@ -1,0 +1,1 @@
+ALTER TABLE "calendar_events" ADD COLUMN IF NOT EXISTS "briefing_sent_at" timestamp with time zone;

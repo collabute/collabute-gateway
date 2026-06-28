@@ -20,6 +20,11 @@ import { EmbeddingService } from './services/embedding.service';
 import { MemoryInjectorService } from './services/memory-injector.service';
 import { ContextPublisherService } from './services/context-publisher.service';
 import {
+  ParticipantContextService,
+  type RelationshipContextResult,
+  type UpsertParticipantsResult,
+} from './services/participant-context.service';
+import {
   MEMORY_INTENTS,
   type MemoryInjectionRequest,
   type MemoryInjectionResponse,
@@ -166,6 +171,30 @@ const recordTrustOutcomeSchema = z.object({
   occurredAt: z.string().datetime().optional(),
 });
 
+const participantSchema = z.object({
+  email: z.string().trim().max(320).optional(),
+  name: z.string().trim().max(320).optional(),
+});
+
+const upsertParticipantsSchema = z.object({
+  organizationId: z.string().trim().min(1).max(160),
+  participants: z.array(participantSchema).max(200),
+  source: z.enum(['calendar', 'meeting_transcript']),
+  meetingId: z.string().trim().min(1).max(160).optional(),
+});
+
+const relationshipParticipantSchema = z.object({
+  email: z.string().trim().min(1).max(320),
+  name: z.string().trim().max(320).optional(),
+});
+
+const relationshipContextSchema = z.object({
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  meetingTitle: z.string().trim().max(500).optional(),
+  participants: z.array(relationshipParticipantSchema).max(200),
+});
+
 const evaluateTrustSchema = z.object({
   userId: z.string().trim().min(1).max(160),
   organizationId: z.string().trim().min(1).max(160),
@@ -195,6 +224,7 @@ export class InternalContextController {
     private readonly embeddingService: EmbeddingService,
     private readonly memoryInjector: MemoryInjectorService,
     private readonly contextPublisher: ContextPublisherService,
+    private readonly participantContext: ParticipantContextService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningWriter,
   ) {}
@@ -642,6 +672,80 @@ export class InternalContextController {
       this.logger.error(`Failed to publish suggestion feedback: ${message}`);
       throw new HttpException(
         'Failed to record suggestion feedback',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * POST /internal/context/participants/upsert
+   * Idempotently upsert meeting participants (internal + external) as Person
+   * nodes keyed by normalized email, link to internal Users when the email
+   * matches, and (when meetingId is given) create the participation edge.
+   */
+  @Post('participants/upsert')
+  @Public()
+  async upsertParticipants(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ): Promise<UpsertParticipantsResult> {
+    this.validateInternalKey(internalKey);
+
+    const parsed = upsertParticipantsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const result = await this.participantContext.upsertParticipants(parsed.data);
+
+      this.logger.debug(
+        `Participant upsert: upserted=${result.upserted} linkedToUsers=${result.linkedToUsers} ` +
+          `org=${parsed.data.organizationId}`,
+      );
+
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to upsert participants: ${message}`);
+      throw new HttpException('Failed to upsert participants', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * POST /internal/context/relationship
+   * Return relationship context between the requesting user and each meeting
+   * participant (shared meetings, joint decisions, open shared tasks, common
+   * topics) plus the user's own recent context. Used to ground pre-meeting
+   * briefings.
+   */
+  @Post('relationship')
+  @Public()
+  async getRelationshipContext(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ): Promise<RelationshipContextResult> {
+    this.validateInternalKey(internalKey);
+
+    const parsed = relationshipContextSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const result = await this.participantContext.getRelationshipContext(parsed.data);
+
+      this.logger.debug(
+        `Relationship context: participants=${result.participants.length} thin=${result.thin} ` +
+          `org=${parsed.data.organizationId}`,
+      );
+
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to get relationship context: ${message}`);
+      throw new HttpException(
+        'Failed to retrieve relationship context',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }

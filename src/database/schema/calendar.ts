@@ -51,6 +51,11 @@ export const calendarEvents = pgTable(
     reminder1minSentAt: timestamp('reminder_1min_sent_at', {
       withTimezone: true,
     }),
+    // Pre-meeting Slack/Teams briefing delivery (10-min window), tracked
+    // independently of the desktop reminder columns above.
+    briefingSentAt: timestamp('briefing_sent_at', {
+      withTimezone: true,
+    }),
 
     // Whether user has dismissed/snoozed this event
     isDismissed: boolean('is_dismissed').notNull().default(false),
