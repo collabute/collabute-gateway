@@ -1,4 +1,4 @@
-import { Controller, Get, Logger } from '@nestjs/common';
+import { Controller, Get, Header, Logger } from '@nestjs/common';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import { Public } from '@/core/common/decorators/public.decorator';
@@ -9,8 +9,6 @@ type ServiceHealth = 'healthy' | 'unhealthy' | 'unknown';
 interface HealthResponse {
   status: 'healthy' | 'degraded' | 'unhealthy';
   timestamp: string;
-  uptime: number;
-  version: string;
   checks: {
     database: ServiceHealth;
     services: {
@@ -21,9 +19,16 @@ interface HealthResponse {
   };
 }
 
+// This endpoint is public and does real work per call (a DB query plus a
+// fan-out to three services). Cache the computed result briefly so it cannot
+// be used to amplify load — rapid/repeated callers reuse the last snapshot
+// instead of re-running the checks.
+const HEALTH_CACHE_TTL_MS = 10_000;
+
 @Controller()
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);
+  private healthCache: { at: number; payload: HealthResponse } | null = null;
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -44,7 +49,15 @@ export class HealthController {
 
   @Get('/gateway-health')
   @Public()
+  @Header('Cache-Control', 'public, max-age=10')
   async gatewayHealth(): Promise<HealthResponse> {
+    if (
+      this.healthCache &&
+      Date.now() - this.healthCache.at < HEALTH_CACHE_TTL_MS
+    ) {
+      return this.healthCache.payload;
+    }
+
     const [database, meeting, task, communication] = await Promise.all([
       this.checkDatabase(),
       this.checkService('MEETING_SERVICE_URL'),
@@ -65,16 +78,19 @@ export class HealthController {
       status = 'degraded';
     }
 
-    return {
+    // Intentionally minimal public payload: no version or uptime, which leak
+    // build fingerprint and restart timing without serving the status page.
+    const payload: HealthResponse = {
       status,
       timestamp: new Date().toISOString(),
-      uptime: process.uptime(),
-      version: process.env.npm_package_version ?? '1.0.0',
       checks: {
         database,
         services,
       },
     };
+
+    this.healthCache = { at: Date.now(), payload };
+    return payload;
   }
 
   private async checkDatabase(): Promise<ServiceHealth> {
