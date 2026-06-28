@@ -31,6 +31,7 @@
     "jobs:proactive-decks": "COLLABUTE_CRON_TASKS=proactive-decks tsx src/jobs/cron-runner.job.ts",
     "jobs:daily-briefings": "COLLABUTE_CRON_TASKS=daily-briefings tsx src/jobs/cron-runner.job.ts",
     "jobs:morning-briefings": "COLLABUTE_CRON_TASKS=morning-briefings tsx src/jobs/cron-runner.job.ts",
+    "backfill:participant-entities": "tsx scripts/backfill-participant-entities.ts",
     "graph": "tsx scripts/graph.ts visualize",
     "graph:query": "tsx scripts/graph.ts query",
     "backfill:resend-users": "tsx scripts/backfill-resend-users.ts",

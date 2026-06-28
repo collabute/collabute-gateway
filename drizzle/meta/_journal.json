@@ -435,6 +435,13 @@
       "when": 1782234202743,
       "tag": "0059_dark_paibok",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1782464372079,
+      "tag": "0060_freezing_nuke",
+      "breakpoints": true
     }
   ]
 }

@@ -6,6 +6,7 @@ import { ContextPublisherService } from './services/context-publisher.service';
 import { ContextGraphConsumerService } from './services/context-graph-consumer.service';
 import { UserActionService } from './services/user-action.service';
 import { GraphRAGService } from './services/graph-rag.service';
+import { ParticipantContextService } from './services/participant-context.service';
 import { AgentContextService } from './services/agent-context.service';
 import { MemoryLifecycleService } from './services/memory-lifecycle.service';
 import { OrgContextService } from './services/org-context.service';
@@ -28,6 +29,7 @@ import { AgentPreferencesModule } from '@/agent/agent-preferences/agent-preferen
     ContextGraphConsumerService,
     UserActionService,
     GraphRAGService,
+    ParticipantContextService,
     AgentContextService,
     MemoryLifecycleService,
     OrgContextService,
@@ -45,6 +47,7 @@ import { AgentPreferencesModule } from '@/agent/agent-preferences/agent-preferen
     ContextPublisherService,
     UserActionService,
     GraphRAGService,
+    ParticipantContextService,
     AgentContextService,
     MemoryLifecycleService,
     OrgContextService,

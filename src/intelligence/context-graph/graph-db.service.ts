@@ -59,6 +59,11 @@ const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
   { name: 'outcome_id', label: 'Outcome', property: 'id' },
   { name: 'org_context_id', label: 'OrganizationContext', property: 'id' },
   { name: 'feedback_id', label: 'Feedback', property: 'id' },
+  // Participant-entity layer (pre-meeting briefings). Person is keyed by a
+  // derived `key` (normalized email + '|' + organizationId, or name|orgId when
+  // emailless) so the MERGE upsert is idempotent and scoped per organization.
+  { name: 'person_key', label: 'Person', property: 'key' },
+  { name: 'calendar_event_id', label: 'CalendarEvent', property: 'id' },
 ];
 
 const PROPERTY_INDEXES: IndexSpec[] = [
@@ -86,6 +91,9 @@ const PROPERTY_INDEXES: IndexSpec[] = [
   { label: 'Message', property: 'expiresAt' },
   { label: 'Feedback', property: 'organizationId' },
   { label: 'Feedback', property: 'sourceType' },
+  { label: 'Person', property: 'organizationId' },
+  { label: 'Person', property: 'email' },
+  { label: 'CalendarEvent', property: 'organizationId' },
   ...UNIQUE_CONSTRAINTS.map(({ label, property }) => ({ label, property })),
 ];
 
