@@ -16,4 +16,15 @@ export class BillingMaintenanceService {
       this.logger.warn(`Failed to apply due billing changes: ${String(error)}`);
     }
   }
+
+  // Safety net: stale paid-but-free rows are normally reconciled in the
+  // background when a request touches them; this catches rows no request hits.
+  @Cron(CronExpression.EVERY_HOUR)
+  async reconcileStaleBillingRows(): Promise<void> {
+    try {
+      await this.billingService.reconcileAllStaleRows();
+    } catch (error) {
+      this.logger.warn(`Failed to reconcile stale billing rows: ${String(error)}`);
+    }
+  }
 }

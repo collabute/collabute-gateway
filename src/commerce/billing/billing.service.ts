@@ -14,6 +14,7 @@ import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
 import { invitation, member, organizationBilling, type OrganizationBilling } from '@/database/schema';
 import { isPaidStatus } from './billing-status';
+import { EntitlementCacheService } from './entitlement-cache.service';
 import {
   compareBillingTiers,
   createCheckoutSchema,
@@ -43,10 +44,13 @@ export class BillingService {
   private readonly stripe: Stripe | null;
   private readonly workos: WorkOS;
   private readonly priceMatrix: BillingPriceMatrix;
+  /** Orgs with an in-flight background Stripe reconcile (dedupe). */
+  private readonly reconcilingOrgs = new Set<string>();
 
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly entitlementCache: EntitlementCacheService,
   ) {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
@@ -256,8 +260,9 @@ export class BillingService {
   }
 
   async getStatus(organizationId: string): Promise<BillingStatus> {
-    await this.applyPendingBillingChangeIfDue(organizationId);
-
+    // Pending billing changes are applied by BillingMaintenanceService's
+    // hourly cron, not on the request path — applying here meant a DB read
+    // plus potential Stripe calls on every status check.
     let billing = await this.getReconciledBillingRow(organizationId);
     if (!billing) {
       return {
@@ -268,7 +273,9 @@ export class BillingService {
     }
 
     await this.syncPendingTierChangeFromTeamSize(organizationId, billing);
-    billing = await this.getReconciledBillingRow(organizationId);
+    // Plain re-read: the sync only mutates pending fields, no need to
+    // re-trigger reconcile scheduling.
+    billing = await this.getBillingRow(organizationId);
 
     if (!billing?.stripeSubscriptionId || !billing.status) {
       return {
@@ -796,30 +803,60 @@ export class BillingService {
     return billing ?? null;
   }
 
+  private needsStripeReconcile(billing: OrganizationBilling): boolean {
+    const hasPaidStatus = isPaidStatus(billing.status);
+    const currentTier = normalizeBillingTier(billing.currentTier) ?? 'free';
+    return Boolean(billing.stripeSubscriptionId) && hasPaidStatus && currentTier === 'free';
+  }
+
+  /**
+   * Returns the billing row as stored. When the row is inconsistent (paid
+   * status but free tier), Stripe reconciliation is scheduled in the
+   * background instead of blocking the request on a Stripe round trip; the
+   * corrected row is served once the reconcile lands (and the entitlement
+   * cache is invalidated via upsertOrganizationBillingRecord).
+   */
   private async getReconciledBillingRow(organizationId: string): Promise<OrganizationBilling | null> {
     const billing = await this.getBillingRow(organizationId);
     if (!billing) {
       return null;
     }
 
-    const hasPaidStatus = isPaidStatus(billing.status);
-    const currentTier = normalizeBillingTier(billing.currentTier) ?? 'free';
-
-    if (!billing.stripeSubscriptionId || !hasPaidStatus || currentTier !== 'free') {
-      return billing;
+    if (this.needsStripeReconcile(billing)) {
+      this.scheduleBillingReconcile(organizationId, billing);
     }
 
+    return billing;
+  }
+
+  scheduleBillingReconcile(organizationId: string, billing: OrganizationBilling): void {
+    if (this.reconcilingOrgs.has(organizationId)) {
+      return;
+    }
+    this.reconcilingOrgs.add(organizationId);
+
+    void this.reconcileBillingRow(organizationId, billing)
+      .catch((error) => {
+        this.logger.warn(
+          `Background billing reconcile failed for org ${organizationId}: ${String(error)}`,
+        );
+      })
+      .finally(() => {
+        this.reconcilingOrgs.delete(organizationId);
+      });
+  }
+
+  private async reconcileBillingRow(
+    organizationId: string,
+    billing: OrganizationBilling,
+  ): Promise<void> {
     try {
-      const subscription = await this.getStripe().subscriptions.retrieve(billing.stripeSubscriptionId);
+      const subscription = await this.getStripe().subscriptions.retrieve(billing.stripeSubscriptionId!);
       const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
       await this.upsertFromSubscription(organizationId, customerId, subscription, billing);
-      return await this.getBillingRow(organizationId);
     } catch (error) {
       if (!this.isMissingStripeSubscriptionError(error)) {
-        this.logger.warn(
-          `Failed to reconcile billing row for org ${organizationId}: ${String(error)}`,
-        );
-        return billing;
+        throw error;
       }
 
       this.logger.warn(
@@ -838,8 +875,23 @@ export class BillingService {
         pendingInterval: null,
         pendingEffectiveAt: null,
       });
+    }
+  }
 
-      return await this.getBillingRow(organizationId);
+  /**
+   * Safety net for stale paid-but-free rows that no request happens to
+   * touch: reconcile them all (called hourly by BillingMaintenanceService).
+   */
+  async reconcileAllStaleRows(): Promise<void> {
+    const rows = await this.drizzle.db
+      .select()
+      .from(organizationBilling)
+      .where(sql`${organizationBilling.stripeSubscriptionId} IS NOT NULL`);
+
+    for (const row of rows) {
+      if (this.needsStripeReconcile(row)) {
+        this.scheduleBillingReconcile(row.organizationId, row);
+      }
     }
   }
 
@@ -986,6 +1038,11 @@ export class BillingService {
           updatedAt: new Date(),
         },
       });
+
+    // Every material billing change funnels through here (Stripe webhooks,
+    // pending-change application, reconciliation) — serve the new state on
+    // the next request instead of waiting out the entitlement cache TTL.
+    this.entitlementCache.invalidate(args.organizationId);
   }
 
   private getPlanUpgradeMessage(requiredTier: BillingTier, billingTeamSize: number): string {

@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organizationUsageCounters } from '@/database/schema/billing';
 import { BillingService } from './billing.service';
+import { EntitlementCacheService } from './entitlement-cache.service';
 import {
   getBillingTierForTeamSize,
   getRequiredTierReason,
@@ -23,9 +24,16 @@ export class EntitlementService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly billingService: BillingService,
+    private readonly entitlementCache: EntitlementCacheService,
   ) {}
 
   async getEntitlement(organizationId: string): Promise<BillingEntitlement> {
+    return this.entitlementCache.getOrCompute(organizationId, () =>
+      this.computeEntitlement(organizationId),
+    );
+  }
+
+  private async computeEntitlement(organizationId: string): Promise<BillingEntitlement> {
     const [billingResult, countsResult, usageResult] = await Promise.allSettled([
       this.billingService.getStatus(organizationId),
       this.billingService.getReservedTeamCounts(organizationId),
@@ -194,6 +202,9 @@ export class EntitlementService {
         updatedAt: now,
       })
       .where(eq(organizationUsageCounters.organizationId, organizationId));
+
+    // Keep free-quota gating exact at the boundary instead of TTL-stale.
+    this.entitlementCache.invalidate(organizationId);
   }
 
   private async initializeUsageCounter(

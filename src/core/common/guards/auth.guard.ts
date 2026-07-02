@@ -9,12 +9,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { SessionExtractionService } from '@/identity/session/services/session-extraction.service';
-import {
-  SESSION_VALIDATOR,
-  SESSION_ENRICHER,
-  type ISessionValidator,
-  type ISessionEnricher,
-} from '@/identity/session/interfaces/session-validator.interface';
+import { SessionResolverService } from '@/identity/session/services/session-resolver.service';
 import { ROUTE_REGISTRY, type IRouteRegistry } from '@/edge/routing/interfaces/route-registry.interface';
 import { PUBLIC_KEY } from '../decorators/public.decorator';
 import { ConfigService } from '@/core/config/config.service';
@@ -28,10 +23,7 @@ export class AuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly sessionExtraction: SessionExtractionService,
     private readonly configService: ConfigService,
-    @Inject(SESSION_VALIDATOR)
-    private readonly sessionValidator: ISessionValidator,
-    @Inject(SESSION_ENRICHER)
-    private readonly sessionEnricher: ISessionEnricher,
+    private readonly sessionResolver: SessionResolverService,
     @Inject(ROUTE_REGISTRY)
     private readonly routeRegistry: IRouteRegistry,
   ) {}
@@ -95,16 +87,10 @@ export class AuthGuard implements CanActivate {
     const sessionToken = extraction.token;
     this.logger.debug(`Session token source: ${extraction.source} for path=${request.path}`);
 
-    const sessionUser = await this.sessionValidator.validateSession(sessionToken);
-
-    if (!sessionUser) {
-      throw new UnauthorizedException('Invalid or expired session');
-    }
-
-    const enrichedUser = await this.sessionEnricher.enrichUser(sessionUser);
+    const enrichedUser = await this.sessionResolver.resolveUser(sessionToken);
 
     if (!enrichedUser) {
-      throw new UnauthorizedException('User not found');
+      throw new UnauthorizedException('Invalid or expired session');
     }
 
     request.user = enrichedUser;
@@ -118,10 +104,7 @@ export class AuthGuard implements CanActivate {
       const extraction = this.sessionExtraction.extractSessionTokenWithSource(request);
       if (!extraction) return;
 
-      const sessionUser = await this.sessionValidator.validateSession(extraction.token);
-      if (!sessionUser) return;
-
-      const enrichedUser = await this.sessionEnricher.enrichUser(sessionUser);
+      const enrichedUser = await this.sessionResolver.resolveUser(extraction.token);
       if (!enrichedUser) return;
 
       request.user = enrichedUser;
