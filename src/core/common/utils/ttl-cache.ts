@@ -19,11 +19,14 @@ interface CacheEntry<V> {
  */
 export class TtlCache<K, V> {
   private readonly entries = new Map<K, CacheEntry<V>>();
+  private readonly enabled: boolean;
 
-  constructor(private readonly options: TtlCacheOptions) {}
+  constructor(private readonly options: TtlCacheOptions) {
+    this.enabled = Number.isFinite(options.ttlMs) && options.ttlMs > 0;
+  }
 
   get(key: K): V | undefined {
-    if (this.options.ttlMs <= 0) return undefined;
+    if (!this.enabled) return undefined;
 
     const entry = this.entries.get(key);
     if (!entry) return undefined;
@@ -40,7 +43,7 @@ export class TtlCache<K, V> {
   }
 
   set(key: K, value: V): void {
-    if (this.options.ttlMs <= 0) return;
+    if (!this.enabled) return;
 
     this.entries.delete(key);
     this.entries.set(key, { value, expiresAt: Date.now() + this.options.ttlMs });

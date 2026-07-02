@@ -3,6 +3,7 @@ import { UnauthorizedException, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from './auth.guard';
 import { SessionExtractionService } from '@/identity/session/services/session-extraction.service';
+import { SessionResolverService } from '@/identity/session/services/session-resolver.service';
 import { ConfigService } from '@/core/config/config.service';
 import {
   SESSION_VALIDATOR,
@@ -41,7 +42,9 @@ describe('AuthGuard', () => {
         {
           provide: ConfigService,
           useValue: {
-            get: jest.fn(() => undefined),
+            get: jest.fn((key: string) =>
+              key === 'SESSION_CACHE_TTL_MS' ? 30_000 : undefined,
+            ),
           },
         },
         {
@@ -57,6 +60,9 @@ describe('AuthGuard', () => {
             enrichUser: jest.fn(),
           },
         },
+        // Real resolver on top of the validator/enricher mocks — the guard
+        // now goes through the caching resolver.
+        SessionResolverService,
         {
           provide: ROUTE_REGISTRY,
           useValue: {
@@ -137,7 +143,7 @@ describe('AuthGuard', () => {
     sessionEnricher.enrichUser.mockResolvedValue(null);
 
     await expect(guard.canActivate(mockContext)).rejects.toThrow(UnauthorizedException);
-    await expect(guard.canActivate(mockContext)).rejects.toThrow('User not found');
+    await expect(guard.canActivate(mockContext)).rejects.toThrow('Invalid or expired session');
   });
 
   it('should allow access with valid session and set user on request', async () => {
@@ -193,6 +199,15 @@ describe('AuthGuard', () => {
 
     expect(result).toBe(true);
     expect(mockRequest).toHaveProperty('user', mockEnrichedUser);
+
+    // Second request with the same token is served from the resolver cache.
+    const secondRequest = { path: '/api/protected', headers: {} };
+    const secondContext = createMockContext('/api/protected', secondRequest);
+    await guard.canActivate(secondContext);
+
+    expect(secondRequest).toHaveProperty('user', mockEnrichedUser);
+    expect(sessionValidator.validateSession).toHaveBeenCalledTimes(1);
+    expect(sessionEnricher.enrichUser).toHaveBeenCalledTimes(1);
   });
 });
 
