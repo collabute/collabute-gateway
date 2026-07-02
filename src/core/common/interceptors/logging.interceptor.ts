@@ -4,6 +4,10 @@ import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import type { Request, Response } from 'express';
 
+// Completed requests at or above this duration log at warn so slow endpoints
+// stand out in Railway logs without enabling debug logging.
+const SLOW_REQUEST_MS = 1000;
+
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
   private readonly logger = new Logger('HTTP');
@@ -28,7 +32,12 @@ export class LoggingInterceptor implements NestInterceptor {
         next: () => {
           const { statusCode } = response;
           const duration = Date.now() - startTime;
-          this.logger.debug(`← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`);
+          const message = `← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`;
+          if (duration >= SLOW_REQUEST_MS) {
+            this.logger.warn(message);
+          } else {
+            this.logger.log(message);
+          }
         },
         error: (error) => {
           const duration = Date.now() - startTime;
