@@ -160,6 +160,11 @@ export const ConfigSchema = z
 
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
+    // Request-path caches (per-instance, in-memory). 0 disables a cache —
+    // a no-deploy rollback lever.
+    SESSION_CACHE_TTL_MS: z.coerce.number().int().min(0).max(300_000).default(30_000),
+    ENTITLEMENT_CACHE_TTL_MS: z.coerce.number().int().min(0).max(300_000).default(30_000),
+
     // APNs (iOS push) — token-based auth with a .p8 key. All four must be set
     // for push delivery to be enabled; otherwise the producer silently no-ops.
     APNS_TEAM_ID: z.string().min(1).optional(),

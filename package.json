@@ -141,7 +141,8 @@
       "ts"
     ],
     "moduleNameMapper": {
-      "^@/(.*)$": "<rootDir>/$1"
+      "^@/(.*)$": "<rootDir>/$1",
+      "^@paralleldrive/cuid2$": "<rootDir>/../test/mocks/cuid2.ts"
     },
     "rootDir": "src",
     "testEnvironment": "node",

@@ -1,10 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { EntitlementService } from './entitlement.service';
+import { EntitlementCacheService } from './entitlement-cache.service';
 import { DrizzleService } from '@/database/drizzle.service';
+import { ConfigService } from '@/core/config/config.service';
 import { BillingService } from './billing.service';
 
 describe('EntitlementService', () => {
   let service: EntitlementService;
+  let cache: EntitlementCacheService;
 
   const drizzleServiceMock = {
     db: {
@@ -19,18 +22,25 @@ describe('EntitlementService', () => {
     getReservedTeamCounts: jest.fn(),
   };
 
+  const configServiceMock = {
+    get: jest.fn((key: string) => (key === 'ENTITLEMENT_CACHE_TTL_MS' ? 30_000 : undefined)),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         EntitlementService,
+        EntitlementCacheService,
         { provide: DrizzleService, useValue: drizzleServiceMock },
+        { provide: ConfigService, useValue: configServiceMock },
         { provide: BillingService, useValue: billingServiceMock },
       ],
     }).compile();
 
     service = module.get<EntitlementService>(EntitlementService);
+    cache = module.get<EntitlementCacheService>(EntitlementCacheService);
   });
 
   function mockUsageCounter(values?: {
@@ -142,5 +152,77 @@ describe('EntitlementService', () => {
     expect(result.requiresPlanUpgrade).toBe(true);
     expect(result.gates.canUsePremiumIntegrations).toBe(false);
     expect(result.gates.reason).toBe('PAST_DUE');
+  });
+
+  describe('caching', () => {
+    const mockFreeOrg = () => {
+      billingServiceMock.getStatus.mockResolvedValue({
+        subscribed: false,
+        currentTier: 'free',
+        pendingTierChange: null,
+      });
+      billingServiceMock.getReservedTeamCounts.mockResolvedValue({
+        acceptedMemberCount: 1,
+        pendingInviteCount: 0,
+        billingTeamSize: 1,
+      });
+      mockUsageCounter();
+    };
+
+    it('serves repeated calls within the TTL from cache (one compute)', async () => {
+      mockFreeOrg();
+
+      await service.getEntitlement('org-cached');
+      await service.getEntitlement('org-cached');
+
+      expect(billingServiceMock.getStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('deduplicates concurrent calls into a single compute', async () => {
+      mockFreeOrg();
+      let resolveStatus!: (value: unknown) => void;
+      billingServiceMock.getStatus.mockReturnValue(
+        new Promise((resolve) => {
+          resolveStatus = resolve;
+        }),
+      );
+
+      const first = service.getEntitlement('org-concurrent');
+      const second = service.getEntitlement('org-concurrent');
+      resolveStatus({ subscribed: false, currentTier: 'free', pendingTierChange: null });
+
+      const [a, b] = await Promise.all([first, second]);
+      expect(a).toEqual(b);
+      expect(billingServiceMock.getStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('recomputes after invalidate', async () => {
+      mockFreeOrg();
+
+      await service.getEntitlement('org-invalidate');
+      cache.invalidate('org-invalidate');
+      await service.getEntitlement('org-invalidate');
+
+      expect(billingServiceMock.getStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('recomputes after a usage increment busts the cache', async () => {
+      mockFreeOrg();
+
+      await service.getEntitlement('org-usage');
+      await service.incrementMeetingsUsed('org-usage');
+      await service.getEntitlement('org-usage');
+
+      expect(billingServiceMock.getStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('caches per organization', async () => {
+      mockFreeOrg();
+
+      await service.getEntitlement('org-a');
+      await service.getEntitlement('org-b');
+
+      expect(billingServiceMock.getStatus).toHaveBeenCalledTimes(2);
+    });
   });
 });

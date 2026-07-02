@@ -14,6 +14,7 @@ import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
 import { invitation, member, organizationBilling, type OrganizationBilling } from '@/database/schema';
 import { isPaidStatus } from './billing-status';
+import { EntitlementCacheService } from './entitlement-cache.service';
 import {
   compareBillingTiers,
   createCheckoutSchema,
@@ -47,6 +48,7 @@ export class BillingService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly entitlementCache: EntitlementCacheService,
   ) {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
@@ -986,6 +988,11 @@ export class BillingService {
           updatedAt: new Date(),
         },
       });
+
+    // Every material billing change funnels through here (Stripe webhooks,
+    // pending-change application, reconciliation) — serve the new state on
+    // the next request instead of waiting out the entitlement cache TTL.
+    this.entitlementCache.invalidate(args.organizationId);
   }
 
   private getPlanUpgradeMessage(requiredTier: BillingTier, billingTeamSize: number): string {
