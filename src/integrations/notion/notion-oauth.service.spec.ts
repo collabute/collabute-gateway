@@ -1,0 +1,167 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { createHash } from 'crypto';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
+import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { NotionOauthService } from './notion-oauth.service';
+
+describe('NotionOauthService', () => {
+  let service: NotionOauthService;
+
+  const insertValuesMock = jest.fn();
+  const updateWhereMock = jest.fn();
+  const selectLimitMock = jest.fn();
+
+  const drizzleServiceMock = {
+    db: {
+      insert: jest.fn(() => ({
+        values: insertValuesMock.mockReturnValue({
+          onConflictDoUpdate: jest.fn(),
+        }),
+      })),
+      update: jest.fn(() => ({ set: jest.fn(() => ({ where: updateWhereMock })) })),
+      select: jest.fn(() => ({
+        from: jest.fn(() => ({
+          where: jest.fn(() => ({ limit: selectLimitMock })),
+        })),
+      })),
+      delete: jest.fn(() => ({ where: jest.fn() })),
+    },
+  };
+
+  const configServiceMock = {
+    get: jest.fn((key: string) => {
+      switch (key) {
+        case 'NOTION_CLIENT_ID':
+          return 'client-id';
+        case 'NOTION_CLIENT_SECRET':
+          return 'client-secret';
+        case 'APP_URL':
+          return 'https://api.example.com/';
+        default:
+          return undefined;
+      }
+    }),
+  };
+
+  const tokenEncryptionMock = {
+    encrypt: jest.fn((value: string) => `enc:${value}`),
+    decrypt: jest.fn((value: string) => value.replace(/^enc:/, '')),
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        NotionOauthService,
+        { provide: DrizzleService, useValue: drizzleServiceMock },
+        { provide: ConfigService, useValue: configServiceMock },
+        { provide: TokenEncryptionService, useValue: tokenEncryptionMock },
+      ],
+    }).compile();
+
+    service = module.get<NotionOauthService>(NotionOauthService);
+  });
+
+  describe('createAuthorizationUrl', () => {
+    it('stores a hashed state and returns the Notion authorize URL', async () => {
+      const { url, state } = await service.createAuthorizationUrl('user-1', 'org-1');
+
+      const parsed = new URL(url);
+      expect(parsed.origin + parsed.pathname).toBe('https://api.notion.com/v1/oauth/authorize');
+      expect(parsed.searchParams.get('client_id')).toBe('client-id');
+      expect(parsed.searchParams.get('owner')).toBe('user');
+      expect(parsed.searchParams.get('response_type')).toBe('code');
+      expect(parsed.searchParams.get('state')).toBe(state);
+      expect(parsed.searchParams.get('redirect_uri')).toBe(
+        'https://api.example.com/api/notion/oauth/callback',
+      );
+
+      const inserted = insertValuesMock.mock.calls[0][0];
+      const expectedHash = createHash('sha256').update(state).digest('hex');
+      expect(inserted.stateHash).toBe(expectedHash);
+      expect(inserted.stateHash).not.toBe(state);
+      expect(inserted.userId).toBe('user-1');
+      expect(inserted.organizationId).toBe('org-1');
+      expect(inserted.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    });
+  });
+
+  describe('handleCallback', () => {
+    it('rejects a missing state', async () => {
+      const result = await service.handleCallback({ code: 'abc' });
+      expect(result).toEqual({ status: 'error', error: 'missing_params' });
+    });
+
+    it('rejects an unknown or expired state', async () => {
+      selectLimitMock.mockResolvedValueOnce([]);
+      const result = await service.handleCallback({ code: 'abc', state: 'bogus' });
+      expect(result).toEqual({ status: 'error', error: 'expired_or_invalid_state' });
+    });
+
+    it('consumes the state and stores the encrypted token on success', async () => {
+      selectLimitMock.mockResolvedValueOnce([
+        {
+          id: 'state-row',
+          userId: 'user-1',
+          redirectUri: 'https://api.example.com/api/notion/oauth/callback',
+        },
+      ]);
+
+      const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          access_token: 'secret-token',
+          bot_id: 'bot-1',
+          workspace_id: 'ws-1',
+          workspace_name: 'Acme',
+          workspace_icon: null,
+        }),
+      } as unknown as Response);
+
+      try {
+        const result = await service.handleCallback({ code: 'the-code', state: 'the-state' });
+
+        expect(result).toEqual({ status: 'success' });
+        expect(drizzleServiceMock.db.update).toHaveBeenCalled();
+
+        const [tokenUrl, requestInit] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(tokenUrl).toBe('https://api.notion.com/v1/oauth/token');
+        const headers = requestInit.headers as Record<string, string>;
+        expect(headers.Authorization).toBe(
+          `Basic ${Buffer.from('client-id:client-secret').toString('base64')}`,
+        );
+        expect(JSON.parse(requestInit.body as string)).toEqual({
+          grant_type: 'authorization_code',
+          code: 'the-code',
+          redirect_uri: 'https://api.example.com/api/notion/oauth/callback',
+        });
+
+        expect(tokenEncryptionMock.encrypt).toHaveBeenCalledWith('secret-token');
+        const inserted = insertValuesMock.mock.calls[0][0];
+        expect(inserted.accessToken).toBe('enc:secret-token');
+        expect(inserted.userId).toBe('user-1');
+      } finally {
+        fetchMock.mockRestore();
+      }
+    });
+
+    it('marks the state consumed and surfaces provider errors', async () => {
+      selectLimitMock.mockResolvedValueOnce([
+        { id: 'state-row', userId: 'user-1', redirectUri: 'https://x/cb' },
+      ]);
+
+      const result = await service.handleCallback({ state: 'the-state', error: 'access_denied' });
+
+      expect(result).toEqual({ status: 'error', error: 'access_denied' });
+      expect(drizzleServiceMock.db.update).toHaveBeenCalled();
+    });
+  });
+
+  describe('getConfigurationError', () => {
+    it('returns null when configured', () => {
+      expect(service.getConfigurationError()).toBeNull();
+    });
+  });
+});

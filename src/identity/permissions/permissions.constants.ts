@@ -164,6 +164,7 @@ export const IntegrationType = {
   VERCEL: 'vercel',
   GITHUB: 'github',
   POSTHOG: 'posthog',
+  NOTION: 'notion',
 } as const;
 
 export type IntegrationTypeKey = keyof typeof IntegrationType;
@@ -185,6 +186,7 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.VERCEL]: 'org',
   [IntegrationType.GITHUB]: 'org',
   [IntegrationType.POSTHOG]: 'org',
+  [IntegrationType.NOTION]: 'user',
 } as const;
 
 /**

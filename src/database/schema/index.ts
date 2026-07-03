@@ -16,6 +16,7 @@ export * from './linear';
 export * from './linear-agent';
 export * from './jira';
 export * from './meetings';
+export * from './notion';
 export * from './notifications';
 export * from './slack';
 export * from './task-providers';

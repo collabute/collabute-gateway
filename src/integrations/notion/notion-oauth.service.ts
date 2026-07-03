@@ -1,0 +1,231 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { createHash, randomBytes } from 'crypto';
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
+import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { notionConnections, notionOAuthStates } from '@/database/schema';
+import type { NotionStatus } from './notion.types';
+
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const NOTION_AUTHORIZE_URL = 'https://api.notion.com/v1/oauth/authorize';
+const NOTION_TOKEN_URL = 'https://api.notion.com/v1/oauth/token';
+
+interface NotionTokenResponse {
+  access_token: string;
+  bot_id?: string;
+  workspace_id?: string;
+  workspace_name?: string | null;
+  workspace_icon?: string | null;
+}
+
+@Injectable()
+export class NotionOauthService {
+  private readonly logger = new Logger(NotionOauthService.name);
+  private readonly clientId: string;
+  private readonly clientSecret: string;
+  private readonly appUrl: string;
+
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly config: ConfigService,
+    private readonly tokenEncryption: TokenEncryptionService,
+  ) {
+    this.clientId = this.config.get('NOTION_CLIENT_ID') ?? '';
+    this.clientSecret = this.config.get('NOTION_CLIENT_SECRET') ?? '';
+    this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
+  }
+
+  getConfigurationError(): string | null {
+    const missing: string[] = [];
+    if (!this.clientId) missing.push('NOTION_CLIENT_ID');
+    if (!this.clientSecret) missing.push('NOTION_CLIENT_SECRET');
+    if (!missing.length) return null;
+
+    return `Notion OAuth is not configured. Missing ${missing.join(', ')}.`;
+  }
+
+  async createAuthorizationUrl(
+    userId: string,
+    organizationId?: string | null,
+  ): Promise<{ url: string; state: string }> {
+    const redirectUri = this.redirectUri;
+    const state = randomBytes(32).toString('base64url');
+
+    await this.drizzle.db.insert(notionOAuthStates).values({
+      stateHash: this.hashSecret(state),
+      userId,
+      organizationId: organizationId ?? null,
+      redirectUri,
+      expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
+    });
+
+    const params = new URLSearchParams({
+      client_id: this.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      owner: 'user',
+      state,
+    });
+
+    return { url: `${NOTION_AUTHORIZE_URL}?${params.toString()}`, state };
+  }
+
+  /**
+   * Handles the OAuth callback. Returns a result the controller renders as a
+   * small HTML page (the desktop app polls status rather than deep-linking).
+   */
+  async handleCallback(input: {
+    code?: string;
+    state?: string;
+    error?: string;
+  }): Promise<{ status: 'success' | 'error'; error?: string }> {
+    if (!input.state) {
+      return { status: 'error', error: 'missing_params' };
+    }
+
+    const [stateRow] = await this.drizzle.db
+      .select()
+      .from(notionOAuthStates)
+      .where(
+        and(
+          eq(notionOAuthStates.stateHash, this.hashSecret(input.state)),
+          isNull(notionOAuthStates.consumedAt),
+          gt(notionOAuthStates.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+
+    if (!stateRow) {
+      return { status: 'error', error: 'expired_or_invalid_state' };
+    }
+
+    await this.drizzle.db
+      .update(notionOAuthStates)
+      .set({ consumedAt: new Date() })
+      .where(eq(notionOAuthStates.id, stateRow.id));
+
+    if (input.error) {
+      return { status: 'error', error: input.error };
+    }
+
+    if (!input.code) {
+      return { status: 'error', error: 'missing_params' };
+    }
+
+    try {
+      const tokens = await this.exchangeCode(input.code, stateRow.redirectUri);
+      await this.saveConnection(stateRow.userId, tokens);
+      return { status: 'success' };
+    } catch (error) {
+      this.logger.error(`Notion OAuth callback failed: ${String(error)}`);
+      return { status: 'error', error: 'oauth_exchange_failed' };
+    }
+  }
+
+  async getStatus(userId: string): Promise<NotionStatus> {
+    const [record] = await this.drizzle.db
+      .select({
+        workspaceName: notionConnections.workspaceName,
+        workspaceIcon: notionConnections.workspaceIcon,
+      })
+      .from(notionConnections)
+      .where(eq(notionConnections.userId, userId))
+      .limit(1);
+
+    if (!record) return { connected: false };
+
+    return {
+      connected: true,
+      workspaceName: record.workspaceName ?? undefined,
+      workspaceIcon: record.workspaceIcon ?? undefined,
+    };
+  }
+
+  /** Notion has no token revocation endpoint; deleting the row is disconnect. */
+  async disconnect(userId: string): Promise<void> {
+    await this.drizzle.db.delete(notionConnections).where(eq(notionConnections.userId, userId));
+    this.logger.log(`Disconnected Notion for user ${userId}`);
+  }
+
+  async getDecryptedToken(userId: string): Promise<string | null> {
+    const [record] = await this.drizzle.db
+      .select({ accessToken: notionConnections.accessToken })
+      .from(notionConnections)
+      .where(eq(notionConnections.userId, userId))
+      .limit(1);
+
+    if (!record) return null;
+
+    try {
+      return this.tokenEncryption.decrypt(record.accessToken);
+    } catch (error) {
+      this.logger.error(`Failed to decrypt Notion token for user ${userId}: ${String(error)}`);
+      return null;
+    }
+  }
+
+  /** Called when Notion rejects the stored token (user revoked in Notion UI). */
+  async handleRevokedToken(userId: string): Promise<void> {
+    this.logger.warn(`Notion rejected the stored token for user ${userId}; removing connection`);
+    await this.disconnect(userId);
+  }
+
+  private async exchangeCode(code: string, redirectUri: string): Promise<NotionTokenResponse> {
+    const basic = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
+    const response = await fetch(NOTION_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+      }),
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      this.logger.error(`Notion token exchange failed: ${error}`);
+      throw new Error(`Notion token exchange failed: ${response.status}`);
+    }
+
+    return response.json() as Promise<NotionTokenResponse>;
+  }
+
+  private async saveConnection(userId: string, tokens: NotionTokenResponse): Promise<void> {
+    const encryptedToken = this.tokenEncryption.encrypt(tokens.access_token);
+    const values = {
+      accessToken: encryptedToken,
+      botId: tokens.bot_id ?? null,
+      workspaceId: tokens.workspace_id ?? null,
+      workspaceName: tokens.workspace_name ?? null,
+      workspaceIcon: tokens.workspace_icon ?? null,
+    };
+
+    await this.drizzle.db
+      .insert(notionConnections)
+      .values({ userId, ...values })
+      .onConflictDoUpdate({
+        target: notionConnections.userId,
+        set: values,
+      });
+  }
+
+  private get redirectUri(): string {
+    return (
+      this.config.get('NOTION_OAUTH_REDIRECT_URI') ??
+      `${this.trimTrailingSlash(this.appUrl)}/api/notion/oauth/callback`
+    );
+  }
+
+  private hashSecret(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
+  }
+
+  private trimTrailingSlash(value: string): string {
+    return value.replace(/\/+$/, '');
+  }
+}

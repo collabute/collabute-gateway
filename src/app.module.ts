@@ -31,6 +31,7 @@ import { BillingModule } from './commerce/billing/billing.module';
 import { RetrievalModule } from './intelligence/retrieval/retrieval.module';
 import { VercelModule } from './integrations/vercel/vercel.module';
 import { PosthogMcpModule } from './integrations/posthog-mcp';
+import { NotionModule } from './integrations/notion';
 import { AgentTokensModule } from './agent/agent-tokens/agent-tokens.module';
 import { McpModule } from './agent/mcp/mcp.module';
 import { AgentProposalsModule } from './agent/agent-proposals/agent-proposals.module';
@@ -72,6 +73,7 @@ import { WebsiteSignupsModule } from './product/website-signups/website-signups.
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
     PosthogMcpModule, // PostHog hosted MCP OAuth integration
+    NotionModule, // Notion OAuth + REST tools for AI agents
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     McpModule, // MCP transport and capability registry for external AI agents
