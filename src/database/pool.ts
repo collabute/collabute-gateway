@@ -5,9 +5,14 @@ import * as schema from './schema';
 let pool: Pool;
 let db: NodePgDatabase<typeof schema>;
 
-const DEFAULT_POOL_MAX = 5;
+// Auth guard + entitlement gate issue several queries per request and pages
+// fire 4-6 requests concurrently; 5 connections starves the pool under normal
+// desktop usage. Neon's pooler endpoint handles far more than 20 clients.
+const DEFAULT_POOL_MAX = 20;
 const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
-const DEFAULT_CONNECTION_TIMEOUT_MS = 10_000;
+// Fail fast: a request stuck waiting 10s for a connection surfaces as a
+// mystery slow page. If Neon cold starts trip this, raise to 5_000.
+const DEFAULT_CONNECTION_TIMEOUT_MS = 3_000;
 const DEFAULT_KEEPALIVE_DELAY_MS = 10_000;
 const DEFAULT_MAX_LIFETIME_SECONDS = 600;
 
