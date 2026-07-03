@@ -3470,13 +3470,23 @@ export class McpRegistryService {
   /**
    * Runs one Notion API call for the authenticated user, converting a
    * missing/revoked connection into the standard connect-prompt payload.
+   *
+   * Bypasses redactSensitive: Notion results carry USER-DEFINED database
+   * column names as object keys (e.g. "Token Count", "Refresh Date"), which
+   * would false-positive the sensitive-key pattern and corrupt real data.
+   * NotionApiService never returns credentials, so redaction adds no value.
    */
   private async callNotionTool(
     auth: McpAuthContext,
     run: (userId: string) => Promise<unknown>,
   ): Promise<Record<string, unknown>> {
     try {
-      return this.ok((await run(auth.userId)) as Record<string, unknown>);
+      const data = (await run(auth.userId)) as Record<string, unknown>;
+      return {
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+        data,
+        isError: false,
+      };
     } catch (error) {
       if (error instanceof NotionNotConnectedError) {
         return this.integrationNotConnected('notion');

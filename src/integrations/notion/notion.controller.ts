@@ -13,12 +13,21 @@ import { Public } from '@/core/common/decorators/public.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { NotionOauthService } from './notion-oauth.service';
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function callbackHtml(status: 'success' | 'error', error?: string): string {
   const heading = status === 'success' ? 'Notion connected' : 'Connection failed';
   const detail =
     status === 'success'
       ? 'You can close this window and return to Collabute.'
-      : `Something went wrong (${error ?? 'unknown_error'}). Close this window and try again from Collabute.`;
+      : `Something went wrong (${escapeHtml(error ?? 'unknown_error')}). Close this window and try again from Collabute.`;
   return `<!doctype html>
 <html>
   <head>

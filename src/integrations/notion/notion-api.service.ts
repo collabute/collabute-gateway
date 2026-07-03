@@ -381,6 +381,14 @@ export class NotionApiService {
   }
 
   private async throttle(userId: string): Promise<void> {
+    // Bound the map: entries older than a minute carry no throttle state.
+    if (this.lastRequestAt.size > 10_000) {
+      const staleBefore = Date.now() - 60_000;
+      for (const [key, timestamp] of this.lastRequestAt) {
+        if (timestamp < staleBefore) this.lastRequestAt.delete(key);
+      }
+    }
+
     const last = this.lastRequestAt.get(userId) ?? 0;
     const waitMs = last + MIN_REQUEST_INTERVAL_MS - Date.now();
     this.lastRequestAt.set(userId, Math.max(Date.now(), last + MIN_REQUEST_INTERVAL_MS));
@@ -398,6 +406,9 @@ export class NotionApiService {
     let cursor: string | undefined;
     let truncated = false;
     let budget = maxBlocks;
+    // Hard cap on pagination rounds so a has_more/empty-results API edge
+    // case can never loop indefinitely.
+    let remainingPages = Math.ceil(maxBlocks / 100) + 5;
 
     do {
       const response = await this.request<{
@@ -418,7 +429,8 @@ export class NotionApiService {
       budget -= results.length;
       cursor = response.has_more && response.next_cursor ? response.next_cursor : undefined;
 
-      if (budget <= 0 && cursor) {
+      remainingPages -= 1;
+      if ((budget <= 0 || remainingPages <= 0) && cursor) {
         truncated = true;
         cursor = undefined;
       }
@@ -595,9 +607,16 @@ export class NotionApiService {
           values[property.name] = { multi_select: options.map((name) => ({ name })) };
           break;
         }
-        case 'number':
-          values[property.name] = { number: Number(value) };
+        case 'number': {
+          const numeric = Number(value);
+          if (!Number.isFinite(numeric)) {
+            throw new Error(
+              `Property "${property.name}" expects a number; got "${String(value)}"`,
+            );
+          }
+          values[property.name] = { number: numeric };
           break;
+        }
         case 'checkbox':
           values[property.name] = { checkbox: Boolean(value) };
           break;
