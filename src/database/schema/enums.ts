@@ -33,6 +33,8 @@ export const notificationStatusEnum = pgEnum('NotificationStatus', [
   'FAILED',
 ]);
 
+export const emailLogStatusEnum = pgEnum('EmailLogStatus', ['PENDING', 'SENT', 'FAILED']);
+
 export const audioChunkStatusEnum = pgEnum('AudioChunkStatus', [
   'RECEIVED',
   'PROCESSING',
@@ -146,6 +148,7 @@ export type TaskStatus = (typeof taskStatusEnum.enumValues)[number];
 export type TaskPriority = (typeof taskPriorityEnum.enumValues)[number];
 export type NotificationChannel = (typeof notificationChannelEnum.enumValues)[number];
 export type NotificationStatus = (typeof notificationStatusEnum.enumValues)[number];
+export type EmailLogStatus = (typeof emailLogStatusEnum.enumValues)[number];
 export type AudioChunkStatus = (typeof audioChunkStatusEnum.enumValues)[number];
 export type LinearSyncStatus = (typeof linearSyncStatusEnum.enumValues)[number];
 export type TaskProviderType = (typeof taskProviderTypeEnum.enumValues)[number];
