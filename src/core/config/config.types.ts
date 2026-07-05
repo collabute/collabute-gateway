@@ -37,6 +37,10 @@ export const ConfigSchema = z
     RESEND_USER_SEGMENT_ID: z.string().min(1).optional(),
     RESEND_AUDIENCE_ID: z.string().min(1).optional(),
 
+    // Transactional email (Resend send + preference-center links)
+    EMAIL_FROM_ADDRESS: z.string().min(1).default('notifications@collabute.com'),
+    EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
+
     // Internal service authentication (for service-to-service calls)
     INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
 

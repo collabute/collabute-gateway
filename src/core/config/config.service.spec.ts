@@ -114,4 +114,27 @@ describe('ConfigService', () => {
     expect(service.get('BACKEND_TIMEOUT')).toBe(60000);
     expect(typeof service.get('BACKEND_TIMEOUT')).toBe('number');
   });
+
+  it('defaults EMAIL_FROM_ADDRESS when not set', () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test';
+    process.env.WORKOS_API_KEY = 'test-key';
+    process.env.WORKOS_CLIENT_ID = 'test-client-id';
+    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+
+    const service = new ConfigService();
+
+    expect(service.get('EMAIL_FROM_ADDRESS')).toBe('notifications@collabute.com');
+  });
+
+  it('rejects an EMAIL_PREFERENCE_TOKEN_SECRET shorter than 32 characters', () => {
+    process.env.DATABASE_URL = 'postgresql://localhost/test';
+    process.env.WORKOS_API_KEY = 'test-key';
+    process.env.WORKOS_CLIENT_ID = 'test-client-id';
+    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    process.env.EMAIL_PREFERENCE_TOKEN_SECRET = 'too-short';
+
+    expect(() => new ConfigService()).toThrow('Configuration validation failed');
+  });
 });
