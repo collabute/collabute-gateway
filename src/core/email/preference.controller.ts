@@ -5,13 +5,48 @@ import { ConfigService } from '@/core/config/config.service';
 import {
   NotificationPreferencesService,
   type NotificationPreferencesResponse,
+  type UpdateNotificationPreferenceInput,
 } from '@/product/inbox/notification-preferences.service';
-import type { NotificationCategory, NotificationDeliveryMode } from '@/database/schema';
+import { NOTIFICATION_CATEGORIES } from '@/database/schema';
 import { verifyPreferenceToken } from './preference-token';
 
-interface UpdatePreferencesBody {
+const DELIVERY_MODE_FIELD_PREFIX = 'deliveryMode_';
+
+/**
+ * Shape actually delivered by a native HTML form submit
+ * (Content-Type: application/x-www-form-urlencoded), matching the
+ * `deliveryMode_<CATEGORY>` radio group names rendered in renderPreferencesPage().
+ * This is a flat object of strings, not the old { token, updates: [...] } JSON shape.
+ */
+interface UpdatePreferencesFormBody {
   token: string;
-  updates: { category: NotificationCategory; deliveryMode: NotificationDeliveryMode }[];
+  [key: string]: string | undefined;
+}
+
+/**
+ * Reconstructs the `updates` array NotificationPreferencesService.update() expects
+ * from the flat form-urlencoded body. Unexpected/garbage keys or values are skipped
+ * here defensively (not validated) -- the service itself still validates and throws
+ * BadRequestException on any invalid category/deliveryMode that does make it through.
+ */
+function parseUpdatesFromFormBody(
+  body: Record<string, unknown>,
+): UpdateNotificationPreferenceInput[] {
+  const updates: UpdateNotificationPreferenceInput[] = [];
+
+  for (const [key, value] of Object.entries(body)) {
+    if (!key.startsWith(DELIVERY_MODE_FIELD_PREFIX) || typeof value !== 'string') continue;
+
+    const category = key.slice(DELIVERY_MODE_FIELD_PREFIX.length);
+    if (!(NOTIFICATION_CATEGORIES as readonly string[]).includes(category)) continue;
+
+    updates.push({
+      category: category as UpdateNotificationPreferenceInput['category'],
+      deliveryMode: value as UpdateNotificationPreferenceInput['deliveryMode'],
+    });
+  }
+
+  return updates;
 }
 
 @Controller('email-preferences')
@@ -33,11 +68,15 @@ export class PreferenceController {
 
   @Post()
   @Public()
-  async updatePreferences(@Body() body: UpdatePreferencesBody, @Res() res: Response): Promise<void> {
+  async updatePreferences(
+    @Body() body: UpdatePreferencesFormBody,
+    @Res() res: Response,
+  ): Promise<void> {
     const userId = await this.resolveUserId(body.token, res);
     if (!userId) return;
 
-    const updated = await this.preferences.update(userId, body.updates);
+    const updates = parseUpdatesFromFormBody(body);
+    const updated = await this.preferences.update(userId, updates);
     res.type('html').send(renderPreferencesPage(body.token, updated, 'Saved.'));
   }
 
@@ -91,8 +130,10 @@ function renderPreferencesPage(
       <body>
         <h1>Email preferences</h1>
         ${message ? `<p>${message}</p>` : ''}
-        <form method="POST" action="/email-preferences" data-token="${token}">
+        <form method="POST" action="/email-preferences">
+          <input type="hidden" name="token" value="${token}" />
           <table>${rows}</table>
+          <button type="submit">Save</button>
         </form>
       </body>
     </html>

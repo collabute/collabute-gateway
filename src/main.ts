@@ -60,6 +60,11 @@ async function bootstrap() {
   // OAuth token/device endpoints often use application/x-www-form-urlencoded.
   app.use('/api/mcp/oauth', urlencoded({ extended: false, limit: '20kb' }));
 
+  // The email preference-center page is a plain server-rendered HTML <form>
+  // (no JS) submitted by real browsers, which POST as
+  // application/x-www-form-urlencoded, not JSON.
+  app.use('/email-preferences', urlencoded({ extended: false, limit: '20kb' }));
+
   // JSON body parser with route-specific limits
   // Default limit is conservative to prevent memory exhaustion attacks
   // Only chat routes get the larger limit for file uploads via data URLs
