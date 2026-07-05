@@ -6,10 +6,11 @@ import { NotificationPreferencesController } from './notification-preferences.co
 import { NotificationPreferencesService } from './notification-preferences.service';
 import { NotificationDigestService } from './notification-digest.service';
 import { EmailModule } from '@/core/email/email.module';
+import { PreferenceController } from '@/core/email/preference.controller';
 
 @Module({
   imports: [PushProducerModule, EmailModule],
-  controllers: [InboxController, NotificationPreferencesController],
+  controllers: [InboxController, NotificationPreferencesController, PreferenceController],
   providers: [InboxService, NotificationPreferencesService, NotificationDigestService],
   exports: [InboxService, NotificationPreferencesService],
 })
