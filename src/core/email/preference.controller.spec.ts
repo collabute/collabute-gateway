@@ -49,4 +49,19 @@ describe('PreferenceController', () => {
     ]);
     expect(res.send).toHaveBeenCalledWith(expect.stringContaining('Saved'));
   });
+
+  it('fails closed with 500 when EMAIL_PREFERENCE_TOKEN_SECRET is not configured', async () => {
+    const preferences = {
+      list: jest.fn().mockResolvedValue({ preferences: [] }),
+      update: jest.fn().mockResolvedValue({ preferences: [] }),
+    };
+    const configService = { get: jest.fn(() => undefined) };
+    const controller = new PreferenceController(preferences as never, configService as never);
+    const res = { type: jest.fn().mockReturnThis(), send: jest.fn(), status: jest.fn().mockReturnThis() };
+
+    await controller.getPreferences('any-token', res as never);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.send).toHaveBeenCalledWith('<p>Preference center is not configured.</p>');
+  });
 });
