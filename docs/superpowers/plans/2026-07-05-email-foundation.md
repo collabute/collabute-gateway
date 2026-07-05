@@ -2,11 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the shared email-sending infrastructure in `collabute-gateway` (Resend wiring, React Email template system, delivery pipeline, dedupe/logging, preference center) and prove it end-to-end with one pilot event (`TRANSCRIPT_READY`), so later phases can add new templates without touching the pipeline.
+**Goal:** Build the shared email-sending infrastructure in `collabute-gateway` (Resend wiring, React Email template system, a real Inngest-backed delivery pipeline with retries, dedupe/logging, preference center) and prove it end-to-end with one pilot event (`TRANSCRIPT_READY`), so later phases can add new templates without touching the pipeline.
 
-**Architecture:** `InboxService.create()` and `NotificationDigestService.deliverHourlyDigests()` are the two existing choke points every notification already passes through. Both gain a call into a new `EmailService`, which resolves the recipient, checks a dedupe log, renders a React Email component to HTML (via `@react-email/render`, invoked by the Resend SDK's `react` field), sends via Resend, and logs the outcome. No Inngest — investigation found `collabute-gateway` defines Inngest functions but never runs `serve()` anywhere (unlike the 3 sibling services), so building new functionality on that pattern would inherit an unverified/likely-inert invocation path. Instead this plan uses a small in-process retry (mirroring the existing `withTransientDbRetry` pattern in `notification-digest.service.ts`), which needs no new edge-routing changes. This is a deviation from the original spec's "Inngest function" architecture note — call it out to the user as a discovered constraint, not a silent change.
+**Architecture:** `InboxService.create()` and `NotificationDigestService.deliverHourlyDigests()` are the two existing choke points every notification already passes through. Both gain a call into a new thin `EmailService`, which emits an `notification/email.send` Inngest event (serializable plain data only — no `ReactElement`, since that can't cross an event bus). A new `EmailSenderWorker` does the real work (dedupe-claim, resolve recipient, render the right React Email template, call Resend, log the outcome) inside an Inngest function's `step.run` blocks, so Resend/network failures get Inngest's real step-level retry with backoff, and a permanent failure is recorded via Inngest's `onFailure` hook.
 
-**Tech Stack:** NestJS, Drizzle ORM (Postgres), Zod (env validation), Jest + ts-jest, Resend SDK (`resend` v6, already a dependency), React + `@react-email/components` + `@react-email/render` (new dependencies), `jose` (already a dependency, used for signed preference-center links).
+**Revision note (supersedes the original plan's "no Inngest" decision):** the first version of this plan avoided Inngest because `collabute-gateway` defines Inngest functions but never calls `serve()` anywhere — a genuine pre-existing gap. Per direction, this revision fixes that gap directly instead of routing around it: Task 8 adds a real local Inngest-serving controller, following the exact pattern already proven in the sibling `collabute-communication-service`/`collabute-task-management-service` repos. **Scope boundary:** this fix serves only the new `notification/email.send` function. Gateway's OTHER pre-existing, already-dead Inngest functions (`feedback-processing`, `recommendation-generation`, `integration-sync`, `webhook-lifecycle` in `src/jobs/inngest/inngest.functions.ts`) need their own service dependencies wired in to be resurrected — that's a separate, unrelated body of work (four dormant subsystems, none of which this project touches or has visibility into), explicitly out of scope here. The new controller leaves a one-line extension comment where those could be added later.
+
+**Tech Stack:** NestJS, Drizzle ORM (Postgres), Zod (env validation), Jest + ts-jest, Resend SDK (`resend` v6, already a dependency), React + `@react-email/components` + `@react-email/render` (new dependencies), `jose` (already a dependency, signed preference-center links), `inngest` (already a dependency) + `inngest/express` `serve()`.
 
 ## Global Constraints
 
@@ -15,7 +17,8 @@
 - Coverage threshold is 80% branches/functions/lines/statements globally (`package.json` `jest.coverageThreshold`) — new files need real test coverage, not just a "should be defined" smoke test.
 - Drizzle migrations are generated with `pnpm run db:generate` (never hand-write SQL in `drizzle/`) and applied locally with `pnpm run db:migrate`.
 - All commands in this plan run from `/Users/behroozshahabedin/Documents/builds/collabute-gateway` unless stated otherwise.
-- Sender address defaults to `notifications@collabute.com` via `EMAIL_FROM_ADDRESS` — this needs a verified domain in the Resend dashboard before any real send in a deployed environment; that's a manual, out-of-code step, not part of this plan.
+- Sender address defaults to `notifications@collabute.com` via `EMAIL_FROM_ADDRESS` — needs a verified domain in the Resend dashboard before any real send in a deployed environment; manual, out-of-code step.
+- No module may introduce a circular import. Where two features need each other's providers, prefer restructuring (as this plan does — see Task 8/9's design) over `forwardRef()`.
 
 ---
 
@@ -137,7 +140,7 @@ Expected: PASS. If it fails with a JSX/syntax error, re-check Step 2/3 were save
 - [ ] **Step 7: Run the full existing test suite to confirm no regression from the config changes**
 
 Run: `pnpm test`
-Expected: all previously-passing tests still pass (coverage thresholds may temporarily dip until later tasks add more covered code — that's fine mid-plan, not fine at the end).
+Expected: all previously-passing tests still pass.
 
 - [ ] **Step 8: Commit**
 
@@ -156,11 +159,11 @@ git commit -m "feat(email): add React Email toolchain (react, @react-email/*, js
 - Modify: `.env.example`
 
 **Interfaces:**
-- Produces: `ConfigService.get('EMAIL_FROM_ADDRESS')` (string, defaults to `notifications@collabute.com`), `ConfigService.get('EMAIL_PREFERENCE_TOKEN_SECRET')` (string, optional, min 32 chars) — consumed by `EmailService` (Task 6) and `preference-token.ts` (Task 4).
+- Produces: `ConfigService.get('EMAIL_FROM_ADDRESS')` (string, defaults to `notifications@collabute.com`), `ConfigService.get('EMAIL_PREFERENCE_TOKEN_SECRET')` (string, optional, min 32 chars) — consumed by `EmailSenderWorker` (Task 7) and `PreferenceController` (Task 11).
 
 - [ ] **Step 1: Write the failing test**
 
-Add to `src/core/config/config.service.spec.ts` (inside the existing `describe('ConfigService', ...)` block, alongside the existing `it('should load configuration from environment', ...)` test):
+Add to `src/core/config/config.service.spec.ts` (inside the existing `describe('ConfigService', ...)` block):
 
 ```ts
   it('defaults EMAIL_FROM_ADDRESS when not set', () => {
@@ -190,11 +193,11 @@ Add to `src/core/config/config.service.spec.ts` (inside the existing `describe('
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `pnpm test -- src/core/config/config.service.spec.ts`
-Expected: FAIL — `EMAIL_FROM_ADDRESS`/`EMAIL_PREFERENCE_TOKEN_SECRET` don't exist in the schema yet, so the default-value test gets `undefined` and the too-short test doesn't throw.
+Expected: FAIL.
 
 - [ ] **Step 3: Add the two fields to the Zod schema**
 
-In `src/core/config/config.types.ts`, add near the existing Resend block (the file already has `RESEND_API_KEY: z.string().min(1).optional(),` etc.):
+In `src/core/config/config.types.ts`, add near the existing Resend block:
 
 ```ts
   // Transactional email (Resend send + preference-center links)
@@ -207,21 +210,27 @@ In `src/core/config/config.types.ts`, add near the existing Resend block (the fi
 Run: `pnpm test -- src/core/config/config.service.spec.ts`
 Expected: PASS.
 
-- [ ] **Step 5: Document the new vars in `.env.example`**
+- [ ] **Step 5: Document all new vars in `.env.example`**
 
-Add near the existing `RESEND_API_KEY` line in `.env.example`:
+Add near the existing `RESEND_API_KEY` line:
 
 ```
 # Transactional email (Resend)
 EMAIL_FROM_ADDRESS=notifications@collabute.com
 EMAIL_PREFERENCE_TOKEN_SECRET=
+
+# Inngest (gateway's own app — distinct keys from meeting/task/communication services)
+INNGEST_EVENT_KEY=
+INNGEST_SIGNING_KEY=
 ```
+
+(`INNGEST_EVENT_KEY`/`INNGEST_SIGNING_KEY` are read directly by the `inngest` SDK from `process.env`, the same un-typed treatment the 3 sibling services already use — not added to the Zod schema.)
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add src/core/config/config.types.ts src/core/config/config.service.spec.ts .env.example
-git commit -m "feat(email): add EMAIL_FROM_ADDRESS and EMAIL_PREFERENCE_TOKEN_SECRET config"
+git commit -m "feat(email): add EMAIL_FROM_ADDRESS, EMAIL_PREFERENCE_TOKEN_SECRET, gateway Inngest env docs"
 ```
 
 ---
@@ -235,7 +244,7 @@ git commit -m "feat(email): add EMAIL_FROM_ADDRESS and EMAIL_PREFERENCE_TOKEN_SE
 - Test: `src/database/schema/email-log.spec.ts`
 
 **Interfaces:**
-- Produces: `emailLog` Drizzle table, `EmailLogStatus` type (`'PENDING' | 'SENT' | 'FAILED'`), `EmailLog` inferred select type — consumed by `EmailService` (Task 6).
+- Produces: `emailLog` Drizzle table, `EmailLogStatus` type (`'PENDING' | 'SENT' | 'FAILED'`), `EmailLog` inferred select type — consumed by `EmailSenderWorker` (Task 7).
 
 - [ ] **Step 1: Add the status enum to `enums.ts`**
 
@@ -324,7 +333,7 @@ export type EmailLog = InferSelectModel<typeof emailLog>;
 
 - [ ] **Step 5: Register the export in the schema barrel**
 
-Add one line to `src/database/schema/index.ts` (alongside the other `export * from './...'` lines):
+Add one line to `src/database/schema/index.ts`:
 
 ```ts
 export * from './email-log';
@@ -335,23 +344,16 @@ export * from './email-log';
 Run: `pnpm test -- src/database/schema/email-log.spec.ts`
 Expected: PASS.
 
-- [ ] **Step 7: Generate the migration**
+- [ ] **Step 7: Generate and apply the migration**
 
 ```bash
 pnpm run db:generate
-```
-
-Expected: a new file appears under `drizzle/`, e.g. `drizzle/0062_<slug>.sql`, containing `CREATE TYPE "EmailLogStatus"` and `CREATE TABLE "email_log"`, plus an updated `drizzle/meta/_journal.json`.
-
-- [ ] **Step 8: Apply the migration locally**
-
-```bash
 pnpm run db:migrate
 ```
 
-Expected: exits 0, reports the new migration applied.
+Expected: a new file appears under `drizzle/` (e.g. `drizzle/0062_<slug>.sql`) containing `CREATE TYPE "EmailLogStatus"` and `CREATE TABLE "email_log"`; migrate exits 0.
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
 git add src/database/schema/enums.ts src/database/schema/email-log.ts src/database/schema/email-log.spec.ts src/database/schema/index.ts drizzle/
@@ -367,7 +369,7 @@ git commit -m "feat(email): add email_log table for send tracking and dedupe"
 - Test: `src/core/email/preference-token.spec.ts`
 
 **Interfaces:**
-- Produces: `signPreferenceToken(userId: string, secret: string): Promise<string>`, `verifyPreferenceToken(token: string, secret: string): Promise<{ userId: string }>` (throws on invalid/expired token) — consumed by `EmailService.buildPreferenceUrl()` (Task 6) and `PreferenceController` (Task 9).
+- Produces: `signPreferenceToken(userId: string, secret: string): Promise<string>`, `verifyPreferenceToken(token: string, secret: string): Promise<{ userId: string }>` (throws on invalid/expired token) — consumed by `EmailSenderWorker` (Task 7) and `PreferenceController` (Task 11).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -399,7 +401,7 @@ describe('preference-token', () => {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `pnpm test -- src/core/email/preference-token.spec.ts`
-Expected: FAIL — module doesn't exist.
+Expected: FAIL.
 
 - [ ] **Step 3: Implement**
 
@@ -456,11 +458,11 @@ git commit -m "feat(email): add signed preference-center tokens"
 - Test: `src/core/email/templates/base-layout.spec.ts`
 
 **Interfaces:**
-- Produces: `BRAND` constant (hex color tokens), `BaseLayout({ previewText, heading, children, preferenceUrl }): ReactElement` — consumed by every event-specific template (Task 7, Task 8).
+- Produces: `BRAND` constant (hex color tokens), `BaseLayout({ previewText, heading, children, preferenceUrl }): ReactElement` — consumed by every event-specific template (Task 6).
 
 - [ ] **Step 1: Port brand tokens**
 
-`src/core/email/templates/brand-tokens.ts` (hex values hand-converted from `collabute-desktop/src/renderer/index.css`'s OKLCH custom properties — email clients cannot consume CSS variables or `oklch()`, so these are static, one-time-converted hex equivalents):
+`src/core/email/templates/brand-tokens.ts` (hex values hand-converted from `collabute-desktop/src/renderer/index.css`'s OKLCH custom properties — email clients cannot consume CSS variables or `oklch()`):
 
 ```ts
 export const BRAND = {
@@ -504,7 +506,7 @@ describe('BaseLayout', () => {
 - [ ] **Step 3: Run test to verify it fails**
 
 Run: `pnpm test -- src/core/email/templates/base-layout.spec.ts`
-Expected: FAIL — module doesn't exist.
+Expected: FAIL.
 
 - [ ] **Step 4: Implement**
 
@@ -582,396 +584,31 @@ git commit -m "feat(email): add brand tokens and base email layout"
 
 ---
 
-### Task 6: `EmailService` core send primitive
-
-**Files:**
-- Create: `src/core/email/email.service.ts`
-- Create: `src/core/email/email.module.ts`
-- Test: `src/core/email/email.service.spec.ts`
-
-**Interfaces:**
-- Consumes: `ConfigService.get('RESEND_API_KEY' | 'EMAIL_FROM_ADDRESS' | 'EMAIL_PREFERENCE_TOKEN_SECRET' | 'BACKEND_URL')`, `DrizzleService.db`, `emailLog` table (Task 3), `signPreferenceToken` (Task 4).
-- Produces: `EmailService.isConfigured(): boolean`, `EmailService.buildPreferenceUrl(userId: string): Promise<string>`, `EmailService.sendTransactionalEmail(input: SendTransactionalEmailInput): Promise<void>` where:
-  ```ts
-  interface SendTransactionalEmailInput {
-    userId: string;
-    organizationId?: string;
-    dedupeKey: string;
-    subject: string;
-    react: ReactElement;
-    notificationType?: UserNotificationType;
-    category?: string;
-  }
-  ```
-  This is the one method every later task (pilot event in Task 7, digest in Task 8, and future phases' always-on emails) calls. `EmailModule` exports `EmailService`.
-
-- [ ] **Step 1: Write the failing tests**
-
-`src/core/email/email.service.spec.ts`:
-
-```ts
-import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigService } from '@/core/config/config.service';
-import { DrizzleService } from '@/database/drizzle.service';
-import { EmailService } from './email.service';
-
-const sendMock = jest.fn();
-jest.mock('resend', () => ({
-  Resend: jest.fn().mockImplementation(() => ({
-    emails: { send: sendMock },
-  })),
-}));
-
-describe('EmailService', () => {
-  let service: EmailService;
-  let insertValuesMock: jest.Mock;
-  let updateSetMock: jest.Mock;
-  let selectWhereMock: jest.Mock;
-
-  beforeEach(async () => {
-    jest.clearAllMocks();
-    sendMock.mockResolvedValue({ data: { id: 'resend_msg_1' }, error: null });
-
-    insertValuesMock = jest.fn().mockReturnValue({
-      returning: jest.fn().mockResolvedValue([{ id: 'log_1' }]),
-    });
-    updateSetMock = jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue(undefined) });
-    selectWhereMock = jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) });
-
-    const db = {
-      insert: jest.fn().mockReturnValue({ values: insertValuesMock }),
-      update: jest.fn().mockReturnValue({ set: updateSetMock }),
-      select: jest.fn().mockReturnValue({
-        from: jest.fn().mockReturnValue({ where: selectWhereMock }),
-      }),
-    };
-
-    const usersRow = { email: 'user@example.com', name: 'Test User' };
-    // First select() call in resolveRecipient() returns the user row;
-    // model this by having `.from().where().limit()` resolve usersRow.
-    selectWhereMock.mockReturnValue({ limit: jest.fn().mockResolvedValue([usersRow]) });
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        EmailService,
-        {
-          provide: ConfigService,
-          useValue: {
-            get: jest.fn((key: string) => {
-              if (key === 'RESEND_API_KEY') return 're_test';
-              if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
-              if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
-              if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
-              return undefined;
-            }),
-          },
-        },
-        { provide: DrizzleService, useValue: { db } },
-      ],
-    }).compile();
-
-    service = module.get(EmailService);
-  });
-
-  it('is configured when RESEND_API_KEY is present', () => {
-    expect(service.isConfigured()).toBe(true);
-  });
-
-  it('sends an email and logs it as SENT', async () => {
-    await service.sendTransactionalEmail({
-      userId: 'user_1',
-      dedupeKey: 'test:dedupe:1',
-      subject: 'Hello',
-      react: 'irrelevant-for-this-mock' as never,
-    });
-
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        from: 'notifications@collabute.com',
-        to: 'user@example.com',
-        subject: 'Hello',
-      }),
-    );
-    expect(updateSetMock).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
-    );
-  });
-
-  it('logs FAILED when Resend returns an error, after retrying', async () => {
-    sendMock.mockResolvedValue({ data: null, error: { message: 'rate limited' } });
-
-    await service.sendTransactionalEmail({
-      userId: 'user_1',
-      dedupeKey: 'test:dedupe:2',
-      subject: 'Hello',
-      react: 'irrelevant-for-this-mock' as never,
-    });
-
-    expect(sendMock).toHaveBeenCalledTimes(2); // 1 initial + 1 retry
-    expect(updateSetMock).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'FAILED', error: 'rate limited' }),
-    );
-  });
-
-  it('skips sending when a dedupe key already claimed the slot', async () => {
-    insertValuesMock.mockReturnValue({
-      returning: jest.fn().mockRejectedValue(Object.assign(new Error('duplicate'), { code: '23505' })),
-    });
-
-    await service.sendTransactionalEmail({
-      userId: 'user_1',
-      dedupeKey: 'test:dedupe:3',
-      subject: 'Hello',
-      react: 'irrelevant-for-this-mock' as never,
-    });
-
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
-  it('builds a signed preference URL', async () => {
-    const url = await service.buildPreferenceUrl('user_1');
-    expect(url).toMatch(/^https:\/\/gateway\.collabute\.com\/email-preferences\?token=/);
-  });
-});
-```
-
-- [ ] **Step 2: Run tests to verify they fail**
-
-Run: `pnpm test -- src/core/email/email.service.spec.ts`
-Expected: FAIL — `EmailService` doesn't exist.
-
-- [ ] **Step 3: Implement `EmailService`**
-
-`src/core/email/email.service.ts`:
-
-```ts
-import { Injectable, Logger } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
-import { Resend } from 'resend';
-import type { ReactElement } from 'react';
-import { ConfigService } from '@/core/config/config.service';
-import { DrizzleService } from '@/database/drizzle.service';
-import { emailLog, users, type UserNotificationType } from '@/database/schema';
-import { signPreferenceToken } from './preference-token';
-
-const SEND_RETRY_ATTEMPTS = 2;
-const SEND_RETRY_DELAY_MS = 500;
-const PG_UNIQUE_VIOLATION = '23505';
-
-export interface SendTransactionalEmailInput {
-  userId: string;
-  organizationId?: string;
-  dedupeKey: string;
-  subject: string;
-  react: ReactElement;
-  notificationType?: UserNotificationType;
-  category?: string;
-}
-
-@Injectable()
-export class EmailService {
-  private readonly logger = new Logger(EmailService.name);
-  private readonly resend: Resend | null;
-  private readonly fromAddress: string;
-
-  constructor(
-    private readonly configService: ConfigService,
-    private readonly drizzle: DrizzleService,
-  ) {
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    this.resend = apiKey ? new Resend(apiKey) : null;
-    this.fromAddress = this.configService.get('EMAIL_FROM_ADDRESS');
-  }
-
-  isConfigured(): boolean {
-    return this.resend !== null;
-  }
-
-  async buildPreferenceUrl(userId: string): Promise<string> {
-    const secret = this.configService.get('EMAIL_PREFERENCE_TOKEN_SECRET');
-    if (!secret) {
-      throw new Error('EMAIL_PREFERENCE_TOKEN_SECRET is not configured');
-    }
-    const token = await signPreferenceToken(userId, secret);
-    const backendUrl = this.configService.get('BACKEND_URL');
-    return `${backendUrl}/email-preferences?token=${token}`;
-  }
-
-  async sendTransactionalEmail(input: SendTransactionalEmailInput): Promise<void> {
-    if (!this.resend) {
-      this.logger.warn('Email send skipped: RESEND_API_KEY not configured');
-      return;
-    }
-
-    const claimed = await this.claimDedupeSlot(input);
-    if (!claimed) {
-      this.logger.log(`Skipped duplicate email send for dedupeKey ${input.dedupeKey}`);
-      return;
-    }
-
-    const recipient = await this.resolveRecipient(input.userId);
-    if (!recipient) {
-      await this.markLog(claimed.id, 'FAILED', { error: 'Recipient user not found' });
-      return;
-    }
-
-    const { data, error } = await this.sendWithRetry({
-      from: this.fromAddress,
-      to: recipient.email,
-      subject: input.subject,
-      react: input.react,
-    });
-
-    if (error) {
-      this.logger.error(`Email send failed for user ${input.userId}: ${error.message}`);
-      await this.markLog(claimed.id, 'FAILED', { error: error.message });
-      return;
-    }
-
-    await this.markLog(claimed.id, 'SENT', { resendMessageId: data?.id });
-  }
-
-  private async claimDedupeSlot(
-    input: SendTransactionalEmailInput,
-  ): Promise<{ id: string } | null> {
-    try {
-      const [row] = await this.drizzle.db
-        .insert(emailLog)
-        .values({
-          userId: input.userId,
-          organizationId: input.organizationId,
-          dedupeKey: input.dedupeKey,
-          notificationType: input.notificationType,
-          category: input.category,
-          status: 'PENDING',
-        })
-        .returning();
-
-      return row ?? null;
-    } catch (err) {
-      if (this.isUniqueViolation(err)) return null;
-      throw err;
-    }
-  }
-
-  private isUniqueViolation(error: unknown): boolean {
-    let current: unknown = error;
-    while (current) {
-      const err = current as { code?: string; cause?: unknown };
-      if (err.code === PG_UNIQUE_VIOLATION) return true;
-      current = err.cause;
-    }
-    return false;
-  }
-
-  private async resolveRecipient(userId: string): Promise<{ email: string; name: string | null } | null> {
-    const [row] = await this.drizzle.db
-      .select({ email: users.email, name: users.name })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-
-    return row ?? null;
-  }
-
-  private async sendWithRetry(payload: {
-    from: string;
-    to: string;
-    subject: string;
-    react: ReactElement;
-  }): Promise<{ data: { id: string } | null; error: { message: string } | null }> {
-    let lastResult: { data: { id: string } | null; error: { message: string } | null } = {
-      data: null,
-      error: { message: 'unknown error' },
-    };
-
-    for (let attempt = 1; attempt <= SEND_RETRY_ATTEMPTS; attempt++) {
-      lastResult = await this.resend!.emails.send(payload);
-      if (!lastResult.error) return lastResult;
-      if (attempt < SEND_RETRY_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, SEND_RETRY_DELAY_MS * attempt));
-      }
-    }
-
-    return lastResult;
-  }
-
-  private async markLog(
-    logId: string,
-    status: 'SENT' | 'FAILED',
-    extra: { resendMessageId?: string; error?: string },
-  ): Promise<void> {
-    await this.drizzle.db
-      .update(emailLog)
-      .set({ status, ...extra })
-      .where(eq(emailLog.id, logId));
-  }
-}
-```
-
-- [ ] **Step 4: Create `EmailModule`**
-
-`src/core/email/email.module.ts`:
-
-```ts
-import { Module } from '@nestjs/common';
-import { EmailService } from './email.service';
-
-@Module({
-  providers: [EmailService],
-  exports: [EmailService],
-})
-export class EmailModule {}
-```
-
-- [ ] **Step 5: Run tests to verify they pass**
-
-Run: `pnpm test -- src/core/email/email.service.spec.ts`
-Expected: PASS.
-
-- [ ] **Step 6: Register `EmailModule` in `AppModule`**
-
-In `src/app.module.ts`, add the import and one array entry before `GatewayModule` (which must stay last):
-
-```ts
-import { EmailModule } from './core/email/email.module';
-```
-
-```ts
-    EmailModule, // Transactional email sending (Resend)
-```
-
-- [ ] **Step 7: Run the full test suite**
-
-Run: `pnpm test`
-Expected: PASS, no regressions.
-
-- [ ] **Step 8: Commit**
-
-```bash
-git add src/core/email/email.service.ts src/core/email/email.module.ts src/core/email/email.service.spec.ts src/app.module.ts
-git commit -m "feat(email): add EmailService core send primitive with dedupe and retry"
-```
-
----
-
-### Task 7: Pilot event — `TRANSCRIPT_READY` template + wire into `InboxService`
+### Task 6: Email templates — registry, pilot event (`TRANSCRIPT_READY`), digest
 
 **Files:**
 - Create: `src/core/email/templates/transcript-ready.tsx`
+- Create: `src/core/email/templates/digest-email.tsx`
 - Create: `src/core/email/email-templates.registry.ts`
 - Test: `src/core/email/email-templates.registry.spec.ts`
-- Modify: `src/core/email/email.service.ts` (add `sendForNotification`)
-- Modify: `src/core/email/email.service.spec.ts` (test `sendForNotification`)
-- Modify: `src/product/inbox/inbox.service.ts`
-- Modify: `src/product/inbox/inbox.module.ts`
-- Test: `src/product/inbox/inbox.service.spec.ts` (new file — mirrors the still-broken `notification.test.ts` content but named correctly, per the Global Constraints note, plus new assertions)
+- Test: `src/core/email/templates/digest-email.spec.ts`
 
 **Interfaces:**
-- Consumes: `EmailService.sendTransactionalEmail` (Task 6), `BaseLayout` (Task 5), `CreateNotificationInput` (existing, `inbox.types.ts`).
-- Produces: `EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate>>` where `EmailTemplate = (input: CreateNotificationInput, preferenceUrl: string) => { subject: string; react: ReactElement }`; `EmailService.sendForNotification(input: CreateNotificationInput): Promise<void>` (looks up the registry, no-ops if no template registered for `input.type` — this is how later phases add new event emails without touching `InboxService` again).
+- Produces: `EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate>>` where `EmailTemplate = (input: NotificationEmailInput, preferenceUrl: string) => { subject: string; react: ReactElement }`, and `DigestEmail({ heading, items, preferenceUrl }): ReactElement` — both consumed by `EmailSenderWorker` (Task 7). `NotificationEmailInput` is a plain data shape (not the full `CreateNotificationInput`, since this must also work when reconstructed from a serialized Inngest event):
+  ```ts
+  interface NotificationEmailInput {
+    userId: string;
+    organizationId?: string;
+    type: UserNotificationType;
+    category?: string;
+    title: string;
+    description?: string;
+    actionUrl?: string;
+    sourceId?: string;
+  }
+  ```
 
-- [ ] **Step 1: Write the failing template test**
+- [ ] **Step 1: Write the failing registry test**
 
 `src/core/email/email-templates.registry.spec.ts`:
 
@@ -1071,12 +708,22 @@ export function TranscriptReadyEmail({
 
 ```ts
 import type { ReactElement } from 'react';
-import type { CreateNotificationInput } from '@/product/inbox/inbox.types';
 import type { UserNotificationType } from '@/database/schema';
 import { TranscriptReadyEmail } from './templates/transcript-ready';
 
+export interface NotificationEmailInput {
+  userId: string;
+  organizationId?: string;
+  type: UserNotificationType;
+  category?: string;
+  title: string;
+  description?: string;
+  actionUrl?: string;
+  sourceId?: string;
+}
+
 export type EmailTemplate = (
-  input: CreateNotificationInput,
+  input: NotificationEmailInput,
   preferenceUrl: string,
 ) => { subject: string; react: ReactElement };
 
@@ -1093,22 +740,785 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
 };
 ```
 
-- [ ] **Step 5: Run template test to verify it passes**
+- [ ] **Step 5: Run registry test to verify it passes**
 
 Run: `pnpm test -- src/core/email/email-templates.registry.spec.ts`
 Expected: PASS.
 
-- [ ] **Step 6: Add `sendForNotification` to `EmailService` — write the failing test first**
+- [ ] **Step 6: Write the failing digest template test**
 
-Add to `src/core/email/email.service.spec.ts`, a new `describe` block:
+`src/core/email/templates/digest-email.spec.ts`:
 
 ```ts
-describe('EmailService.sendForNotification', () => {
-  // Reuses the same beforeEach setup as above — if executing this as a
-  // separate top-level describe, duplicate the beforeEach block from the
-  // top of this file (module setup + mocks) so `service` is defined here too.
+import { render } from '@react-email/render';
+import { DigestEmail } from './digest-email';
 
-  it('sends using the registered template for a known notification type', async () => {
+describe('DigestEmail', () => {
+  it('renders every item title', async () => {
+    const html = await render(
+      DigestEmail({
+        heading: '3 ticket updates',
+        items: [
+          { title: 'Task A moved to Done' },
+          { title: 'Task B assigned to you' },
+          { title: 'Task C commented on', description: 'New comment from Jane' },
+        ],
+        preferenceUrl: 'https://gateway.collabute.com/email-preferences?token=abc',
+      }),
+    );
+
+    expect(html).toContain('Task A moved to Done');
+    expect(html).toContain('Task B assigned to you');
+    expect(html).toContain('New comment from Jane');
+  });
+});
+```
+
+- [ ] **Step 7: Run to verify it fails**
+
+Run: `pnpm test -- src/core/email/templates/digest-email.spec.ts`
+Expected: FAIL.
+
+- [ ] **Step 8: Implement the digest template**
+
+`src/core/email/templates/digest-email.tsx`:
+
+```tsx
+import { Text } from '@react-email/components';
+import { BaseLayout } from './base-layout';
+import { BRAND } from './brand-tokens';
+
+export interface DigestEmailItem {
+  title: string;
+  description?: string | null;
+}
+
+export interface DigestEmailProps {
+  heading: string;
+  items: DigestEmailItem[];
+  preferenceUrl: string;
+}
+
+export function DigestEmail({ heading, items, preferenceUrl }: DigestEmailProps) {
+  return (
+    <BaseLayout previewText={heading} heading={heading} preferenceUrl={preferenceUrl}>
+      {items.map((item, index) => (
+        <Text key={index} style={{ color: BRAND.foreground, margin: '8px 0' }}>
+          <strong>{item.title}</strong>
+          {item.description ? ` — ${item.description}` : ''}
+        </Text>
+      ))}
+    </BaseLayout>
+  );
+}
+```
+
+- [ ] **Step 9: Run to verify it passes**
+
+Run: `pnpm test -- src/core/email/templates/digest-email.spec.ts`
+Expected: PASS.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add src/core/email/templates/transcript-ready.tsx src/core/email/templates/digest-email.tsx src/core/email/templates/digest-email.spec.ts src/core/email/email-templates.registry.ts src/core/email/email-templates.registry.spec.ts
+git commit -m "feat(email): add template registry, TRANSCRIPT_READY pilot template, digest template"
+```
+
+---
+
+### Task 7: `EmailSenderWorker` — the real send logic
+
+**Files:**
+- Create: `src/core/email/email-sender.worker.ts`
+- Test: `src/core/email/email-sender.worker.spec.ts`
+
+**Interfaces:**
+- Consumes: `ConfigService`, `DrizzleService`, `emailLog` (Task 3), `signPreferenceToken` (Task 4), `EMAIL_TEMPLATES` + `DigestEmail` (Task 6).
+- Produces (this is the interface the Inngest workflow in Task 8 calls):
+  ```ts
+  interface EmailSendEventData {
+    kind: 'notification' | 'digest';
+    dedupeKey: string;
+    userId: string;
+    organizationId?: string;
+    notificationType?: UserNotificationType;
+    category?: string;
+    title: string;
+    description?: string;
+    actionUrl?: string;
+    sourceId?: string;
+    items?: { title: string; description?: string | null }[];
+  }
+  ```
+  `EmailSenderWorker.claimDedupeSlot(data: EmailSendEventData): Promise<{ claimed: boolean; logId?: string }>`, `EmailSenderWorker.renderAndSend(data: EmailSendEventData, logId: string): Promise<void>` (throws on a retryable Resend failure — the Inngest step catches this to trigger a retry), `EmailSenderWorker.markSendFailed(dedupeKey: string, errorMessage: string): Promise<void>`.
+
+- [ ] **Step 1: Write the failing tests**
+
+`src/core/email/email-sender.worker.spec.ts`:
+
+```ts
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { EmailSenderWorker } from './email-sender.worker';
+
+const sendMock = jest.fn();
+jest.mock('resend', () => ({
+  Resend: jest.fn().mockImplementation(() => ({
+    emails: { send: sendMock },
+  })),
+}));
+
+describe('EmailSenderWorker', () => {
+  let worker: EmailSenderWorker;
+  let insertValuesMock: jest.Mock;
+  let updateSetMock: jest.Mock;
+
+  const baseNotificationData = {
+    kind: 'notification' as const,
+    dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+    userId: 'user_1',
+    organizationId: 'org_1',
+    notificationType: 'TRANSCRIPT_READY' as const,
+    category: 'MEETING_SUMMARY',
+    title: 'Weekly sync',
+    description: 'Ready to review.',
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    sendMock.mockResolvedValue({ data: { id: 'resend_msg_1' }, error: null });
+
+    insertValuesMock = jest.fn().mockReturnValue({
+      returning: jest.fn().mockResolvedValue([{ id: 'log_1' }]),
+    });
+    updateSetMock = jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue(undefined) });
+
+    const usersRow = { email: 'user@example.com', name: 'Test User' };
+    const db = {
+      insert: jest.fn().mockReturnValue({ values: insertValuesMock }),
+      update: jest.fn().mockReturnValue({ set: updateSetMock }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([usersRow]) }),
+        }),
+      }),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'RESEND_API_KEY') return 're_test';
+              if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
+              if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
+              return undefined;
+            }),
+          },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+
+    worker = module.get(EmailSenderWorker);
+  });
+
+  it('claims a dedupe slot and returns the new log id', async () => {
+    const result = await worker.claimDedupeSlot(baseNotificationData);
+    expect(result).toEqual({ claimed: true, logId: 'log_1' });
+  });
+
+  it('returns claimed:false when the dedupe key already exists', async () => {
+    insertValuesMock.mockReturnValue({
+      returning: jest.fn().mockRejectedValue(Object.assign(new Error('duplicate'), { code: '23505' })),
+    });
+
+    const result = await worker.claimDedupeSlot(baseNotificationData);
+    expect(result).toEqual({ claimed: false });
+  });
+
+  it('renders the registered template and sends via Resend, marking the log SENT', async () => {
+    await worker.renderAndSend(baseNotificationData, 'log_1');
+
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'notifications@collabute.com',
+        to: 'user@example.com',
+        subject: expect.stringContaining('Weekly sync'),
+      }),
+    );
+    expect(updateSetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
+    );
+  });
+
+  it('renders the digest template when kind is digest', async () => {
+    await worker.renderAndSend(
+      {
+        kind: 'digest',
+        dedupeKey: 'digest:user_1:TICKET_UPDATE:2026070510',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        category: 'TICKET_UPDATE',
+        title: '2 ticket updates',
+        items: [{ title: 'Task A moved to Done' }],
+      },
+      'log_1',
+    );
+
+    expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ subject: '2 ticket updates' }));
+  });
+
+  it('throws when Resend returns an error, without marking the log (Inngest retries the step)', async () => {
+    sendMock.mockResolvedValue({ data: null, error: { message: 'rate limited' } });
+
+    await expect(worker.renderAndSend(baseNotificationData, 'log_1')).rejects.toThrow('rate limited');
+    expect(updateSetMock).not.toHaveBeenCalled();
+  });
+
+  it('marks the log FAILED for a permanently missing recipient, without throwing', async () => {
+    const db = {
+      insert: jest.fn(),
+      update: jest.fn().mockReturnValue({ set: updateSetMock }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }),
+        }),
+      }),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn(() => 'a'.repeat(32)) },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+    const noRecipientWorker = module.get(EmailSenderWorker);
+
+    await noRecipientWorker.renderAndSend(baseNotificationData, 'log_1');
+
+    expect(updateSetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'FAILED', error: 'Recipient user not found' }),
+    );
+  });
+
+  it('markSendFailed updates the log row found by dedupeKey', async () => {
+    await worker.markSendFailed('notification:user_1:TRANSCRIPT_READY:meeting_1', 'exhausted retries');
+    expect(updateSetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'FAILED', error: 'exhausted retries' }),
+    );
+  });
+});
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `pnpm test -- src/core/email/email-sender.worker.spec.ts`
+Expected: FAIL — module doesn't exist.
+
+- [ ] **Step 3: Implement**
+
+`src/core/email/email-sender.worker.ts`:
+
+```ts
+import { Injectable, Logger } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { Resend } from 'resend';
+import type { ReactElement } from 'react';
+import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { emailLog, users, type UserNotificationType } from '@/database/schema';
+import { signPreferenceToken } from './preference-token';
+import { EMAIL_TEMPLATES } from './email-templates.registry';
+import { DigestEmail } from './templates/digest-email';
+
+const PG_UNIQUE_VIOLATION = '23505';
+
+export interface EmailSendEventData {
+  kind: 'notification' | 'digest';
+  dedupeKey: string;
+  userId: string;
+  organizationId?: string;
+  notificationType?: UserNotificationType;
+  category?: string;
+  title: string;
+  description?: string;
+  actionUrl?: string;
+  sourceId?: string;
+  items?: { title: string; description?: string | null }[];
+}
+
+@Injectable()
+export class EmailSenderWorker {
+  private readonly logger = new Logger(EmailSenderWorker.name);
+  private readonly resend: Resend | null;
+  private readonly fromAddress: string;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly drizzle: DrizzleService,
+  ) {
+    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
+    this.resend = apiKey ? new Resend(apiKey) : null;
+    this.fromAddress = this.configService.get('EMAIL_FROM_ADDRESS');
+  }
+
+  async claimDedupeSlot(data: EmailSendEventData): Promise<{ claimed: boolean; logId?: string }> {
+    try {
+      const [row] = await this.drizzle.db
+        .insert(emailLog)
+        .values({
+          userId: data.userId,
+          organizationId: data.organizationId,
+          dedupeKey: data.dedupeKey,
+          notificationType: data.notificationType,
+          category: data.category,
+          status: 'PENDING',
+        })
+        .returning();
+
+      return row ? { claimed: true, logId: row.id } : { claimed: false };
+    } catch (err) {
+      if (this.isUniqueViolation(err)) return { claimed: false };
+      throw err;
+    }
+  }
+
+  async renderAndSend(data: EmailSendEventData, logId: string): Promise<void> {
+    if (!this.resend) {
+      this.logger.warn('Email send skipped: RESEND_API_KEY not configured');
+      return;
+    }
+
+    const recipient = await this.resolveRecipient(data.userId);
+    if (!recipient) {
+      await this.updateLog(logId, 'FAILED', { error: 'Recipient user not found' });
+      return;
+    }
+
+    const preferenceUrl = await this.buildPreferenceUrl(data.userId);
+    const { subject, react } = this.buildEmail(data, preferenceUrl);
+
+    const { data: sendData, error } = await this.resend.emails.send({
+      from: this.fromAddress,
+      to: recipient.email,
+      subject,
+      react,
+    });
+
+    if (error) {
+      // Do NOT mark the log here — leave it PENDING and throw, so the
+      // Inngest step retries. `markSendFailed` (called from the workflow's
+      // onFailure hook once retries are exhausted) is the only place that
+      // writes a final FAILED status, so the row doesn't bounce between
+      // states across retry attempts.
+      throw new Error(error.message);
+    }
+
+    await this.updateLog(logId, 'SENT', { resendMessageId: sendData?.id });
+  }
+
+  async markSendFailed(dedupeKey: string, errorMessage: string): Promise<void> {
+    await this.drizzle.db
+      .update(emailLog)
+      .set({ status: 'FAILED', error: errorMessage })
+      .where(eq(emailLog.dedupeKey, dedupeKey));
+  }
+
+  private buildEmail(
+    data: EmailSendEventData,
+    preferenceUrl: string,
+  ): { subject: string; react: ReactElement } {
+    if (data.kind === 'digest') {
+      return {
+        subject: data.title,
+        react: DigestEmail({ heading: data.title, items: data.items ?? [], preferenceUrl }),
+      };
+    }
+
+    const template = data.notificationType ? EMAIL_TEMPLATES[data.notificationType] : undefined;
+    if (!template) {
+      throw new Error(`No email template registered for ${data.notificationType}`);
+    }
+
+    return template(
+      {
+        userId: data.userId,
+        organizationId: data.organizationId,
+        type: data.notificationType!,
+        category: data.category,
+        title: data.title,
+        description: data.description,
+        actionUrl: data.actionUrl,
+        sourceId: data.sourceId,
+      },
+      preferenceUrl,
+    );
+  }
+
+  private async buildPreferenceUrl(userId: string): Promise<string> {
+    const secret = this.configService.get('EMAIL_PREFERENCE_TOKEN_SECRET');
+    if (!secret) {
+      throw new Error('EMAIL_PREFERENCE_TOKEN_SECRET is not configured');
+    }
+    const token = await signPreferenceToken(userId, secret);
+    return `${this.configService.get('BACKEND_URL')}/email-preferences?token=${token}`;
+  }
+
+  private async resolveRecipient(
+    userId: string,
+  ): Promise<{ email: string; name: string | null } | null> {
+    const [row] = await this.drizzle.db
+      .select({ email: users.email, name: users.name })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    return row ?? null;
+  }
+
+  private async updateLog(
+    logId: string,
+    status: 'SENT' | 'FAILED',
+    extra: { resendMessageId?: string; error?: string },
+  ): Promise<void> {
+    await this.drizzle.db
+      .update(emailLog)
+      .set({ status, ...extra })
+      .where(eq(emailLog.id, logId));
+  }
+
+  private isUniqueViolation(error: unknown): boolean {
+    let current: unknown = error;
+    while (current) {
+      const err = current as { code?: string; cause?: unknown };
+      if (err.code === PG_UNIQUE_VIOLATION) return true;
+      current = err.cause;
+    }
+    return false;
+  }
+}
+```
+
+- [ ] **Step 4: Run tests to verify they pass**
+
+Run: `pnpm test -- src/core/email/email-sender.worker.spec.ts`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/core/email/email-sender.worker.ts src/core/email/email-sender.worker.spec.ts
+git commit -m "feat(email): add EmailSenderWorker (dedupe, render, send, log)"
+```
+
+---
+
+### Task 8: Fix gateway's Inngest serving + add the `notification/email.send` workflow
+
+**Files:**
+- Create: `src/jobs/inngest/workflows/email-send.workflow.ts`
+- Test: `src/jobs/inngest/workflows/email-send.workflow.spec.ts`
+- Create: `src/jobs/inngest/inngest.controller.ts`
+- Modify: `src/jobs/inngest/inngest.module.ts`
+- Modify: `src/edge/routing/config/routes.json`
+
+**Interfaces:**
+- Consumes: `EmailSenderWorker` (Task 7).
+- Produces: the Inngest function `notification-email-send` (event trigger `notification/email.send`), and a real HTTP endpoint at `POST/PUT/GET /api/inngest` inside `collabute-gateway` itself — consumed by `EmailService.sendForNotification`/`sendDigestEmail` (Task 9), which emit onto this same event name.
+
+- [ ] **Step 1: Write the failing workflow test**
+
+`src/jobs/inngest/workflows/email-send.workflow.spec.ts`:
+
+```ts
+import { createEmailSendWorkflow } from './email-send.workflow';
+
+describe('createEmailSendWorkflow', () => {
+  function makeStep(claimResult: { claimed: boolean; logId?: string }) {
+    return {
+      run: jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn()),
+    };
+  }
+
+  it('skips sending when the dedupe slot was not claimed', async () => {
+    const sender = {
+      claimDedupeSlot: jest.fn().mockResolvedValue({ claimed: false }),
+      renderAndSend: jest.fn(),
+      markSendFailed: jest.fn(),
+    };
+    const fn = createEmailSendWorkflow({ sender: sender as never });
+    const step = { run: jest.fn(async (_name: string, cb: () => Promise<unknown>) => cb()) };
+
+    const eventData = {
+      kind: 'notification',
+      dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+      userId: 'user_1',
+      title: 'Weekly sync',
+    };
+
+    await (fn as unknown as { fn: (args: unknown) => Promise<unknown> }).fn({
+      event: { name: 'notification/email.send', data: eventData },
+      step,
+    });
+
+    expect(sender.claimDedupeSlot).toHaveBeenCalledWith(eventData);
+    expect(sender.renderAndSend).not.toHaveBeenCalled();
+  });
+
+  it('sends when the dedupe slot was claimed', async () => {
+    const sender = {
+      claimDedupeSlot: jest.fn().mockResolvedValue({ claimed: true, logId: 'log_1' }),
+      renderAndSend: jest.fn().mockResolvedValue(undefined),
+      markSendFailed: jest.fn(),
+    };
+    const fn = createEmailSendWorkflow({ sender: sender as never });
+    const step = { run: jest.fn(async (_name: string, cb: () => Promise<unknown>) => cb()) };
+
+    const eventData = {
+      kind: 'notification',
+      dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+      userId: 'user_1',
+      title: 'Weekly sync',
+    };
+
+    await (fn as unknown as { fn: (args: unknown) => Promise<unknown> }).fn({
+      event: { name: 'notification/email.send', data: eventData },
+      step,
+    });
+
+    expect(sender.renderAndSend).toHaveBeenCalledWith(eventData, 'log_1');
+  });
+
+  it('marks the log failed via onFailure once retries are exhausted', async () => {
+    const sender = {
+      claimDedupeSlot: jest.fn(),
+      renderAndSend: jest.fn(),
+      markSendFailed: jest.fn().mockResolvedValue(undefined),
+    };
+    const fn = createEmailSendWorkflow({ sender: sender as never });
+
+    const eventData = {
+      kind: 'notification',
+      dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+      userId: 'user_1',
+      title: 'Weekly sync',
+    };
+
+    // Inngest's real onFailure payload shape: event.data.event is the
+    // ORIGINAL {name, data} event that triggered the function.
+    await (fn as unknown as {
+      onFailure: (args: {
+        event: { data: { event: { name: string; data: typeof eventData } } };
+        error: Error;
+      }) => Promise<unknown>;
+    }).onFailure({
+      event: { data: { event: { name: 'notification/email.send', data: eventData } } },
+      error: new Error('rate limited'),
+    });
+
+    expect(sender.markSendFailed).toHaveBeenCalledWith(eventData.dedupeKey, 'rate limited');
+  });
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `pnpm test -- src/jobs/inngest/workflows/email-send.workflow.spec.ts`
+Expected: FAIL — module doesn't exist.
+
+- [ ] **Step 3: Implement the workflow**
+
+`src/jobs/inngest/workflows/email-send.workflow.ts`:
+
+```ts
+import type { FailureEventArgs } from 'inngest';
+import { inngest } from '../inngest.client';
+import type { EmailSenderWorker, EmailSendEventData } from '@/core/email/email-sender.worker';
+
+export interface EmailSendWorkflowDependencies {
+  sender: EmailSenderWorker;
+}
+
+type EmailSendEvent = { name: 'notification/email.send'; data: EmailSendEventData };
+
+export function createEmailSendWorkflow(deps: EmailSendWorkflowDependencies) {
+  return inngest.createFunction(
+    {
+      id: 'notification-email-send',
+      name: 'Send Notification Email',
+      retries: 3,
+      onFailure: async ({ event, error }: FailureEventArgs<EmailSendEvent>) => {
+        // Inngest's failure payload nests the ORIGINAL triggering event two
+        // levels deep: `event` here is the internal FunctionFailed payload,
+        // whose `data.event` is the original `{name, data}` we sent.
+        await deps.sender.markSendFailed(event.data.event.data.dedupeKey, error.message);
+      },
+    },
+    { event: 'notification/email.send' },
+    async ({
+      event,
+      step,
+    }: {
+      event: EmailSendEvent;
+      step: { run: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
+    }) => {
+      const claim = await step.run('claim-dedupe-slot', () => deps.sender.claimDedupeSlot(event.data));
+
+      if (!claim.claimed || !claim.logId) {
+        return { skipped: true };
+      }
+
+      await step.run('send-email', () => deps.sender.renderAndSend(event.data, claim.logId!));
+
+      return { sent: true };
+    },
+  );
+}
+```
+
+- [ ] **Step 4: Run test to verify it passes**
+
+Run: `pnpm test -- src/jobs/inngest/workflows/email-send.workflow.spec.ts`
+Expected: PASS. If a TypeScript error surfaces about the `onFailure` event shape, fix the type per the installed SDK (check `node_modules/inngest/dist/types.d.ts` for the `FailureEventArgs` shape) and re-run.
+
+- [ ] **Step 5: Create the local Inngest-serving controller**
+
+`src/jobs/inngest/inngest.controller.ts`:
+
+```ts
+import { Controller, All, Req, Res, Logger } from '@nestjs/common';
+import { serve } from 'inngest/express';
+import type { Request, Response, RequestHandler } from 'express';
+import { Public } from '@/core/common/decorators/public.decorator';
+import { inngest } from './inngest.client';
+import { EmailSenderWorker } from '@/core/email/email-sender.worker';
+import { createEmailSendWorkflow } from './workflows/email-send.workflow';
+
+@Controller('api/inngest')
+export class InngestController {
+  private readonly logger = new Logger(InngestController.name);
+  private readonly handler: RequestHandler;
+
+  constructor(sender: EmailSenderWorker) {
+    this.handler = serve({
+      client: inngest,
+      functions: [
+        createEmailSendWorkflow({ sender }),
+        // Gateway also defines feedback-processing / recommendation-generation /
+        // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,
+        // but those need their own service dependencies wired in — out of scope
+        // for email notifications. Add `...createInngestFunctions(deps)` here
+        // once that's done separately.
+      ],
+    });
+  }
+
+  @Public()
+  @All()
+  async handleInngest(@Req() req: Request, @Res() res: Response): Promise<void> {
+    this.logger.debug(`Inngest ${req.method} request received`);
+    await this.handler(req, res);
+  }
+}
+```
+
+- [ ] **Step 6: Register the controller and `EmailSenderWorker` in `InngestModule`**
+
+`src/jobs/inngest/inngest.module.ts`:
+
+```ts
+import { Module } from '@nestjs/common';
+import { InngestController } from './inngest.controller';
+import { InngestService } from './inngest.service';
+import { EmailSenderWorker } from '@/core/email/email-sender.worker';
+
+@Module({
+  controllers: [InngestController],
+  providers: [InngestService, EmailSenderWorker],
+  exports: [InngestService],
+})
+export class InngestModule {}
+```
+
+`EmailSenderWorker`'s own dependencies (`ConfigService`, `DrizzleService`) are both `@Global()`-exported modules already, so no further imports are needed here.
+
+- [ ] **Step 7: Remove the misleading `/api/inngest` webhook proxy fallback in `routes.json`**
+
+In `src/edge/routing/config/routes.json`, `/api/inngest` is currently only reachable by silently falling through to the hardcoded "default to meeting service" branch in `StaticRouteRegistryService.getRouteMatch()` — it has no real entry in the `routes` array. Once `InngestController` is registered (Step 6) and `InngestModule` is imported into `app.module.ts` before `GatewayModule` (Step 8), Express's first-match-wins ordering means this path is never reached again. Remove the now-dead `"/api/inngest": "webhook"` line from the `specialHandlers` object so a future accidental de-registration of the controller fails loudly (a clean 404 from the catch-all) instead of silently resuming the broken proxy-to-meeting-service behavior. Leave `/api/inngest` in the `publicRoutes` array unchanged (still needed so the global `AuthGuard` treats the new local route as public).
+
+- [ ] **Step 8: Register `InngestModule` before `GatewayModule` in `app.module.ts`**
+
+Check `src/app.module.ts` — if `InngestModule` is not already imported (it may already be imported by `feedback.module.ts`/`linear.module.ts`/`jira.module.ts` transitively, but `AppModule`'s own top-level `imports` array is what determines Express registration order against the catch-all). Add it explicitly, anywhere before the `GatewayModule` entry:
+
+```ts
+import { InngestModule } from './jobs/inngest/inngest.module';
+```
+
+```ts
+    InngestModule, // Serves gateway's own Inngest functions at /api/inngest
+```
+
+- [ ] **Step 9: Run the full test suite and build**
+
+Run: `pnpm test`
+Expected: PASS.
+
+Run: `pnpm run build`
+Expected: exits 0.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add src/jobs/inngest/workflows/email-send.workflow.ts src/jobs/inngest/workflows/email-send.workflow.spec.ts src/jobs/inngest/inngest.controller.ts src/jobs/inngest/inngest.module.ts src/edge/routing/config/routes.json src/app.module.ts
+git commit -m "fix(inngest): serve gateway's own Inngest functions locally at /api/inngest"
+```
+
+---
+
+### Task 9: `EmailService` — thin event-emitting dispatcher
+
+**Files:**
+- Create: `src/core/email/email.service.ts`
+- Create: `src/core/email/email.module.ts`
+- Test: `src/core/email/email.service.spec.ts`
+
+**Interfaces:**
+- Consumes: `InngestService.send()` (existing, `@/jobs/inngest/inngest.service`), `EMAIL_TEMPLATES` (Task 6, used only for a cheap early-exit check).
+- Produces: `EmailService.sendForNotification(input: CreateNotificationInput): Promise<void>`, `EmailService.sendDigestEmail(input): Promise<void>` — consumed by `InboxService.create()` and `NotificationDigestService` (Task 10).
+
+- [ ] **Step 1: Write the failing tests**
+
+`src/core/email/email.service.spec.ts`:
+
+```ts
+import { Test, TestingModule } from '@nestjs/testing';
+import { InngestService } from '@/jobs/inngest/inngest.service';
+import { EmailService } from './email.service';
+
+describe('EmailService', () => {
+  let service: EmailService;
+  let sendMock: jest.Mock;
+
+  beforeEach(async () => {
+    sendMock = jest.fn().mockResolvedValue(undefined);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [EmailService, { provide: InngestService, useValue: { send: sendMock } }],
+    }).compile();
+
+    service = module.get(EmailService);
+  });
+
+  it('emits a notification/email.send event for a notification type with a registered template', async () => {
     await service.sendForNotification({
       userId: 'user_1',
       organizationId: 'org_1',
@@ -1116,14 +1526,22 @@ describe('EmailService.sendForNotification', () => {
       category: 'MEETING_SUMMARY',
       title: 'Weekly sync',
       description: 'Ready to review.',
+      sourceId: 'meeting_1',
     });
 
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.objectContaining({ subject: expect.stringContaining('Weekly sync') }),
-    );
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        kind: 'notification',
+        dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+        userId: 'user_1',
+        notificationType: 'TRANSCRIPT_READY',
+        title: 'Weekly sync',
+      }),
+    });
   });
 
-  it('does nothing for a notification type with no registered template', async () => {
+  it('does not emit an event for a notification type with no registered template', async () => {
     await service.sendForNotification({
       userId: 'user_1',
       organizationId: 'org_1',
@@ -1134,51 +1552,160 @@ describe('EmailService.sendForNotification', () => {
 
     expect(sendMock).not.toHaveBeenCalled();
   });
+
+  it('emits a digest event with an hour-bucketed dedupe key', async () => {
+    await service.sendDigestEmail({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      category: 'TICKET_UPDATE',
+      title: '2 ticket updates',
+      items: [{ title: 'Task A moved to Done' }],
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        kind: 'digest',
+        userId: 'user_1',
+        category: 'TICKET_UPDATE',
+        title: '2 ticket updates',
+      }),
+    });
+  });
 });
 ```
 
-- [ ] **Step 7: Run to verify it fails**
+- [ ] **Step 2: Run tests to verify they fail**
 
 Run: `pnpm test -- src/core/email/email.service.spec.ts`
-Expected: FAIL — `sendForNotification` doesn't exist.
+Expected: FAIL — module doesn't exist.
 
-- [ ] **Step 8: Implement `sendForNotification` in `email.service.ts`**
+- [ ] **Step 3: Implement `EmailService`**
 
-Add this method to the `EmailService` class (after `sendTransactionalEmail`), plus the new import:
+`src/core/email/email.service.ts`:
 
 ```ts
-import { EMAIL_TEMPLATES } from './email-templates.registry';
+import { Injectable } from '@nestjs/common';
+import { InngestService } from '@/jobs/inngest/inngest.service';
 import type { CreateNotificationInput } from '@/product/inbox/inbox.types';
-```
+import { EMAIL_TEMPLATES } from './email-templates.registry';
 
-```ts
+const EMAIL_SEND_EVENT = 'notification/email.send';
+
+@Injectable()
+export class EmailService {
+  constructor(private readonly inngestService: InngestService) {}
+
   async sendForNotification(input: CreateNotificationInput): Promise<void> {
-    const template = EMAIL_TEMPLATES[input.type];
-    if (!template) return;
+    if (!EMAIL_TEMPLATES[input.type]) return;
 
-    const preferenceUrl = await this.buildPreferenceUrl(input.userId);
-    const { subject, react } = template(input, preferenceUrl);
-
-    await this.sendTransactionalEmail({
-      userId: input.userId,
-      organizationId: input.organizationId,
-      dedupeKey: `notification:${input.userId}:${input.type}:${input.sourceId ?? input.title}`,
-      subject,
-      react,
-      notificationType: input.type,
-      category: input.category,
+    await this.inngestService.send({
+      name: EMAIL_SEND_EVENT,
+      data: {
+        kind: 'notification',
+        dedupeKey: `notification:${input.userId}:${input.type}:${input.sourceId ?? input.title}`,
+        userId: input.userId,
+        organizationId: input.organizationId,
+        notificationType: input.type,
+        category: input.category,
+        title: input.title,
+        description: input.description,
+        actionUrl: input.actionUrl,
+        sourceId: input.sourceId,
+      },
     });
   }
+
+  async sendDigestEmail(input: {
+    userId: string;
+    organizationId: string;
+    category: string;
+    title: string;
+    items: { title: string; description?: string | null }[];
+  }): Promise<void> {
+    const hourBucket = new Date().toISOString().slice(0, 13);
+
+    await this.inngestService.send({
+      name: EMAIL_SEND_EVENT,
+      data: {
+        kind: 'digest',
+        dedupeKey: `digest:${input.userId}:${input.category}:${hourBucket}`,
+        userId: input.userId,
+        organizationId: input.organizationId,
+        category: input.category,
+        title: input.title,
+        items: input.items,
+      },
+    });
+  }
+}
 ```
 
-- [ ] **Step 9: Run to verify it passes**
+- [ ] **Step 4: Create `EmailModule`**
+
+`src/core/email/email.module.ts`:
+
+```ts
+import { Module } from '@nestjs/common';
+import { InngestModule } from '@/jobs/inngest/inngest.module';
+import { EmailService } from './email.service';
+
+@Module({
+  imports: [InngestModule],
+  providers: [EmailService],
+  exports: [EmailService],
+})
+export class EmailModule {}
+```
+
+This import direction is one-way only (`EmailModule → InngestModule`) — `InngestModule` (Task 8) never imports `EmailModule` back, so there is no circular dependency to resolve.
+
+- [ ] **Step 5: Run tests to verify they pass**
 
 Run: `pnpm test -- src/core/email/email.service.spec.ts`
 Expected: PASS.
 
-- [ ] **Step 10: Write the failing `InboxService` integration test**
+- [ ] **Step 6: Register `EmailModule` in `AppModule`**
 
-`src/product/inbox/inbox.service.spec.ts` (new, correctly-named replacement pattern for the dead `notification.test.ts` — do not delete that file in this task, a later cleanup can do that separately since it's out of scope here):
+In `src/app.module.ts`:
+
+```ts
+import { EmailModule } from './core/email/email.module';
+```
+
+```ts
+    EmailModule, // Transactional email sending (Resend, via Inngest)
+```
+
+- [ ] **Step 7: Run the full test suite**
+
+Run: `pnpm test`
+Expected: PASS.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add src/core/email/email.service.ts src/core/email/email.module.ts src/core/email/email.service.spec.ts src/app.module.ts
+git commit -m "feat(email): add EmailService thin dispatcher (emits notification/email.send)"
+```
+
+---
+
+### Task 10: Wire `EmailService` into `InboxService` and the hourly digest
+
+**Files:**
+- Modify: `src/product/inbox/inbox.service.ts`
+- Modify: `src/product/inbox/inbox.module.ts`
+- Modify: `src/product/inbox/notification-digest.service.ts`
+- Test: `src/product/inbox/inbox.service.spec.ts` (new)
+- Test: `src/product/inbox/notification-digest.service.spec.ts` (new)
+
+**Interfaces:**
+- Consumes: `EmailService.sendForNotification`/`sendDigestEmail` (Task 9).
+
+- [ ] **Step 1: Write the failing `InboxService` integration test**
+
+`src/product/inbox/inbox.service.spec.ts` (correctly-`.spec.ts`-named replacement pattern for the dead `notification.test.ts` — do not delete that file in this task, out of scope here):
 
 ```ts
 import { InboxService } from './inbox.service';
@@ -1240,21 +1767,20 @@ describe('InboxService.create — email dispatch', () => {
 });
 ```
 
-- [ ] **Step 11: Run to verify it fails**
+- [ ] **Step 2: Run to verify it fails**
 
 Run: `pnpm test -- src/product/inbox/inbox.service.spec.ts`
-Expected: FAIL — `InboxService` constructor doesn't accept a 4th `emailService` argument yet, and doesn't call it.
+Expected: FAIL — constructor doesn't accept a 4th argument yet.
 
-- [ ] **Step 12: Wire `EmailService` into `InboxService.create()`**
+- [ ] **Step 3: Wire `EmailService` into `InboxService.create()`**
 
-In `src/product/inbox/inbox.service.ts`:
+In `src/product/inbox/inbox.service.ts`, add the import:
 
-Add the import:
 ```ts
 import { EmailService } from '@/core/email/email.service';
 ```
 
-Change the constructor (currently `constructor(drizzle, preferences, @Optional() pushProducer?)`) to add a 4th optional param, keeping the existing `@Optional()` pattern used for `pushProducer`:
+Change the constructor:
 
 ```ts
   constructor(
@@ -1265,7 +1791,7 @@ Change the constructor (currently `constructor(drizzle, preferences, @Optional()
   ) {}
 ```
 
-In the `create()` method, right after the existing `this.fanOutPush(...)` fire-and-forget call (immediately before `return { notification: formatNotificationResponse(notification) };`), add:
+In `create()`, immediately after the existing `this.fanOutPush(...)` fire-and-forget call, before `return { notification: formatNotificationResponse(notification) };`, add:
 
 ```ts
       this.emailService?.sendForNotification(input).catch((err) => {
@@ -1275,15 +1801,20 @@ In the `create()` method, right after the existing `this.fanOutPush(...)` fire-a
       });
 ```
 
-- [ ] **Step 13: Wire `EmailModule` into `InboxModule`**
+- [ ] **Step 4: Wire `EmailModule` into `InboxModule`**
 
-In `src/product/inbox/inbox.module.ts`, add `EmailModule` to imports:
+`src/product/inbox/inbox.module.ts`:
 
 ```ts
+import { Module } from '@nestjs/common';
+import { InboxController } from './inbox.controller';
+import { InboxService } from './inbox.service';
+import { PushProducerModule } from '@/product/push-producer/push-producer.module';
+import { NotificationPreferencesController } from './notification-preferences.controller';
+import { NotificationPreferencesService } from './notification-preferences.service';
+import { NotificationDigestService } from './notification-digest.service';
 import { EmailModule } from '@/core/email/email.module';
-```
 
-```ts
 @Module({
   imports: [PushProducerModule, EmailModule],
   controllers: [InboxController, NotificationPreferencesController],
@@ -1293,174 +1824,12 @@ import { EmailModule } from '@/core/email/email.module';
 export class InboxModule {}
 ```
 
-- [ ] **Step 14: Run to verify it passes**
+- [ ] **Step 5: Run to verify it passes**
 
 Run: `pnpm test -- src/product/inbox/inbox.service.spec.ts`
 Expected: PASS.
 
-- [ ] **Step 15: Run the full test suite**
-
-Run: `pnpm test`
-Expected: PASS, no regressions.
-
-- [ ] **Step 16: Commit**
-
-```bash
-git add src/core/email/templates/transcript-ready.tsx src/core/email/email-templates.registry.ts src/core/email/email-templates.registry.spec.ts src/core/email/email.service.ts src/core/email/email.service.spec.ts src/product/inbox/inbox.service.ts src/product/inbox/inbox.module.ts src/product/inbox/inbox.service.spec.ts
-git commit -m "feat(email): wire TRANSCRIPT_READY pilot email through InboxService"
-```
-
----
-
-### Task 8: Digest email
-
-**Files:**
-- Create: `src/core/email/templates/digest-email.tsx`
-- Test: `src/core/email/templates/digest-email.spec.ts`
-- Modify: `src/core/email/email.service.ts` (add `sendDigestEmail`)
-- Modify: `src/core/email/email.service.spec.ts`
-- Modify: `src/product/inbox/notification-digest.service.ts`
-- Test: `src/product/inbox/notification-digest.service.spec.ts` (new)
-
-**Interfaces:**
-- Produces: `DigestEmail({ heading, items, preferenceUrl }): ReactElement` where `items: { title: string; description?: string | null }[]`; `EmailService.sendDigestEmail(input: { userId: string; organizationId: string; category: string; title: string; items: {title:string; description?: string|null}[] }): Promise<void>`.
-
-- [ ] **Step 1: Write the failing digest template test**
-
-`src/core/email/templates/digest-email.spec.ts`:
-
-```ts
-import { render } from '@react-email/render';
-import { DigestEmail } from './digest-email';
-
-describe('DigestEmail', () => {
-  it('renders every item title', async () => {
-    const html = await render(
-      DigestEmail({
-        heading: '3 ticket updates',
-        items: [
-          { title: 'Task A moved to Done' },
-          { title: 'Task B assigned to you' },
-          { title: 'Task C commented on', description: 'New comment from Jane' },
-        ],
-        preferenceUrl: 'https://gateway.collabute.com/email-preferences?token=abc',
-      }),
-    );
-
-    expect(html).toContain('Task A moved to Done');
-    expect(html).toContain('Task B assigned to you');
-    expect(html).toContain('New comment from Jane');
-  });
-});
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `pnpm test -- src/core/email/templates/digest-email.spec.ts`
-Expected: FAIL — module doesn't exist.
-
-- [ ] **Step 3: Implement the digest template**
-
-`src/core/email/templates/digest-email.tsx`:
-
-```tsx
-import { Text } from '@react-email/components';
-import { BaseLayout } from './base-layout';
-import { BRAND } from './brand-tokens';
-
-export interface DigestEmailItem {
-  title: string;
-  description?: string | null;
-}
-
-export interface DigestEmailProps {
-  heading: string;
-  items: DigestEmailItem[];
-  preferenceUrl: string;
-}
-
-export function DigestEmail({ heading, items, preferenceUrl }: DigestEmailProps) {
-  return (
-    <BaseLayout previewText={heading} heading={heading} preferenceUrl={preferenceUrl}>
-      {items.map((item, index) => (
-        <Text key={index} style={{ color: BRAND.foreground, margin: '8px 0' }}>
-          <strong>{item.title}</strong>
-          {item.description ? ` — ${item.description}` : ''}
-        </Text>
-      ))}
-    </BaseLayout>
-  );
-}
-```
-
-- [ ] **Step 4: Run test to verify it passes**
-
-Run: `pnpm test -- src/core/email/templates/digest-email.spec.ts`
-Expected: PASS.
-
-- [ ] **Step 5: Write the failing `sendDigestEmail` test**
-
-Add to `src/core/email/email.service.spec.ts`:
-
-```ts
-describe('EmailService.sendDigestEmail', () => {
-  it('sends a digest email with all item titles in the subject-adjacent body', async () => {
-    await service.sendDigestEmail({
-      userId: 'user_1',
-      organizationId: 'org_1',
-      category: 'TICKET_UPDATE',
-      title: '2 ticket updates',
-      items: [{ title: 'Task A moved to Done' }, { title: 'Task B assigned to you' }],
-    });
-
-    expect(sendMock).toHaveBeenCalledWith(
-      expect.objectContaining({ subject: '2 ticket updates' }),
-    );
-  });
-});
-```
-
-- [ ] **Step 6: Run to verify it fails**
-
-Run: `pnpm test -- src/core/email/email.service.spec.ts`
-Expected: FAIL — `sendDigestEmail` doesn't exist.
-
-- [ ] **Step 7: Implement `sendDigestEmail`**
-
-Add to `email.service.ts` (new import + method):
-
-```ts
-import { DigestEmail } from './templates/digest-email';
-```
-
-```ts
-  async sendDigestEmail(input: {
-    userId: string;
-    organizationId: string;
-    category: string;
-    title: string;
-    items: { title: string; description?: string | null }[];
-  }): Promise<void> {
-    const preferenceUrl = await this.buildPreferenceUrl(input.userId);
-    const hourBucket = new Date().toISOString().slice(0, 13);
-
-    await this.sendTransactionalEmail({
-      userId: input.userId,
-      organizationId: input.organizationId,
-      dedupeKey: `digest:${input.userId}:${input.category}:${hourBucket}`,
-      subject: input.title,
-      react: DigestEmail({ heading: input.title, items: input.items, preferenceUrl }),
-      category: input.category,
-    });
-  }
-```
-
-- [ ] **Step 8: Run to verify it passes**
-
-Run: `pnpm test -- src/core/email/email.service.spec.ts`
-Expected: PASS.
-
-- [ ] **Step 9: Write the failing `NotificationDigestService` integration test**
+- [ ] **Step 6: Write the failing `NotificationDigestService` integration test**
 
 `src/product/inbox/notification-digest.service.spec.ts`:
 
@@ -1517,21 +1886,21 @@ describe('NotificationDigestService — email digest', () => {
 });
 ```
 
-- [ ] **Step 10: Run to verify it fails**
+- [ ] **Step 7: Run to verify it fails**
 
 Run: `pnpm test -- src/product/inbox/notification-digest.service.spec.ts`
 Expected: FAIL — constructor doesn't accept a 3rd argument yet.
 
-- [ ] **Step 11: Wire `EmailService` into `NotificationDigestService`**
+- [ ] **Step 8: Wire `EmailService` into `NotificationDigestService`**
 
-In `src/product/inbox/notification-digest.service.ts`:
+In `src/product/inbox/notification-digest.service.ts`, add the import:
 
-Add the import:
 ```ts
 import { EmailService } from '@/core/email/email.service';
 ```
 
 Change the constructor:
+
 ```ts
   constructor(
     private readonly drizzle: DrizzleService,
@@ -1540,7 +1909,7 @@ Change the constructor:
   ) {}
 ```
 
-In `deliverGroup()`, right after the existing `if (!notification) return;` line (before the `notificationDigestQueue` update), add:
+In `deliverGroup()`, right after the existing `if (!notification) return;` line, before the `notificationDigestQueue` update, add:
 
 ```ts
     await this.emailService.sendDigestEmail({
@@ -1554,39 +1923,35 @@ In `deliverGroup()`, right after the existing `if (!notification) return;` line 
     });
 ```
 
-- [ ] **Step 12: Update `InboxModule` providers**
-
-`NotificationDigestService` now needs `EmailService` injected — it's already exported by `EmailModule`, which is already imported into `InboxModule` from Task 7 Step 13, so no further module change is needed here.
-
-- [ ] **Step 13: Run to verify it passes**
+- [ ] **Step 9: Run to verify it passes**
 
 Run: `pnpm test -- src/product/inbox/notification-digest.service.spec.ts`
 Expected: PASS.
 
-- [ ] **Step 14: Run the full test suite**
+- [ ] **Step 10: Run the full test suite**
 
 Run: `pnpm test`
 Expected: PASS.
 
-- [ ] **Step 15: Commit**
+- [ ] **Step 11: Commit**
 
 ```bash
-git add src/core/email/templates/digest-email.tsx src/core/email/templates/digest-email.spec.ts src/core/email/email.service.ts src/core/email/email.service.spec.ts src/product/inbox/notification-digest.service.ts src/product/inbox/notification-digest.service.spec.ts
-git commit -m "feat(email): send a digest email alongside each hourly in-app digest"
+git add src/product/inbox/inbox.service.ts src/product/inbox/inbox.module.ts src/product/inbox/notification-digest.service.ts src/product/inbox/inbox.service.spec.ts src/product/inbox/notification-digest.service.spec.ts
+git commit -m "feat(email): wire EmailService into InboxService and the hourly digest"
 ```
 
 ---
 
-### Task 9: Preference-center page
+### Task 11: Preference-center page
 
 **Files:**
 - Create: `src/core/email/preference.controller.ts`
 - Test: `src/core/email/preference.controller.spec.ts`
-- Modify: `src/product/inbox/inbox.module.ts` (register the controller — see Step 4)
+- Modify: `src/product/inbox/inbox.module.ts`
 
 **Interfaces:**
 - Consumes: `verifyPreferenceToken` (Task 4), `NotificationPreferencesService.list`/`.update` (existing, `@/product/inbox/notification-preferences.service`), `ConfigService.get('EMAIL_PREFERENCE_TOKEN_SECRET')`.
-- Produces: `GET /email-preferences?token=...` (renders an HTML form of category × delivery-mode radios) and `POST /email-preferences` (body `{ token: string, updates: {category, deliveryMode}[] }`, re-renders with a success message) — both `@Public()`.
+- Produces: `GET /email-preferences?token=...` and `POST /email-preferences`, both `@Public()`.
 
 - [ ] **Step 1: Write the failing controller test**
 
@@ -1759,13 +2124,11 @@ function renderPreferencesPage(
 }
 ```
 
-- [ ] **Step 4: Register `PreferenceController` in `InboxModule`, not `EmailModule`**
+- [ ] **Step 4: Register `PreferenceController` in `InboxModule`**
 
-`PreferenceController` needs `NotificationPreferencesService`, which `InboxModule` already provides — and `InboxModule` already imports `EmailModule` (Task 7 Step 13) for `EmailService`. If `EmailModule` also declared `PreferenceController` as one of its own controllers, it would need to import `InboxModule` back, creating a circular module dependency. Avoid that entirely by registering the controller in `InboxModule` instead — NestJS controllers can be declared in any module regardless of which directory the class file lives in.
+`PreferenceController` needs `NotificationPreferencesService`, which `InboxModule` already provides. Registering it there (rather than in `EmailModule`, which only exports `EmailService` and imports `InngestModule`) avoids any circular-module risk.
 
-`src/core/email/email.module.ts` stays exactly as it already is from Task 6 Step 4 (`providers: [EmailService], exports: [EmailService]`) — **no changes to this file in this task.**
-
-In `src/product/inbox/inbox.module.ts`, add the import and controller entry:
+`src/product/inbox/inbox.module.ts`:
 
 ```ts
 import { PreferenceController } from '@/core/email/preference.controller';
@@ -1792,7 +2155,7 @@ Run: `pnpm test`
 Expected: PASS.
 
 Run: `pnpm run build`
-Expected: exits 0 — this specifically catches circular-import issues the test suite's mocking might paper over.
+Expected: exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -1805,7 +2168,8 @@ git commit -m "feat(email): add public email-preferences page"
 
 ## What this plan intentionally does NOT do (deferred to later phases per the spec's rollout order)
 
-- No content templates for meetings-besides-transcript-ready, tasks, billing, team, or integrations — those are separate plans.
-- No `sendTransactionalEmail()` call sites added in `billing.service.ts` or `team.service.ts` — the primitive exists and is tested, but wiring it into always-on events is Phase 4.
-- No due-date cron, no integration-expiry cron, no new Stripe webhook cases.
-- No change to the desktop app's `notifications-settings.tsx` copy (mentioned in the spec as a copy-only tweak) — small enough to fold into whichever phase first ships a category users would notice now mirrors email, or do it standalone; not required for this backend-only foundation to function correctly.
+- No content templates for meetings-besides-transcript-ready, tasks, billing, team, or integrations — those are separate plans (Phases 2-5).
+- No `sendTransactionalEmail()`-equivalent call sites added in `billing.service.ts` or `team.service.ts` for always-on events — Phase 4.
+- No due-date cron, no integration-expiry cron, no new Stripe webhook cases — Phases 3-5.
+- No resurrection of gateway's other dormant Inngest functions (feedback/recommendations/integration-sync/webhook-lifecycle) — explicitly out of scope, flagged as a separate pre-existing gap.
+- No change to the desktop app's `notifications-settings.tsx` copy — small, deferred to whichever later phase first ships a category change users would notice.
