@@ -40,6 +40,7 @@ import { PushTokensModule } from './product/push-tokens/push-tokens.module';
 import { PushProducerModule } from './product/push-producer/push-producer.module';
 import { WebsiteSignupsModule } from './product/website-signups/website-signups.module';
 import { InngestModule } from './jobs/inngest/inngest.module';
+import { EmailModule } from './core/email/email.module';
 
 @Module({
   imports: [
@@ -83,6 +84,7 @@ import { InngestModule } from './jobs/inngest/inngest.module';
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
     InngestModule, // Serves gateway's own Inngest functions at /api/inngest
+    EmailModule, // Transactional email sending (Resend, via Inngest)
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

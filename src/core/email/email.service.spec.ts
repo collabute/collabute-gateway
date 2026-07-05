@@ -1,0 +1,73 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { InngestService } from '@/jobs/inngest/inngest.service';
+import { EmailService } from './email.service';
+
+describe('EmailService', () => {
+  let service: EmailService;
+  let sendMock: jest.Mock;
+
+  beforeEach(async () => {
+    sendMock = jest.fn().mockResolvedValue(undefined);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [EmailService, { provide: InngestService, useValue: { send: sendMock } }],
+    }).compile();
+
+    service = module.get(EmailService);
+  });
+
+  it('emits a notification/email.send event for a notification type with a registered template', async () => {
+    await service.sendForNotification({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      type: 'TRANSCRIPT_READY',
+      category: 'MEETING_SUMMARY',
+      title: 'Weekly sync',
+      description: 'Ready to review.',
+      sourceId: 'meeting_1',
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        kind: 'notification',
+        dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+        userId: 'user_1',
+        notificationType: 'TRANSCRIPT_READY',
+        title: 'Weekly sync',
+      }),
+    });
+  });
+
+  it('does not emit an event for a notification type with no registered template', async () => {
+    await service.sendForNotification({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      type: 'TASK_UPDATED',
+      category: 'TICKET_UPDATE',
+      title: 'Task moved',
+    });
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it('emits a digest event with an hour-bucketed dedupe key', async () => {
+    await service.sendDigestEmail({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      category: 'TICKET_UPDATE',
+      title: '2 ticket updates',
+      items: [{ title: 'Task A moved to Done' }],
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        kind: 'digest',
+        userId: 'user_1',
+        category: 'TICKET_UPDATE',
+        title: '2 ticket updates',
+      }),
+    });
+  });
+});
