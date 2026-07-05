@@ -16,3 +16,6 @@ coverage
 # Data exports (never commit production PII)
 *_users_export.csv
 *_export.csv
+
+# Local git worktrees
+.worktrees/
