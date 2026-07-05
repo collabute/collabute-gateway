@@ -5,9 +5,10 @@ import { PushProducerModule } from '@/product/push-producer/push-producer.module
 import { NotificationPreferencesController } from './notification-preferences.controller';
 import { NotificationPreferencesService } from './notification-preferences.service';
 import { NotificationDigestService } from './notification-digest.service';
+import { EmailModule } from '@/core/email/email.module';
 
 @Module({
-  imports: [PushProducerModule],
+  imports: [PushProducerModule, EmailModule],
   controllers: [InboxController, NotificationPreferencesController],
   providers: [InboxService, NotificationPreferencesService, NotificationDigestService],
   exports: [InboxService, NotificationPreferencesService],

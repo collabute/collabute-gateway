@@ -8,6 +8,7 @@ import {
   type NotificationCategory,
 } from '@/database/schema';
 import { PushProducerService } from '@/product/push-producer/push-producer.service';
+import { EmailService } from '@/core/email/email.service';
 import type {
   CreateNotificationInput,
   ListNotificationsInput,
@@ -33,6 +34,7 @@ export class InboxService {
     // Optional so tests don't have to wire PushProducer; when unavailable the
     // fan-out is silently skipped.
     @Optional() private readonly pushProducer?: PushProducerService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
 
   private extractPgErrorCode(error: unknown): string | undefined {
@@ -89,6 +91,12 @@ export class InboxService {
       this.fanOutPush(notification.id, input).catch((err) => {
         this.logger.error(
           `Push fan-out failed for notification ${notification.id}: ${(err as Error).message}`,
+        );
+      });
+
+      this.emailService?.sendForNotification(input).catch((err) => {
+        this.logger.error(
+          `Email send failed for notification ${notification.id}: ${(err as Error).message}`,
         );
       });
 
