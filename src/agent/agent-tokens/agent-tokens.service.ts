@@ -25,6 +25,8 @@ export const AGENT_TOKEN_SCOPES = [
   'vercel:read',
   'github:read',
   'posthog:read',
+  'notion:read',
+  'notion:write',
   'write:propose',
 ] as const;
 

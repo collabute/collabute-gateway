@@ -69,6 +69,7 @@
     "@nestjs/throttler": "^5.2.0",
     "@paralleldrive/cuid2": "^3.3.0",
     "@posthog/ai": "^7.16.13",
+    "@tryfabric/martian": "^1.2.4",
     "@workos-inc/node": "^7.82.0",
     "ai": "^6.0.169",
     "cookie-parser": "^1.4.7",

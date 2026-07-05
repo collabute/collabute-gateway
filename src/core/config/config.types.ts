@@ -49,6 +49,11 @@ export const ConfigSchema = z
     MICROSOFT_CLIENT_SECRET: z.string().min(1).optional(),
     MICROSOFT_TENANT_ID: z.string().min(1).default('common'),
 
+    // Notion OAuth (for AI agent workspace access)
+    NOTION_CLIENT_ID: z.string().min(1).optional(),
+    NOTION_CLIENT_SECRET: z.string().min(1).optional(),
+    NOTION_OAUTH_REDIRECT_URI: z.string().url().optional(),
+
     // Redis (for integration codes, caching)
     REDIS_URL: z.string().url().optional(),
 

@@ -21,6 +21,7 @@
     "/api/integrations/google-calendar/connect",
     "/api/integrations/google-calendar/callback",
     "/api/microsoft-oauth/oauth/callback",
+    "/api/notion/oauth/callback",
     "/api/slack/oauth/callback",
     "/api/slack/events",
     "/api/slack/commands",
