@@ -1,0 +1,177 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
+import { Resend } from 'resend';
+import type { ReactElement } from 'react';
+import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { emailLog, users, type UserNotificationType } from '@/database/schema';
+import { signPreferenceToken } from './preference-token';
+import { EMAIL_TEMPLATES } from './email-templates.registry';
+import { DigestEmail } from './templates/digest-email';
+
+const PG_UNIQUE_VIOLATION = '23505';
+
+export interface EmailSendEventData {
+  kind: 'notification' | 'digest';
+  dedupeKey: string;
+  userId: string;
+  organizationId?: string;
+  notificationType?: UserNotificationType;
+  category?: string;
+  title: string;
+  description?: string;
+  actionUrl?: string;
+  sourceId?: string;
+  items?: { title: string; description?: string | null }[];
+}
+
+@Injectable()
+export class EmailSenderWorker {
+  private readonly logger = new Logger(EmailSenderWorker.name);
+  private readonly resend: Resend | null;
+  private readonly fromAddress: string;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly drizzle: DrizzleService,
+  ) {
+    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
+    this.resend = apiKey ? new Resend(apiKey) : null;
+    this.fromAddress = this.configService.get('EMAIL_FROM_ADDRESS');
+  }
+
+  async claimDedupeSlot(data: EmailSendEventData): Promise<{ claimed: boolean; logId?: string }> {
+    try {
+      const [row] = await this.drizzle.db
+        .insert(emailLog)
+        .values({
+          userId: data.userId,
+          organizationId: data.organizationId,
+          dedupeKey: data.dedupeKey,
+          notificationType: data.notificationType,
+          category: data.category,
+          status: 'PENDING',
+        })
+        .returning();
+
+      return row ? { claimed: true, logId: row.id } : { claimed: false };
+    } catch (err) {
+      if (this.isUniqueViolation(err)) return { claimed: false };
+      throw err;
+    }
+  }
+
+  async renderAndSend(data: EmailSendEventData, logId: string): Promise<void> {
+    if (!this.resend) {
+      this.logger.warn('Email send skipped: RESEND_API_KEY not configured');
+      return;
+    }
+
+    const recipient = await this.resolveRecipient(data.userId);
+    if (!recipient) {
+      await this.updateLog(logId, 'FAILED', { error: 'Recipient user not found' });
+      return;
+    }
+
+    const preferenceUrl = await this.buildPreferenceUrl(data.userId);
+    const { subject, react } = this.buildEmail(data, preferenceUrl);
+
+    const { data: sendData, error } = await this.resend.emails.send({
+      from: this.fromAddress,
+      to: recipient.email,
+      subject,
+      react,
+    });
+
+    if (error) {
+      // Do NOT mark the log here — leave it PENDING and throw, so the
+      // Inngest step retries. `markSendFailed` (called from the workflow's
+      // onFailure hook once retries are exhausted) is the only place that
+      // writes a final FAILED status, so the row doesn't bounce between
+      // states across retry attempts.
+      throw new Error(error.message);
+    }
+
+    await this.updateLog(logId, 'SENT', { resendMessageId: sendData?.id });
+  }
+
+  async markSendFailed(dedupeKey: string, errorMessage: string): Promise<void> {
+    await this.drizzle.db
+      .update(emailLog)
+      .set({ status: 'FAILED', error: errorMessage })
+      .where(eq(emailLog.dedupeKey, dedupeKey));
+  }
+
+  private buildEmail(
+    data: EmailSendEventData,
+    preferenceUrl: string,
+  ): { subject: string; react: ReactElement } {
+    if (data.kind === 'digest') {
+      return {
+        subject: data.title,
+        react: DigestEmail({ heading: data.title, items: data.items ?? [], preferenceUrl }),
+      };
+    }
+
+    const template = data.notificationType ? EMAIL_TEMPLATES[data.notificationType] : undefined;
+    if (!template) {
+      throw new Error(`No email template registered for ${data.notificationType}`);
+    }
+
+    return template(
+      {
+        userId: data.userId,
+        organizationId: data.organizationId,
+        type: data.notificationType!,
+        category: data.category,
+        title: data.title,
+        description: data.description,
+        actionUrl: data.actionUrl,
+        sourceId: data.sourceId,
+      },
+      preferenceUrl,
+    );
+  }
+
+  private async buildPreferenceUrl(userId: string): Promise<string> {
+    const secret = this.configService.get('EMAIL_PREFERENCE_TOKEN_SECRET');
+    if (!secret) {
+      throw new Error('EMAIL_PREFERENCE_TOKEN_SECRET is not configured');
+    }
+    const token = await signPreferenceToken(userId, secret);
+    return `${this.configService.get('BACKEND_URL')}/email-preferences?token=${token}`;
+  }
+
+  private async resolveRecipient(
+    userId: string,
+  ): Promise<{ email: string; name: string | null } | null> {
+    const [row] = await this.drizzle.db
+      .select({ email: users.email, name: users.name })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    return row ?? null;
+  }
+
+  private async updateLog(
+    logId: string,
+    status: 'SENT' | 'FAILED',
+    extra: { resendMessageId?: string; error?: string },
+  ): Promise<void> {
+    await this.drizzle.db
+      .update(emailLog)
+      .set({ status, ...extra })
+      .where(eq(emailLog.id, logId));
+  }
+
+  private isUniqueViolation(error: unknown): boolean {
+    let current: unknown = error;
+    while (current) {
+      const err = current as { code?: string; cause?: unknown };
+      if (err.code === PG_UNIQUE_VIOLATION) return true;
+      current = err.cause;
+    }
+    return false;
+  }
+}

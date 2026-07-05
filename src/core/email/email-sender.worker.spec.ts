@@ -1,0 +1,159 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { EmailSenderWorker } from './email-sender.worker';
+
+const sendMock = jest.fn();
+jest.mock('resend', () => ({
+  Resend: jest.fn().mockImplementation(() => ({
+    emails: { send: sendMock },
+  })),
+}));
+
+describe('EmailSenderWorker', () => {
+  let worker: EmailSenderWorker;
+  let insertValuesMock: jest.Mock;
+  let updateSetMock: jest.Mock;
+
+  const baseNotificationData = {
+    kind: 'notification' as const,
+    dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+    userId: 'user_1',
+    organizationId: 'org_1',
+    notificationType: 'TRANSCRIPT_READY' as const,
+    category: 'MEETING_SUMMARY',
+    title: 'Weekly sync',
+    description: 'Ready to review.',
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    sendMock.mockResolvedValue({ data: { id: 'resend_msg_1' }, error: null });
+
+    insertValuesMock = jest.fn().mockReturnValue({
+      returning: jest.fn().mockResolvedValue([{ id: 'log_1' }]),
+    });
+    updateSetMock = jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue(undefined) });
+
+    const usersRow = { email: 'user@example.com', name: 'Test User' };
+    const db = {
+      insert: jest.fn().mockReturnValue({ values: insertValuesMock }),
+      update: jest.fn().mockReturnValue({ set: updateSetMock }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([usersRow]) }),
+        }),
+      }),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'RESEND_API_KEY') return 're_test';
+              if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
+              if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
+              return undefined;
+            }),
+          },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+
+    worker = module.get(EmailSenderWorker);
+  });
+
+  it('claims a dedupe slot and returns the new log id', async () => {
+    const result = await worker.claimDedupeSlot(baseNotificationData);
+    expect(result).toEqual({ claimed: true, logId: 'log_1' });
+  });
+
+  it('returns claimed:false when the dedupe key already exists', async () => {
+    insertValuesMock.mockReturnValue({
+      returning: jest.fn().mockRejectedValue(Object.assign(new Error('duplicate'), { code: '23505' })),
+    });
+
+    const result = await worker.claimDedupeSlot(baseNotificationData);
+    expect(result).toEqual({ claimed: false });
+  });
+
+  it('renders the registered template and sends via Resend, marking the log SENT', async () => {
+    await worker.renderAndSend(baseNotificationData, 'log_1');
+
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'notifications@collabute.com',
+        to: 'user@example.com',
+        subject: expect.stringContaining('Weekly sync'),
+      }),
+    );
+    expect(updateSetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
+    );
+  });
+
+  it('renders the digest template when kind is digest', async () => {
+    await worker.renderAndSend(
+      {
+        kind: 'digest',
+        dedupeKey: 'digest:user_1:TICKET_UPDATE:2026070510',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        category: 'TICKET_UPDATE',
+        title: '2 ticket updates',
+        items: [{ title: 'Task A moved to Done' }],
+      },
+      'log_1',
+    );
+
+    expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ subject: '2 ticket updates' }));
+  });
+
+  it('throws when Resend returns an error, without marking the log (Inngest retries the step)', async () => {
+    sendMock.mockResolvedValue({ data: null, error: { message: 'rate limited' } });
+
+    await expect(worker.renderAndSend(baseNotificationData, 'log_1')).rejects.toThrow('rate limited');
+    expect(updateSetMock).not.toHaveBeenCalled();
+  });
+
+  it('marks the log FAILED for a permanently missing recipient, without throwing', async () => {
+    const db = {
+      insert: jest.fn(),
+      update: jest.fn().mockReturnValue({ set: updateSetMock }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) }),
+        }),
+      }),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn(() => 'a'.repeat(32)) },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+    const noRecipientWorker = module.get(EmailSenderWorker);
+
+    await noRecipientWorker.renderAndSend(baseNotificationData, 'log_1');
+
+    expect(updateSetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'FAILED', error: 'Recipient user not found' }),
+    );
+  });
+
+  it('markSendFailed updates the log row found by dedupeKey', async () => {
+    await worker.markSendFailed('notification:user_1:TRANSCRIPT_READY:meeting_1', 'exhausted retries');
+    expect(updateSetMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'FAILED', error: 'exhausted retries' }),
+    );
+  });
+});
