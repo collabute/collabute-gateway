@@ -69,6 +69,8 @@
     "@nestjs/throttler": "^5.2.0",
     "@paralleldrive/cuid2": "^3.3.0",
     "@posthog/ai": "^7.16.13",
+    "@react-email/components": "^1.0.12",
+    "@react-email/render": "^2.0.10",
     "@tryfabric/martian": "^1.2.4",
     "@workos-inc/node": "^7.82.0",
     "ai": "^6.0.169",
@@ -88,6 +90,8 @@
     "pino-pretty": "^11.3.0",
     "postgres": "^3.4.9",
     "posthog-node": "^5.30.6",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "reflect-metadata": "^0.2.2",
     "resend": "^6.12.2",
     "rxjs": "^7.8.2",
@@ -105,6 +109,8 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^22.19.17",
     "@types/pg": "^8.20.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@types/uuid": "^9.0.8",
     "@types/ws": "^8.18.1",
     "drizzle-kit": "^0.31.10",
@@ -139,7 +145,8 @@
     "moduleFileExtensions": [
       "js",
       "json",
-      "ts"
+      "ts",
+      "tsx"
     ],
     "moduleNameMapper": {
       "^@/(.*)$": "<rootDir>/$1",
@@ -149,7 +156,14 @@
     "testEnvironment": "node",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.(t|j)sx?$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "jsx": "react-jsx"
+          }
+        }
+      ]
     }
   }
 }
