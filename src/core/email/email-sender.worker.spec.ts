@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { eq } from 'drizzle-orm';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
+import { emailLog } from '@/database/schema';
 import { EmailSenderWorker } from './email-sender.worker';
 
 const sendMock = jest.fn();
@@ -14,6 +16,7 @@ describe('EmailSenderWorker', () => {
   let worker: EmailSenderWorker;
   let insertValuesMock: jest.Mock;
   let updateSetMock: jest.Mock;
+  let whereMock: jest.Mock;
 
   const baseNotificationData = {
     kind: 'notification' as const,
@@ -33,7 +36,8 @@ describe('EmailSenderWorker', () => {
     insertValuesMock = jest.fn().mockReturnValue({
       returning: jest.fn().mockResolvedValue([{ id: 'log_1' }]),
     });
-    updateSetMock = jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue(undefined) });
+    whereMock = jest.fn().mockResolvedValue(undefined);
+    updateSetMock = jest.fn().mockReturnValue({ where: whereMock });
 
     const usersRow = { email: 'user@example.com', name: 'Test User' };
     const db = {
@@ -151,9 +155,11 @@ describe('EmailSenderWorker', () => {
   });
 
   it('markSendFailed updates the log row found by dedupeKey', async () => {
-    await worker.markSendFailed('notification:user_1:TRANSCRIPT_READY:meeting_1', 'exhausted retries');
+    const dedupeKey = 'notification:user_1:TRANSCRIPT_READY:meeting_1';
+    await worker.markSendFailed(dedupeKey, 'exhausted retries');
     expect(updateSetMock).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'FAILED', error: 'exhausted retries' }),
     );
+    expect(whereMock).toHaveBeenCalledWith(eq(emailLog.dedupeKey, dedupeKey));
   });
 });
