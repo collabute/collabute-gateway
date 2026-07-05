@@ -39,6 +39,7 @@ import { EarlyBirdModule } from './product/early-bird/early-bird.module';
 import { PushTokensModule } from './product/push-tokens/push-tokens.module';
 import { PushProducerModule } from './product/push-producer/push-producer.module';
 import { WebsiteSignupsModule } from './product/website-signups/website-signups.module';
+import { InngestModule } from './jobs/inngest/inngest.module';
 
 @Module({
   imports: [
@@ -81,6 +82,7 @@ import { WebsiteSignupsModule } from './product/website-signups/website-signups.
     WebsiteSignupsModule, // Public website download signup capture
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
+    InngestModule, // Serves gateway's own Inngest functions at /api/inngest
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

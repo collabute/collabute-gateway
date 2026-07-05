@@ -123,10 +123,18 @@ describe('StaticRouteRegistryService', () => {
       expect(match.service).toBe('communication');
     });
 
-    it('should return webhook handler type', () => {
+    it('should fall through to the standard meeting-service default for /api/inngest', () => {
+      // `/api/inngest` no longer has a `specialHandlers` entry: it's now served
+      // directly by `InngestController` (registered before `GatewayModule` in
+      // `app.module.ts`), so Express never reaches this edge-routing fallback
+      // for that path in practice. This asserts the fallback's actual
+      // behavior so a future accidental de-registration of the controller
+      // fails loudly with a 404 from the catch-all instead of silently
+      // resuming the old broken proxy-to-meeting-service behavior.
       const match = service.getRouteMatch('/api/inngest');
       expect(match.isPublic).toBe(true);
-      expect(match.handlerType).toBe('webhook');
+      expect(match.handlerType).toBe('standard');
+      expect(match.service).toBe('meeting');
     });
 
     it('should treat Google Calendar webhook as a public standard route to meeting service', () => {
