@@ -399,6 +399,82 @@ export class BillingService {
     });
   }
 
+  async handlePaymentFailed(invoice: Stripe.Invoice): Promise<void> {
+    const customerId = typeof invoice.customer === 'string' ? invoice.customer : null;
+    const subscriptionDetails = invoice.parent?.subscription_details;
+    const subscriptionId =
+      typeof subscriptionDetails?.subscription === 'string' ? subscriptionDetails.subscription : null;
+    const metadataOrganizationId = invoice.metadata?.organizationId;
+
+    const organizationId = await this.resolveOrganizationId({
+      metadataOrganizationId,
+      subscriptionId,
+      customerId,
+    });
+    if (!organizationId) {
+      this.logger.warn('Payment failed but no organization could be resolved', {
+        invoiceId: invoice.id,
+        subscriptionId,
+        customerId,
+      });
+      return;
+    }
+
+    const owner = await this.findOrganizationOwner(organizationId);
+    if (!owner) {
+      return;
+    }
+
+    void this.emailService
+      .sendTransactional({
+        userId: owner.userId,
+        organizationId,
+        transactionalKind: 'PAYMENT_FAILED',
+        dedupeKey: `transactional:payment-failed:${invoice.id}`,
+        title: 'Your payment could not be processed',
+        description:
+          'We were unable to process your latest payment for Collabute. Please update your payment method to avoid service interruption.',
+      })
+      .catch((err) => {
+        this.logger.error(`Payment failed email failed for org ${organizationId}: ${(err as Error).message}`);
+      });
+  }
+
+  async handleTrialWillEnd(subscription: Stripe.Subscription): Promise<void> {
+    const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
+    const organizationId = await this.resolveOrganizationId({
+      metadataOrganizationId: subscription.metadata?.organizationId,
+      subscriptionId: subscription.id,
+      customerId,
+    });
+    if (!organizationId) {
+      this.logger.warn('Trial ending but no organization could be resolved', {
+        subscriptionId: subscription.id,
+        customerId,
+      });
+      return;
+    }
+
+    const owner = await this.findOrganizationOwner(organizationId);
+    if (!owner) {
+      return;
+    }
+
+    void this.emailService
+      .sendTransactional({
+        userId: owner.userId,
+        organizationId,
+        transactionalKind: 'TRIAL_ENDING',
+        dedupeKey: `transactional:trial-ending:${subscription.id}`,
+        title: 'Your trial is ending soon',
+        description:
+          'Your Collabute trial is ending soon. Add a payment method to keep your subscription active.',
+      })
+      .catch((err) => {
+        this.logger.error(`Trial ending email failed for org ${organizationId}: ${(err as Error).message}`);
+      });
+  }
+
   async applyDueBillingMaintenance(): Promise<void> {
     const now = new Date();
     const rows = await this.drizzle.db

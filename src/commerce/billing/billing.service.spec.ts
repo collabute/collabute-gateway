@@ -464,4 +464,97 @@ describe('BillingService — subscription lifecycle emails', () => {
     ]);
     expect(new Set(dedupeKeys).size).toBe(3);
   });
+
+  function buildInvoice(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: 'in_1',
+      customer: 'cus_1',
+      metadata: {},
+      parent: {
+        type: 'subscription_details',
+        subscription_details: { subscription: 'sub_1', metadata: null },
+      },
+      ...overrides,
+    } as unknown as Stripe.Invoice;
+  }
+
+  describe('handlePaymentFailed', () => {
+    it('resolves the org via the invoice subscription id, then sends a PAYMENT_FAILED email keyed by invoice id', async () => {
+      const invoice = buildInvoice({ id: 'in_123' });
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([{ organizationId: 'org_1', stripeCustomerId: 'cus_1' }])) // getBillingBySubscriptionId
+        .mockReturnValueOnce(selectWithLimit([ownerRow])); // findOrganizationOwner
+
+      await service.handlePaymentFailed(invoice);
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.userId).toBe('owner-user');
+      expect(call.organizationId).toBe('org_1');
+      expect(call.transactionalKind).toBe('PAYMENT_FAILED');
+      expect(call.dedupeKey).toBe('transactional:payment-failed:in_123');
+    });
+
+    it('does not send an email when no organization can be resolved for the invoice', async () => {
+      const invoice = buildInvoice({
+        id: 'in_orphan',
+        customer: null,
+        parent: null,
+      });
+
+      await expect(service.handlePaymentFailed(invoice)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+      expect(selectMock).not.toHaveBeenCalled();
+    });
+
+    it('does not send an email when the org has no owner', async () => {
+      const invoice = buildInvoice({ id: 'in_456' });
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([{ organizationId: 'org_1', stripeCustomerId: 'cus_1' }]))
+        .mockReturnValueOnce(selectWithLimit([])); // no owner row
+
+      await expect(service.handlePaymentFailed(invoice)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('handleTrialWillEnd', () => {
+    it('resolves the org via subscription metadata, then sends a TRIAL_ENDING email keyed by subscription id', async () => {
+      const subscription = buildSubscription({ id: 'sub_trial' });
+      selectMock.mockReturnValueOnce(selectWithLimit([ownerRow])); // findOrganizationOwner only (metadata short-circuits resolve)
+
+      await service.handleTrialWillEnd(subscription);
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.userId).toBe('owner-user');
+      expect(call.organizationId).toBe('org_1');
+      expect(call.transactionalKind).toBe('TRIAL_ENDING');
+      expect(call.dedupeKey).toBe('transactional:trial-ending:sub_trial');
+    });
+
+    it('does not send an email when no organization can be resolved for the subscription', async () => {
+      const subscription = buildSubscription({
+        id: 'sub_orphan_trial',
+        customer: null,
+        metadata: { targetTier: 'small_teams', billingInterval: 'monthly' }, // no organizationId
+      });
+      selectMock.mockReturnValueOnce(selectWithLimit([])); // getBillingBySubscriptionId: no match
+
+      await expect(service.handleTrialWillEnd(subscription)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
+
+    it('does not send an email when the org has no owner', async () => {
+      const subscription = buildSubscription({ id: 'sub_trial2' });
+      selectMock.mockReturnValueOnce(selectWithLimit([])); // no owner row
+
+      await expect(service.handleTrialWillEnd(subscription)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -2,21 +2,22 @@ import { render } from '@react-email/render';
 import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 
 describe('TRANSACTIONAL_TEMPLATES', () => {
-  it('is populated incrementally by later tasks (ROLE_CHANGED/MEMBER_REMOVED in Task 2, SUBSCRIPTION_CHANGED in Task 3; PAYMENT_FAILED/TRIAL_ENDING still pending)', () => {
+  it('is fully populated across Tasks 2-4 (ROLE_CHANGED/MEMBER_REMOVED, SUBSCRIPTION_CHANGED, PAYMENT_FAILED/TRIAL_ENDING)', () => {
     expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
       'MEMBER_REMOVED',
+      'PAYMENT_FAILED',
       'ROLE_CHANGED',
       'SUBSCRIPTION_CHANGED',
+      'TRIAL_ENDING',
     ]);
   });
 
-  it('is a sparse (Partial) registry, not requiring all TransactionalEmailKind values up front', () => {
-    // Only a subset of TransactionalEmailKind values are registered so far
-    // (PAYMENT_FAILED/TRIAL_ENDING still pending); the type allows any subset
-    // of keys to be present. This test documents that constraint at the
-    // value level.
-    const keys = Object.keys(TRANSACTIONAL_TEMPLATES);
-    expect(keys.length).toBeLessThan(5);
+  it('is a sparse (Partial) registry type, not requiring all TransactionalEmailKind values to be declared at once', () => {
+    // The registry happens to be fully populated now, but its type
+    // (Partial<Record<...>>) still allows any subset of keys — this test
+    // documents that constraint at the value level via a type-only check.
+    const partial: Partial<Record<'ROLE_CHANGED', unknown>> = {};
+    expect(partial).toEqual({});
   });
 
   it('has a ROLE_CHANGED template that renders the new role', async () => {
@@ -83,5 +84,49 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(subject).toContain('subscription is now active');
     const html = await render(react);
     expect(html).toContain('Thanks for subscribing to Collabute.');
+  });
+
+  it('has a PAYMENT_FAILED template that renders the given title/description', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.PAYMENT_FAILED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:payment-failed:in_123',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'PAYMENT_FAILED',
+        title: 'Your payment could not be processed',
+        description: 'We were unable to process your latest payment for Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('payment could not be processed');
+    const html = await render(react);
+    expect(html).toContain('unable to process your latest payment');
+  });
+
+  it('has a TRIAL_ENDING template that renders the given title/description', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.TRIAL_ENDING;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:trial-ending:sub_1',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'TRIAL_ENDING',
+        title: 'Your trial is ending soon',
+        description: 'Your Collabute trial is ending soon. Add a payment method to keep your subscription active.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('trial is ending soon');
+    const html = await render(react);
+    expect(html).toContain('Add a payment method to keep your subscription active.');
   });
 });

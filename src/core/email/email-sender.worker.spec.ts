@@ -264,17 +264,27 @@ describe('EmailSenderWorker — transactional emails', () => {
   });
 
   it('throws when no transactional template is registered for the given kind (a real bug, not a silent skip)', async () => {
-    await expect(
-      worker.renderAndSend(
-        {
-          kind: 'transactional',
-          dedupeKey: 'transactional:unregistered:1',
-          userId: 'user_1',
-          transactionalKind: 'PAYMENT_FAILED', // deliberately not yet registered at this point in the plan
-          title: 'Test',
-        },
-        'log_1',
-      ),
-    ).rejects.toThrow('No transactional email template registered for PAYMENT_FAILED');
+    // All 5 TransactionalEmailKind values are registered as of Task 4;
+    // temporarily unregister one to exercise the missing-template guard,
+    // the same stash/restore pattern used above.
+    const originalTemplate = TRANSACTIONAL_TEMPLATES.PAYMENT_FAILED;
+    delete TRANSACTIONAL_TEMPLATES.PAYMENT_FAILED;
+
+    try {
+      await expect(
+        worker.renderAndSend(
+          {
+            kind: 'transactional',
+            dedupeKey: 'transactional:unregistered:1',
+            userId: 'user_1',
+            transactionalKind: 'PAYMENT_FAILED',
+            title: 'Test',
+          },
+          'log_1',
+        ),
+      ).rejects.toThrow('No transactional email template registered for PAYMENT_FAILED');
+    } finally {
+      TRANSACTIONAL_TEMPLATES.PAYMENT_FAILED = originalTemplate;
+    }
   });
 });
