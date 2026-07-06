@@ -348,6 +348,34 @@ describe('BillingService — subscription lifecycle emails', () => {
       expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_new:created');
       expect(call.title).toBe('Your subscription is now active');
     });
+
+    /**
+     * Covers syncBillingFromSubscriptionEvent's null-return branch: when
+     * resolveOrganizationId exhausts metadata.organizationId (absent), the
+     * by-subscription-id billing row (no match), and the by-customer-id
+     * billing row (no match — the WorkOS fallback also can't resolve it,
+     * since the mocked WorkOS client has no `organizations` API and its
+     * lookup is swallowed by resolveOrganizationId's own try/catch), the
+     * handler must skip the SUBSCRIPTION_CHANGED email entirely. The billing
+     * sync itself already gave up before this point (syncBillingFromSubscriptionEvent
+     * returns null right after resolveOrganizationId fails), so there's
+     * nothing else to assert here.
+     */
+    it('does not send a SUBSCRIPTION_CHANGED email when no organization can be resolved for the subscription', async () => {
+      const subscription = buildSubscription({
+        id: 'sub_orphan',
+        customer: 'cus_orphan',
+        metadata: { targetTier: 'small_teams', billingInterval: 'monthly' }, // no organizationId
+      });
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([])) // getBillingBySubscriptionId: no match
+        .mockReturnValueOnce(selectWithLimit([])); // getBillingByCustomerId: no match
+
+      await expect(service.handleSubscriptionCreated(subscription)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
   });
 
   describe('handleSubscriptionUpdated', () => {
