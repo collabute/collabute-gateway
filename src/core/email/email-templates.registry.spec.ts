@@ -120,15 +120,8 @@ describe('EMAIL_TEMPLATES registry', () => {
     expect(html).toContain('Action items detected');
   });
 
-  it('has no template registered for a type without one yet', () => {
-    // After task types are registered, we check for a different unregistered type if one exists
-    // For now, we just verify that all 6 task types are registered
-    expect(EMAIL_TEMPLATES.TASK_CREATED).toBeDefined();
-    expect(EMAIL_TEMPLATES.TASK_UPDATED).toBeDefined();
-    expect(EMAIL_TEMPLATES.TASK_APPROVED).toBeDefined();
-    expect(EMAIL_TEMPLATES.TASK_COMMENTED).toBeDefined();
-    expect(EMAIL_TEMPLATES.TASK_DUE_SOON).toBeDefined();
-    expect(EMAIL_TEMPLATES.TASK_OVERDUE).toBeDefined();
+  it('has no template registered for SYNC_COMPLETED (intentionally unregistered — digest-only type)', () => {
+    expect(EMAIL_TEMPLATES.SYNC_COMPLETED).toBeUndefined();
   });
 
   it('has a TASK_CREATED template with a subject mentioning the task title and a working action link', async () => {
