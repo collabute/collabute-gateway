@@ -92,8 +92,6 @@ describe('TeamService — role change & removal notifications', () => {
         userId: 'target-user',
         role: 'member',
         organizationId: 'org_1',
-        email: 'target@example.com',
-        name: 'Target User',
       };
       const actorRow = { role: 'owner' };
       const listMembersRows = [
@@ -131,8 +129,6 @@ describe('TeamService — role change & removal notifications', () => {
         userId: 'target-user',
         role: 'member',
         organizationId: 'org_1',
-        email: 'target@example.com',
-        name: 'Target User',
       };
       const actorRow = { role: 'owner' };
       const listMembersRows = [
@@ -166,8 +162,6 @@ describe('TeamService — role change & removal notifications', () => {
         id: 'member_1',
         userId: 'target-user',
         role: 'member',
-        email: 'target@example.com',
-        name: 'Target User',
       };
       const actorRow = { role: 'owner' };
 
@@ -190,8 +184,6 @@ describe('TeamService — role change & removal notifications', () => {
         id: 'member_1',
         userId: 'target-user',
         role: 'member',
-        email: 'target@example.com',
-        name: 'Target User',
       };
       const actorRow = { role: 'owner' };
 

@@ -484,11 +484,8 @@ export class TeamService {
         userId: member.userId,
         role: member.role,
         organizationId: member.organizationId,
-        email: user.email,
-        name: user.name,
       })
       .from(member)
-      .innerJoin(user, eq(user.id, member.userId))
       .where(and(eq(member.id, memberId), eq(member.organizationId, organizationId)))
       .limit(1);
 
@@ -574,8 +571,6 @@ export class TeamService {
         id: member.id,
         userId: member.userId,
         role: member.role,
-        email: user.email,
-        name: user.name,
       })
       .from(member)
       .innerJoin(user, eq(user.id, member.userId))
