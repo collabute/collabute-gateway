@@ -1,9 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { eq } from 'drizzle-orm';
+import type { ReactElement } from 'react';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { emailLog } from '@/database/schema';
 import { EmailSenderWorker } from './email-sender.worker';
+import { EMAIL_TEMPLATES } from './email-templates.registry';
 
 const sendMock = jest.fn();
 jest.mock('resend', () => ({
@@ -99,6 +101,28 @@ describe('EmailSenderWorker', () => {
     expect(updateSetMock).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
     );
+  });
+
+  it("buildEmail's notification-kind path passes metadata through to the template call", async () => {
+    const templateSpy = jest
+      .fn()
+      .mockReturnValue({ subject: 'stub subject', react: null as unknown as ReactElement });
+    const originalTemplate = EMAIL_TEMPLATES.TRANSCRIPT_READY;
+    EMAIL_TEMPLATES.TRANSCRIPT_READY = templateSpy;
+
+    try {
+      await worker.renderAndSend(
+        { ...baseNotificationData, metadata: { actions: [{ title: 'Follow up' }] } },
+        'log_1',
+      );
+
+      expect(templateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ metadata: { actions: [{ title: 'Follow up' }] } }),
+        expect.any(String),
+      );
+    } finally {
+      EMAIL_TEMPLATES.TRANSCRIPT_READY = originalTemplate;
+    }
   });
 
   it('renders the digest template when kind is digest', async () => {

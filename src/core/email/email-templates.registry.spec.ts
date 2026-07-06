@@ -75,6 +75,50 @@ describe('EMAIL_TEMPLATES registry', () => {
     expect(linkCount).toBe(1);
   });
 
+  it('has an ACTION_ITEM_DETECTED template that renders each detected action title from metadata', async () => {
+    const template = EMAIL_TEMPLATES.ACTION_ITEM_DETECTED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'ACTION_ITEM_DETECTED',
+        category: 'MEETING_SUMMARY',
+        title: '3 action items detected in Weekly sync',
+        actionUrl: 'https://collabute.com/share/abc123',
+        metadata: {
+          actions: [
+            { title: 'Send follow-up to design team', quote: 'we should follow up with design' },
+            { title: 'Schedule Q3 planning', quote: 'lets get Q3 planning on the calendar' },
+          ],
+        },
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('3 action items detected');
+    const html = await render(react);
+    expect(html).toContain('Send follow-up to design team');
+    expect(html).toContain('Schedule Q3 planning');
+  });
+
+  it('renders gracefully with no actions in metadata', async () => {
+    const template = EMAIL_TEMPLATES.ACTION_ITEM_DETECTED!;
+    const { react } = template(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'ACTION_ITEM_DETECTED',
+        category: 'MEETING_SUMMARY',
+        title: 'Action items detected',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+    const html = await render(react);
+    expect(html).toContain('Action items detected');
+  });
+
   it('has no template registered for a type without one yet', () => {
     expect(EMAIL_TEMPLATES.TASK_UPDATED).toBeUndefined();
   });

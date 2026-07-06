@@ -3,6 +3,7 @@ import type { UserNotificationType } from '@/database/schema';
 import { TranscriptReadyEmail } from './templates/transcript-ready';
 import { MeetingCompletedEmail } from './templates/meeting-completed';
 import { MeetingStartingSoonEmail } from './templates/meeting-starting-soon';
+import { ActionItemDetectedEmail } from './templates/action-item-detected';
 
 export interface NotificationEmailInput {
   userId: string;
@@ -13,6 +14,7 @@ export interface NotificationEmailInput {
   description?: string;
   actionUrl?: string;
   sourceId?: string;
+  metadata?: Record<string, unknown>;
 }
 
 export type EmailTemplate = (
@@ -47,4 +49,25 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
       preferenceUrl,
     }),
   }),
+  ACTION_ITEM_DETECTED: (input, preferenceUrl) => {
+    const rawActions = input.metadata?.actions;
+    const actions = Array.isArray(rawActions)
+      ? rawActions
+          .filter(
+            (item): item is { title: string; quote?: string } =>
+              typeof item === 'object' && item !== null && typeof (item as { title?: unknown }).title === 'string',
+          )
+          .map((item) => ({ title: item.title, quote: item.quote }))
+      : [];
+
+    return {
+      subject: input.title,
+      react: ActionItemDetectedEmail({
+        heading: input.title,
+        actions,
+        actionUrl: input.actionUrl,
+        preferenceUrl,
+      }),
+    };
+  },
 };

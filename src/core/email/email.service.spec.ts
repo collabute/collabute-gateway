@@ -39,6 +39,25 @@ describe('EmailService', () => {
     });
   });
 
+  it('includes metadata in the emitted event when input.metadata is set', async () => {
+    await service.sendForNotification({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      type: 'TRANSCRIPT_READY',
+      category: 'MEETING_SUMMARY',
+      title: 'Weekly sync',
+      sourceId: 'meeting_1',
+      metadata: { actions: [{ title: 'Send follow-up to design team' }] },
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        metadata: { actions: [{ title: 'Send follow-up to design team' }] },
+      }),
+    });
+  });
+
   it('does not emit an event for a notification type with no registered template', async () => {
     await service.sendForNotification({
       userId: 'user_1',

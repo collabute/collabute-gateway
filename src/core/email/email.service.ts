@@ -25,6 +25,7 @@ export class EmailService {
         description: input.description,
         actionUrl: input.actionUrl,
         sourceId: input.sourceId,
+        metadata: input.metadata,
       },
     });
   }

@@ -22,6 +22,7 @@ export interface EmailSendEventData {
   description?: string;
   actionUrl?: string;
   sourceId?: string;
+  metadata?: Record<string, unknown>;
   items?: { title: string; description?: string | null }[];
 }
 
@@ -128,6 +129,7 @@ export class EmailSenderWorker {
         description: data.description,
         actionUrl: data.actionUrl,
         sourceId: data.sourceId,
+        metadata: data.metadata,
       },
       preferenceUrl,
     );
