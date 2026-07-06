@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
+import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
 import { NotionOauthService } from './notion-oauth.service';
 
 describe('NotionOauthService', () => {
@@ -49,6 +50,11 @@ describe('NotionOauthService', () => {
     decrypt: jest.fn((value: string) => value.replace(/^enc:/, '')),
   };
 
+  const integrationNotificationsMock = {
+    notifyConnected: jest.fn(),
+    notifyDisconnected: jest.fn(),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
 
@@ -58,6 +64,7 @@ describe('NotionOauthService', () => {
         { provide: DrizzleService, useValue: drizzleServiceMock },
         { provide: ConfigService, useValue: configServiceMock },
         { provide: TokenEncryptionService, useValue: tokenEncryptionMock },
+        { provide: IntegrationNotificationService, useValue: integrationNotificationsMock },
       ],
     }).compile();
 
@@ -108,6 +115,8 @@ describe('NotionOauthService', () => {
           redirectUri: 'https://api.example.com/api/notion/oauth/callback',
         },
       ]);
+      // saveConnection's existence check (no prior Notion connection for this user).
+      selectLimitMock.mockResolvedValueOnce([]);
 
       const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
         ok: true,
@@ -162,6 +171,82 @@ describe('NotionOauthService', () => {
   describe('getConfigurationError', () => {
     it('returns null when configured', () => {
       expect(service.getConfigurationError()).toBeNull();
+    });
+  });
+
+  describe('integration notifications', () => {
+    it('fires a connected notification only when there was no prior connection', async () => {
+      const drizzleMock = {
+        db: {
+          select: jest.fn(() => ({
+            from: jest.fn(() => ({
+              where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([]) })),
+            })),
+          })),
+          insert: jest.fn(() => ({
+            values: jest.fn(() => ({ onConflictDoUpdate: jest.fn().mockResolvedValue(undefined) })),
+          })),
+        },
+      };
+      const tokenEncryptionMock = { encrypt: jest.fn((v: string) => `enc:${v}`), decrypt: jest.fn() };
+      const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+      const service = new NotionOauthService(
+        drizzleMock as never,
+        configServiceMock as never,
+        tokenEncryptionMock as never,
+        notificationsMock as never,
+      );
+
+      await (service as unknown as { saveConnection: (userId: string, tokens: unknown) => Promise<void> })
+        .saveConnection('user_1', { access_token: 'token', bot_id: 'bot_1' });
+
+      expect(notificationsMock.notifyConnected).toHaveBeenCalledWith('user_1', 'notion');
+    });
+
+    it('does not fire a connected notification when a connection already existed', async () => {
+      const drizzleMock = {
+        db: {
+          select: jest.fn(() => ({
+            from: jest.fn(() => ({
+              where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([{ userId: 'user_1' }]) })),
+            })),
+          })),
+          insert: jest.fn(() => ({
+            values: jest.fn(() => ({ onConflictDoUpdate: jest.fn().mockResolvedValue(undefined) })),
+          })),
+        },
+      };
+      const tokenEncryptionMock = { encrypt: jest.fn((v: string) => `enc:${v}`), decrypt: jest.fn() };
+      const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+      const service = new NotionOauthService(
+        drizzleMock as never,
+        configServiceMock as never,
+        tokenEncryptionMock as never,
+        notificationsMock as never,
+      );
+
+      await (service as unknown as { saveConnection: (userId: string, tokens: unknown) => Promise<void> })
+        .saveConnection('user_1', { access_token: 'token', bot_id: 'bot_1' });
+
+      expect(notificationsMock.notifyConnected).not.toHaveBeenCalled();
+    });
+
+    it('fires a disconnected notification on disconnect', async () => {
+      const drizzleMock = {
+        db: { delete: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })) },
+      };
+      const tokenEncryptionMock = { encrypt: jest.fn(), decrypt: jest.fn() };
+      const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+      const service = new NotionOauthService(
+        drizzleMock as never,
+        configServiceMock as never,
+        tokenEncryptionMock as never,
+        notificationsMock as never,
+      );
+
+      await service.disconnect('user_1');
+
+      expect(notificationsMock.notifyDisconnected).toHaveBeenCalledWith('user_1', 'notion');
     });
   });
 });

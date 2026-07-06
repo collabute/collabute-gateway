@@ -5,6 +5,7 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { notionConnections, notionOAuthStates } from '@/database/schema';
+import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
 import type { NotionStatus } from './notion.types';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -30,6 +31,7 @@ export class NotionOauthService {
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
     private readonly tokenEncryption: TokenEncryptionService,
+    private readonly integrationNotifications: IntegrationNotificationService,
   ) {
     this.clientId = this.config.get('NOTION_CLIENT_ID') ?? '';
     this.clientSecret = this.config.get('NOTION_CLIENT_SECRET') ?? '';
@@ -145,6 +147,7 @@ export class NotionOauthService {
   /** Notion has no token revocation endpoint; deleting the row is disconnect. */
   async disconnect(userId: string): Promise<void> {
     await this.drizzle.db.delete(notionConnections).where(eq(notionConnections.userId, userId));
+    this.integrationNotifications.notifyDisconnected(userId, 'notion');
     this.logger.log(`Disconnected Notion for user ${userId}`);
   }
 
@@ -196,6 +199,12 @@ export class NotionOauthService {
   }
 
   private async saveConnection(userId: string, tokens: NotionTokenResponse): Promise<void> {
+    const [existing] = await this.drizzle.db
+      .select({ userId: notionConnections.userId })
+      .from(notionConnections)
+      .where(eq(notionConnections.userId, userId))
+      .limit(1);
+
     const encryptedToken = this.tokenEncryption.encrypt(tokens.access_token);
     const values = {
       accessToken: encryptedToken,
@@ -212,6 +221,10 @@ export class NotionOauthService {
         target: notionConnections.userId,
         set: values,
       });
+
+    if (!existing) {
+      this.integrationNotifications.notifyConnected(userId, 'notion');
+    }
   }
 
   private get redirectUri(): string {
