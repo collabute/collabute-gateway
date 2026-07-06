@@ -58,6 +58,9 @@ export const createNotificationSchema = z.object({
     'SYNC_COMPLETED',
     'MEETING_STARTING_SOON',
     'ACTION_ITEM_DETECTED',
+    'TASK_COMMENTED',
+    'TASK_DUE_SOON',
+    'TASK_OVERDUE',
   ]),
   category: z
     .enum(['MEETING_SUMMARY', 'TICKET_UPDATE', 'BLOCKER_ALERT'])
