@@ -8,11 +8,14 @@ import { emailLog, users, type UserNotificationType } from '@/database/schema';
 import { signPreferenceToken } from './preference-token';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
 import { DigestEmail } from './templates/digest-email';
+import type { TransactionalEmailKind } from './transactional-templates.registry';
+import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
 export interface EmailSendEventData {
-  kind: 'notification' | 'digest';
+  kind: 'notification' | 'digest' | 'transactional';
+  transactionalKind?: TransactionalEmailKind;
   dedupeKey: string;
   userId: string;
   organizationId?: string;
@@ -112,6 +115,16 @@ export class EmailSenderWorker {
         subject: data.title,
         react: DigestEmail({ heading: data.title, items: data.items ?? [], preferenceUrl }),
       };
+    }
+
+    if (data.kind === 'transactional') {
+      const transactionalTemplate = data.transactionalKind
+        ? TRANSACTIONAL_TEMPLATES[data.transactionalKind]
+        : undefined;
+      if (!transactionalTemplate) {
+        throw new Error(`No transactional email template registered for ${data.transactionalKind}`);
+      }
+      return transactionalTemplate(data, preferenceUrl);
     }
 
     const template = data.notificationType ? EMAIL_TEMPLATES[data.notificationType] : undefined;

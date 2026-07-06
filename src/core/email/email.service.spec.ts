@@ -89,3 +89,40 @@ describe('EmailService', () => {
     });
   });
 });
+
+describe('EmailService.sendTransactional', () => {
+  let service: EmailService;
+  let sendMock: jest.Mock;
+
+  beforeEach(async () => {
+    sendMock = jest.fn().mockResolvedValue(undefined);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [EmailService, { provide: InngestService, useValue: { send: sendMock } }],
+    }).compile();
+
+    service = module.get(EmailService);
+  });
+
+  it('emits a notification/email.send event with kind transactional', async () => {
+    await service.sendTransactional({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      transactionalKind: 'ROLE_CHANGED',
+      dedupeKey: 'transactional:role-changed:member_1:12345',
+      title: 'Your role was changed to admin',
+      description: 'Your role in this organization has been updated to admin.',
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        kind: 'transactional',
+        transactionalKind: 'ROLE_CHANGED',
+        dedupeKey: 'transactional:role-changed:member_1:12345',
+        userId: 'user_1',
+        title: 'Your role was changed to admin',
+      }),
+    });
+  });
+});

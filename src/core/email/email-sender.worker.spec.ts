@@ -6,6 +6,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { emailLog } from '@/database/schema';
 import { EmailSenderWorker } from './email-sender.worker';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
+import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 
 const sendMock = jest.fn();
 jest.mock('resend', () => ({
@@ -185,5 +186,95 @@ describe('EmailSenderWorker', () => {
       expect.objectContaining({ status: 'FAILED', error: 'exhausted retries' }),
     );
     expect(whereMock).toHaveBeenCalledWith(eq(emailLog.dedupeKey, dedupeKey));
+  });
+});
+
+describe('EmailSenderWorker — transactional emails', () => {
+  let worker: EmailSenderWorker;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    sendMock.mockResolvedValue({ data: { id: 'resend_msg_1' }, error: null });
+
+    const usersRow = { email: 'user@example.com', name: 'Test User' };
+    const db = {
+      insert: jest.fn().mockReturnValue({
+        values: jest.fn().mockReturnValue({ returning: jest.fn().mockResolvedValue([{ id: 'log_1' }]) }),
+      }),
+      update: jest.fn().mockReturnValue({ set: jest.fn().mockReturnValue({ where: jest.fn() }) }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([usersRow]) }),
+        }),
+      }),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'RESEND_API_KEY') return 're_test';
+              if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
+              if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
+              return undefined;
+            }),
+          },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+
+    worker = module.get(EmailSenderWorker);
+  });
+
+  it('renders a transactional template and sends via Resend', async () => {
+    // TRANSACTIONAL_TEMPLATES is empty at this point in the plan (Task 2 registers
+    // ROLE_CHANGED); temporarily register a stub here to exercise the wiring, the
+    // same pattern used above for EMAIL_TEMPLATES.TRANSCRIPT_READY.
+    const originalTemplate = TRANSACTIONAL_TEMPLATES.ROLE_CHANGED;
+    TRANSACTIONAL_TEMPLATES.ROLE_CHANGED = (data) => ({
+      subject: data.title,
+      react: null as unknown as ReactElement,
+    });
+
+    try {
+      await worker.renderAndSend(
+        {
+          kind: 'transactional',
+          dedupeKey: 'transactional:role-changed:member_1:12345',
+          userId: 'user_1',
+          organizationId: 'org_1',
+          transactionalKind: 'ROLE_CHANGED',
+          title: 'Your role was changed to admin',
+          description: 'Your role in this organization has been updated to admin.',
+        },
+        'log_1',
+      );
+
+      expect(sendMock).toHaveBeenCalledWith(
+        expect.objectContaining({ subject: expect.stringContaining('admin') }),
+      );
+    } finally {
+      TRANSACTIONAL_TEMPLATES.ROLE_CHANGED = originalTemplate;
+    }
+  });
+
+  it('throws when no transactional template is registered for the given kind (a real bug, not a silent skip)', async () => {
+    await expect(
+      worker.renderAndSend(
+        {
+          kind: 'transactional',
+          dedupeKey: 'transactional:unregistered:1',
+          userId: 'user_1',
+          transactionalKind: 'PAYMENT_FAILED', // deliberately not yet registered at this point in the plan
+          title: 'Test',
+        },
+        'log_1',
+      ),
+    ).rejects.toThrow('No transactional email template registered for PAYMENT_FAILED');
   });
 });
