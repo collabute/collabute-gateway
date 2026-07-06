@@ -22,13 +22,15 @@ describe('MicrosoftOAuthService', () => {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
     };
+    const notifications = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
       drizzle as never,
       config as never,
       tokenEncryption as never,
+      notifications as never,
     );
 
-    return { service, db };
+    return { service, db, notifications };
   };
 
   afterEach(() => {
@@ -98,5 +100,100 @@ describe('MicrosoftOAuthService', () => {
       'collabute://integrations/outlook/complete?provider=microsoft&status=error&error=calendar_not_accessible',
     );
     expect(saveTokensSpy).not.toHaveBeenCalled();
+  });
+
+  it('fires a connected notification only when inserting a brand-new connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([]) })),
+          })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'offline_access User.Read Calendars.ReadWrite',
+    });
+
+    expect(notificationsMock.notifyConnected).toHaveBeenCalledWith('user_1', 'microsoft');
+  });
+
+  it('does not fire a connected notification when updating an existing connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([{ id: 'row_1' }]) })),
+          })),
+        })),
+        update: jest.fn(() => ({ set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })) })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'offline_access User.Read Calendars.ReadWrite',
+    });
+
+    expect(notificationsMock.notifyConnected).not.toHaveBeenCalled();
+  });
+
+  it('fires a disconnected notification on disconnect', async () => {
+    const drizzleMock = {
+      db: {
+        delete: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+    jest.spyOn(service as any, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
+
+    await service.disconnect('user_1');
+
+    expect(notificationsMock.notifyDisconnected).toHaveBeenCalledWith('user_1', 'microsoft');
   });
 });

@@ -10,6 +10,7 @@ import {
   microsoftOAuthTokens,
   type MicrosoftOAuthToken,
 } from '@/database/schema';
+import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_COMPLETION_URI = 'collabute://integrations/outlook/complete';
@@ -57,6 +58,7 @@ export class MicrosoftOAuthService {
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
     private readonly tokenEncryption: TokenEncryptionService,
+    private readonly integrationNotifications: IntegrationNotificationService,
   ) {
     this.clientId = this.config.get('MICROSOFT_CLIENT_ID') ?? '';
     this.clientSecret = this.config.get('MICROSOFT_CLIENT_SECRET') ?? '';
@@ -237,6 +239,8 @@ export class MicrosoftOAuthService {
       scopes: tokens.scope,
       email,
     });
+
+    this.integrationNotifications.notifyConnected(userId, 'microsoft');
   }
 
   async getAccessToken(userId: string): Promise<string | null> {
@@ -342,6 +346,7 @@ export class MicrosoftOAuthService {
       .where(eq(microsoftOAuthTokens.userId, userId));
 
     void this.cleanupMeetingServiceData(userId);
+    this.integrationNotifications.notifyDisconnected(userId, 'microsoft');
     this.logger.log(`Disconnected Microsoft account for user ${userId}`);
   }
 
