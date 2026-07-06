@@ -97,6 +97,8 @@ export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
   'MEETING_COMPLETED',
   'TRANSCRIPT_READY',
   'SYNC_COMPLETED',
+  'MEETING_STARTING_SOON',
+  'ACTION_ITEM_DETECTED',
 ]);
 
 export const NOTIFICATION_CATEGORIES = [
