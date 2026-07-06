@@ -5,10 +5,13 @@ import { loadEnv } from '@/core/config/env';
 import { AppModule } from '@/app.module';
 import { MorningBriefingService } from '@/intelligence/insight-engine/services/morning-briefing.service';
 import { ProactiveDeckService } from '@/intelligence/insight-engine/services/proactive-deck.service';
+import { GoogleOAuthService } from '@/integrations/google-oauth/google-oauth.service';
+import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
+import { shouldRunOAuthHealthCheck } from './oauth-health-check-window';
 
 loadEnv();
 
-type CronTaskName = 'proactive-decks' | 'daily-briefings';
+type CronTaskName = 'proactive-decks' | 'daily-briefings' | 'oauth-health-check';
 type SupportedCronTaskName = CronTaskName | 'morning-briefings';
 
 const DEFAULT_TASKS: CronTaskName[] = ['proactive-decks', 'daily-briefings'];
@@ -16,7 +19,10 @@ const SUPPORTED_TASKS = new Set<SupportedCronTaskName>([
   'proactive-decks',
   'daily-briefings',
   'morning-briefings',
+  'oauth-health-check',
 ]);
+
+const OAUTH_HEALTH_CHECK_INTERVAL_HOURS = 6;
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -79,6 +85,34 @@ async function main() {
       });
 
       logger.log(`Daily briefing prewarm complete: ${JSON.stringify(result)}`);
+    }
+
+    if (tasks.includes('oauth-health-check')) {
+      const now = new Date();
+      if (shouldRunOAuthHealthCheck(now, OAUTH_HEALTH_CHECK_INTERVAL_HOURS)) {
+        const googleOAuth = app.get(GoogleOAuthService);
+        const microsoftOAuth = app.get(MicrosoftOAuthService);
+
+        const googleUserIds = await googleOAuth.listConnectedUserIds();
+        for (const userId of googleUserIds) {
+          await googleOAuth.getAccessToken(userId).catch((error) => {
+            logger.warn(`Google OAuth health check failed for user ${userId}: ${String(error)}`);
+          });
+        }
+
+        const microsoftUserIds = await microsoftOAuth.listConnectedUserIds();
+        for (const userId of microsoftUserIds) {
+          await microsoftOAuth.getAccessToken(userId).catch((error) => {
+            logger.warn(`Microsoft OAuth health check failed for user ${userId}: ${String(error)}`);
+          });
+        }
+
+        logger.log(
+          `OAuth health check complete: checked ${googleUserIds.length} Google, ${microsoftUserIds.length} Microsoft connections`,
+        );
+      } else {
+        logger.log('Skipping oauth-health-check: outside this run\'s time window');
+      }
     }
   } finally {
     await app.close();

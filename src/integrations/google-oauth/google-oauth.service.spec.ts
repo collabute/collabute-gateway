@@ -307,4 +307,20 @@ describe('GoogleOAuthService', () => {
 
     expect(notificationsMock.notifyDisconnected).toHaveBeenCalledWith('user_1', 'google');
   });
+
+  it('lists all connected user ids', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn().mockResolvedValue([{ userId: 'user_1' }, { userId: 'user_2' }]),
+        })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(drizzleMock as never, configMock as never, notificationsMock as never);
+
+    const result = await service.listConnectedUserIds();
+
+    expect(result).toEqual(['user_1', 'user_2']);
+  });
 });

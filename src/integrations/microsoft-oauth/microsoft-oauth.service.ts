@@ -379,6 +379,15 @@ export class MicrosoftOAuthService {
     }
   }
 
+  /** All userIds with a stored Microsoft connection, for the proactive health-check cron. */
+  async listConnectedUserIds(): Promise<string[]> {
+    const rows = await this.drizzle.db
+      .select({ userId: microsoftOAuthTokens.userId })
+      .from(microsoftOAuthTokens);
+
+    return rows.map((row) => row.userId);
+  }
+
   async getTokenRecord(userId: string): Promise<MicrosoftOAuthToken | null> {
     const [record] = await this.drizzle.db
       .select()

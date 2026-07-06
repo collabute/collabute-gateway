@@ -464,6 +464,15 @@ export class GoogleOAuthService {
     }
   }
 
+  /** All userIds with a stored Google connection, for the proactive health-check cron. */
+  async listConnectedUserIds(): Promise<string[]> {
+    const rows = await this.drizzle.db
+      .select({ userId: googleOAuthTokens.userId })
+      .from(googleOAuthTokens);
+
+    return rows.map((row) => row.userId);
+  }
+
   /**
    * Get stored token record (for status checks)
    */
