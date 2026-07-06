@@ -2,15 +2,19 @@ import { render } from '@react-email/render';
 import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 
 describe('TRANSACTIONAL_TEMPLATES', () => {
-  it('is populated incrementally by later tasks (ROLE_CHANGED and MEMBER_REMOVED in Task 2, SUBSCRIPTION_CHANGED/PAYMENT_FAILED/TRIAL_ENDING in Task 3)', () => {
-    expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual(['MEMBER_REMOVED', 'ROLE_CHANGED']);
+  it('is populated incrementally by later tasks (ROLE_CHANGED/MEMBER_REMOVED in Task 2, SUBSCRIPTION_CHANGED in Task 3; PAYMENT_FAILED/TRIAL_ENDING still pending)', () => {
+    expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
+      'MEMBER_REMOVED',
+      'ROLE_CHANGED',
+      'SUBSCRIPTION_CHANGED',
+    ]);
   });
 
   it('is a sparse (Partial) registry, not requiring all TransactionalEmailKind values up front', () => {
     // Only a subset of TransactionalEmailKind values are registered so far
-    // (SUBSCRIPTION_CHANGED/PAYMENT_FAILED/TRIAL_ENDING land in Task 3); the
-    // type allows any subset of keys to be present. This test documents that
-    // constraint at the value level.
+    // (PAYMENT_FAILED/TRIAL_ENDING still pending); the type allows any subset
+    // of keys to be present. This test documents that constraint at the
+    // value level.
     const keys = Object.keys(TRANSACTIONAL_TEMPLATES);
     expect(keys.length).toBeLessThan(5);
   });
@@ -57,5 +61,27 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(subject).toContain('Acme Corp');
     const html = await render(react);
     expect(html).toContain('no longer have access');
+  });
+
+  it('has a SUBSCRIPTION_CHANGED template that renders the given title/description', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.SUBSCRIPTION_CHANGED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:subscription-changed:sub_1:created',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'SUBSCRIPTION_CHANGED',
+        title: 'Your subscription is now active',
+        description: 'Thanks for subscribing to Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('subscription is now active');
+    const html = await render(react);
+    expect(html).toContain('Thanks for subscribing to Collabute.');
   });
 });

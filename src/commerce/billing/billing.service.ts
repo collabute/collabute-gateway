@@ -12,9 +12,10 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
-import { invitation, member, organizationBilling, type OrganizationBilling } from '@/database/schema';
+import { invitation, member, organizationBilling, user, type OrganizationBilling } from '@/database/schema';
 import { isPaidStatus } from './billing-status';
 import { EntitlementCacheService } from './entitlement-cache.service';
+import { EmailService } from '@/core/email/email.service';
 import {
   compareBillingTiers,
   createCheckoutSchema,
@@ -51,6 +52,7 @@ export class BillingService {
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
     private readonly entitlementCache: EntitlementCacheService,
+    private readonly emailService: EmailService,
   ) {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
@@ -304,25 +306,56 @@ export class BillingService {
     }
 
     const subscription = await this.getStripe().subscriptions.retrieve(subscriptionId);
-    await this.syncBillingFromSubscriptionEvent(subscription, metadataOrganizationId, customerId);
+    const organizationId = await this.syncBillingFromSubscriptionEvent(
+      subscription,
+      metadataOrganizationId,
+      customerId,
+    );
+    if (!organizationId) {
+      return;
+    }
+
+    await this.sendSubscriptionChangedEmail(organizationId, {
+      dedupeKey: `transactional:subscription-changed:${session.id}:checkout-completed`,
+      title: 'Your subscription is now active',
+      description: 'Thanks for subscribing to Collabute.',
+    });
   }
 
   async handleSubscriptionCreated(subscription: Stripe.Subscription): Promise<void> {
     const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
-    await this.syncBillingFromSubscriptionEvent(
+    const organizationId = await this.syncBillingFromSubscriptionEvent(
       subscription,
       subscription.metadata?.organizationId,
       customerId,
     );
+    if (!organizationId) {
+      return;
+    }
+
+    await this.sendSubscriptionChangedEmail(organizationId, {
+      dedupeKey: `transactional:subscription-changed:${subscription.id}:created`,
+      title: 'Your subscription is now active',
+      description: 'Thanks for subscribing to Collabute.',
+    });
   }
 
   async handleSubscriptionUpdated(subscription: Stripe.Subscription): Promise<void> {
     const customerId = typeof subscription.customer === 'string' ? subscription.customer : null;
-    await this.syncBillingFromSubscriptionEvent(
+    const organizationId = await this.syncBillingFromSubscriptionEvent(
       subscription,
       subscription.metadata?.organizationId,
       customerId,
     );
+    if (!organizationId) {
+      return;
+    }
+
+    await this.sendSubscriptionChangedEmail(organizationId, {
+      dedupeKey: `transactional:subscription-changed:${subscription.id}:updated`,
+      title: 'Your subscription was updated',
+      description: 'Your Collabute subscription plan has changed.',
+    });
   }
 
   async handleSubscriptionDeleted(subscription: Stripe.Subscription): Promise<void> {
@@ -358,6 +391,12 @@ export class BillingService {
     });
 
     this.logger.log(`Subscription canceled for org ${resolvedOrganizationId}`);
+
+    await this.sendSubscriptionChangedEmail(resolvedOrganizationId, {
+      dedupeKey: `transactional:subscription-changed:${subscription.id}:deleted`,
+      title: 'Your subscription was canceled',
+      description: 'Your Collabute subscription has been canceled.',
+    });
   }
 
   async applyDueBillingMaintenance(): Promise<void> {
@@ -380,11 +419,16 @@ export class BillingService {
     }
   }
 
+  /**
+   * Returns the resolved organizationId on success (so callers can fire
+   * follow-up side effects like notification emails without re-resolving
+   * it), or null if the event couldn't be tied to an organization.
+   */
   private async syncBillingFromSubscriptionEvent(
     subscription: Stripe.Subscription,
     metadataOrganizationId?: string | null,
     customerId?: string | null,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const resolvedOrganizationId = await this.resolveOrganizationId({
       metadataOrganizationId,
       subscriptionId: subscription.id,
@@ -396,7 +440,7 @@ export class BillingService {
         metadataOrganizationId,
         customerId,
       });
-      return;
+      return null;
     }
 
     const existingBilling = await this.getBillingRow(resolvedOrganizationId);
@@ -417,6 +461,52 @@ export class BillingService {
     this.logger.log(
       `Billing synced for org ${resolvedOrganizationId}: ${syncedSubscription.status}`,
     );
+
+    return resolvedOrganizationId;
+  }
+
+  /**
+   * Fire-and-forget SUBSCRIPTION_CHANGED notification for the org owner.
+   * A send failure must never fail the billing webhook handler itself.
+   */
+  private async sendSubscriptionChangedEmail(
+    organizationId: string,
+    copy: { dedupeKey: string; title: string; description: string },
+  ): Promise<void> {
+    const owner = await this.findOrganizationOwner(organizationId);
+    if (!owner) {
+      return;
+    }
+
+    void this.emailService
+      .sendTransactional({
+        userId: owner.userId,
+        organizationId,
+        transactionalKind: 'SUBSCRIPTION_CHANGED',
+        dedupeKey: copy.dedupeKey,
+        title: copy.title,
+        description: copy.description,
+      })
+      .catch((err) => {
+        this.logger.error(`Subscription email failed for org ${organizationId}: ${(err as Error).message}`);
+      });
+  }
+
+  /**
+   * Only selects userId: that's the sole field sendSubscriptionChangedEmail
+   * passes to EmailService.sendTransactional — the recipient's actual email
+   * is resolved independently, later, by EmailSenderWorker.resolveRecipient
+   * (same rationale as Task 2's member/team-service queries).
+   */
+  private async findOrganizationOwner(organizationId: string): Promise<{ userId: string } | null> {
+    const [owner] = await this.drizzle.db
+      .select({ userId: member.userId })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(and(eq(member.organizationId, organizationId), eq(member.role, 'owner')))
+      .limit(1);
+
+    return owner ?? null;
   }
 
   private async maybeMigrateLegacySubscriptionAtRenewal(

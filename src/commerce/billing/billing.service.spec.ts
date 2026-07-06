@@ -1,8 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import type Stripe from 'stripe';
 import { BillingService } from './billing.service';
 import { EntitlementCacheService } from './entitlement-cache.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
+import { EmailService } from '@/core/email/email.service';
 
 jest.mock('@workos-inc/node', () => ({
   WorkOS: jest.fn().mockImplementation(() => ({})),
@@ -73,9 +75,14 @@ describe('BillingService — Stripe off the request path', () => {
     clear: jest.fn(),
   };
 
+  const emailServiceMock = {
+    sendTransactional: jest.fn().mockResolvedValue(undefined),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     selectResult.rows = [paidButFreeRow];
+    emailServiceMock.sendTransactional.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -83,6 +90,7 @@ describe('BillingService — Stripe off the request path', () => {
         { provide: DrizzleService, useValue: drizzleServiceMock },
         { provide: ConfigService, useValue: configServiceMock },
         { provide: EntitlementCacheService, useValue: entitlementCacheMock },
+        { provide: EmailService, useValue: emailServiceMock },
       ],
     }).compile();
 
@@ -144,5 +152,288 @@ describe('BillingService — Stripe off the request path', () => {
     await service.reconcileAllStaleRows();
 
     expect(subscriptionsRetrieve).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('BillingService — subscription lifecycle emails', () => {
+  let service: BillingService;
+
+  // Minimal chainable query-builder mocks (mirrors team.service.spec.ts):
+  // each helper builds a *fresh* object so a test can queue up distinct
+  // results (via selectMock.mockReturnValueOnce) for each select() call the
+  // service makes, in call order.
+  function selectWithLimit(rows: unknown[]) {
+    const builder: Record<string, jest.Mock> = {};
+    builder.from = jest.fn(() => builder);
+    builder.innerJoin = jest.fn(() => builder);
+    builder.where = jest.fn(() => builder);
+    builder.limit = jest.fn(() => Promise.resolve(rows));
+    return builder;
+  }
+
+  function selectWithoutLimit(rows: unknown[]) {
+    const builder: Record<string, jest.Mock> = {};
+    builder.from = jest.fn(() => builder);
+    builder.where = jest.fn(() => Promise.resolve(rows));
+    return builder;
+  }
+
+  const selectMock = jest.fn();
+  const insertValuesMock = jest.fn(() => ({
+    onConflictDoUpdate: jest.fn().mockResolvedValue(undefined),
+  }));
+  const insertMock = jest.fn(() => ({ values: insertValuesMock }));
+
+  const drizzleServiceMock = {
+    db: {
+      select: selectMock,
+      insert: insertMock,
+    },
+  };
+
+  const configServiceMock = {
+    get: jest.fn((key: string) => {
+      if (key === 'STRIPE_SECRET_KEY') return 'sk_test_123';
+      if (key === 'WORKOS_API_KEY') return 'wk_test_123';
+      return undefined;
+    }),
+  };
+
+  const entitlementCacheMock = {
+    invalidate: jest.fn(),
+    getOrCompute: jest.fn(),
+    clear: jest.fn(),
+  };
+
+  const emailServiceMock = {
+    sendTransactional: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const ownerRow = { userId: 'owner-user' };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    emailServiceMock.sendTransactional.mockResolvedValue(undefined);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        BillingService,
+        { provide: DrizzleService, useValue: drizzleServiceMock },
+        { provide: ConfigService, useValue: configServiceMock },
+        { provide: EntitlementCacheService, useValue: entitlementCacheMock },
+        { provide: EmailService, useValue: emailServiceMock },
+      ],
+    }).compile();
+
+    service = module.get<BillingService>(BillingService);
+  });
+
+  describe('findOrganizationOwner', () => {
+    it('queries member joined to user, filtered on organizationId + role = owner', async () => {
+      selectMock.mockReturnValueOnce(selectWithLimit([ownerRow]));
+
+      const owner = await (
+        service as unknown as { findOrganizationOwner(id: string): Promise<{ userId: string } | null> }
+      ).findOrganizationOwner('org_1');
+
+      expect(owner).toEqual({ userId: 'owner-user' });
+      expect(selectMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns null (not throwing) when no owner row exists', async () => {
+      selectMock.mockReturnValueOnce(selectWithLimit([]));
+
+      const owner = await (
+        service as unknown as { findOrganizationOwner(id: string): Promise<{ userId: string } | null> }
+      ).findOrganizationOwner('org_1');
+
+      expect(owner).toBeNull();
+    });
+  });
+
+  /**
+   * A subscription with metadata.organizationId + metadata.targetTier/
+   * billingInterval set, and status 'active', takes the shortest path
+   * through syncBillingFromSubscriptionEvent: resolveOrganizationId short-
+   * circuits on metadataOrganizationId (no DB call), and
+   * maybeMigrateLegacySubscriptionAtRenewal short-circuits via
+   * getPlanForSubscription's metadata fallback (no Stripe call). That
+   * leaves exactly 4 select() calls before the owner lookup:
+   *   1. getBillingRow (existingBilling)            -> selectWithLimit([])
+   *   2. getReservedTeamCounts: member count         -> selectWithoutLimit
+   *   3. getReservedTeamCounts: invitation count      -> selectWithoutLimit
+   *   4. getBillingRow (syncPendingTierChangeFromTeamSize) -> selectWithLimit([]) -> null -> early return
+   *   5. findOrganizationOwner (member/user join)     -> selectWithLimit([ownerRow])
+   */
+  function queueSyncBillingSelects() {
+    selectMock
+      .mockReturnValueOnce(selectWithLimit([]))
+      .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+      .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+      .mockReturnValueOnce(selectWithLimit([]))
+      .mockReturnValueOnce(selectWithLimit([ownerRow]));
+  }
+
+  function buildSubscription(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      id: 'sub_1',
+      status: 'active',
+      customer: 'cus_1',
+      items: { data: [] },
+      metadata: {
+        organizationId: 'org_1',
+        targetTier: 'small_teams',
+        billingInterval: 'monthly',
+      },
+      ...overrides,
+    } as unknown as Stripe.Subscription;
+  }
+
+  describe('handleCheckoutCompleted', () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by session id with a checkout-completed suffix', async () => {
+      const subscription = buildSubscription({ id: 'sub_checkout' });
+      subscriptionsRetrieve.mockResolvedValueOnce(subscription);
+      queueSyncBillingSelects();
+
+      const session = {
+        id: 'cs_123',
+        metadata: { organizationId: 'org_1' },
+        subscription: 'sub_checkout',
+        customer: 'cus_1',
+      } as unknown as Stripe.Checkout.Session;
+
+      await service.handleCheckoutCompleted(session);
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.userId).toBe('owner-user');
+      expect(call.organizationId).toBe('org_1');
+      expect(call.transactionalKind).toBe('SUBSCRIPTION_CHANGED');
+      expect(call.dedupeKey).toBe('transactional:subscription-changed:cs_123:checkout-completed');
+      expect(call.title).toContain('subscription is now active');
+    });
+
+    it('does not send an email when the org has no owner', async () => {
+      const subscription = buildSubscription({ id: 'sub_checkout' });
+      subscriptionsRetrieve.mockResolvedValueOnce(subscription);
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([]))
+        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+        .mockReturnValueOnce(selectWithLimit([]))
+        .mockReturnValueOnce(selectWithLimit([])); // no owner row
+
+      const session = {
+        id: 'cs_123',
+        metadata: { organizationId: 'org_1' },
+        subscription: 'sub_checkout',
+        customer: 'cus_1',
+      } as unknown as Stripe.Checkout.Session;
+
+      await expect(service.handleCheckoutCompleted(session)).resolves.toBeUndefined();
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('handleSubscriptionCreated', () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id with a created suffix', async () => {
+      const subscription = buildSubscription({ id: 'sub_new' });
+      queueSyncBillingSelects();
+
+      await service.handleSubscriptionCreated(subscription);
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.userId).toBe('owner-user');
+      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_new:created');
+      expect(call.title).toBe('Your subscription is now active');
+    });
+  });
+
+  describe('handleSubscriptionUpdated', () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id with an updated suffix', async () => {
+      const subscription = buildSubscription({ id: 'sub_upd' });
+      queueSyncBillingSelects();
+
+      await service.handleSubscriptionUpdated(subscription);
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.userId).toBe('owner-user');
+      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_upd:updated');
+      expect(call.title).toContain('updated');
+    });
+  });
+
+  describe('handleSubscriptionDeleted', () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id with a deleted suffix', async () => {
+      const subscription = buildSubscription({
+        id: 'sub_del',
+        status: 'canceled',
+        metadata: { organizationId: 'org_1' },
+      });
+
+      // handleSubscriptionDeleted's own select sequence: getBillingBySubscriptionId,
+      // then (metadataOrganizationId present, so resolveOrganizationId is DB-free),
+      // then the owner lookup.
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([]))
+        .mockReturnValueOnce(selectWithLimit([ownerRow]));
+
+      await service.handleSubscriptionDeleted(subscription);
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.userId).toBe('owner-user');
+      expect(call.organizationId).toBe('org_1');
+      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_del:deleted');
+      expect(call.title).toContain('canceled');
+    });
+
+    it('does not send an email (but still cancels billing) when the org has no owner', async () => {
+      const subscription = buildSubscription({
+        id: 'sub_del2',
+        status: 'canceled',
+        metadata: { organizationId: 'org_1' },
+      });
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([]))
+        .mockReturnValueOnce(selectWithLimit([])); // no owner row
+
+      await expect(service.handleSubscriptionDeleted(subscription)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+      expect(insertMock).toHaveBeenCalled();
+    });
+  });
+
+  it('gives each lifecycle event a distinct dedupeKey suffix for the same subscription id', async () => {
+    const sharedSubscriptionId = 'sub_shared';
+
+    queueSyncBillingSelects();
+    await service.handleSubscriptionCreated(buildSubscription({ id: sharedSubscriptionId }));
+
+    queueSyncBillingSelects();
+    await service.handleSubscriptionUpdated(buildSubscription({ id: sharedSubscriptionId }));
+
+    selectMock
+      .mockReturnValueOnce(selectWithLimit([]))
+      .mockReturnValueOnce(selectWithLimit([ownerRow]));
+    await service.handleSubscriptionDeleted(
+      buildSubscription({
+        id: sharedSubscriptionId,
+        status: 'canceled',
+        metadata: { organizationId: 'org_1' },
+      }),
+    );
+
+    const dedupeKeys = emailServiceMock.sendTransactional.mock.calls.map((call) => call[0].dedupeKey);
+    expect(dedupeKeys).toEqual([
+      `transactional:subscription-changed:${sharedSubscriptionId}:created`,
+      `transactional:subscription-changed:${sharedSubscriptionId}:updated`,
+      `transactional:subscription-changed:${sharedSubscriptionId}:deleted`,
+    ]);
+    expect(new Set(dedupeKeys).size).toBe(3);
   });
 });
