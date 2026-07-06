@@ -62,9 +62,8 @@ describe('EmailService', () => {
     await service.sendForNotification({
       userId: 'user_1',
       organizationId: 'org_1',
-      type: 'TASK_UPDATED',
-      category: 'TICKET_UPDATE',
-      title: 'Task moved',
+      type: 'SYNC_COMPLETED',
+      title: 'Sync finished',
     });
 
     expect(sendMock).not.toHaveBeenCalled();
