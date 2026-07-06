@@ -173,4 +173,48 @@ describe('EMAIL_TEMPLATES registry', () => {
       expect(subject).toBe(title);
     }
   });
+
+  it('has an INTEGRATION_CONNECTED template that renders the connected integration name', async () => {
+    const template = EMAIL_TEMPLATES.INTEGRATION_CONNECTED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'INTEGRATION_CONNECTED',
+        category: 'INTEGRATIONS',
+        title: 'Google Calendar connected',
+        description: 'Your Google account is now connected to Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Google Calendar connected');
+    const html = await render(react);
+    expect(html).toContain('Google Calendar connected');
+    expect(html).toContain('Your Google account is now connected to Collabute.');
+  });
+
+  it('has an INTEGRATION_DISCONNECTED template that renders the disconnected integration name', async () => {
+    const template = EMAIL_TEMPLATES.INTEGRATION_DISCONNECTED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'INTEGRATION_DISCONNECTED',
+        category: 'INTEGRATIONS',
+        title: 'Notion disconnected',
+        description: 'Your Notion account was disconnected from Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Notion disconnected');
+    const html = await render(react);
+    expect(html).toContain('Notion disconnected');
+    expect(html).toContain('Your Notion account was disconnected from Collabute.');
+  });
 });

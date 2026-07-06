@@ -5,6 +5,7 @@ import { MeetingCompletedEmail } from './templates/meeting-completed';
 import { MeetingStartingSoonEmail } from './templates/meeting-starting-soon';
 import { ActionItemDetectedEmail } from './templates/action-item-detected';
 import { TaskUpdateEmail } from './templates/task-update';
+import { IntegrationEmail } from './templates/integration-email';
 
 export interface NotificationEmailInput {
   userId: string;
@@ -119,6 +120,24 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
   TASK_OVERDUE: (input, preferenceUrl) => ({
     subject: input.title,
     react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  INTEGRATION_CONNECTED: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: IntegrationEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  INTEGRATION_DISCONNECTED: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: IntegrationEmail({
       heading: input.title,
       description: input.description,
       actionUrl: input.actionUrl,
