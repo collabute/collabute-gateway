@@ -1,0 +1,210 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { TeamService } from './team.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { ConfigService } from '@/core/config/config.service';
+import { BillingService } from '@/commerce/billing/billing.service';
+import { EmailService } from '@/core/email/email.service';
+
+// Minimal chainable query-builder mocks. Each helper returns a *fresh* object
+// per select() call so a test can queue up distinct results (via
+// mockReturnValueOnce) for each call the service makes, in call order.
+function selectWithLimit(rows: unknown[]) {
+  const builder: Record<string, jest.Mock> = {};
+  builder.from = jest.fn(() => builder);
+  builder.innerJoin = jest.fn(() => builder);
+  builder.where = jest.fn(() => builder);
+  builder.limit = jest.fn(() => Promise.resolve(rows));
+  return builder;
+}
+
+function selectWithoutLimit(rows: unknown[]) {
+  const builder: Record<string, jest.Mock> = {};
+  builder.from = jest.fn(() => builder);
+  builder.innerJoin = jest.fn(() => builder);
+  builder.where = jest.fn(() => Promise.resolve(rows));
+  return builder;
+}
+
+describe('TeamService — role change & removal notifications', () => {
+  let service: TeamService;
+
+  const selectMock = jest.fn();
+  const insertValuesMock = jest.fn().mockResolvedValue(undefined);
+  const insertMock = jest.fn(() => ({ values: insertValuesMock }));
+  const updateWhereMock = jest.fn().mockResolvedValue(undefined);
+  const updateSetMock = jest.fn(() => ({ where: updateWhereMock }));
+  const updateMock = jest.fn(() => ({ set: updateSetMock }));
+  const deleteWhereMock = jest.fn().mockResolvedValue(undefined);
+  const deleteMock = jest.fn(() => ({ where: deleteWhereMock }));
+
+  const drizzleServiceMock = {
+    db: {
+      select: selectMock,
+      insert: insertMock,
+      update: updateMock,
+      delete: deleteMock,
+    },
+  };
+
+  const billingServiceMock = {
+    getStatus: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const emailServiceMock = {
+    sendTransactional: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const workosMock = {
+    userManagement: {
+      updateOrganizationMembership: jest.fn().mockResolvedValue(undefined),
+      deleteOrganizationMembership: jest.fn().mockResolvedValue(undefined),
+    },
+  };
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    billingServiceMock.getStatus.mockResolvedValue(undefined);
+    emailServiceMock.sendTransactional.mockResolvedValue(undefined);
+    workosMock.userManagement.updateOrganizationMembership.mockResolvedValue(undefined);
+    workosMock.userManagement.deleteOrganizationMembership.mockResolvedValue(undefined);
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TeamService,
+        { provide: DrizzleService, useValue: drizzleServiceMock },
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn(() => 'test-value') },
+        },
+        { provide: BillingService, useValue: billingServiceMock },
+        { provide: EmailService, useValue: emailServiceMock },
+      ],
+    }).compile();
+
+    service = module.get<TeamService>(TeamService);
+    (service as unknown as { workos: typeof workosMock }).workos = workosMock;
+  });
+
+  describe('updateMemberRole', () => {
+    it('sends a ROLE_CHANGED transactional email to the target member (not the actor)', async () => {
+      const targetMemberRow = {
+        id: 'member_1',
+        userId: 'target-user',
+        role: 'member',
+        organizationId: 'org_1',
+        email: 'target@example.com',
+        name: 'Target User',
+      };
+      const actorRow = { role: 'owner' };
+      const listMembersRows = [
+        {
+          id: 'member_1',
+          userId: 'target-user',
+          role: 'admin',
+          joinedAt: new Date(),
+          name: 'Target User',
+          email: 'target@example.com',
+          jobTitle: null,
+          image: null,
+        },
+      ];
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([targetMemberRow]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]))
+        .mockReturnValueOnce(selectWithoutLimit(listMembersRows));
+
+      await service.updateMemberRole('actor-user', 'org_1', 'member_1', 'admin');
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.transactionalKind).toBe('ROLE_CHANGED');
+      expect(call.userId).toBe('target-user');
+      expect(call.organizationId).toBe('org_1');
+      expect(call.dedupeKey).toMatch(/^transactional:role-changed:member_1:/);
+      expect(call.title).toContain('admin');
+    });
+
+    it('does not fail the role change when the email send rejects', async () => {
+      const targetMemberRow = {
+        id: 'member_1',
+        userId: 'target-user',
+        role: 'member',
+        organizationId: 'org_1',
+        email: 'target@example.com',
+        name: 'Target User',
+      };
+      const actorRow = { role: 'owner' };
+      const listMembersRows = [
+        {
+          id: 'member_1',
+          userId: 'target-user',
+          role: 'admin',
+          joinedAt: new Date(),
+          name: 'Target User',
+          email: 'target@example.com',
+          jobTitle: null,
+          image: null,
+        },
+      ];
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([targetMemberRow]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]))
+        .mockReturnValueOnce(selectWithoutLimit(listMembersRows));
+      emailServiceMock.sendTransactional.mockRejectedValueOnce(new Error('resend down'));
+
+      await expect(
+        service.updateMemberRole('actor-user', 'org_1', 'member_1', 'admin'),
+      ).resolves.toBeDefined();
+    });
+  });
+
+  describe('removeMember', () => {
+    it('sends a MEMBER_REMOVED transactional email to the target member (not the actor)', async () => {
+      const targetMemberRow = {
+        id: 'member_1',
+        userId: 'target-user',
+        role: 'member',
+        email: 'target@example.com',
+        name: 'Target User',
+      };
+      const actorRow = { role: 'owner' };
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([targetMemberRow]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]));
+
+      await service.removeMember('actor-user', 'org_1', 'member_1');
+
+      expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
+      const call = emailServiceMock.sendTransactional.mock.calls[0][0];
+      expect(call.transactionalKind).toBe('MEMBER_REMOVED');
+      expect(call.userId).toBe('target-user');
+      expect(call.organizationId).toBe('org_1');
+      expect(call.dedupeKey).toMatch(/^transactional:member-removed:member_1:/);
+    });
+
+    it('does not fail the removal when the email send rejects', async () => {
+      const targetMemberRow = {
+        id: 'member_1',
+        userId: 'target-user',
+        role: 'member',
+        email: 'target@example.com',
+        name: 'Target User',
+      };
+      const actorRow = { role: 'owner' };
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([targetMemberRow]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]));
+      emailServiceMock.sendTransactional.mockRejectedValueOnce(new Error('resend down'));
+
+      await expect(
+        service.removeMember('actor-user', 'org_1', 'member_1'),
+      ).resolves.toBeUndefined();
+
+      expect(deleteMock).toHaveBeenCalled();
+    });
+  });
+});
