@@ -102,12 +102,15 @@ export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
   'TASK_COMMENTED',
   'TASK_DUE_SOON',
   'TASK_OVERDUE',
+  'INTEGRATION_CONNECTED',
+  'INTEGRATION_DISCONNECTED',
 ]);
 
 export const NOTIFICATION_CATEGORIES = [
   'MEETING_SUMMARY',
   'TICKET_UPDATE',
   'BLOCKER_ALERT',
+  'INTEGRATIONS',
 ] as const;
 
 export const NOTIFICATION_DELIVERY_MODES = ['IMMEDIATE', 'BATCHED', 'OFF'] as const;
