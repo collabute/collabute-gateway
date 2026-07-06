@@ -4,6 +4,7 @@ import { TranscriptReadyEmail } from './templates/transcript-ready';
 import { MeetingCompletedEmail } from './templates/meeting-completed';
 import { MeetingStartingSoonEmail } from './templates/meeting-starting-soon';
 import { ActionItemDetectedEmail } from './templates/action-item-detected';
+import { TaskUpdateEmail } from './templates/task-update';
 
 export interface NotificationEmailInput {
   userId: string;
@@ -70,4 +71,58 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
       }),
     };
   },
+  TASK_CREATED: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  TASK_UPDATED: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  TASK_APPROVED: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  TASK_COMMENTED: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  TASK_DUE_SOON: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
+  TASK_OVERDUE: (input, preferenceUrl) => ({
+    subject: input.title,
+    react: TaskUpdateEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      preferenceUrl,
+    }),
+  }),
 };
