@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import { googleOAuthTokens, type GoogleOAuthToken } from '@/database/schema';
+import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
 
 interface GoogleTokenResponse {
   access_token: string;
@@ -57,6 +58,7 @@ export class GoogleOAuthService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
+    private readonly integrationNotifications: IntegrationNotificationService,
   ) {
     this.clientId = this.config.get('GOOGLE_CLIENT_ID') ?? '';
     this.clientSecret = this.config.get('GOOGLE_CLIENT_SECRET') ?? '';
@@ -258,6 +260,7 @@ export class GoogleOAuthService {
         email,
       });
 
+      this.integrationNotifications.notifyConnected(userId, 'google');
       this.logger.log(`Saved new tokens for user ${userId}`);
     }
   }
@@ -384,6 +387,7 @@ export class GoogleOAuthService {
     // Calendar cleanup is non-critical and should not block disconnect UX.
     void this.cleanupMeetingServiceData(userId);
 
+    this.integrationNotifications.notifyDisconnected(userId, 'google');
     this.logger.log(`Disconnected Google account for user ${userId}`);
   }
 

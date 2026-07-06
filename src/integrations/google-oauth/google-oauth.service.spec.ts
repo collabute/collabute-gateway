@@ -13,7 +13,11 @@ describe('GoogleOAuthService', () => {
   };
 
   it('generates auth URL with calendar, email, and read-only contacts scopes', () => {
-    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
 
     const { url } = service.getAuthUrl('user_123', 'http://127.0.0.1:3000/callback');
     const params = new URL(url).searchParams;
@@ -33,7 +37,11 @@ describe('GoogleOAuthService', () => {
 
   it('generates mobile auth URL with hosted callback and signed state', async () => {
     const drizzleMock = { db: {} };
-    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
     const { url, state } = service.getMobileAuthUrl('user_123');
     const params = new URL(url).searchParams;
 
@@ -91,7 +99,11 @@ describe('GoogleOAuthService', () => {
         update: updateMock,
       },
     };
-    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
 
     jest.spyOn(service, 'getAccessToken').mockResolvedValue('access-token');
     jest.spyOn(service, 'getUserInfo').mockResolvedValue({
@@ -126,6 +138,7 @@ describe('GoogleOAuthService', () => {
     const service = new GoogleOAuthService(
       { db: { select: selectMock } } as never,
       configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
     );
 
     await expect(service.isConnected('user_123')).resolves.toEqual({
@@ -136,15 +149,19 @@ describe('GoogleOAuthService', () => {
   });
 
   it('activates meeting-service calendar after Google connect', async () => {
-    const service = new GoogleOAuthService(drizzleMock as never, {
-      get: jest.fn((key: string) => {
-        if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
-        if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
-        if (key === 'MEETING_SERVICE_URL') return 'http://meeting-service';
-        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-key';
-        return undefined;
-      }),
-    } as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
+          if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
+          if (key === 'MEETING_SERVICE_URL') return 'http://meeting-service';
+          if (key === 'INTERNAL_SERVICE_KEY') return 'internal-key';
+          return undefined;
+        }),
+      } as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
 
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -194,6 +211,7 @@ describe('GoogleOAuthService', () => {
           return undefined;
         }),
       } as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
     );
 
     const fetchMock = jest.fn().mockResolvedValue({
@@ -221,5 +239,72 @@ describe('GoogleOAuthService', () => {
         }),
       }),
     );
+  });
+
+  it('fires a connected notification only when inserting a brand-new connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([]) })),
+          })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+        update: jest.fn(() => ({ set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })) })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(drizzleMock as never, configMock as never, notificationsMock as never);
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+
+    expect(notificationsMock.notifyConnected).toHaveBeenCalledWith('user_1', 'google');
+  });
+
+  it('does not fire a connected notification when updating an existing connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([{ id: 'row_1' }]) })),
+          })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+        update: jest.fn(() => ({ set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })) })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(drizzleMock as never, configMock as never, notificationsMock as never);
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+
+    expect(notificationsMock.notifyConnected).not.toHaveBeenCalled();
+  });
+
+  it('fires a disconnected notification on disconnect', async () => {
+    const drizzleMock = {
+      db: {
+        delete: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(drizzleMock as never, configMock as never, notificationsMock as never);
+    jest.spyOn(service as any, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
+
+    await service.disconnect('user_1');
+
+    expect(notificationsMock.notifyDisconnected).toHaveBeenCalledWith('user_1', 'google');
   });
 });
