@@ -4,8 +4,7 @@ import { TranscriptReadyEmail } from './templates/transcript-ready';
 import { MeetingCompletedEmail } from './templates/meeting-completed';
 import { MeetingStartingSoonEmail } from './templates/meeting-starting-soon';
 import { ActionItemDetectedEmail } from './templates/action-item-detected';
-import { TaskUpdateEmail } from './templates/task-update';
-import { IntegrationEmail } from './templates/integration-email';
+import { SimpleNotificationEmail } from './templates/simple-notification';
 
 export interface NotificationEmailInput {
   userId: string;
@@ -23,6 +22,23 @@ export type EmailTemplate = (
   input: NotificationEmailInput,
   preferenceUrl: string | undefined,
 ) => { subject: string; react: ReactElement };
+
+// TASK_* and INTEGRATION_* notifications all render the same heading +
+// description + optional CTA layout, differing only in the button's label
+// -- share one closure factory over SimpleNotificationEmail instead of a
+// template file + closure per type.
+function simpleNotificationTemplate(actionLabel: string): EmailTemplate {
+  return (input, preferenceUrl) => ({
+    subject: input.title,
+    react: SimpleNotificationEmail({
+      heading: input.title,
+      description: input.description,
+      actionUrl: input.actionUrl,
+      actionLabel,
+      preferenceUrl,
+    }),
+  });
+}
 
 export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate>> = {
   TRANSCRIPT_READY: (input, preferenceUrl) => ({
@@ -72,76 +88,12 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
       }),
     };
   },
-  TASK_CREATED: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: TaskUpdateEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  TASK_UPDATED: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: TaskUpdateEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  TASK_APPROVED: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: TaskUpdateEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  TASK_COMMENTED: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: TaskUpdateEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  TASK_DUE_SOON: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: TaskUpdateEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  TASK_OVERDUE: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: TaskUpdateEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  INTEGRATION_CONNECTED: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: IntegrationEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
-  INTEGRATION_DISCONNECTED: (input, preferenceUrl) => ({
-    subject: input.title,
-    react: IntegrationEmail({
-      heading: input.title,
-      description: input.description,
-      actionUrl: input.actionUrl,
-      preferenceUrl,
-    }),
-  }),
+  TASK_CREATED: simpleNotificationTemplate('View task'),
+  TASK_UPDATED: simpleNotificationTemplate('View task'),
+  TASK_APPROVED: simpleNotificationTemplate('View task'),
+  TASK_COMMENTED: simpleNotificationTemplate('View task'),
+  TASK_DUE_SOON: simpleNotificationTemplate('View task'),
+  TASK_OVERDUE: simpleNotificationTemplate('View task'),
+  INTEGRATION_CONNECTED: simpleNotificationTemplate('Manage integrations'),
+  INTEGRATION_DISCONNECTED: simpleNotificationTemplate('Manage integrations'),
 };

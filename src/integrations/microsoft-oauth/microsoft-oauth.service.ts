@@ -11,6 +11,7 @@ import {
   type MicrosoftOAuthToken,
 } from '@/database/schema';
 import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
+import { generateOAuthState, hashOAuthSecret } from '@/integrations/shared/oauth-state.util';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_COMPLETION_URI = 'collabute://integrations/outlook/complete';
@@ -123,7 +124,7 @@ export class MicrosoftOAuthService {
       .from(microsoftOAuthStates)
       .where(
         and(
-          eq(microsoftOAuthStates.stateHash, this.hashSecret(input.state)),
+          eq(microsoftOAuthStates.stateHash, hashOAuthSecret(input.state)),
           isNull(microsoftOAuthStates.consumedAt),
           gt(microsoftOAuthStates.expiresAt, new Date()),
         ),
@@ -503,10 +504,10 @@ export class MicrosoftOAuthService {
   }): Promise<{ url: string; state: string }> {
     const redirectUri = `${this.trimTrailingSlash(this.appUrl)}/api/microsoft-oauth/oauth/callback`;
     const codeVerifier = randomBytes(48).toString('base64url');
-    const state = randomBytes(32).toString('base64url');
+    const state = generateOAuthState();
 
     await this.drizzle.db.insert(microsoftOAuthStates).values({
-      stateHash: this.hashSecret(state),
+      stateHash: hashOAuthSecret(state),
       userId: input.userId,
       organizationId: input.organizationId ?? null,
       codeVerifierEncrypted: this.tokenEncryption.encrypt(codeVerifier),
@@ -543,10 +544,6 @@ export class MicrosoftOAuthService {
 
   private base64UrlSha256(value: string): string {
     return createHash('sha256').update(value).digest('base64url');
-  }
-
-  private hashSecret(value: string): string {
-    return createHash('sha256').update(value).digest('hex');
   }
 
   private trimTrailingSlash(value: string): string {

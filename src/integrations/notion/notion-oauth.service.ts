@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createHash, randomBytes } from 'crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { notionConnections, notionOAuthStates } from '@/database/schema';
 import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
+import { generateOAuthState, hashOAuthSecret } from '@/integrations/shared/oauth-state.util';
 import type { NotionStatus } from './notion.types';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -52,10 +52,10 @@ export class NotionOauthService {
     organizationId?: string | null,
   ): Promise<{ url: string; state: string }> {
     const redirectUri = this.redirectUri;
-    const state = randomBytes(32).toString('base64url');
+    const state = generateOAuthState();
 
     await this.drizzle.db.insert(notionOAuthStates).values({
-      stateHash: this.hashSecret(state),
+      stateHash: hashOAuthSecret(state),
       userId,
       organizationId: organizationId ?? null,
       redirectUri,
@@ -91,7 +91,7 @@ export class NotionOauthService {
       .from(notionOAuthStates)
       .where(
         and(
-          eq(notionOAuthStates.stateHash, this.hashSecret(input.state)),
+          eq(notionOAuthStates.stateHash, hashOAuthSecret(input.state)),
           isNull(notionOAuthStates.consumedAt),
           gt(notionOAuthStates.expiresAt, new Date()),
         ),
@@ -232,10 +232,6 @@ export class NotionOauthService {
       this.config.get('NOTION_OAUTH_REDIRECT_URI') ??
       `${this.trimTrailingSlash(this.appUrl)}/api/notion/oauth/callback`
     );
-  }
-
-  private hashSecret(value: string): string {
-    return createHash('sha256').update(value).digest('hex');
   }
 
   private trimTrailingSlash(value: string): string {

@@ -5,13 +5,12 @@ import type { ReactElement } from 'react';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { emailLog, users, type UserNotificationType } from '@/database/schema';
+import { isUniqueViolation } from '@/database/pg-error.util';
 import { signPreferenceToken } from './preference-token';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
 import { DigestEmail } from './templates/digest-email';
 import type { TransactionalEmailKind } from './transactional-templates.registry';
 import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
-
-const PG_UNIQUE_VIOLATION = '23505';
 
 export interface EmailSendEventData {
   kind: 'notification' | 'digest' | 'transactional';
@@ -71,7 +70,7 @@ export class EmailSenderWorker {
 
       return row ? { claimed: true, logId: row.id } : { claimed: false };
     } catch (err) {
-      if (this.isUniqueViolation(err)) return { claimed: false };
+      if (isUniqueViolation(err)) return { claimed: false };
       throw err;
     }
   }
@@ -199,15 +198,5 @@ export class EmailSenderWorker {
       .update(emailLog)
       .set({ status, ...extra })
       .where(eq(emailLog.id, logId));
-  }
-
-  private isUniqueViolation(error: unknown): boolean {
-    let current: unknown = error;
-    while (current) {
-      const err = current as { code?: string; cause?: unknown };
-      if (err.code === PG_UNIQUE_VIOLATION) return true;
-      current = err.cause;
-    }
-    return false;
   }
 }

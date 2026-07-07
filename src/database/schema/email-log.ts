@@ -1,5 +1,5 @@
 import { type InferSelectModel } from 'drizzle-orm';
-import { index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { emailLogStatusEnum, userNotificationTypeEnum } from './enums';
 import { organizations, users } from './auth';
 import { createId } from './utils';
@@ -20,7 +20,6 @@ export const emailLog = pgTable(
     resendMessageId: text('resend_message_id'),
     status: emailLogStatusEnum('status').notNull().default('PENDING'),
     error: text('error'),
-    metadata: jsonb('metadata').$type<Record<string, unknown>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

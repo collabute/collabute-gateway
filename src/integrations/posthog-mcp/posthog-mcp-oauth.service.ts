@@ -5,6 +5,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organizationIntegrationSettings, posthogMcpOAuthStates } from '@/database/schema';
+import { generateOAuthState, hashOAuthSecret } from '@/integrations/shared/oauth-state.util';
 import type { PosthogMcpConfig, PosthogMcpStatus, PosthogProjectOption } from './posthog-mcp.types';
 
 const INTEGRATION_TYPE = 'posthog';
@@ -112,10 +113,10 @@ export class PosthogMcpOAuthService {
     const client = await this.registerClient(metadata);
     const codeVerifier = randomBytes(48).toString('base64url');
     const codeChallenge = this.base64UrlSha256(codeVerifier);
-    const rawState = randomBytes(32).toString('base64url');
+    const rawState = generateOAuthState();
 
     await this.drizzle.db.insert(posthogMcpOAuthStates).values({
-      stateHash: this.hashSecret(rawState),
+      stateHash: hashOAuthSecret(rawState),
       organizationId,
       userId,
       clientId: client.client_id,
@@ -148,7 +149,7 @@ export class PosthogMcpOAuthService {
       .from(posthogMcpOAuthStates)
       .where(
         and(
-          eq(posthogMcpOAuthStates.stateHash, this.hashSecret(input.state)),
+          eq(posthogMcpOAuthStates.stateHash, hashOAuthSecret(input.state)),
           isNull(posthogMcpOAuthStates.consumedAt),
           gt(posthogMcpOAuthStates.expiresAt, new Date()),
         ),
@@ -931,10 +932,6 @@ export class PosthogMcpOAuthService {
 
   private base64UrlSha256(value: string): string {
     return createHash('sha256').update(value).digest('base64url');
-  }
-
-  private hashSecret(value: string): string {
-    return createHash('sha256').update(value).digest('hex');
   }
 
   private trimTrailingSlash(value: string): string {

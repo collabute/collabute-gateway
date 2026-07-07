@@ -23,6 +23,26 @@ const SUPPORTED_TASKS = new Set<SupportedCronTaskName>([
 ]);
 
 const OAUTH_HEALTH_CHECK_INTERVAL_HOURS = 6;
+// Refresh calls are per-user network round trips; running them one-at-a-time
+// serializes the whole health check behind however many connections exist.
+// Chunk into bounded-concurrency batches instead.
+const OAUTH_HEALTH_CHECK_CONCURRENCY = 10;
+
+/**
+ * Runs `fn` over `items` in batches of at most `batchSize` running
+ * concurrently. `fn` is expected to catch its own errors (as the
+ * oauth-health-check callers do below) so one failed item never aborts the
+ * rest of the batch.
+ */
+async function runInBatches<T>(
+  items: T[],
+  batchSize: number,
+  fn: (item: T) => Promise<unknown>,
+): Promise<void> {
+  for (let i = 0; i < items.length; i += batchSize) {
+    await Promise.all(items.slice(i, i + batchSize).map(fn));
+  }
+}
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
@@ -94,18 +114,20 @@ async function main() {
         const microsoftOAuth = app.get(MicrosoftOAuthService);
 
         const googleUserIds = await googleOAuth.listConnectedUserIds();
-        for (const userId of googleUserIds) {
-          await googleOAuth.getAccessToken(userId).catch((error) => {
-            logger.warn(`Google OAuth health check failed for user ${userId}: ${String(error)}`);
-          });
-        }
-
         const microsoftUserIds = await microsoftOAuth.listConnectedUserIds();
-        for (const userId of microsoftUserIds) {
-          await microsoftOAuth.getAccessToken(userId).catch((error) => {
-            logger.warn(`Microsoft OAuth health check failed for user ${userId}: ${String(error)}`);
-          });
-        }
+
+        await Promise.all([
+          runInBatches(googleUserIds, OAUTH_HEALTH_CHECK_CONCURRENCY, (userId) =>
+            googleOAuth.getAccessToken(userId).catch((error) => {
+              logger.warn(`Google OAuth health check failed for user ${userId}: ${String(error)}`);
+            }),
+          ),
+          runInBatches(microsoftUserIds, OAUTH_HEALTH_CHECK_CONCURRENCY, (userId) =>
+            microsoftOAuth.getAccessToken(userId).catch((error) => {
+              logger.warn(`Microsoft OAuth health check failed for user ${userId}: ${String(error)}`);
+            }),
+          ),
+        ]);
 
         logger.log(
           `OAuth health check complete: checked ${googleUserIds.length} Google, ${microsoftUserIds.length} Microsoft connections`,

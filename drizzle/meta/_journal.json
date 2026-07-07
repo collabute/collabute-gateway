@@ -484,6 +484,13 @@
       "when": 1783349245957,
       "tag": "0066_outgoing_colleen_wing",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1783455522835,
+      "tag": "0067_hesitant_silver_sable",
+      "breakpoints": true
     }
   ]
 }
