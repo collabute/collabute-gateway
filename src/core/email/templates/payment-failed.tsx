@@ -5,7 +5,7 @@ import { BRAND } from './brand-tokens';
 export interface PaymentFailedEmailProps {
   heading: string;
   description?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function PaymentFailedEmail({ heading, description, preferenceUrl }: PaymentFailedEmailProps) {

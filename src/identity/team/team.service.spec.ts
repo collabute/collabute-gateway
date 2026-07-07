@@ -120,7 +120,40 @@ describe('TeamService — role change & removal notifications', () => {
       expect(call.userId).toBe('target-user');
       expect(call.organizationId).toBe('org_1');
       expect(call.dedupeKey).toMatch(/^transactional:role-changed:member_1:/);
+      expect(call.dedupeKey).toContain(':admin:');
       expect(call.title).toContain('admin');
+    });
+
+    it('gives a promote-then-revert within the same minute distinct dedupe keys (includes the new role)', async () => {
+      const actorRow = { role: 'owner' };
+      const listMembersRows = [
+        {
+          id: 'member_1',
+          userId: 'target-user',
+          role: 'admin',
+          joinedAt: new Date(),
+          name: 'Target User',
+          email: 'target@example.com',
+          jobTitle: null,
+          image: null,
+        },
+      ];
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([{ id: 'member_1', userId: 'target-user', role: 'member', organizationId: 'org_1' }]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]))
+        .mockReturnValueOnce(selectWithoutLimit(listMembersRows));
+      await service.updateMemberRole('actor-user', 'org_1', 'member_1', 'admin');
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([{ id: 'member_1', userId: 'target-user', role: 'admin', organizationId: 'org_1' }]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]))
+        .mockReturnValueOnce(selectWithoutLimit(listMembersRows));
+      await service.updateMemberRole('actor-user', 'org_1', 'member_1', 'member');
+
+      const dedupeKeys = emailServiceMock.sendTransactional.mock.calls.map((call) => call[0].dedupeKey);
+      expect(dedupeKeys).toHaveLength(2);
+      expect(dedupeKeys[0]).not.toBe(dedupeKeys[1]);
     });
 
     it('does not fail the role change when the email send rejects', async () => {

@@ -17,21 +17,24 @@ describe('EmailService', () => {
   });
 
   it('emits a notification/email.send event for a notification type with a registered template', async () => {
-    await service.sendForNotification({
-      userId: 'user_1',
-      organizationId: 'org_1',
-      type: 'TRANSCRIPT_READY',
-      category: 'MEETING_SUMMARY',
-      title: 'Weekly sync',
-      description: 'Ready to review.',
-      sourceId: 'meeting_1',
-    });
+    await service.sendForNotification(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'TRANSCRIPT_READY',
+        category: 'MEETING_SUMMARY',
+        title: 'Weekly sync',
+        description: 'Ready to review.',
+        sourceId: 'meeting_1',
+      },
+      'notif_1',
+    );
 
     expect(sendMock).toHaveBeenCalledWith({
       name: 'notification/email.send',
       data: expect.objectContaining({
         kind: 'notification',
-        dedupeKey: 'notification:user_1:TRANSCRIPT_READY:meeting_1',
+        dedupeKey: 'notification:user_1:TRANSCRIPT_READY:notif_1',
         userId: 'user_1',
         notificationType: 'TRANSCRIPT_READY',
         title: 'Weekly sync',
@@ -39,16 +42,55 @@ describe('EmailService', () => {
     });
   });
 
+  it('keys the dedupe on the notification id so recurring notifications of the same type/source each send', async () => {
+    await service.sendForNotification(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'TASK_UPDATED',
+        title: 'Task updated',
+        sourceId: 'task_1',
+      },
+      'notif_1',
+    );
+    await service.sendForNotification(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'TASK_UPDATED',
+        title: 'Task updated',
+        sourceId: 'task_1',
+      },
+      'notif_2',
+    );
+
+    expect(sendMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({ dedupeKey: 'notification:user_1:TASK_UPDATED:notif_1' }),
+      }),
+    );
+    expect(sendMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({ dedupeKey: 'notification:user_1:TASK_UPDATED:notif_2' }),
+      }),
+    );
+  });
+
   it('includes metadata in the emitted event when input.metadata is set', async () => {
-    await service.sendForNotification({
-      userId: 'user_1',
-      organizationId: 'org_1',
-      type: 'TRANSCRIPT_READY',
-      category: 'MEETING_SUMMARY',
-      title: 'Weekly sync',
-      sourceId: 'meeting_1',
-      metadata: { actions: [{ title: 'Send follow-up to design team' }] },
-    });
+    await service.sendForNotification(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'TRANSCRIPT_READY',
+        category: 'MEETING_SUMMARY',
+        title: 'Weekly sync',
+        sourceId: 'meeting_1',
+        metadata: { actions: [{ title: 'Send follow-up to design team' }] },
+      },
+      'notif_1',
+    );
 
     expect(sendMock).toHaveBeenCalledWith({
       name: 'notification/email.send',
@@ -59,12 +101,15 @@ describe('EmailService', () => {
   });
 
   it('does not emit an event for a notification type with no registered template', async () => {
-    await service.sendForNotification({
-      userId: 'user_1',
-      organizationId: 'org_1',
-      type: 'SYNC_COMPLETED',
-      title: 'Sync finished',
-    });
+    await service.sendForNotification(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'SYNC_COMPLETED',
+        title: 'Sync finished',
+      },
+      'notif_1',
+    );
 
     expect(sendMock).not.toHaveBeenCalled();
   });

@@ -6,7 +6,7 @@ export interface IntegrationEmailProps {
   heading: string;
   description?: string;
   actionUrl?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function IntegrationEmail({

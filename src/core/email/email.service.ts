@@ -10,14 +10,20 @@ const EMAIL_SEND_EVENT = 'notification/email.send';
 export class EmailService {
   constructor(private readonly inngestService: InngestService) {}
 
-  async sendForNotification(input: CreateNotificationInput): Promise<void> {
+  // `notificationId` is the just-created `userNotifications` row id: it
+  // uniquely identifies this notification *instance*, so the dedupe key
+  // only guards against reprocessing the same event (e.g. an Inngest retry)
+  // rather than blocking every subsequent notification of the same
+  // type/source (recurring TASK_UPDATED, TASK_COMMENTED, etc. must each get
+  // their own email).
+  async sendForNotification(input: CreateNotificationInput, notificationId: string): Promise<void> {
     if (!EMAIL_TEMPLATES[input.type]) return;
 
     await this.inngestService.send({
       name: EMAIL_SEND_EVENT,
       data: {
         kind: 'notification',
-        dedupeKey: `notification:${input.userId}:${input.type}:${input.sourceId ?? input.title}`,
+        dedupeKey: `notification:${input.userId}:${input.type}:${notificationId}`,
         userId: input.userId,
         organizationId: input.organizationId,
         notificationType: input.type,

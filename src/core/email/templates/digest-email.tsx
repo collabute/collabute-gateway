@@ -10,7 +10,7 @@ export interface DigestEmailItem {
 export interface DigestEmailProps {
   heading: string;
   items: DigestEmailItem[];
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function DigestEmail({ heading, items, preferenceUrl }: DigestEmailProps) {

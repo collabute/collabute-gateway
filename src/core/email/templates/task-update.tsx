@@ -6,7 +6,7 @@ export interface TaskUpdateEmailProps {
   heading: string;
   description?: string;
   actionUrl?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function TaskUpdateEmail({

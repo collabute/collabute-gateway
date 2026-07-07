@@ -83,7 +83,7 @@ import { EmailModule } from './core/email/email.module';
     WebsiteSignupsModule, // Public website download signup capture
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
-    InngestModule, // Serves gateway's own Inngest functions at /api/inngest
+    InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway
     EmailModule, // Transactional email sending (Resend, via Inngest)
     GatewayModule, // Must stay last -- catch-all proxy
   ],

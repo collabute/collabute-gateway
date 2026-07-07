@@ -94,7 +94,7 @@ export class InboxService {
         );
       });
 
-      this.emailService?.sendForNotification(input).catch((err) => {
+      this.emailService?.sendForNotification(input, notification.id).catch((err) => {
         this.logger.error(
           `Email send failed for notification ${notification.id}: ${(err as Error).message}`,
         );

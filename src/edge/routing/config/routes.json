@@ -176,6 +176,7 @@
     }
   ],
   "specialHandlers": {
+    "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
     "/api/webhooks/jira": "webhook",
     "/api/linear/agent/webhook": "webhook",

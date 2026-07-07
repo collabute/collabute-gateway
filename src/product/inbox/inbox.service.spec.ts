@@ -46,6 +46,7 @@ describe('InboxService.create — email dispatch', () => {
 
     expect(sendForNotification).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'user_1', type: 'TRANSCRIPT_READY' }),
+      'notif_1',
     );
   });
 

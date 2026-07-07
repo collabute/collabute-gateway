@@ -5,7 +5,7 @@ import { BRAND } from './brand-tokens';
 export interface TrialEndingEmailProps {
   heading: string;
   description?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function TrialEndingEmail({ heading, description, preferenceUrl }: TrialEndingEmailProps) {

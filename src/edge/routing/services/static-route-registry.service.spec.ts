@@ -123,17 +123,17 @@ describe('StaticRouteRegistryService', () => {
       expect(match.service).toBe('communication');
     });
 
-    it('should fall through to the standard meeting-service default for /api/inngest', () => {
-      // `/api/inngest` no longer has a `specialHandlers` entry: it's now served
-      // directly by `InngestController` (registered before `GatewayModule` in
-      // `app.module.ts`), so Express never reaches this edge-routing fallback
-      // for that path in practice. This asserts the fallback's actual
-      // behavior so a future accidental de-registration of the controller
-      // fails loudly with a 404 from the catch-all instead of silently
-      // resuming the old broken proxy-to-meeting-service behavior.
+    it('should return webhook handler type for /api/inngest (proxied to meeting-service)', () => {
+      // `/api/inngest` is Inngest Cloud's registered webhook target for
+      // meeting-service. Backend services are private on Railway, so the
+      // gateway's public URL is the only reachable endpoint -- this
+      // `specialHandlers` entry proxies it through (raw-body, no auth
+      // required) rather than serving it locally. The gateway's own
+      // Inngest app is served separately at `/api/inngest-gateway` via
+      // `InngestController` so the two never collide.
       const match = service.getRouteMatch('/api/inngest');
       expect(match.isPublic).toBe(true);
-      expect(match.handlerType).toBe('standard');
+      expect(match.handlerType).toBe('webhook');
       expect(match.service).toBe('meeting');
     });
 

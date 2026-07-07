@@ -5,7 +5,7 @@ import { BRAND } from './brand-tokens';
 export interface MemberRemovedEmailProps {
   heading: string;
   description?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function MemberRemovedEmail({

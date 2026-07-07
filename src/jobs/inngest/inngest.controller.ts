@@ -6,7 +6,16 @@ import { inngest } from './inngest.client';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
 import { createEmailSendWorkflow } from './workflows/email-send.workflow';
 
-@Controller('api/inngest')
+// NOTE: this is deliberately NOT `api/inngest` -- that path is proxied
+// (via the `specialHandlers` "webhook" entry in
+// `src/edge/routing/config/routes.json`) to meeting-service, whose Inngest
+// app is already registered with Inngest Cloud at the gateway's public URL
+// (backend services are private on Railway, so the gateway is the only
+// reachable endpoint). Registering this controller at `api/inngest` would
+// shadow that proxy with the gateway's own Inngest app/signing key and
+// silently break meeting-service's serve URL. Keep this on its own path
+// until meeting-service's functions are migrated here (if ever).
+@Controller('api/inngest-gateway')
 export class InngestController {
   private readonly logger = new Logger(InngestController.name);
   // `serve()`'s own type declaration returns `any` deliberately (see

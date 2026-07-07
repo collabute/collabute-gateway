@@ -34,6 +34,7 @@ export class EmailSenderWorker {
   private readonly logger = new Logger(EmailSenderWorker.name);
   private readonly resend: Resend | null;
   private readonly fromAddress: string;
+  private preferenceSecretWarningLogged = false;
 
   constructor(
     private readonly configService: ConfigService,
@@ -42,6 +43,16 @@ export class EmailSenderWorker {
     const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
     this.resend = apiKey ? new Resend(apiKey) : null;
     this.fromAddress = this.configService.get('EMAIL_FROM_ADDRESS');
+  }
+
+  /**
+   * Whether a Resend client is configured. The Inngest workflow checks this
+   * BEFORE claiming a dedupe slot so a misconfigured window (no
+   * RESEND_API_KEY) doesn't permanently burn the dedupe key for an email
+   * that was never actually sent.
+   */
+  isSenderConfigured(): boolean {
+    return this.resend !== null;
   }
 
   async claimDedupeSlot(data: EmailSendEventData): Promise<{ claimed: boolean; logId?: string }> {
@@ -108,7 +119,7 @@ export class EmailSenderWorker {
 
   private buildEmail(
     data: EmailSendEventData,
-    preferenceUrl: string,
+    preferenceUrl: string | undefined,
   ): { subject: string; react: ReactElement } {
     if (data.kind === 'digest') {
       return {
@@ -148,10 +159,20 @@ export class EmailSenderWorker {
     );
   }
 
-  private async buildPreferenceUrl(userId: string): Promise<string> {
+  private async buildPreferenceUrl(userId: string): Promise<string | undefined> {
     const secret = this.configService.get('EMAIL_PREFERENCE_TOKEN_SECRET');
     if (!secret) {
-      throw new Error('EMAIL_PREFERENCE_TOKEN_SECRET is not configured');
+      // EMAIL_PREFERENCE_TOKEN_SECRET is optional at boot (config.types.ts),
+      // so this is reachable in production. Degrade gracefully: skip the
+      // preference-management link rather than failing (and retrying) every
+      // single email send.
+      if (!this.preferenceSecretWarningLogged) {
+        this.preferenceSecretWarningLogged = true;
+        this.logger.warn(
+          'EMAIL_PREFERENCE_TOKEN_SECRET is not configured -- sending emails without a preference-management link',
+        );
+      }
+      return undefined;
     }
     const token = await signPreferenceToken(userId, secret);
     return `${this.configService.get('BACKEND_URL')}/email-preferences?token=${token}`;

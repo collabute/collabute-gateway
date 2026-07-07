@@ -178,6 +178,17 @@ describe('BillingService — subscription lifecycle emails', () => {
     return builder;
   }
 
+  /** Same shape as `selectWithLimit`, but the terminal call rejects -- used
+   * to simulate a DB error inside the owner lookup (`findOrganizationOwner`). */
+  function selectWithLimitRejecting(error: Error) {
+    const builder: Record<string, jest.Mock> = {};
+    builder.from = jest.fn(() => builder);
+    builder.innerJoin = jest.fn(() => builder);
+    builder.where = jest.fn(() => builder);
+    builder.limit = jest.fn(() => Promise.reject(error));
+    return builder;
+  }
+
   const selectMock = jest.fn();
   const insertValuesMock = jest.fn(() => ({
     onConflictDoUpdate: jest.fn().mockResolvedValue(undefined),
@@ -290,7 +301,7 @@ describe('BillingService — subscription lifecycle emails', () => {
   }
 
   describe('handleCheckoutCompleted', () => {
-    it('sends a SUBSCRIPTION_CHANGED email keyed by session id with a checkout-completed suffix', async () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id (not session id) with an activated suffix', async () => {
       const subscription = buildSubscription({ id: 'sub_checkout' });
       subscriptionsRetrieve.mockResolvedValueOnce(subscription);
       queueSyncBillingSelects();
@@ -309,8 +320,31 @@ describe('BillingService — subscription lifecycle emails', () => {
       expect(call.userId).toBe('owner-user');
       expect(call.organizationId).toBe('org_1');
       expect(call.transactionalKind).toBe('SUBSCRIPTION_CHANGED');
-      expect(call.dedupeKey).toBe('transactional:subscription-changed:cs_123:checkout-completed');
+      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_checkout:activated');
       expect(call.title).toContain('subscription is now active');
+    });
+
+    it('dedupes against customer.subscription.created for the same purchase (identical key)', async () => {
+      const subscription = buildSubscription({ id: 'sub_checkout' });
+      subscriptionsRetrieve.mockResolvedValueOnce(subscription);
+      queueSyncBillingSelects();
+
+      const session = {
+        id: 'cs_123',
+        metadata: { organizationId: 'org_1' },
+        subscription: 'sub_checkout',
+        customer: 'cus_1',
+      } as unknown as Stripe.Checkout.Session;
+
+      await service.handleCheckoutCompleted(session);
+      const checkoutKey = emailServiceMock.sendTransactional.mock.calls[0][0].dedupeKey;
+
+      emailServiceMock.sendTransactional.mockClear();
+      queueSyncBillingSelects();
+      await service.handleSubscriptionCreated(buildSubscription({ id: 'sub_checkout' }));
+      const createdKey = emailServiceMock.sendTransactional.mock.calls[0][0].dedupeKey;
+
+      expect(createdKey).toBe(checkoutKey);
     });
 
     it('does not send an email when the org has no owner', async () => {
@@ -336,7 +370,7 @@ describe('BillingService — subscription lifecycle emails', () => {
   });
 
   describe('handleSubscriptionCreated', () => {
-    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id with a created suffix', async () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id with an activated suffix', async () => {
       const subscription = buildSubscription({ id: 'sub_new' });
       queueSyncBillingSelects();
 
@@ -345,7 +379,7 @@ describe('BillingService — subscription lifecycle emails', () => {
       expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
       const call = emailServiceMock.sendTransactional.mock.calls[0][0];
       expect(call.userId).toBe('owner-user');
-      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_new:created');
+      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_new:activated');
       expect(call.title).toBe('Your subscription is now active');
     });
 
@@ -379,7 +413,7 @@ describe('BillingService — subscription lifecycle emails', () => {
   });
 
   describe('handleSubscriptionUpdated', () => {
-    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id with an updated suffix', async () => {
+    it('sends a SUBSCRIPTION_CHANGED email keyed by subscription id + resulting status/plan', async () => {
       const subscription = buildSubscription({ id: 'sub_upd' });
       queueSyncBillingSelects();
 
@@ -388,8 +422,56 @@ describe('BillingService — subscription lifecycle emails', () => {
       expect(emailServiceMock.sendTransactional).toHaveBeenCalledTimes(1);
       const call = emailServiceMock.sendTransactional.mock.calls[0][0];
       expect(call.userId).toBe('owner-user');
-      expect(call.dedupeKey).toBe('transactional:subscription-changed:sub_upd:updated');
+      expect(call.dedupeKey).toBe(
+        'transactional:subscription-changed:sub_upd:updated:active:small_teams:monthly',
+      );
       expect(call.title).toContain('updated');
+    });
+
+    it('gives two genuinely different plan changes on the same subscription distinct dedupe keys', async () => {
+      queueSyncBillingSelects();
+      await service.handleSubscriptionUpdated(
+        buildSubscription({
+          id: 'sub_plan_change',
+          metadata: { organizationId: 'org_1', targetTier: 'small_teams', billingInterval: 'monthly' },
+        }),
+      );
+
+      queueSyncBillingSelects();
+      await service.handleSubscriptionUpdated(
+        buildSubscription({
+          id: 'sub_plan_change',
+          metadata: { organizationId: 'org_1', targetTier: 'big_teams', billingInterval: 'annual' },
+        }),
+      );
+
+      const dedupeKeys = emailServiceMock.sendTransactional.mock.calls.map((call) => call[0].dedupeKey);
+      expect(dedupeKeys[0]).not.toBe(dedupeKeys[1]);
+    });
+
+    it('gives a redelivered event (same resulting status/plan) an identical dedupe key', async () => {
+      queueSyncBillingSelects();
+      await service.handleSubscriptionUpdated(buildSubscription({ id: 'sub_redelivered' }));
+
+      queueSyncBillingSelects();
+      await service.handleSubscriptionUpdated(buildSubscription({ id: 'sub_redelivered' }));
+
+      const dedupeKeys = emailServiceMock.sendTransactional.mock.calls.map((call) => call[0].dedupeKey);
+      expect(dedupeKeys[0]).toBe(dedupeKeys[1]);
+    });
+
+    it('does not throw when the owner lookup fails after billing sync has already succeeded', async () => {
+      const subscription = buildSubscription({ id: 'sub_owner_lookup_fails' });
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([]))
+        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+        .mockReturnValueOnce(selectWithLimit([]))
+        .mockReturnValueOnce(selectWithLimitRejecting(new Error('db unavailable'))); // findOrganizationOwner
+
+      await expect(service.handleSubscriptionUpdated(subscription)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
     });
   });
 
@@ -458,8 +540,8 @@ describe('BillingService — subscription lifecycle emails', () => {
 
     const dedupeKeys = emailServiceMock.sendTransactional.mock.calls.map((call) => call[0].dedupeKey);
     expect(dedupeKeys).toEqual([
-      `transactional:subscription-changed:${sharedSubscriptionId}:created`,
-      `transactional:subscription-changed:${sharedSubscriptionId}:updated`,
+      `transactional:subscription-changed:${sharedSubscriptionId}:activated`,
+      `transactional:subscription-changed:${sharedSubscriptionId}:updated:active:small_teams:monthly`,
       `transactional:subscription-changed:${sharedSubscriptionId}:deleted`,
     ]);
     expect(new Set(dedupeKeys).size).toBe(3);
@@ -518,6 +600,17 @@ describe('BillingService — subscription lifecycle emails', () => {
 
       expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
     });
+
+    it('does not throw (and does not fail the webhook) when the owner lookup fails', async () => {
+      const invoice = buildInvoice({ id: 'in_789' });
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([{ organizationId: 'org_1', stripeCustomerId: 'cus_1' }])) // getBillingBySubscriptionId
+        .mockReturnValueOnce(selectWithLimitRejecting(new Error('db unavailable'))); // findOrganizationOwner
+
+      await expect(service.handlePaymentFailed(invoice)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
   });
 
   describe('handleTrialWillEnd', () => {
@@ -551,6 +644,15 @@ describe('BillingService — subscription lifecycle emails', () => {
     it('does not send an email when the org has no owner', async () => {
       const subscription = buildSubscription({ id: 'sub_trial2' });
       selectMock.mockReturnValueOnce(selectWithLimit([])); // no owner row
+
+      await expect(service.handleTrialWillEnd(subscription)).resolves.toBeUndefined();
+
+      expect(emailServiceMock.sendTransactional).not.toHaveBeenCalled();
+    });
+
+    it('does not throw (and does not fail the webhook) when the owner lookup fails', async () => {
+      const subscription = buildSubscription({ id: 'sub_trial3' });
+      selectMock.mockReturnValueOnce(selectWithLimitRejecting(new Error('db unavailable'))); // findOrganizationOwner
 
       await expect(service.handleTrialWillEnd(subscription)).resolves.toBeUndefined();
 

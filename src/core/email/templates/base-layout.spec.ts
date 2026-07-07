@@ -16,4 +16,18 @@ describe('BaseLayout', () => {
     expect(html).toContain('Body content goes here');
     expect(html).toContain('https://gateway.collabute.com/email-preferences?token=abc');
   });
+
+  it('omits the preference-center link entirely when preferenceUrl is not provided', async () => {
+    const html = await render(
+      BaseLayout({
+        previewText: 'Preview text',
+        heading: 'Your transcript is ready',
+        children: 'Body content goes here',
+      }),
+    );
+
+    expect(html).toContain('Your transcript is ready');
+    expect(html).toContain('Body content goes here');
+    expect(html).not.toContain('notification preferences');
+  });
 });

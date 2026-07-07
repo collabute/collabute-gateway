@@ -21,7 +21,7 @@ export interface NotificationEmailInput {
 
 export type EmailTemplate = (
   input: NotificationEmailInput,
-  preferenceUrl: string,
+  preferenceUrl: string | undefined,
 ) => { subject: string; react: ReactElement };
 
 export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate>> = {

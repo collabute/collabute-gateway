@@ -5,7 +5,7 @@ import { BRAND } from './brand-tokens';
 export interface RoleChangedEmailProps {
   heading: string;
   description?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function RoleChangedEmail({ heading, description, preferenceUrl }: RoleChangedEmailProps) {

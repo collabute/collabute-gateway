@@ -6,7 +6,7 @@ export interface TranscriptReadyEmailProps {
   meetingTitle: string;
   description?: string;
   actionUrl?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function TranscriptReadyEmail({

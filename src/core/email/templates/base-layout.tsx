@@ -16,7 +16,9 @@ import { BRAND } from './brand-tokens';
 export interface BaseLayoutProps {
   previewText: string;
   heading: string;
-  preferenceUrl: string;
+  // Omitted when EMAIL_PREFERENCE_TOKEN_SECRET isn't configured -- the
+  // footer link is dropped rather than rendering a broken/unsigned URL.
+  preferenceUrl?: string;
   children: ReactNode;
 }
 
@@ -40,14 +42,21 @@ export function BaseLayout({ previewText, heading, preferenceUrl, children }: Ba
           </Text>
           <Heading style={{ fontSize: '20px', color: BRAND.foreground }}>{heading}</Heading>
           <Section>{children}</Section>
-          <Hr style={{ borderColor: BRAND.border, margin: '24px 0' }} />
-          <Text style={{ fontSize: '12px', color: BRAND.muted }}>
-            Manage which emails you get from Collabute in your{' '}
-            <Link href={preferenceUrl} style={{ color: BRAND.muted, textDecoration: 'underline' }}>
-              notification preferences
-            </Link>
-            .
-          </Text>
+          {preferenceUrl ? (
+            <>
+              <Hr style={{ borderColor: BRAND.border, margin: '24px 0' }} />
+              <Text style={{ fontSize: '12px', color: BRAND.muted }}>
+                Manage which emails you get from Collabute in your{' '}
+                <Link
+                  href={preferenceUrl}
+                  style={{ color: BRAND.muted, textDecoration: 'underline' }}
+                >
+                  notification preferences
+                </Link>
+                .
+              </Text>
+            </>
+          ) : null}
         </Container>
       </Body>
     </Html>

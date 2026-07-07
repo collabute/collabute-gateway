@@ -1,9 +1,12 @@
 import { z } from 'zod';
-import type {
-  UserNotificationType,
-  NotificationSourceType,
-  UserNotification,
-  NotificationCategory,
+import {
+  userNotificationTypeEnum,
+  notificationSourceTypeEnum,
+  NOTIFICATION_CATEGORIES,
+  type UserNotificationType,
+  type NotificationSourceType,
+  type UserNotification,
+  type NotificationCategory,
 } from '@/database/schema';
 
 export interface InboxNotificationResponse {
@@ -49,25 +52,13 @@ export type MarkReadDto = z.infer<typeof markReadSchema>;
 export const createNotificationSchema = z.object({
   userId: z.string(),
   organizationId: z.string(),
-  type: z.enum([
-    'TASK_APPROVED',
-    'TASK_UPDATED',
-    'TASK_CREATED',
-    'MEETING_COMPLETED',
-    'TRANSCRIPT_READY',
-    'SYNC_COMPLETED',
-    'MEETING_STARTING_SOON',
-    'ACTION_ITEM_DETECTED',
-    'TASK_COMMENTED',
-    'TASK_DUE_SOON',
-    'TASK_OVERDUE',
-  ]),
-  category: z
-    .enum(['MEETING_SUMMARY', 'TICKET_UPDATE', 'BLOCKER_ALERT'])
-    .optional(),
+  // Derived from the schema enums (rather than hand-copied) so this can
+  // never silently drift from `src/database/schema/enums.ts` again.
+  type: z.enum(userNotificationTypeEnum.enumValues),
+  category: z.enum(NOTIFICATION_CATEGORIES).optional(),
   title: z.string(),
   description: z.string().optional(),
-  sourceType: z.enum(['MEETING', 'EXTERNAL_TASK', 'SYSTEM']).optional(),
+  sourceType: z.enum(notificationSourceTypeEnum.enumValues).optional(),
   sourceId: z.string().optional(),
   actionUrl: z.string().optional(),
   metadata: z.record(z.unknown()).optional(),

@@ -315,8 +315,12 @@ export class BillingService {
       return;
     }
 
+    // Keyed on the subscription id (not `session.id`) so this dedupes
+    // against the `customer.subscription.created` fallback below -- both
+    // events fire for the same purchase and would otherwise send two
+    // identical "subscription is now active" emails.
     await this.sendSubscriptionChangedEmail(organizationId, {
-      dedupeKey: `transactional:subscription-changed:${session.id}:checkout-completed`,
+      dedupeKey: `transactional:subscription-changed:${subscriptionId}:activated`,
       title: 'Your subscription is now active',
       description: 'Thanks for subscribing to Collabute.',
     });
@@ -333,8 +337,9 @@ export class BillingService {
       return;
     }
 
+    // Same key format/suffix as `handleCheckoutCompleted` -- see comment there.
     await this.sendSubscriptionChangedEmail(organizationId, {
-      dedupeKey: `transactional:subscription-changed:${subscription.id}:created`,
+      dedupeKey: `transactional:subscription-changed:${subscription.id}:activated`,
       title: 'Your subscription is now active',
       description: 'Thanks for subscribing to Collabute.',
     });
@@ -351,8 +356,16 @@ export class BillingService {
       return;
     }
 
+    // Include the resulting status/plan in the key: a constant key would
+    // mean only the FIRST update to a subscription ever emails (the
+    // permanent dedupe_key index blocks every later one). Keying on the
+    // outcome still dedupes true event redelivery (same status/plan) while
+    // letting genuine changes (upgrade, downgrade, past_due, etc.) email.
+    const plan = this.getPlanForSubscription(subscription);
+    const planKey = plan ? `${plan.tier}:${plan.billingInterval}` : 'unknown-plan';
+
     await this.sendSubscriptionChangedEmail(organizationId, {
-      dedupeKey: `transactional:subscription-changed:${subscription.id}:updated`,
+      dedupeKey: `transactional:subscription-changed:${subscription.id}:updated:${subscription.status}:${planKey}`,
       title: 'Your subscription was updated',
       description: 'Your Collabute subscription plan has changed.',
     });
@@ -420,24 +433,33 @@ export class BillingService {
       return;
     }
 
-    const owner = await this.findOrganizationOwner(organizationId);
-    if (!owner) {
-      return;
-    }
+    // Whole side-effect wrapped in try/catch -- same rationale as
+    // `sendSubscriptionChangedEmail`: an unrelated DB error here must not
+    // fail the webhook and trigger a pointless Stripe retry.
+    try {
+      const owner = await this.findOrganizationOwner(organizationId);
+      if (!owner) {
+        return;
+      }
 
-    void this.emailService
-      .sendTransactional({
-        userId: owner.userId,
-        organizationId,
-        transactionalKind: 'PAYMENT_FAILED',
-        dedupeKey: `transactional:payment-failed:${invoice.id}`,
-        title: 'Your payment could not be processed',
-        description:
-          'We were unable to process your latest payment for Collabute. Please update your payment method to avoid service interruption.',
-      })
-      .catch((err) => {
-        this.logger.error(`Payment failed email failed for org ${organizationId}: ${(err as Error).message}`);
-      });
+      void this.emailService
+        .sendTransactional({
+          userId: owner.userId,
+          organizationId,
+          transactionalKind: 'PAYMENT_FAILED',
+          dedupeKey: `transactional:payment-failed:${invoice.id}`,
+          title: 'Your payment could not be processed',
+          description:
+            'We were unable to process your latest payment for Collabute. Please update your payment method to avoid service interruption.',
+        })
+        .catch((err) => {
+          this.logger.error(`Payment failed email failed for org ${organizationId}: ${(err as Error).message}`);
+        });
+    } catch (err) {
+      this.logger.error(
+        `Payment failed email side-effect failed for org ${organizationId}: ${(err as Error).message}`,
+      );
+    }
   }
 
   async handleTrialWillEnd(subscription: Stripe.Subscription): Promise<void> {
@@ -455,24 +477,31 @@ export class BillingService {
       return;
     }
 
-    const owner = await this.findOrganizationOwner(organizationId);
-    if (!owner) {
-      return;
-    }
+    // Same non-fatal wrapping as `handlePaymentFailed` above.
+    try {
+      const owner = await this.findOrganizationOwner(organizationId);
+      if (!owner) {
+        return;
+      }
 
-    void this.emailService
-      .sendTransactional({
-        userId: owner.userId,
-        organizationId,
-        transactionalKind: 'TRIAL_ENDING',
-        dedupeKey: `transactional:trial-ending:${subscription.id}`,
-        title: 'Your trial is ending soon',
-        description:
-          'Your Collabute trial is ending soon. Add a payment method to keep your subscription active.',
-      })
-      .catch((err) => {
-        this.logger.error(`Trial ending email failed for org ${organizationId}: ${(err as Error).message}`);
-      });
+      void this.emailService
+        .sendTransactional({
+          userId: owner.userId,
+          organizationId,
+          transactionalKind: 'TRIAL_ENDING',
+          dedupeKey: `transactional:trial-ending:${subscription.id}`,
+          title: 'Your trial is ending soon',
+          description:
+            'Your Collabute trial is ending soon. Add a payment method to keep your subscription active.',
+        })
+        .catch((err) => {
+          this.logger.error(`Trial ending email failed for org ${organizationId}: ${(err as Error).message}`);
+        });
+    } catch (err) {
+      this.logger.error(
+        `Trial ending email side-effect failed for org ${organizationId}: ${(err as Error).message}`,
+      );
+    }
   }
 
   async applyDueBillingMaintenance(): Promise<void> {
@@ -544,28 +573,40 @@ export class BillingService {
   /**
    * Fire-and-forget SUBSCRIPTION_CHANGED notification for the org owner.
    * A send failure must never fail the billing webhook handler itself.
+   *
+   * This runs AFTER the billing sync has already been committed, so the
+   * whole body is wrapped in try/catch: an uncaught error here (e.g. the
+   * `findOrganizationOwner` DB lookup) would otherwise fail the webhook
+   * request and make Stripe retry an event whose billing effects were
+   * already applied.
    */
   private async sendSubscriptionChangedEmail(
     organizationId: string,
     copy: { dedupeKey: string; title: string; description: string },
   ): Promise<void> {
-    const owner = await this.findOrganizationOwner(organizationId);
-    if (!owner) {
-      return;
-    }
+    try {
+      const owner = await this.findOrganizationOwner(organizationId);
+      if (!owner) {
+        return;
+      }
 
-    void this.emailService
-      .sendTransactional({
-        userId: owner.userId,
-        organizationId,
-        transactionalKind: 'SUBSCRIPTION_CHANGED',
-        dedupeKey: copy.dedupeKey,
-        title: copy.title,
-        description: copy.description,
-      })
-      .catch((err) => {
-        this.logger.error(`Subscription email failed for org ${organizationId}: ${(err as Error).message}`);
-      });
+      void this.emailService
+        .sendTransactional({
+          userId: owner.userId,
+          organizationId,
+          transactionalKind: 'SUBSCRIPTION_CHANGED',
+          dedupeKey: copy.dedupeKey,
+          title: copy.title,
+          description: copy.description,
+        })
+        .catch((err) => {
+          this.logger.error(`Subscription email failed for org ${organizationId}: ${(err as Error).message}`);
+        });
+    } catch (err) {
+      this.logger.error(
+        `Subscription email side-effect failed for org ${organizationId} (billing sync already applied): ${(err as Error).message}`,
+      );
+    }
   }
 
   /**

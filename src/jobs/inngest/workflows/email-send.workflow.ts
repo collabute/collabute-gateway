@@ -29,6 +29,14 @@ export function createEmailSendWorkflow(deps: EmailSendWorkflowDependencies) {
       event: EmailSendEvent;
       step: { run: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
     }) => {
+      // Check sender availability BEFORE claiming the dedupe slot: if
+      // RESEND_API_KEY isn't configured, claiming first would permanently
+      // burn the dedupe key for an email that was never actually sent,
+      // making it unrecoverable once the misconfiguration is fixed.
+      if (!deps.sender.isSenderConfigured()) {
+        return { skipped: 'sender_not_configured' };
+      }
+
       const claim = await step.run('claim-dedupe-slot', () => deps.sender.claimDedupeSlot(event.data));
 
       if (!claim.claimed || !claim.logId) {

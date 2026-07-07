@@ -11,7 +11,7 @@ export interface ActionItemDetectedEmailProps {
   heading: string;
   actions: ActionItemDetectedEmailItem[];
   actionUrl?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function ActionItemDetectedEmail({

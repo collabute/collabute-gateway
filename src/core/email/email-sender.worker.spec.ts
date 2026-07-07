@@ -179,6 +179,73 @@ describe('EmailSenderWorker', () => {
     );
   });
 
+  it('isSenderConfigured returns true when RESEND_API_KEY is set', () => {
+    expect(worker.isSenderConfigured()).toBe(true);
+  });
+
+  it('isSenderConfigured returns false when RESEND_API_KEY is not configured', async () => {
+    const module = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        { provide: ConfigService, useValue: { get: jest.fn(() => undefined) } },
+        { provide: DrizzleService, useValue: { db: {} } },
+      ],
+    }).compile();
+    const workerNoKey = module.get(EmailSenderWorker);
+
+    expect(workerNoKey.isSenderConfigured()).toBe(false);
+  });
+
+  it('omits the preference-management link (without throwing) when EMAIL_PREFERENCE_TOKEN_SECRET is not configured', async () => {
+    const usersRow = { email: 'user@example.com', name: 'Test User' };
+    const db = {
+      insert: jest.fn(),
+      update: jest.fn().mockReturnValue({ set: updateSetMock }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([usersRow]) }),
+        }),
+      }),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'RESEND_API_KEY') return 're_test';
+              if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              // EMAIL_PREFERENCE_TOKEN_SECRET intentionally left unset
+              if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
+              return undefined;
+            }),
+          },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+    const workerNoSecret = module.get(EmailSenderWorker);
+
+    const templateSpy = jest
+      .fn()
+      .mockReturnValue({ subject: 'stub subject', react: null as unknown as ReactElement });
+    const originalTemplate = EMAIL_TEMPLATES.TRANSCRIPT_READY;
+    EMAIL_TEMPLATES.TRANSCRIPT_READY = templateSpy;
+
+    try {
+      await workerNoSecret.renderAndSend(baseNotificationData, 'log_1');
+
+      expect(templateSpy).toHaveBeenCalledWith(expect.anything(), undefined);
+      expect(sendMock).toHaveBeenCalled();
+      expect(updateSetMock).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
+      );
+    } finally {
+      EMAIL_TEMPLATES.TRANSCRIPT_READY = originalTemplate;
+    }
+  });
+
   it('markSendFailed updates the log row found by dedupeKey', async () => {
     const dedupeKey = 'notification:user_1:TRANSCRIPT_READY:meeting_1';
     await worker.markSendFailed(dedupeKey, 'exhausted retries');

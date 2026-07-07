@@ -551,7 +551,10 @@ export class TeamService {
         userId: targetMember.userId,
         organizationId,
         transactionalKind: 'ROLE_CHANGED',
-        dedupeKey: `transactional:role-changed:${memberId}:${Math.floor(Date.now() / 60_000)}`,
+        // Includes `newRole`: without it, a promote-then-revert within the
+        // same minute bucket would dedupe the second (genuinely different)
+        // role-change email away.
+        dedupeKey: `transactional:role-changed:${memberId}:${newRole}:${Math.floor(Date.now() / 60_000)}`,
         title: `Your role was changed to ${newRole}`,
         description: `Your role in this organization has been updated to ${newRole}.`,
       })

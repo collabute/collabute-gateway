@@ -6,7 +6,7 @@ export interface MeetingCompletedEmailProps {
   meetingTitle: string;
   description?: string;
   actionUrl?: string;
-  preferenceUrl: string;
+  preferenceUrl?: string;
 }
 
 export function MeetingCompletedEmail({

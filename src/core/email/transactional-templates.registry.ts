@@ -15,7 +15,7 @@ export type TransactionalEmailKind =
 
 export type TransactionalTemplate = (
   data: EmailSendEventData,
-  preferenceUrl: string,
+  preferenceUrl: string | undefined,
 ) => { subject: string; react: ReactElement };
 
 export const TRANSACTIONAL_TEMPLATES: Partial<Record<TransactionalEmailKind, TransactionalTemplate>> = {
