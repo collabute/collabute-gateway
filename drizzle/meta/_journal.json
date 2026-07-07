@@ -491,6 +491,13 @@
       "when": 1783455522835,
       "tag": "0067_hesitant_silver_sable",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1783456365910,
+      "tag": "0068_typical_shadow_king",
+      "breakpoints": true
     }
   ]
 }
