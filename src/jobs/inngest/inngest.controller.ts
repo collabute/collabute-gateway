@@ -1,4 +1,4 @@
-import { Controller, All, Req, Res, Logger } from '@nestjs/common';
+import { Controller, Get, Post, Put, Req, Res, Logger } from '@nestjs/common';
 import { serve } from 'inngest/express';
 import type { Request, Response } from 'express';
 import { Public } from '@/core/common/decorators/public.decorator';
@@ -33,8 +33,13 @@ export class InngestController {
     });
   }
 
+  // Only the methods Inngest's serve API actually handles (GET/POST/PUT) are
+  // routed here; other verbs must not reach the handler (CVE-2026-42047
+  // defense-in-depth — see https://www.inngest.com/blog/cve-2026-42047).
   @Public()
-  @All()
+  @Get()
+  @Post()
+  @Put()
   async handleInngest(@Req() req: Request, @Res() res: Response): Promise<void> {
     this.logger.debug(`Inngest ${req.method} request received`);
     await this.handler(req, res);
