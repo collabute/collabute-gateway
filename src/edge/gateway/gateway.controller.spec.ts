@@ -5,7 +5,9 @@ import type { IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interf
 import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
 
-function entitlement(gates: Partial<Awaited<ReturnType<EntitlementService['getEntitlement']>>['gates']>) {
+function entitlement(
+  gates: Partial<Awaited<ReturnType<EntitlementService['getEntitlement']>>['gates']>,
+) {
   return {
     gates: {
       canUsePremiumIntegrations: true,
@@ -55,11 +57,7 @@ describe('GatewayController subscription enforcement', () => {
       incrementAiActionsUsed: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<EntitlementService>;
 
-    controller = new GatewayController(
-      backendProxy,
-      permissionsService,
-      entitlementService,
-    );
+    controller = new GatewayController(backendProxy, permissionsService, entitlementService);
   });
 
   it('treats task suggestions as a premium route', async () => {
@@ -86,6 +84,18 @@ describe('GatewayController subscription enforcement', () => {
     expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
   });
 
+  it('treats iMessage Agent as a premium route', async () => {
+    entitlementService.getEntitlement.mockResolvedValueOnce(
+      entitlement({ canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' }),
+    );
+
+    await expect(
+      controller.handleRequest(request('GET', '/api/imessage/status'), response()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+
   it('checks Microsoft Teams integration access before proxying', async () => {
     permissionsService.canUseIntegration.mockResolvedValueOnce(false);
 
@@ -100,6 +110,24 @@ describe('GatewayController subscription enforcement', () => {
         role: 'member',
       },
       'microsoft_teams',
+    );
+    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('checks iMessage integration access before proxying', async () => {
+    permissionsService.canUseIntegration.mockResolvedValueOnce(false);
+
+    await expect(
+      controller.handleRequest(request('PATCH', '/api/imessage/settings'), response()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
+      {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        role: 'member',
+      },
+      'imessage',
     );
     expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
   });

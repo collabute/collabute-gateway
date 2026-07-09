@@ -64,6 +64,7 @@ const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
   // emailless) so the MERGE upsert is idempotent and scoped per organization.
   { name: 'person_key', label: 'Person', property: 'key' },
   { name: 'calendar_event_id', label: 'CalendarEvent', property: 'id' },
+  { name: 'agent_memory_id', label: 'AgentMemory', property: 'id' },
 ];
 
 const PROPERTY_INDEXES: IndexSpec[] = [
@@ -94,6 +95,9 @@ const PROPERTY_INDEXES: IndexSpec[] = [
   { label: 'Person', property: 'organizationId' },
   { label: 'Person', property: 'email' },
   { label: 'CalendarEvent', property: 'organizationId' },
+  { label: 'AgentMemory', property: 'organizationId' },
+  { label: 'AgentMemory', property: 'userId' },
+  { label: 'AgentMemory', property: 'expiresAt' },
   ...UNIQUE_CONSTRAINTS.map(({ label, property }) => ({ label, property })),
 ];
 
@@ -155,7 +159,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GraphDbService.name);
   private driver: Driver | null = null;
 
-  constructor(private readonly configService: ConfigService) { }
+  constructor(private readonly configService: ConfigService) {}
 
   async onModuleInit(): Promise<void> {
     const config = this.resolveGraphConfig();
@@ -239,7 +243,8 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
 
   vectorSearchClause(indexName: string, nodeAlias = 'node', scoreAlias = 'score'): string {
     return `CALL vector_search.search('${indexName}', $k, $embedding)
-      YIELD node AS ${nodeAlias}, similarity AS ${scoreAlias}`;
+      YIELD node AS ${nodeAlias}, similarity AS ${scoreAlias}
+      WITH *`;
   }
 
   getTextIndexes(): TextIndexSpec[] {
@@ -251,7 +256,6 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
     const ref = `coalesce(${nodeAlias}.updatedAt, ${nodeAlias}.createdAt, datetime())`;
     return `(datetime() - ${ref}).day`;
   }
-
 
   private resolveGraphConfig(): GraphDbConfig | null {
     const configuredUri = this.nonEmpty(this.configService.get('GRAPH_DB_URI'));
@@ -277,8 +281,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
     this.logger.log('Initializing Memgraph schema...');
 
     const constraints = UNIQUE_CONSTRAINTS.map(
-      ({ label, property }) =>
-        `CREATE CONSTRAINT ON (n:${label}) ASSERT n.${property} IS UNIQUE`,
+      ({ label, property }) => `CREATE CONSTRAINT ON (n:${label}) ASSERT n.${property} IS UNIQUE`,
     );
 
     const indexKeys = new Set<string>();
@@ -335,9 +338,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
             { embedding: zeroEmbedding },
           );
         } catch (error) {
-          const wrappedError = new Error(
-            `Required Memgraph vector index is unavailable: ${name}`,
-          );
+          const wrappedError = new Error(`Required Memgraph vector index is unavailable: ${name}`);
           (wrappedError as Error & { cause?: unknown }).cause = error;
           throw wrappedError;
         }
@@ -351,9 +352,7 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
             RETURN count(node) AS checked
           `);
         } catch (error) {
-          const wrappedError = new Error(
-            `Required Memgraph text index is unavailable: ${name}`,
-          );
+          const wrappedError = new Error(`Required Memgraph text index is unavailable: ${name}`);
           (wrappedError as Error & { cause?: unknown }).cause = error;
           throw wrappedError;
         }

@@ -14,6 +14,7 @@ export * from './google-oauth';
 export * from './microsoft-oauth';
 export * from './linear';
 export * from './linear-agent';
+export * from './imessage-agent';
 export * from './jira';
 export * from './meetings';
 export * from './notion';

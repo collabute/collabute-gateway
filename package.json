@@ -53,8 +53,8 @@
     "db:preflight": "pnpm run db:doctor && tsx scripts/check-migrations-against-db.ts --mode=pre",
     "db:postflight": "tsx scripts/check-migrations-against-db.ts --mode=post",
     "local:images": "tsx scripts/cache-local-docker-images.ts",
-    "local": "pnpm run local:images && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
-    "local:clean": "pnpm run local:images && docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
+    "local": "pnpm run local:images && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
+    "local:clean": "pnpm run local:images && docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
     "typecheck": "tsc --noEmit --incremental false -p tsconfig.json",
     "db:check": "bash scripts/check-migration-drift.sh"
   },

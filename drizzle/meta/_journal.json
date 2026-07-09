@@ -498,6 +498,13 @@
       "when": 1783456365910,
       "tag": "0068_typical_shadow_king",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1783588282650,
+      "tag": "0069_pretty_ultimo",
+      "breakpoints": true
     }
   ]
 }

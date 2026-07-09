@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { BACKEND_PROXY, type IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
+import { IntegrationType } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
 
@@ -35,6 +36,7 @@ export class GatewayController {
       /^\/api\/jira(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
       /^\/api\/teams(?:\/|$)/i.test(path) ||
+      /^\/api\/imessage(?:\/|$)/i.test(path) ||
       /^\/api\/vercel(?:\/|$)/i.test(path) ||
       /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
       /^\/api\/tasks(?:\/|$)/i.test(path) ||
@@ -176,6 +178,23 @@ export class GatewayController {
         );
         if (!canUse) {
           throw new ForbiddenException('You do not have access to the Microsoft Teams integration');
+        }
+      }
+    }
+
+    // Check canUseIntegration for iMessage Agent routes proxied to communication service
+    if (user && /^\/api\/imessage(?:\/|$)/i.test(path)) {
+      if (organizationId) {
+        const canUse = await this.permissionsService.canUseIntegration(
+          {
+            userId: user.id,
+            organizationId,
+            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
+          },
+          IntegrationType.IMESSAGE,
+        );
+        if (!canUse) {
+          throw new ForbiddenException('You do not have access to the iMessage integration');
         }
       }
     }
