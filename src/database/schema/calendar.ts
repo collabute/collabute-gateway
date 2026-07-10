@@ -8,6 +8,7 @@ import {
   jsonb,
   integer,
   uniqueIndex,
+  check,
 } from 'drizzle-orm/pg-core';
 import { relations, sql, type InferSelectModel } from 'drizzle-orm';
 import { createId } from './utils';
@@ -153,6 +154,14 @@ export const calendarEvents = pgTable(
       table.organizationId,
       table.eventStatus,
       table.startTime,
+    ),
+    materialChangeVersionCheck: check(
+      'calendar_events_material_change_version_check',
+      sql`${table.materialChangeVersion} >= 0`,
+    ),
+    softCancellationCheck: check(
+      'calendar_events_soft_cancellation_check',
+      sql`lower(trim(coalesce(${table.eventStatus}, ''))) not in ('cancelled', 'canceled', 'deleted') or (${table.isDismissed} = true and ${table.materialChangedAt} is not null and ${table.materialChangeVersion} > 0)`,
     ),
   }),
 );

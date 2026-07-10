@@ -3,13 +3,19 @@ import {
   meetingCaptureArtifactStatusEnum,
   meetingCaptureArtifactTypeEnum,
   meetingCaptureAttemptStatusEnum,
+  meetingCaptureCommandStatusEnum,
+  meetingCaptureCommandActorKindEnum,
+  meetingCaptureCommandTargetKindEnum,
+  meetingCaptureCommandTypeEnum,
   meetingCapturePlatformEnum,
+  meetingCapturePolicyScopeEnum,
   meetingCaptureSessionStatusEnum,
   transcriptionSourceEnum,
 } from './enums';
 import {
   meetingCaptureArtifacts,
   meetingCaptureAttempts,
+  meetingCaptureCommands,
   meetingCaptureConsentReceipts,
   meetingCapturePolicies,
   meetingCaptureSessions,
@@ -40,6 +46,30 @@ describe('meeting capture schema contracts', () => {
     expect(meetingCaptureArtifactTypeEnum.enumValues).toContain('UNKNOWN');
     expect(meetingCaptureArtifactStatusEnum.enumValues).toContain('UNKNOWN');
     expect(transcriptionSourceEnum.enumValues).toContain('RECALL_CANONICAL');
+    expect(meetingCapturePolicyScopeEnum.enumValues).toEqual(['ORGANIZATION', 'USER']);
+    expect(meetingCaptureCommandTypeEnum.enumValues).toEqual([
+      'PLAN',
+      'CANCEL',
+      'RETRY',
+      'REJOIN',
+      'RECONCILE',
+      'DELETE_VENDOR_MEDIA',
+    ]);
+    expect(meetingCaptureCommandStatusEnum.enumValues).toEqual([
+      'PENDING',
+      'RETRY_PENDING',
+      'PROCESSING',
+      'SUCCEEDED',
+      'DEAD_LETTERED',
+      'CANCELLED',
+    ]);
+    expect(meetingCaptureCommandTargetKindEnum.enumValues).toEqual([
+      'MANUAL',
+      'CALENDAR',
+      'SESSION',
+      'GLOBAL',
+    ]);
+    expect(meetingCaptureCommandActorKindEnum.enumValues).toEqual(['SYSTEM', 'USER']);
   });
 
   it('defines every capture aggregate and audit table', () => {
@@ -48,6 +78,7 @@ describe('meeting capture schema contracts', () => {
         meetingCapturePolicies,
         meetingCaptureConsentReceipts,
         meetingCaptureSessions,
+        meetingCaptureCommands,
         meetingCaptureAttempts,
         meetingCaptureWebhookEvents,
         meetingCaptureArtifacts,
@@ -58,12 +89,94 @@ describe('meeting capture schema contracts', () => {
       'meeting_capture_policies',
       'meeting_capture_consent_receipts',
       'meeting_capture_sessions',
+      'meeting_capture_commands',
       'meeting_capture_attempts',
       'meeting_capture_webhook_events',
       'meeting_capture_artifacts',
       'meeting_capture_usage_events',
       'meeting_notes',
     ]);
+  });
+
+  it('supports one organization default and one optimistic user policy override', () => {
+    const policies = getTableConfig(meetingCapturePolicies);
+    expect(policies.columns.find((column) => column.name === 'user_id')?.notNull).toBe(false);
+    expect(policies.columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining(['scope', 'version']),
+    );
+    expect(policies.indexes.map((index) => index.config.name)).toEqual(
+      expect.arrayContaining([
+        'capture_policies_org_default_uidx',
+        'capture_policies_org_user_override_uidx',
+      ]),
+    );
+    expect(policies.checks.map((constraint) => constraint.name)).toEqual(
+      expect.arrayContaining([
+        'capture_policies_scope_user_check',
+        'capture_policies_version_check',
+      ]),
+    );
+  });
+
+  it('defines a tenant-fenced idempotent command outbox with lease worker indexes', () => {
+    const commands = getTableConfig(meetingCaptureCommands);
+    expect(commands.foreignKeys.map((key) => key.getName())).toEqual(
+      expect.arrayContaining([
+        'capture_commands_session_tenant_fk',
+        'capture_commands_calendar_tenant_fk',
+      ]),
+    );
+    expect(commands.indexes.map((index) => index.config.name)).toEqual(
+      expect.arrayContaining([
+        'capture_commands_org_idempotency_uidx',
+        'capture_commands_worker_ready_idx',
+        'capture_commands_lease_recovery_idx',
+      ]),
+    );
+    expect(commands.checks.map((constraint) => constraint.name)).toEqual(
+      expect.arrayContaining([
+        'capture_commands_fingerprint_check',
+        'capture_commands_attempt_check',
+        'capture_commands_lease_generation_check',
+        'capture_commands_processing_lease_check',
+        'capture_commands_payload_version_check',
+        'capture_commands_payload_object_check',
+        'capture_commands_processed_status_check',
+        'capture_commands_error_code_check',
+        'capture_commands_idempotency_key_check',
+        'capture_commands_actor_check',
+      ]),
+    );
+    expect(commands.columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining([
+        'actor_kind',
+        'actor_user_id_snapshot',
+        'actor_membership_id_snapshot',
+      ]),
+    );
+    expect(commands.foreignKeys.map((key) => key.getName()).join(' ')).not.toContain('actor');
+  });
+
+  it('allows processing and terminal command states while defaulting queued work', () => {
+    const commands = getTableConfig(meetingCaptureCommands);
+    const nextRunAt = commands.columns.find((column) => column.name === 'next_run_at');
+
+    // PENDING rows receive a ready time by default, while PROCESSING and terminal
+    // rows can satisfy the status check by explicitly clearing next_run_at.
+    expect(nextRunAt?.notNull).toBe(false);
+    expect(nextRunAt?.hasDefault).toBe(true);
+    expect(commands.checks.map((constraint) => constraint.name)).toContain(
+      'capture_commands_processed_status_check',
+    );
+  });
+
+  it('requires monotonic material versions for soft calendar cancellation', () => {
+    expect(getTableConfig(calendarEvents).checks.map((constraint) => constraint.name)).toEqual(
+      expect.arrayContaining([
+        'calendar_events_material_change_version_check',
+        'calendar_events_soft_cancellation_check',
+      ]),
+    );
   });
 
   it('keeps vendor/provider values as forward-compatible text with validation checks', () => {

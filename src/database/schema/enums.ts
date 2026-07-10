@@ -144,6 +144,41 @@ export const meetingCapturePolicyModeEnum = pgEnum('MeetingCapturePolicyMode', [
   'ALL_ELIGIBLE',
 ]);
 
+export const meetingCapturePolicyScopeEnum = pgEnum('MeetingCapturePolicyScope', [
+  'ORGANIZATION',
+  'USER',
+]);
+
+export const meetingCaptureCommandTypeEnum = pgEnum('MeetingCaptureCommandType', [
+  'PLAN',
+  'CANCEL',
+  'RETRY',
+  'REJOIN',
+  'RECONCILE',
+  'DELETE_VENDOR_MEDIA',
+]);
+
+export const meetingCaptureCommandStatusEnum = pgEnum('MeetingCaptureCommandStatus', [
+  'PENDING',
+  'RETRY_PENDING',
+  'PROCESSING',
+  'SUCCEEDED',
+  'DEAD_LETTERED',
+  'CANCELLED',
+]);
+
+export const meetingCaptureCommandTargetKindEnum = pgEnum('MeetingCaptureCommandTargetKind', [
+  'MANUAL',
+  'CALENDAR',
+  'SESSION',
+  'GLOBAL',
+]);
+
+export const meetingCaptureCommandActorKindEnum = pgEnum('MeetingCaptureCommandActorKind', [
+  'SYSTEM',
+  'USER',
+]);
+
 export const meetingCaptureConsentActionEnum = pgEnum('MeetingCaptureConsentAction', [
   'GRANTED',
   'REVOKED',
@@ -250,6 +285,14 @@ export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[nu
 export type MeetingMode = (typeof meetingModeEnum.enumValues)[number];
 export type MeetingCapturePlatform = (typeof meetingCapturePlatformEnum.enumValues)[number];
 export type MeetingCapturePolicyMode = (typeof meetingCapturePolicyModeEnum.enumValues)[number];
+export type MeetingCapturePolicyScope = (typeof meetingCapturePolicyScopeEnum.enumValues)[number];
+export type MeetingCaptureCommandType = (typeof meetingCaptureCommandTypeEnum.enumValues)[number];
+export type MeetingCaptureCommandStatus =
+  (typeof meetingCaptureCommandStatusEnum.enumValues)[number];
+export type MeetingCaptureCommandTargetKind =
+  (typeof meetingCaptureCommandTargetKindEnum.enumValues)[number];
+export type MeetingCaptureCommandActorKind =
+  (typeof meetingCaptureCommandActorKindEnum.enumValues)[number];
 export type MeetingCaptureConsentAction =
   (typeof meetingCaptureConsentActionEnum.enumValues)[number];
 export type MeetingCaptureSessionStatus =

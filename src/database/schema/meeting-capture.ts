@@ -18,9 +18,14 @@ import {
   meetingCaptureArtifactStatusEnum,
   meetingCaptureArtifactTypeEnum,
   meetingCaptureAttemptStatusEnum,
+  meetingCaptureCommandStatusEnum,
+  meetingCaptureCommandActorKindEnum,
+  meetingCaptureCommandTargetKindEnum,
+  meetingCaptureCommandTypeEnum,
   meetingCaptureConsentActionEnum,
   meetingCapturePlatformEnum,
   meetingCapturePolicyModeEnum,
+  meetingCapturePolicyScopeEnum,
   meetingCaptureSessionStatusEnum,
   meetingCaptureWebhookStatusEnum,
   meetingNoteStatusEnum,
@@ -45,6 +50,8 @@ export interface MeetingNoteDocument {
 }
 
 export interface MeetingCapturePolicySnapshot {
+  scope: (typeof meetingCapturePolicyScopeEnum.enumValues)[number];
+  version: number;
   mode: (typeof meetingCapturePolicyModeEnum.enumValues)[number];
   provider: string;
   botDisplayName: string;
@@ -68,9 +75,9 @@ export const meetingCapturePolicies = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organizations.id, { onDelete: 'cascade' }),
-    userId: text('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    scope: meetingCapturePolicyScopeEnum('scope').notNull().default('USER'),
+    version: integer('version').notNull().default(1),
     mode: meetingCapturePolicyModeEnum('mode').notNull().default('DISABLED'),
     provider: text('provider').$type<CaptureProviderName>().notNull().default('recall'),
     botDisplayName: text('bot_display_name').notNull().default('Collabute Notetaker'),
@@ -86,10 +93,12 @@ export const meetingCapturePolicies = pgTable(
       table.id,
       table.organizationId,
     ),
-    organizationUserUidx: uniqueIndex('capture_policies_org_user_uidx').on(
-      table.organizationId,
-      table.userId,
-    ),
+    organizationDefaultUidx: uniqueIndex('capture_policies_org_default_uidx')
+      .on(table.organizationId)
+      .where(sql`${table.scope} = 'ORGANIZATION'`),
+    organizationUserUidx: uniqueIndex('capture_policies_org_user_override_uidx')
+      .on(table.organizationId, table.userId)
+      .where(sql`${table.scope} = 'USER'`),
     organizationModeIdx: index('capture_policies_org_mode_idx').on(
       table.organizationId,
       table.mode,
@@ -106,6 +115,11 @@ export const meetingCapturePolicies = pgTable(
       'capture_policies_join_lead_check',
       sql`${table.joinLeadSeconds} between 0 and 3600`,
     ),
+    scopeUserCheck: check(
+      'capture_policies_scope_user_check',
+      sql`(${table.scope} = 'ORGANIZATION' and ${table.userId} is null) or (${table.scope} = 'USER' and ${table.userId} is not null)`,
+    ),
+    versionCheck: check('capture_policies_version_check', sql`${table.version} > 0`),
   }),
 );
 
@@ -279,6 +293,113 @@ export const meetingCaptureSessions = pgTable(
       sql`${table.consentSnapshot} is null or (${table.consentSnapshot}->>'action' = ${table.consentActionSnapshot}::text and ${table.consentSnapshot}->>'disclosureVersion' = ${table.consentDisclosureVersion} and ${table.consentSnapshot}->>'disclosureSha256' = ${table.consentDisclosureSha256})`,
     ),
     versionCheck: check('capture_sessions_version_check', sql`${table.version} > 0`),
+  }),
+);
+
+/** Durable gateway-owned outbox consumed by meeting-service workers. */
+export const meetingCaptureCommands = pgTable(
+  'meeting_capture_commands',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id'),
+    calendarEventId: text('calendar_event_id'),
+    actorKind: meetingCaptureCommandActorKindEnum('actor_kind').notNull(),
+    actorMembershipIdSnapshot: text('actor_membership_id_snapshot'),
+    actorUserIdSnapshot: text('actor_user_id_snapshot'),
+    type: meetingCaptureCommandTypeEnum('type').notNull(),
+    targetKind: meetingCaptureCommandTargetKindEnum('target_kind').notNull(),
+    status: meetingCaptureCommandStatusEnum('status').notNull().default('PENDING'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestFingerprint: text('request_fingerprint').notNull(),
+    payloadVersion: integer('payload_version').notNull().default(1),
+    requestPayload: jsonb('request_payload').$type<Record<string, unknown>>().notNull(),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(10),
+    leaseGeneration: integer('lease_generation').notNull().default(0),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    lastErrorCode: text('last_error_code'),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }).defaultNow(),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_commands_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    organizationIdempotencyUidx: uniqueIndex('capture_commands_org_idempotency_uidx').on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
+    workerReadyIdx: index('capture_commands_worker_ready_idx')
+      .on(table.status, table.nextRunAt)
+      .where(sql`${table.status} in ('PENDING', 'RETRY_PENDING')`),
+    leaseRecoveryIdx: index('capture_commands_lease_recovery_idx')
+      .on(table.leaseExpiresAt)
+      .where(sql`${table.status} = 'PROCESSING'`),
+    sessionStatusIdx: index('capture_commands_org_session_status_idx').on(
+      table.organizationId,
+      table.sessionId,
+      table.status,
+    ),
+    sessionTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'capture_commands_session_tenant_fk',
+    }).onDelete('restrict'),
+    calendarTenantFk: foreignKey({
+      columns: [table.calendarEventId, table.organizationId],
+      foreignColumns: [calendarEvents.id, calendarEvents.organizationId],
+      name: 'capture_commands_calendar_tenant_fk',
+    }).onDelete('restrict'),
+    targetCheck: check(
+      'capture_commands_target_check',
+      sql`(${table.type} = 'PLAN' and ((${table.targetKind} = 'MANUAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null))) or (${table.type} in ('CANCEL', 'RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA') and ${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.type} = 'RECONCILE' and ((${table.targetKind} = 'GLOBAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null)))`,
+    ),
+    fingerprintCheck: check(
+      'capture_commands_fingerprint_check',
+      sql`${table.requestFingerprint} ~ '^[0-9a-f]{64}$'`,
+    ),
+    idempotencyKeyCheck: check(
+      'capture_commands_idempotency_key_check',
+      sql`${table.idempotencyKey} = btrim(${table.idempotencyKey}) and length(${table.idempotencyKey}) between 8 and 128`,
+    ),
+    actorCheck: check(
+      'capture_commands_actor_check',
+      sql`(${table.actorKind} = 'SYSTEM' and ${table.actorMembershipIdSnapshot} is null and ${table.actorUserIdSnapshot} is null) or (${table.actorKind} = 'USER' and ${table.actorMembershipIdSnapshot} is not null and ${table.actorUserIdSnapshot} is not null)`,
+    ),
+    payloadVersionCheck: check(
+      'capture_commands_payload_version_check',
+      sql`${table.payloadVersion} > 0`,
+    ),
+    payloadObjectCheck: check(
+      'capture_commands_payload_object_check',
+      sql`jsonb_typeof(${table.requestPayload}) = 'object'`,
+    ),
+    attemptCheck: check(
+      'capture_commands_attempt_check',
+      sql`${table.attemptCount} >= 0 and ${table.maxAttempts} > 0 and ${table.attemptCount} <= ${table.maxAttempts}`,
+    ),
+    leaseGenerationCheck: check(
+      'capture_commands_lease_generation_check',
+      sql`${table.leaseGeneration} >= 0`,
+    ),
+    processingLeaseCheck: check(
+      'capture_commands_processing_lease_check',
+      sql`${table.status} <> 'PROCESSING' or (${table.leaseGeneration} > 0 and ${table.leaseExpiresAt} is not null and ${table.nextRunAt} is null and ${table.processedAt} is null)`,
+    ),
+    processedStatusCheck: check(
+      'capture_commands_processed_status_check',
+      sql`(${table.status} in ('PENDING', 'RETRY_PENDING') and ${table.nextRunAt} is not null and ${table.leaseExpiresAt} is null and ${table.processedAt} is null) or (${table.status} = 'PROCESSING' and ${table.nextRunAt} is null and ${table.leaseExpiresAt} is not null and ${table.processedAt} is null) or (${table.status} in ('SUCCEEDED', 'DEAD_LETTERED', 'CANCELLED') and ${table.nextRunAt} is null and ${table.leaseExpiresAt} is null and ${table.processedAt} is not null)`,
+    ),
+    errorCodeCheck: check(
+      'capture_commands_error_code_check',
+      sql`${table.lastErrorCode} is null or ${table.lastErrorCode} in ('RECALL_RATE_LIMIT', 'RECALL_UNAVAILABLE', 'RECALL_AUTH', 'INVALID_TARGET', 'LEASE_EXHAUSTED', 'INTERNAL_RETRYABLE', 'INTERNAL_FATAL')`,
+    ),
   }),
 );
 
@@ -637,12 +758,28 @@ export const meetingCaptureSessionsRelations = relations(
       references: [meetings.id],
     }),
     attempts: many(meetingCaptureAttempts),
+    commands: many(meetingCaptureCommands),
     webhookEvents: many(meetingCaptureWebhookEvents),
     artifacts: many(meetingCaptureArtifacts),
     usageEvents: many(meetingCaptureUsageEvents),
     notes: many(meetingNotes),
   }),
 );
+
+export const meetingCaptureCommandsRelations = relations(meetingCaptureCommands, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [meetingCaptureCommands.organizationId],
+    references: [organizations.id],
+  }),
+  session: one(meetingCaptureSessions, {
+    fields: [meetingCaptureCommands.sessionId],
+    references: [meetingCaptureSessions.id],
+  }),
+  calendarEvent: one(calendarEvents, {
+    fields: [meetingCaptureCommands.calendarEventId],
+    references: [calendarEvents.id],
+  }),
+}));
 
 export const meetingCaptureAttemptsRelations = relations(
   meetingCaptureAttempts,
@@ -716,6 +853,7 @@ export const meetingNotesRelations = relations(meetingNotes, ({ one }) => ({
 export type MeetingCapturePolicy = typeof meetingCapturePolicies.$inferSelect;
 export type MeetingCaptureConsentReceipt = typeof meetingCaptureConsentReceipts.$inferSelect;
 export type MeetingCaptureSession = typeof meetingCaptureSessions.$inferSelect;
+export type MeetingCaptureCommand = typeof meetingCaptureCommands.$inferSelect;
 export type MeetingCaptureAttempt = typeof meetingCaptureAttempts.$inferSelect;
 export type MeetingCaptureWebhookEvent = typeof meetingCaptureWebhookEvents.$inferSelect;
 export type MeetingCaptureArtifact = typeof meetingCaptureArtifacts.$inferSelect;
