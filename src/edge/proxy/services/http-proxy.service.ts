@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
-import { ROUTE_REGISTRY, type IRouteRegistry } from '@/edge/routing/interfaces/route-registry.interface';
+import {
+  ROUTE_REGISTRY,
+  type IRouteRegistry,
+} from '@/edge/routing/interfaces/route-registry.interface';
 import { Inject } from '@nestjs/common';
 import type { RequestUser } from '@/identity/session/types';
 import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
@@ -15,7 +18,6 @@ import {
   INTERNAL_CONTEXT_HEADER,
   INTERNAL_CONTEXT_TTL_MS,
   signInternalContext,
-  type InternalContextPayload,
 } from '../internal-context';
 
 // SSE streaming timeout (5 minutes for long-running AI responses)
@@ -223,7 +225,7 @@ export class HttpProxyService implements IBackendProxy {
     sourcePath: string;
     method: string;
     headers: Record<string, string>;
-    body?: string;
+    body?: BodyInit;
     timeoutMs: number;
   }): Promise<Response> {
     let lastError: unknown;
@@ -566,12 +568,14 @@ export class HttpProxyService implements IBackendProxy {
   private getRequestBody(
     request: ProxyContext['request'],
     handlerType?: string,
-  ): string | undefined {
+  ): BodyInit | undefined {
     // For webhooks, use raw body to preserve exact bytes for signature verification
     if (handlerType === 'webhook') {
       const rawBody = (request as unknown as { rawBody?: Buffer }).rawBody;
       if (rawBody) {
-        return rawBody.toString('utf-8');
+        // Node's fetch accepts Buffer (a Uint8Array) even though the DOM
+        // BodyInit declaration used by TypeScript does not model Buffer.
+        return rawBody as unknown as BodyInit;
       }
     }
 
@@ -1039,11 +1043,7 @@ interface MeetingEvidenceResponse {
       type: 'meeting' | 'decision' | 'topic' | 'task' | 'outcome' | 'feedback' | 'insight';
       text: string;
       score: number;
-      source:
-        | 'graph_memory'
-        | 'meeting_transcript'
-        | 'feedback_store'
-        | 'task_service';
+      source: 'graph_memory' | 'meeting_transcript' | 'feedback_store' | 'task_service';
       timestamp?: string;
       metadata?: Record<string, unknown>;
     }>;

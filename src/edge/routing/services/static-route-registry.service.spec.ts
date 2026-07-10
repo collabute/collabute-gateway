@@ -41,12 +41,14 @@ describe('StaticRouteRegistryService', () => {
       expect(service.isPublicRoute('/api/auth/login')).toBe(true);
       expect(service.isPublicRoute('/api/auth/callback')).toBe(true);
       expect(service.isPublicRoute('/api/calendar/webhooks/google')).toBe(true);
+      expect(service.isPublicRoute('/api/capture/webhooks/recall')).toBe(true);
     });
 
     it('should return false for protected routes', () => {
       expect(service.isPublicRoute('/api/meetings')).toBe(false);
       expect(service.isPublicRoute('/api/tasks')).toBe(false);
       expect(service.isPublicRoute('/api/users')).toBe(false);
+      expect(service.isPublicRoute('/api/capture/webhooks/recall/extra')).toBe(false);
     });
 
     it('should match wildcard patterns', () => {
@@ -156,6 +158,21 @@ describe('StaticRouteRegistryService', () => {
       expect(match.handlerType).toBe('standard');
       expect(match.service).toBe('meeting');
       expect(match.backendUrl).toBe('http://localhost:3001');
+    });
+
+    it('routes only the exact Recall capture ingress as a public meeting webhook', () => {
+      const exact = service.getRouteMatch('/api/capture/webhooks/recall');
+      expect(exact).toMatchObject({
+        isPublic: true,
+        handlerType: 'webhook',
+        service: 'meeting',
+        backendUrl: 'http://localhost:3001',
+      });
+
+      const deeper = service.getRouteMatch('/api/capture/webhooks/recall/extra');
+      expect(deeper.isPublic).toBe(false);
+      expect(deeper.handlerType).toBe('standard');
+      expect(deeper.service).toBe('meeting');
     });
 
     it('should return file-upload handler type for pattern match', () => {

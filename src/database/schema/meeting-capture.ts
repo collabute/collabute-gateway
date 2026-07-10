@@ -192,6 +192,7 @@ export const meetingCaptureSessions = pgTable(
     lastProviderCode: text('last_provider_code'),
     lastProviderSubCode: text('last_provider_sub_code'),
     lastError: text('last_error'),
+    fatalObserved: boolean('fatal_observed').notNull().default(false),
     version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

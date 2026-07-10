@@ -1,4 +1,4 @@
-import { jsonBodyLimitFor } from './json-body-limit';
+import { isRecallCaptureWebhookUrl, jsonBodyLimitFor } from './json-body-limit';
 
 describe('jsonBodyLimitFor', () => {
   it('allows bounded inline chat files', () => {
@@ -11,6 +11,16 @@ describe('jsonBodyLimitFor', () => {
   it('allows high-quality audio chunks on the real public route', () => {
     expect(jsonBodyLimitFor('/api/meetings/meeting-1/audio/chunks')).toBe('20mb');
     expect(jsonBodyLimitFor('/api/meetings/meeting-1/audio/chunks?retry=1')).toBe('20mb');
+  });
+
+  it('uses the Recall limit and raw-body classification only for the exact webhook path', () => {
+    expect(jsonBodyLimitFor('/api/capture/webhooks/recall')).toBe('256kb');
+    expect(jsonBodyLimitFor('/api/capture/webhooks/recall?source=recall')).toBe('256kb');
+    expect(isRecallCaptureWebhookUrl('/api/capture/webhooks/recall?source=recall')).toBe(true);
+
+    expect(jsonBodyLimitFor('/api/capture/webhooks/recall/extra')).toBe('100kb');
+    expect(isRecallCaptureWebhookUrl('/api/capture/webhooks/recall/extra')).toBe(false);
+    expect(jsonBodyLimitFor('/api/capture/webhooks/recallish')).toBe('100kb');
   });
 
   it('keeps unrelated JSON requests conservative', () => {

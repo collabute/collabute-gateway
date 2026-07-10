@@ -185,6 +185,71 @@ describe('HttpProxyService', () => {
     expect(response.send).toHaveBeenCalledWith(JSON.stringify({ accepted: true }));
   });
 
+  it('forwards the exact Recall raw bytes, query, content type, and signature headers', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: true,
+      handlerType: 'webhook',
+      service: 'meeting',
+      backendUrl: 'http://meeting-service:3001',
+      timeout: 30000,
+    });
+    fetchMock.mockResolvedValue({
+      status: 204,
+      headers: new Headers(),
+      text: jest.fn().mockResolvedValue(''),
+    });
+
+    const rawBody = Buffer.from('{\n  "event": "bot.done",  "data": { "id": "bot_1" }\n}\n');
+    const request = {
+      method: 'POST',
+      path: '/api/capture/webhooks/recall',
+      url: '/api/capture/webhooks/recall?source=recall',
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': String(rawBody.byteLength),
+        'webhook-id': 'webhook_123',
+        'webhook-timestamp': '1783700000',
+        'webhook-signature': 'v1,webhook-signature',
+        'svix-id': 'svix_123',
+        'svix-timestamp': '1783700000',
+        'svix-signature': 'v1,svix-signature',
+      },
+      body: { event: 'bot.done', data: { id: 'bot_1' } },
+      rawBody,
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('gateway.collabute.test'),
+    } as unknown as Request;
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      send: jest.fn(),
+    } as unknown as Response;
+
+    await service.proxyRequest({ request, response, requestId: 'req-recall' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://meeting-service:3001/capture/webhooks/recall?source=recall',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'content-type': 'application/json; charset=utf-8',
+          'webhook-id': 'webhook_123',
+          'webhook-timestamp': '1783700000',
+          'webhook-signature': 'v1,webhook-signature',
+          'svix-id': 'svix_123',
+          'svix-timestamp': '1783700000',
+          'svix-signature': 'v1,svix-signature',
+        }),
+      }),
+    );
+    const forwardedBody = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(Buffer.isBuffer(forwardedBody)).toBe(true);
+    expect(Buffer.compare(forwardedBody as Buffer, rawBody)).toBe(0);
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty('content-length');
+  });
+
   it('should retry once when upstream closes the socket before request bytes are written', async () => {
     const setHeader = jest.fn();
     const status = jest.fn().mockReturnThis();

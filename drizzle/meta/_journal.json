@@ -533,6 +533,13 @@
       "when": 1783705444274,
       "tag": "0073_whole_siren",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1783707991697,
+      "tag": "0074_quiet_captain_universe",
+      "breakpoints": true
     }
   ]
 }

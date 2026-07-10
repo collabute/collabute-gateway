@@ -164,6 +164,7 @@ describe('meeting capture schema contracts', () => {
         'consent_action_snapshot',
         'consent_disclosure_version',
         'consent_disclosure_sha256',
+        'fatal_observed',
       ]),
     );
     expect(sessions.checks.map((constraint) => constraint.name)).toEqual(

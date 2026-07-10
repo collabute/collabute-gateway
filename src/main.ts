@@ -7,7 +7,7 @@ import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { loadEnv } from './core/config/env';
 import { AppModule } from './app.module';
-import { jsonBodyLimitFor } from './core/http/json-body-limit';
+import { isRecallCaptureWebhookUrl, jsonBodyLimitFor } from './core/http/json-body-limit';
 import { ConfigService } from './core/config/config.service';
 import { WebSocketProxyService } from './edge/proxy/services/websocket-proxy.service';
 import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './core/common/cors';
@@ -79,6 +79,7 @@ async function bootstrap() {
         // Store raw body for webhook signature verification
         if (
           reqWithRawBody.url?.startsWith('/api/webhooks/') ||
+          isRecallCaptureWebhookUrl(reqWithRawBody.url) ||
           reqWithRawBody.url?.startsWith('/api/auth/actions') ||
           reqWithRawBody.url?.startsWith('/api/inngest') ||
           reqWithRawBody.url?.startsWith('/api/slack/') ||
