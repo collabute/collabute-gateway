@@ -46,6 +46,8 @@ export const organizationUsageCounters = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     meetingsUsed: integer('meetings_used').notNull().default(0),
     aiActionsUsed: integer('ai_actions_used').notNull().default(0),
+    captureSessionsUsed: integer('capture_sessions_used').notNull().default(0),
+    captureMinutesUsed: integer('capture_minutes_used').notNull().default(0),
     periodStart: timestamp('period_start', { withTimezone: true }).notNull(),
     periodEnd: timestamp('period_end', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

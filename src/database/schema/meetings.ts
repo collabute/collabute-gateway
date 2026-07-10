@@ -1,4 +1,13 @@
-import { pgTable, text, timestamp, index, real, unique, jsonb } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  text,
+  timestamp,
+  index,
+  real,
+  unique,
+  uniqueIndex,
+  jsonb,
+} from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 import { createId } from './utils';
 import {
@@ -57,6 +66,7 @@ export const meetings = pgTable(
     shareToken: text('share_token'),
   },
   (table) => ({
+    tenantIdentityUidx: uniqueIndex('meetings_id_org_uidx').on(table.id, table.organizationId),
     organizationIdIdx: index('meetings_organization_id_idx').on(table.organizationId),
     externalIdIdx: index('meetings_external_id_idx').on(table.externalId),
     statusIdx: index('meetings_status_idx').on(table.status),

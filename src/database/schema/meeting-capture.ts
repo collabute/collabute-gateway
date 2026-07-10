@@ -1,0 +1,722 @@
+import { relations, sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+import { organizations, users } from './auth';
+import { calendarEvents } from './calendar';
+import {
+  meetingCaptureArtifactStatusEnum,
+  meetingCaptureArtifactTypeEnum,
+  meetingCaptureAttemptStatusEnum,
+  meetingCaptureConsentActionEnum,
+  meetingCapturePlatformEnum,
+  meetingCapturePolicyModeEnum,
+  meetingCaptureSessionStatusEnum,
+  meetingCaptureWebhookStatusEnum,
+  meetingNoteStatusEnum,
+} from './enums';
+import { meetings } from './meetings';
+import { createId } from './utils';
+
+export type CaptureProviderName = 'recall' | 'fake' | (string & {});
+export type CaptureSessionSource = 'CALENDAR' | 'MANUAL' | 'POLICY' | 'RETRY';
+
+export interface MeetingNoteDocument {
+  summary?: string;
+  highlights?: string[];
+  decisions?: Array<{ text: string; speaker?: string; timestampSeconds?: number }>;
+  actionItems?: Array<{
+    text: string;
+    assignee?: string;
+    dueDate?: string;
+    timestampSeconds?: number;
+  }>;
+  chapters?: Array<{ title: string; startSeconds: number; summary?: string }>;
+}
+
+export interface MeetingCapturePolicySnapshot {
+  mode: (typeof meetingCapturePolicyModeEnum.enumValues)[number];
+  provider: string;
+  botDisplayName: string;
+  captureVideo: boolean;
+  retentionHours: number;
+  joinLeadSeconds: number;
+  consentVersion?: string;
+}
+
+export interface MeetingCaptureConsentSnapshot {
+  action: 'GRANTED';
+  disclosureVersion: string;
+  disclosureSha256: string;
+  occurredAt: string;
+}
+
+export const meetingCapturePolicies = pgTable(
+  'meeting_capture_policies',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    mode: meetingCapturePolicyModeEnum('mode').notNull().default('DISABLED'),
+    provider: text('provider').$type<CaptureProviderName>().notNull().default('recall'),
+    botDisplayName: text('bot_display_name').notNull().default('Collabute Notetaker'),
+    captureVideo: boolean('capture_video').notNull().default(false),
+    retentionHours: integer('retention_hours').notNull().default(168),
+    joinLeadSeconds: integer('join_lead_seconds').notNull().default(0),
+    consentVersion: text('consent_version'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_policies_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    organizationUserUidx: uniqueIndex('capture_policies_org_user_uidx').on(
+      table.organizationId,
+      table.userId,
+    ),
+    organizationModeIdx: index('capture_policies_org_mode_idx').on(
+      table.organizationId,
+      table.mode,
+    ),
+    providerCheck: check(
+      'capture_policies_provider_check',
+      sql`length(trim(${table.provider})) > 0`,
+    ),
+    retentionCheck: check(
+      'capture_policies_retention_check',
+      sql`${table.retentionHours} between 1 and 744`,
+    ),
+    leadCheck: check(
+      'capture_policies_join_lead_check',
+      sql`${table.joinLeadSeconds} between 0 and 3600`,
+    ),
+  }),
+);
+
+export const meetingCaptureConsentReceipts = pgTable(
+  'meeting_capture_consent_receipts',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+    policyId: text('policy_id'),
+    action: meetingCaptureConsentActionEnum('action').notNull(),
+    disclosureVersion: text('disclosure_version').notNull(),
+    disclosureSha256: text('disclosure_sha256').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    source: text('source').notNull().default('web'),
+    ipAddressHash: text('ip_address_hash'),
+    userAgent: text('user_agent'),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_consents_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    organizationIdempotencyUidx: uniqueIndex('capture_consents_org_idempotency_uidx').on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
+    userOccurredIdx: index('capture_consents_user_occurred_idx').on(
+      table.organizationId,
+      table.userId,
+      table.occurredAt,
+    ),
+    policyTenantFk: foreignKey({
+      columns: [table.policyId, table.organizationId],
+      foreignColumns: [meetingCapturePolicies.id, meetingCapturePolicies.organizationId],
+      name: 'capture_consents_policy_tenant_fk',
+    }).onDelete('restrict'),
+    disclosureHashCheck: check(
+      'capture_consents_disclosure_hash_check',
+      sql`${table.disclosureSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+  }),
+);
+
+export const meetingCaptureSessions = pgTable(
+  'meeting_capture_sessions',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    policyId: text('policy_id'),
+    consentReceiptId: text('consent_receipt_id'),
+    calendarEventId: text('calendar_event_id'),
+    meetingId: text('meeting_id'),
+    policyModeSnapshot: meetingCapturePolicyModeEnum('policy_mode_snapshot').notNull(),
+    policySnapshot: jsonb('policy_snapshot').$type<MeetingCapturePolicySnapshot>().notNull(),
+    consentSnapshot: jsonb('consent_snapshot').$type<MeetingCaptureConsentSnapshot>(),
+    consentActionSnapshot: meetingCaptureConsentActionEnum('consent_action_snapshot'),
+    consentDisclosureVersion: text('consent_disclosure_version'),
+    consentDisclosureSha256: text('consent_disclosure_sha256'),
+    platform: meetingCapturePlatformEnum('platform').notNull(),
+    provider: text('provider').$type<CaptureProviderName>().notNull().default('recall'),
+    source: text('source').$type<CaptureSessionSource>().notNull(),
+    status: meetingCaptureSessionStatusEnum('status').notNull().default('REQUESTED'),
+    meetingUrl: text('meeting_url').notNull(),
+    meetingUrlSha256: text('meeting_url_sha256').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    requiredArtifactTypes: meetingCaptureArtifactTypeEnum('required_artifact_types')
+      .array()
+      .notNull()
+      .default(sql`ARRAY['TRANSCRIPT']::"MeetingCaptureArtifactType"[]`),
+    scheduledJoinAt: timestamp('scheduled_join_at', { withTimezone: true }),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    lastProviderCode: text('last_provider_code'),
+    lastProviderSubCode: text('last_provider_sub_code'),
+    lastError: text('last_error'),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_sessions_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    organizationIdempotencyUidx: uniqueIndex('capture_sessions_org_idempotency_uidx').on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
+    calendarEventUidx: uniqueIndex('capture_sessions_org_calendar_event_uidx').on(
+      table.organizationId,
+      table.calendarEventId,
+    ),
+    meetingUidx: uniqueIndex('capture_sessions_org_meeting_uidx').on(
+      table.organizationId,
+      table.meetingId,
+    ),
+    organizationStatusIdx: index('capture_sessions_org_status_idx').on(
+      table.organizationId,
+      table.status,
+    ),
+    scheduledJoinIdx: index('capture_sessions_scheduled_join_idx').on(table.scheduledJoinAt),
+    schedulerStatusTimeIdx: index('capture_sessions_scheduler_status_time_idx').on(
+      table.status,
+      table.scheduledJoinAt,
+    ),
+    stuckStatusUpdatedIdx: index('capture_sessions_stuck_status_updated_idx').on(
+      table.status,
+      table.updatedAt,
+    ),
+    policyTenantFk: foreignKey({
+      columns: [table.policyId, table.organizationId],
+      foreignColumns: [meetingCapturePolicies.id, meetingCapturePolicies.organizationId],
+      name: 'capture_sessions_policy_tenant_fk',
+    }).onDelete('restrict'),
+    consentTenantFk: foreignKey({
+      columns: [table.consentReceiptId, table.organizationId],
+      foreignColumns: [
+        meetingCaptureConsentReceipts.id,
+        meetingCaptureConsentReceipts.organizationId,
+      ],
+      name: 'capture_sessions_consent_tenant_fk',
+    }).onDelete('restrict'),
+    calendarTenantFk: foreignKey({
+      columns: [table.calendarEventId, table.organizationId],
+      foreignColumns: [calendarEvents.id, calendarEvents.organizationId],
+      name: 'capture_sessions_calendar_tenant_fk',
+    }).onDelete('restrict'),
+    meetingTenantFk: foreignKey({
+      columns: [table.meetingId, table.organizationId],
+      foreignColumns: [meetings.id, meetings.organizationId],
+      name: 'capture_sessions_meeting_tenant_fk',
+    }).onDelete('restrict'),
+    providerCheck: check(
+      'capture_sessions_provider_check',
+      sql`length(trim(${table.provider})) > 0`,
+    ),
+    sourceCheck: check(
+      'capture_sessions_source_check',
+      sql`${table.source} in ('CALENDAR', 'MANUAL', 'POLICY', 'RETRY')`,
+    ),
+    meetingUrlHashCheck: check(
+      'capture_sessions_meeting_url_hash_check',
+      sql`${table.meetingUrlSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    consentHashCheck: check(
+      'capture_sessions_consent_hash_check',
+      sql`${table.consentDisclosureSha256} is null or ${table.consentDisclosureSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    askEachConsentCheck: check(
+      'capture_sessions_ask_each_consent_check',
+      sql`${table.policyModeSnapshot} <> 'ASK_EACH' or (${table.consentReceiptId} is not null and ${table.consentSnapshot} is not null and ${table.consentActionSnapshot} = 'GRANTED' and ${table.consentDisclosureVersion} is not null and ${table.consentDisclosureSha256} is not null)`,
+    ),
+    consentSnapshotPairCheck: check(
+      'capture_sessions_consent_snapshot_pair_check',
+      sql`(${table.consentActionSnapshot} is null and ${table.consentDisclosureVersion} is null and ${table.consentDisclosureSha256} is null and ${table.consentSnapshot} is null) or (${table.consentActionSnapshot} is not null and ${table.consentDisclosureVersion} is not null and ${table.consentDisclosureSha256} is not null and ${table.consentSnapshot} is not null)`,
+    ),
+    consentSnapshotIntegrityCheck: check(
+      'capture_sessions_consent_snapshot_integrity_check',
+      sql`${table.consentSnapshot} is null or (${table.consentSnapshot}->>'action' = ${table.consentActionSnapshot}::text and ${table.consentSnapshot}->>'disclosureVersion' = ${table.consentDisclosureVersion} and ${table.consentSnapshot}->>'disclosureSha256' = ${table.consentDisclosureSha256})`,
+    ),
+    versionCheck: check('capture_sessions_version_check', sql`${table.version} > 0`),
+  }),
+);
+
+export const meetingCaptureAttempts = pgTable(
+  'meeting_capture_attempts',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    provider: text('provider').$type<CaptureProviderName>().notNull().default('recall'),
+    providerAttemptId: text('provider_attempt_id'),
+    idempotencyKey: text('idempotency_key').notNull(),
+    attemptNumber: integer('attempt_number').notNull(),
+    status: meetingCaptureAttemptStatusEnum('status').notNull().default('CREATED'),
+    rawStatusCode: text('raw_status_code').notNull().default('created'),
+    rawStatusSubCode: text('raw_status_sub_code'),
+    providerMetadata: jsonb('provider_metadata').$type<Record<string, string>>(),
+    joinAt: timestamp('join_at', { withTimezone: true }),
+    joinedAt: timestamp('joined_at', { withTimezone: true }),
+    recordingStartedAt: timestamp('recording_started_at', { withTimezone: true }),
+    callEndedAt: timestamp('call_ended_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    failedAt: timestamp('failed_at', { withTimezone: true }),
+    failureReason: text('failure_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_attempts_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    sessionAttemptUidx: uniqueIndex('capture_attempts_session_number_uidx').on(
+      table.sessionId,
+      table.attemptNumber,
+    ),
+    providerAttemptUidx: uniqueIndex('capture_attempts_provider_attempt_uidx').on(
+      table.provider,
+      table.providerAttemptId,
+    ),
+    organizationIdempotencyUidx: uniqueIndex('capture_attempts_org_idempotency_uidx').on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
+    sessionStatusIdx: index('capture_attempts_session_status_idx').on(
+      table.sessionId,
+      table.status,
+    ),
+    sessionTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'capture_attempts_session_tenant_fk',
+    }).onDelete('cascade'),
+    providerCheck: check(
+      'capture_attempts_provider_check',
+      sql`length(trim(${table.provider})) > 0`,
+    ),
+    attemptNumberCheck: check('capture_attempts_number_check', sql`${table.attemptNumber} > 0`),
+    rawStatusCheck: check(
+      'capture_attempts_raw_status_check',
+      sql`length(trim(${table.rawStatusCode})) > 0`,
+    ),
+  }),
+);
+
+export const meetingCaptureWebhookEvents = pgTable(
+  'meeting_capture_webhook_events',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id'),
+    attemptId: text('attempt_id'),
+    provider: text('provider').$type<CaptureProviderName>().notNull(),
+    providerEventId: text('provider_event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    rawStatusCode: text('raw_status_code'),
+    rawStatusSubCode: text('raw_status_sub_code'),
+    processingStatus: meetingCaptureWebhookStatusEnum('processing_status')
+      .notNull()
+      .default('RECEIVED'),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    payloadSha256: text('payload_sha256').notNull(),
+    signatureTimestamp: timestamp('signature_timestamp', { withTimezone: true }).notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    error: text('error'),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_webhooks_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    providerEventUidx: uniqueIndex('capture_webhooks_provider_event_uidx').on(
+      table.provider,
+      table.providerEventId,
+    ),
+    organizationStatusIdx: index('capture_webhooks_org_status_idx').on(
+      table.organizationId,
+      table.processingStatus,
+    ),
+    attemptIdx: index('capture_webhooks_attempt_idx').on(table.attemptId, table.occurredAt),
+    processingReceivedIdx: index('capture_webhooks_processing_received_idx').on(
+      table.processingStatus,
+      table.receivedAt,
+    ),
+    sessionTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'capture_webhooks_session_tenant_fk',
+    }).onDelete('cascade'),
+    attemptTenantFk: foreignKey({
+      columns: [table.attemptId, table.organizationId],
+      foreignColumns: [meetingCaptureAttempts.id, meetingCaptureAttempts.organizationId],
+      name: 'capture_webhooks_attempt_tenant_fk',
+    }).onDelete('cascade'),
+    providerCheck: check(
+      'capture_webhooks_provider_check',
+      sql`length(trim(${table.provider})) > 0`,
+    ),
+    eventTypeCheck: check(
+      'capture_webhooks_event_type_check',
+      sql`length(trim(${table.eventType})) > 0`,
+    ),
+    payloadHashCheck: check(
+      'capture_webhooks_payload_hash_check',
+      sql`${table.payloadSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+  }),
+);
+
+export const meetingCaptureArtifacts = pgTable(
+  'meeting_capture_artifacts',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    attemptId: text('attempt_id').notNull(),
+    webhookEventId: text('webhook_event_id'),
+    provider: text('provider').$type<CaptureProviderName>().notNull(),
+    providerArtifactId: text('provider_artifact_id').notNull(),
+    providerRecordingId: text('provider_recording_id'),
+    type: meetingCaptureArtifactTypeEnum('type').notNull(),
+    status: meetingCaptureArtifactStatusEnum('status').notNull().default('PENDING'),
+    rawStatusCode: text('raw_status_code').notNull(),
+    rawStatusSubCode: text('raw_status_sub_code'),
+    providerDownloadUrl: text('provider_download_url'),
+    providerExpiresAt: timestamp('provider_expires_at', { withTimezone: true }),
+    storageKey: text('storage_key'),
+    mimeType: text('mime_type'),
+    byteSize: integer('byte_size'),
+    sha256: text('sha256'),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    availableAt: timestamp('available_at', { withTimezone: true }),
+    ingestedAt: timestamp('ingested_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    providerArtifactUidx: uniqueIndex('capture_artifacts_provider_artifact_uidx').on(
+      table.provider,
+      table.providerArtifactId,
+    ),
+    sessionTypeIdx: index('capture_artifacts_session_type_idx').on(table.sessionId, table.type),
+    attemptStatusIdx: index('capture_artifacts_attempt_status_idx').on(
+      table.attemptId,
+      table.status,
+    ),
+    statusExpiryIdx: index('capture_artifacts_status_expiry_idx').on(
+      table.status,
+      table.providerExpiresAt,
+    ),
+    reconciliationIdx: index('capture_artifacts_reconciliation_idx').on(
+      table.status,
+      table.updatedAt,
+    ),
+    sessionTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'capture_artifacts_session_tenant_fk',
+    }).onDelete('cascade'),
+    attemptTenantFk: foreignKey({
+      columns: [table.attemptId, table.organizationId],
+      foreignColumns: [meetingCaptureAttempts.id, meetingCaptureAttempts.organizationId],
+      name: 'capture_artifacts_attempt_tenant_fk',
+    }).onDelete('cascade'),
+    webhookTenantFk: foreignKey({
+      columns: [table.webhookEventId, table.organizationId],
+      foreignColumns: [meetingCaptureWebhookEvents.id, meetingCaptureWebhookEvents.organizationId],
+      name: 'capture_artifacts_webhook_tenant_fk',
+    }).onDelete('restrict'),
+    providerCheck: check(
+      'capture_artifacts_provider_check',
+      sql`length(trim(${table.provider})) > 0`,
+    ),
+    rawStatusCheck: check(
+      'capture_artifacts_raw_status_check',
+      sql`length(trim(${table.rawStatusCode})) > 0`,
+    ),
+    byteSizeCheck: check(
+      'capture_artifacts_byte_size_check',
+      sql`${table.byteSize} is null or ${table.byteSize} >= 0`,
+    ),
+    sha256Check: check(
+      'capture_artifacts_sha256_check',
+      sql`${table.sha256} is null or ${table.sha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+  }),
+);
+
+/**
+ * Durable metering claims. The tenant/session/event key is the concurrency
+ * boundary, so webhook retries cannot increment aggregate counters twice.
+ * Capture is metered but intentionally uncapped until pricing is configured.
+ */
+export const meetingCaptureUsageEvents = pgTable(
+  'meeting_capture_usage_events',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    eventKey: text('event_key').notNull(),
+    durationMinutes: integer('duration_minutes').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    sessionEventUidx: uniqueIndex('capture_usage_session_event_uidx').on(
+      table.organizationId,
+      table.sessionId,
+      table.eventKey,
+    ),
+    organizationOccurredIdx: index('capture_usage_org_occurred_idx').on(
+      table.organizationId,
+      table.occurredAt,
+    ),
+    sessionTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'capture_usage_session_tenant_fk',
+    }).onDelete('restrict'),
+    eventKeyCheck: check('capture_usage_event_key_check', sql`length(trim(${table.eventKey})) > 0`),
+    durationCheck: check('capture_usage_duration_check', sql`${table.durationMinutes} >= 0`),
+  }),
+);
+
+export const meetingNotes = pgTable(
+  'meeting_notes',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    meetingId: text('meeting_id').notNull(),
+    captureSessionId: text('capture_session_id'),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    status: meetingNoteStatusEnum('status').notNull().default('DRAFT'),
+    title: text('title'),
+    content: text('content').notNull().default(''),
+    document: jsonb('document').$type<MeetingNoteDocument>(),
+    provenance: jsonb('provenance').$type<Record<string, unknown>>(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    version: integer('version').notNull().default(1),
+    generatedAt: timestamp('generated_at', { withTimezone: true }),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    organizationIdempotencyUidx: uniqueIndex('meeting_notes_org_idempotency_uidx').on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
+    meetingVersionUidx: uniqueIndex('meeting_notes_meeting_version_uidx').on(
+      table.meetingId,
+      table.version,
+    ),
+    meetingStatusIdx: index('meeting_notes_meeting_status_idx').on(table.meetingId, table.status),
+    meetingTenantFk: foreignKey({
+      columns: [table.meetingId, table.organizationId],
+      foreignColumns: [meetings.id, meetings.organizationId],
+      name: 'meeting_notes_meeting_tenant_fk',
+    }).onDelete('restrict'),
+    sessionTenantFk: foreignKey({
+      columns: [table.captureSessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'meeting_notes_capture_session_tenant_fk',
+    }).onDelete('restrict'),
+    versionCheck: check('meeting_notes_version_check', sql`${table.version} > 0`),
+  }),
+);
+
+export const meetingCapturePoliciesRelations = relations(
+  meetingCapturePolicies,
+  ({ one, many }) => ({
+    organization: one(organizations, {
+      fields: [meetingCapturePolicies.organizationId],
+      references: [organizations.id],
+    }),
+    user: one(users, { fields: [meetingCapturePolicies.userId], references: [users.id] }),
+    consentReceipts: many(meetingCaptureConsentReceipts),
+    sessions: many(meetingCaptureSessions),
+  }),
+);
+
+export const meetingCaptureConsentReceiptsRelations = relations(
+  meetingCaptureConsentReceipts,
+  ({ one, many }) => ({
+    organization: one(organizations, {
+      fields: [meetingCaptureConsentReceipts.organizationId],
+      references: [organizations.id],
+    }),
+    user: one(users, {
+      fields: [meetingCaptureConsentReceipts.userId],
+      references: [users.id],
+    }),
+    policy: one(meetingCapturePolicies, {
+      fields: [meetingCaptureConsentReceipts.policyId],
+      references: [meetingCapturePolicies.id],
+    }),
+    sessions: many(meetingCaptureSessions),
+  }),
+);
+
+export const meetingCaptureSessionsRelations = relations(
+  meetingCaptureSessions,
+  ({ one, many }) => ({
+    organization: one(organizations, {
+      fields: [meetingCaptureSessions.organizationId],
+      references: [organizations.id],
+    }),
+    creator: one(users, { fields: [meetingCaptureSessions.createdBy], references: [users.id] }),
+    policy: one(meetingCapturePolicies, {
+      fields: [meetingCaptureSessions.policyId],
+      references: [meetingCapturePolicies.id],
+    }),
+    consentReceipt: one(meetingCaptureConsentReceipts, {
+      fields: [meetingCaptureSessions.consentReceiptId],
+      references: [meetingCaptureConsentReceipts.id],
+    }),
+    calendarEvent: one(calendarEvents, {
+      fields: [meetingCaptureSessions.calendarEventId],
+      references: [calendarEvents.id],
+    }),
+    meeting: one(meetings, {
+      fields: [meetingCaptureSessions.meetingId],
+      references: [meetings.id],
+    }),
+    attempts: many(meetingCaptureAttempts),
+    webhookEvents: many(meetingCaptureWebhookEvents),
+    artifacts: many(meetingCaptureArtifacts),
+    usageEvents: many(meetingCaptureUsageEvents),
+    notes: many(meetingNotes),
+  }),
+);
+
+export const meetingCaptureAttemptsRelations = relations(
+  meetingCaptureAttempts,
+  ({ one, many }) => ({
+    session: one(meetingCaptureSessions, {
+      fields: [meetingCaptureAttempts.sessionId],
+      references: [meetingCaptureSessions.id],
+    }),
+    webhookEvents: many(meetingCaptureWebhookEvents),
+    artifacts: many(meetingCaptureArtifacts),
+  }),
+);
+
+export const meetingCaptureWebhookEventsRelations = relations(
+  meetingCaptureWebhookEvents,
+  ({ one, many }) => ({
+    session: one(meetingCaptureSessions, {
+      fields: [meetingCaptureWebhookEvents.sessionId],
+      references: [meetingCaptureSessions.id],
+    }),
+    attempt: one(meetingCaptureAttempts, {
+      fields: [meetingCaptureWebhookEvents.attemptId],
+      references: [meetingCaptureAttempts.id],
+    }),
+    artifacts: many(meetingCaptureArtifacts),
+  }),
+);
+
+export const meetingCaptureArtifactsRelations = relations(meetingCaptureArtifacts, ({ one }) => ({
+  session: one(meetingCaptureSessions, {
+    fields: [meetingCaptureArtifacts.sessionId],
+    references: [meetingCaptureSessions.id],
+  }),
+  attempt: one(meetingCaptureAttempts, {
+    fields: [meetingCaptureArtifacts.attemptId],
+    references: [meetingCaptureAttempts.id],
+  }),
+  webhookEvent: one(meetingCaptureWebhookEvents, {
+    fields: [meetingCaptureArtifacts.webhookEventId],
+    references: [meetingCaptureWebhookEvents.id],
+  }),
+}));
+
+export const meetingCaptureUsageEventsRelations = relations(
+  meetingCaptureUsageEvents,
+  ({ one }) => ({
+    organization: one(organizations, {
+      fields: [meetingCaptureUsageEvents.organizationId],
+      references: [organizations.id],
+    }),
+    session: one(meetingCaptureSessions, {
+      fields: [meetingCaptureUsageEvents.sessionId],
+      references: [meetingCaptureSessions.id],
+    }),
+  }),
+);
+
+export const meetingNotesRelations = relations(meetingNotes, ({ one }) => ({
+  organization: one(organizations, {
+    fields: [meetingNotes.organizationId],
+    references: [organizations.id],
+  }),
+  meeting: one(meetings, { fields: [meetingNotes.meetingId], references: [meetings.id] }),
+  captureSession: one(meetingCaptureSessions, {
+    fields: [meetingNotes.captureSessionId],
+    references: [meetingCaptureSessions.id],
+  }),
+  creator: one(users, { fields: [meetingNotes.createdBy], references: [users.id] }),
+}));
+
+export type MeetingCapturePolicy = typeof meetingCapturePolicies.$inferSelect;
+export type MeetingCaptureConsentReceipt = typeof meetingCaptureConsentReceipts.$inferSelect;
+export type MeetingCaptureSession = typeof meetingCaptureSessions.$inferSelect;
+export type MeetingCaptureAttempt = typeof meetingCaptureAttempts.$inferSelect;
+export type MeetingCaptureWebhookEvent = typeof meetingCaptureWebhookEvents.$inferSelect;
+export type MeetingCaptureArtifact = typeof meetingCaptureArtifacts.$inferSelect;
+export type MeetingCaptureUsageEvent = typeof meetingCaptureUsageEvents.$inferSelect;
+export type MeetingNote = typeof meetingNotes.$inferSelect;

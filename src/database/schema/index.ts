@@ -51,5 +51,6 @@ export * from './behavior-events';
 export * from './morning-briefings';
 export * from './proactive-decks';
 export * from './meeting-detected-actions';
+export * from './meeting-capture';
 export * from './email-log';
 export { createId } from './utils';

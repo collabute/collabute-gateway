@@ -75,9 +75,16 @@ describe('billing public contract helpers', () => {
         usage: {
           meetingsUsed: 0,
           aiActionsUsed: 0,
+          captureSessionsUsed: 0,
+          captureMinutesUsed: 0,
+        },
+        capturePolicy: {
+          gating: 'CORE_ENTITLEMENT',
+          metering: 'METERED_UNCAPPED',
         },
         gates: {
           canRecord: false,
+          canUseMeetingCapture: false,
           canUseAI: false,
           canUsePremiumIntegrations: false,
           reason: 'TEAMS_PLAN_REQUIRED',

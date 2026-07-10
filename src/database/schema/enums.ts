@@ -132,6 +132,83 @@ export const meetingQualityScoreEnum = pgEnum('MeetingQualityScore', [
 
 export const meetingModeEnum = pgEnum('MeetingMode', ['STANDARD', 'MEETING_ROOM']);
 
+// Stable Collabute-owned meeting capture states. Provider/vendor status codes
+// remain text columns so new Recall codes can be stored before normalization.
+export const meetingCapturePlatformEnum = pgEnum('MeetingCapturePlatform', ['GOOGLE_MEET', 'ZOOM']);
+
+export const meetingCapturePolicyModeEnum = pgEnum('MeetingCapturePolicyMode', [
+  'DISABLED',
+  'ASK_EACH',
+  'HOSTED_ONLY',
+  'SELECTED',
+  'ALL_ELIGIBLE',
+]);
+
+export const meetingCaptureConsentActionEnum = pgEnum('MeetingCaptureConsentAction', [
+  'GRANTED',
+  'REVOKED',
+]);
+
+export const meetingCaptureSessionStatusEnum = pgEnum('MeetingCaptureSessionStatus', [
+  'REQUESTED',
+  'SCHEDULED',
+  'DISPATCHING',
+  'ACTIVE',
+  'PROCESSING',
+  'COMPLETED',
+  'PARTIAL',
+  'CANCEL_REQUESTED',
+  'CANCELLED',
+  'FAILED',
+]);
+
+export const meetingCaptureAttemptStatusEnum = pgEnum('MeetingCaptureAttemptStatus', [
+  'CREATED',
+  'JOINING',
+  'WAITING_ROOM',
+  'IN_CALL_NOT_RECORDING',
+  'RECORDING_PERMISSION_ALLOWED',
+  'RECORDING',
+  'CALL_ENDED',
+  'DONE',
+  'FAILED',
+  'UNKNOWN',
+]);
+
+export const meetingCaptureArtifactTypeEnum = pgEnum('MeetingCaptureArtifactType', [
+  'TRANSCRIPT',
+  'AUDIO_MIXED',
+  'VIDEO_MIXED',
+  'PARTICIPANT_EVENTS',
+  'UNKNOWN',
+]);
+
+export const meetingCaptureArtifactStatusEnum = pgEnum('MeetingCaptureArtifactStatus', [
+  'PENDING',
+  'PROCESSING',
+  'AVAILABLE',
+  'FAILED',
+  'DELETED',
+  'UNKNOWN',
+]);
+
+export const meetingCaptureWebhookStatusEnum = pgEnum('MeetingCaptureWebhookStatus', [
+  'RECEIVED',
+  'PROCESSING',
+  'PROCESSED',
+  'FAILED',
+  'IGNORED',
+]);
+
+export const meetingNoteStatusEnum = pgEnum('MeetingNoteStatus', ['DRAFT', 'READY', 'FAILED']);
+
+export const transcriptionSourceEnum = pgEnum('TranscriptionSource', [
+  'LEGACY',
+  'LIVE_STT',
+  'RECALL_CANONICAL',
+  'UPLOAD',
+]);
+
 export const triageTierEnum = pgEnum('TriageTier', ['critical', 'should-do', 'nice-to-have']);
 
 export const referralStatusEnum = pgEnum('ReferralStatus', [
@@ -171,6 +248,21 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export type NotificationDeliveryMode = (typeof NOTIFICATION_DELIVERY_MODES)[number];
 export type MeetingQualityScore = (typeof meetingQualityScoreEnum.enumValues)[number];
 export type MeetingMode = (typeof meetingModeEnum.enumValues)[number];
+export type MeetingCapturePlatform = (typeof meetingCapturePlatformEnum.enumValues)[number];
+export type MeetingCapturePolicyMode = (typeof meetingCapturePolicyModeEnum.enumValues)[number];
+export type MeetingCaptureConsentAction =
+  (typeof meetingCaptureConsentActionEnum.enumValues)[number];
+export type MeetingCaptureSessionStatus =
+  (typeof meetingCaptureSessionStatusEnum.enumValues)[number];
+export type MeetingCaptureAttemptStatus =
+  (typeof meetingCaptureAttemptStatusEnum.enumValues)[number];
+export type MeetingCaptureArtifactType = (typeof meetingCaptureArtifactTypeEnum.enumValues)[number];
+export type MeetingCaptureArtifactStatus =
+  (typeof meetingCaptureArtifactStatusEnum.enumValues)[number];
+export type MeetingCaptureWebhookStatus =
+  (typeof meetingCaptureWebhookStatusEnum.enumValues)[number];
+export type MeetingNoteStatus = (typeof meetingNoteStatusEnum.enumValues)[number];
+export type TranscriptionSource = (typeof transcriptionSourceEnum.enumValues)[number];
 export type TriageTier = (typeof triageTierEnum.enumValues)[number];
 export type ReferralStatus = (typeof referralStatusEnum.enumValues)[number];
 export type CreditTransactionType = (typeof creditTransactionTypeEnum.enumValues)[number];

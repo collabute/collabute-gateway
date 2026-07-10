@@ -1,7 +1,18 @@
-import { pgTable, text, timestamp, index, unique, boolean, jsonb } from 'drizzle-orm/pg-core';
-import { relations, type InferSelectModel } from 'drizzle-orm';
+import {
+  pgTable,
+  text,
+  timestamp,
+  index,
+  unique,
+  boolean,
+  jsonb,
+  integer,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+import { relations, sql, type InferSelectModel } from 'drizzle-orm';
 import { createId } from './utils';
 import { user, organization } from './auth';
+import { meetingCapturePlatformEnum } from './enums';
 
 export type CalendarProvider = 'google' | 'outlook';
 
@@ -28,6 +39,27 @@ export const calendarEvents = pgTable(
     // Meeting link (Google Meet, Zoom, etc.)
     meetingUrl: text('meeting_url'),
     sourceUrl: text('source_url'),
+    meetingPlatform: meetingCapturePlatformEnum('meeting_platform'),
+
+    // Provider-normalized ownership and the connected user's attendance state.
+    organizerEmail: text('organizer_email'),
+    organizerDisplayName: text('organizer_display_name'),
+    organizerIsSelf: boolean('organizer_is_self').notNull().default(false),
+    selfAttendeeEmail: text('self_attendee_email'),
+    // Kept as text because Google/Microsoft may introduce response states.
+    selfResponseStatus: text('self_response_status'),
+    eventStatus: text('event_status'),
+
+    // Recurrence identity and the occurrence's original scheduled start.
+    recurringEventId: text('recurring_event_id'),
+    recurrenceRule: text('recurrence_rule'),
+    originalStartTime: timestamp('original_start_time', { withTimezone: true }),
+
+    // Detect schedule/link/attendee changes that require bot reconciliation.
+    materialFingerprint: text('material_fingerprint'),
+    materialChangeVersion: integer('material_change_version').notNull().default(0),
+    materialChangedAt: timestamp('material_changed_at', { withTimezone: true }),
+    providerUpdatedAt: timestamp('provider_updated_at', { withTimezone: true }),
 
     // Attendees stored as JSON array of emails
     attendees: text('attendees').array(),
@@ -65,8 +97,12 @@ export const calendarEvents = pgTable(
     lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }).notNull().defaultNow(),
 
     // Ownership
-    userId: text('user_id').notNull(),
-    organizationId: text('organization_id'),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
 
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -75,6 +111,10 @@ export const calendarEvents = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => ({
+    tenantIdentityUidx: uniqueIndex('calendar_events_id_org_uidx').on(
+      table.id,
+      table.organizationId,
+    ),
     // Unique constraint on user + provider event ID
     userProviderEventUnique: unique('calendar_events_user_provider_event_unique').on(
       table.userId,
@@ -90,6 +130,30 @@ export const calendarEvents = pgTable(
     startTimeIdx: index('calendar_events_start_time_idx').on(table.startTime),
     // Index for organization queries
     organizationIdIdx: index('calendar_events_organization_id_idx').on(table.organizationId),
+    organizationMaterialChangeIdx: index('calendar_events_org_material_change_idx').on(
+      table.organizationId,
+      table.materialChangedAt,
+    ),
+    recurringEventIdx: index('calendar_events_recurring_event_idx').on(
+      table.organizationId,
+      table.provider,
+      table.recurringEventId,
+    ),
+    recurringOccurrenceUidx: uniqueIndex('calendar_events_recurring_occurrence_uidx')
+      .on(
+        table.organizationId,
+        table.userId,
+        table.provider,
+        table.externalCalendarId,
+        table.recurringEventId,
+        table.originalStartTime,
+      )
+      .where(sql`${table.recurringEventId} is not null and ${table.originalStartTime} is not null`),
+    organizationStatusStartIdx: index('calendar_events_org_status_start_idx').on(
+      table.organizationId,
+      table.eventStatus,
+      table.startTime,
+    ),
   }),
 );
 
