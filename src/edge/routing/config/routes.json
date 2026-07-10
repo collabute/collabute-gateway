@@ -73,6 +73,10 @@
       "service": "meeting"
     },
     {
+      "pattern": "/api/meeting-capture*",
+      "service": "meeting"
+    },
+    {
       "pattern": "/api/meetings*",
       "service": "meeting"
     },

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { StaticRouteRegistryService } from './static-route-registry.service';
 import { ConfigService } from '@/core/config/config.service';
+import * as routesConfig from '../config/routes.json';
 
 describe('StaticRouteRegistryService', () => {
   let service: StaticRouteRegistryService;
@@ -58,6 +59,16 @@ describe('StaticRouteRegistryService', () => {
   });
 
   describe('getRouteMatch', () => {
+    it('declares meeting capture explicitly before the broader meeting routes', () => {
+      const patterns = routesConfig.routes.map((route) => route.pattern);
+      expect(patterns).toContain('/api/meeting-capture*');
+      expect(patterns.indexOf('/api/meeting-capture*')).toBeLessThan(
+        patterns.indexOf('/api/meetings*'),
+      );
+      expect(routesConfig.publicRoutes).not.toContain('/api/meeting-capture*');
+      expect(routesConfig.specialHandlers).not.toHaveProperty('/api/meeting-capture*');
+    });
+
     it('should return public standard route match', () => {
       const match = service.getRouteMatch('/health');
       expect(match.isPublic).toBe(true);
@@ -75,6 +86,21 @@ describe('StaticRouteRegistryService', () => {
       expect(match.backendUrl).toBe('http://localhost:3001');
       expect(match.timeout).toBe(30000);
     });
+
+    it.each(['/api/meeting-capture', '/api/meeting-capture/sessions/session-1'])(
+      'routes protected meeting capture path %s as a standard meeting route',
+      (path) => {
+        const match = service.getRouteMatch(path);
+        expect(service.isPublicRoute(path)).toBe(false);
+        expect(match).toMatchObject({
+          isPublic: false,
+          handlerType: 'standard',
+          service: 'meeting',
+          backendUrl: 'http://localhost:3001',
+          timeout: 30000,
+        });
+      },
+    );
 
     it('should return protected standard route match for task service', () => {
       const match = service.getRouteMatch('/api/tasks');
