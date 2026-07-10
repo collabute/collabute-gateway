@@ -145,6 +145,7 @@ describe('meeting capture schema contracts', () => {
         'capture_commands_error_code_check',
         'capture_commands_idempotency_key_check',
         'capture_commands_actor_check',
+        'capture_commands_cancel_actor_check',
       ]),
     );
     expect(commands.columns.map((column) => column.name)).toEqual(

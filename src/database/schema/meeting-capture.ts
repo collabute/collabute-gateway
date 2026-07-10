@@ -358,7 +358,7 @@ export const meetingCaptureCommands = pgTable(
     }).onDelete('restrict'),
     targetCheck: check(
       'capture_commands_target_check',
-      sql`(${table.type} = 'PLAN' and ((${table.targetKind} = 'MANUAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null))) or (${table.type} in ('CANCEL', 'RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA') and ${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.type} = 'RECONCILE' and ((${table.targetKind} = 'GLOBAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null)))`,
+      sql`(${table.type} = 'PLAN' and ((${table.targetKind} = 'MANUAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null))) or (${table.type} = 'CANCEL' and ((${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null))) or (${table.type} in ('RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA') and ${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.type} = 'RECONCILE' and ((${table.targetKind} = 'GLOBAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null)))`,
     ),
     fingerprintCheck: check(
       'capture_commands_fingerprint_check',
@@ -371,6 +371,10 @@ export const meetingCaptureCommands = pgTable(
     actorCheck: check(
       'capture_commands_actor_check',
       sql`(${table.actorKind} = 'SYSTEM' and ${table.actorMembershipIdSnapshot} is null and ${table.actorUserIdSnapshot} is null) or (${table.actorKind} = 'USER' and ${table.actorMembershipIdSnapshot} is not null and ${table.actorUserIdSnapshot} is not null)`,
+    ),
+    cancelActorCheck: check(
+      'capture_commands_cancel_actor_check',
+      sql`${table.type} <> 'CANCEL' or (${table.targetKind} = 'SESSION' and ${table.actorKind} = 'USER') or (${table.targetKind} = 'CALENDAR' and ${table.actorKind} = 'SYSTEM')`,
     ),
     payloadVersionCheck: check(
       'capture_commands_payload_version_check',

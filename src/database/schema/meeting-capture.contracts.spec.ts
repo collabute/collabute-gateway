@@ -234,7 +234,7 @@ describe('meeting capture command contracts', () => {
     expect(() =>
       assertCaptureCommandTarget({
         type: 'CANCEL',
-        target: { kind: 'CALENDAR', calendarEventId: 'event_1' },
+        target: { kind: 'MANUAL' },
         payloadVersion: 1,
         payload: {},
       }),
@@ -363,6 +363,29 @@ describe('meeting capture command contracts', () => {
     expect(() =>
       reserveCaptureCommandActor('SYSTEM_RECONCILER', 'CANCEL', 'SESSION', null, null, 'org_1'),
     ).toThrow('not authorized');
+    expect(
+      reserveCaptureCommandActor('CALENDAR_AUTOMATION', 'CANCEL', 'CALENDAR', null, null, 'org_1'),
+    ).toEqual({
+      actorKind: 'SYSTEM',
+      actorUserIdSnapshot: null,
+      actorMembershipIdSnapshot: null,
+    });
+    expect(() =>
+      reserveCaptureCommandActor('CALENDAR_AUTOMATION', 'CANCEL', 'SESSION', null, null, 'org_1'),
+    ).toThrow('not authorized');
+    expect(() =>
+      reserveCaptureCommandActor('WEB_USER', 'CANCEL', 'CALENDAR', null, null, 'org_1'),
+    ).toThrow('not authorized');
+    expect(() =>
+      reserveCaptureCommandActor(
+        'CALENDAR_AUTOMATION',
+        'CANCEL',
+        'CALENDAR',
+        'user_1',
+        membershipSnapshot,
+        'org_1',
+      ),
+    ).toThrow('cannot carry');
   });
 
   it.each([
@@ -373,6 +396,11 @@ describe('meeting capture command contracts', () => {
     ],
     ['PLAN', { kind: 'CALENDAR', calendarEventId: 'event_1' }, { materialChangeVersion: 1 }],
     ['CANCEL', { kind: 'SESSION', sessionId: 'session_1' }, { reasonCode: 'USER_REQUESTED' }],
+    [
+      'CANCEL',
+      { kind: 'CALENDAR', calendarEventId: 'event_1' },
+      { materialChangeVersion: 2, reasonCode: 'SCHEDULE_CHANGED' },
+    ],
     ['RETRY', { kind: 'SESSION', sessionId: 'session_1' }, { reasonCode: 'PROVIDER_RETRY' }],
     ['REJOIN', { kind: 'SESSION', sessionId: 'session_1' }, { reasonCode: 'RECOVERY' }],
     [
@@ -391,6 +419,48 @@ describe('meeting capture command contracts', () => {
     expect(() =>
       assertCaptureCommandTarget({ type, target, payloadVersion: 1, payload }),
     ).not.toThrow();
+  });
+
+  it('rejects calendar cancellation target XOR violations and invalid material versions', () => {
+    const base = {
+      type: 'CANCEL' as const,
+      payloadVersion: 1 as const,
+      payload: { materialChangeVersion: 2, reasonCode: 'SCHEDULE_CHANGED' },
+    };
+    expect(() =>
+      assertCaptureCommandTarget({
+        ...base,
+        target: { kind: 'CALENDAR', sessionId: 'session_1', calendarEventId: 'event_1' },
+      }),
+    ).toThrow('target does not match');
+    expect(() => assertCaptureCommandTarget({ ...base, target: { kind: 'CALENDAR' } })).toThrow(
+      'target does not match',
+    );
+    expect(() =>
+      assertCaptureCommandTarget({
+        ...base,
+        target: { kind: 'CALENDAR', calendarEventId: 'event_1' },
+        payload: { materialChangeVersion: -1, reasonCode: 'SCHEDULE_CHANGED' },
+      }),
+    ).toThrow('Calendar command payload is invalid');
+    expect(() =>
+      assertCaptureCommandTarget({
+        ...base,
+        target: { kind: 'CALENDAR', calendarEventId: 'event_1' },
+        payload: { materialChangeVersion: 2_147_483_648, reasonCode: 'SCHEDULE_CHANGED' },
+      }),
+    ).toThrow('Calendar command payload is invalid');
+    expect(() =>
+      assertCaptureCommandTarget({
+        ...base,
+        target: { kind: 'CALENDAR', calendarEventId: 'event_1' },
+        payload: {
+          materialChangeVersion: 2,
+          reasonCode: 'SCHEDULE_CHANGED',
+          meetingUrl: 'https://meet.google.com/abc-defg-hij',
+        },
+      }),
+    ).toThrow('outside schema version 1');
   });
 
   it('leases only due work or exactly-expired processing and fences active leases', () => {

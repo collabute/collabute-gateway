@@ -34,6 +34,7 @@ export function deriveCaptureCommandActorKind(
   if (
     (origin === 'CALENDAR_AUTOMATION' &&
       ((type === 'PLAN' && targetKind === 'CALENDAR') ||
+        (type === 'CANCEL' && targetKind === 'CALENDAR') ||
         (type === 'RECONCILE' && targetKind === 'CALENDAR'))) ||
     (origin === 'SYSTEM_RECONCILER' && type === 'RECONCILE') ||
     (origin === 'VENDOR_RETENTION' && type === 'DELETE_VENDOR_MEDIA' && targetKind === 'SESSION')
@@ -147,6 +148,7 @@ export interface CaptureCommandFingerprintInput {
 const PAYLOAD_KEYS: Record<string, readonly string[]> = {
   'PLAN:MANUAL': ['meetingUrl', 'platform', 'scheduledJoinAt'],
   'PLAN:CALENDAR': ['materialChangeVersion'],
+  'CANCEL:CALENDAR': ['materialChangeVersion', 'reasonCode'],
   'CANCEL:SESSION': ['reasonCode'],
   'RETRY:SESSION': ['reasonCode'],
   'REJOIN:SESSION': ['reasonCode'],
@@ -190,7 +192,7 @@ export function assertCaptureCommandTarget(input: CaptureCommandFingerprintInput
   const { type, target, payload } = input;
   assertPlainJson(payload);
   if (input.payloadVersion !== 1) throw new Error('Unsupported capture command payload version');
-  const sessionOnly = ['CANCEL', 'RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA'].includes(type);
+  const sessionOnly = ['RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA'].includes(type);
   const validTarget =
     (type === 'PLAN' &&
       ((target.kind === 'MANUAL' && !target.sessionId && !target.calendarEventId) ||
@@ -199,6 +201,9 @@ export function assertCaptureCommandTarget(input: CaptureCommandFingerprintInput
       target.kind === 'SESSION' &&
       Boolean(target.sessionId) &&
       !target.calendarEventId) ||
+    (type === 'CANCEL' &&
+      ((target.kind === 'SESSION' && Boolean(target.sessionId) && !target.calendarEventId) ||
+        (target.kind === 'CALENDAR' && !target.sessionId && Boolean(target.calendarEventId)))) ||
     (type === 'RECONCILE' &&
       ((target.kind === 'GLOBAL' && !target.sessionId && !target.calendarEventId) ||
         (target.kind === 'SESSION' && Boolean(target.sessionId) && !target.calendarEventId) ||
