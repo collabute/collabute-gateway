@@ -1,7 +1,7 @@
 import { relations } from 'drizzle-orm';
-import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { createId } from './utils';
-import { organization } from './auth';
+import { organization, user } from './auth';
 
 export const organizationBilling = pgTable(
   'organization_billing',
@@ -59,6 +59,77 @@ export const organizationUsageCounters = pgTable(
   }),
 );
 
+/**
+ * Durable once-per-day claims for member-initiated billing upgrade requests.
+ * The unique key is the concurrency boundary: only one request from a member
+ * in a workspace can win a UTC-day bucket, regardless of process count.
+ */
+export const billingUpgradeRequests = pgTable(
+  'billing_upgrade_requests',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    requesterId: text('requester_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    cooldownBucket: timestamp('cooldown_bucket', { withTimezone: true }).notNull(),
+    targetTier: text('target_tier').notNull(),
+    feature: text('feature'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    orgRequesterBucketUidx: uniqueIndex('billing_upgrade_requests_org_requester_bucket_uidx').on(
+      table.organizationId,
+      table.requesterId,
+      table.cooldownBucket,
+    ),
+    orgCreatedAtIdx: index('billing_upgrade_requests_org_created_at_idx').on(
+      table.organizationId,
+      table.createdAt,
+    ),
+  }),
+);
+
+export const billingUpgradeRequestDeliveries = pgTable(
+  'billing_upgrade_request_deliveries',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    requestId: text('request_id')
+      .notNull()
+      .references(() => billingUpgradeRequests.id, { onDelete: 'cascade' }),
+    recipientUserId: text('recipient_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    notificationId: text('notification_id').notNull(),
+    status: text('status').notNull().default('PENDING'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    requestRecipientUidx: uniqueIndex(
+      'billing_upgrade_request_deliveries_request_recipient_uidx',
+    ).on(table.requestId, table.recipientUserId),
+    notificationUidx: uniqueIndex('billing_upgrade_request_deliveries_notification_uidx').on(
+      table.notificationId,
+    ),
+    requestStatusIdx: index('billing_upgrade_request_deliveries_request_status_idx').on(
+      table.requestId,
+      table.status,
+    ),
+    leaseIdx: index('billing_upgrade_request_deliveries_lease_idx').on(table.leaseExpiresAt),
+  }),
+);
+
 export const organizationBillingRelations = relations(organizationBilling, ({ one }) => ({
   organization: one(organization, {
     fields: [organizationBilling.organizationId],
@@ -76,5 +147,36 @@ export const organizationUsageCountersRelations = relations(
   }),
 );
 
+export const billingUpgradeRequestsRelations = relations(
+  billingUpgradeRequests,
+  ({ one, many }) => ({
+    organization: one(organization, {
+      fields: [billingUpgradeRequests.organizationId],
+      references: [organization.id],
+    }),
+    requester: one(user, {
+      fields: [billingUpgradeRequests.requesterId],
+      references: [user.id],
+    }),
+    deliveries: many(billingUpgradeRequestDeliveries),
+  }),
+);
+
+export const billingUpgradeRequestDeliveriesRelations = relations(
+  billingUpgradeRequestDeliveries,
+  ({ one }) => ({
+    request: one(billingUpgradeRequests, {
+      fields: [billingUpgradeRequestDeliveries.requestId],
+      references: [billingUpgradeRequests.id],
+    }),
+    recipient: one(user, {
+      fields: [billingUpgradeRequestDeliveries.recipientUserId],
+      references: [user.id],
+    }),
+  }),
+);
+
 export type OrganizationBilling = typeof organizationBilling.$inferSelect;
 export type OrganizationUsageCounters = typeof organizationUsageCounters.$inferSelect;
+export type BillingUpgradeRequest = typeof billingUpgradeRequests.$inferSelect;
+export type BillingUpgradeRequestDelivery = typeof billingUpgradeRequestDeliveries.$inferSelect;

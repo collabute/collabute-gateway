@@ -217,4 +217,26 @@ describe('EMAIL_TEMPLATES registry', () => {
     expect(html).toContain('Notion disconnected');
     expect(html).toContain('Your Notion account was disconnected from Collabute.');
   });
+
+  it('renders an actionable billing CTA for upgrade requests', async () => {
+    const template = EMAIL_TEMPLATES.UPGRADE_REQUESTED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        userId: 'admin-1',
+        organizationId: 'org-1',
+        type: 'UPGRADE_REQUESTED',
+        title: 'Mup requested a plan upgrade',
+        description: 'Mup asked to upgrade this workspace to Teams.',
+        actionUrl: 'https://app.collabute.com/app/settings#billing',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Mup requested a plan upgrade');
+    const html = await render(react);
+    expect(html).toContain('Review billing');
+    expect(html).toContain('https://app.collabute.com/app/settings#billing');
+  });
 });

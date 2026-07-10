@@ -20,15 +20,19 @@ import {
   createPortalSchema,
   toPublicBillingEntitlement,
   toPublicBillingStatus,
+  upgradeRequestSchema,
   type CreateCheckoutDto,
   type CreatePortalDto,
+  type UpgradeRequestDto,
 } from './billing.types';
+import { UpgradeRequestService } from './upgrade-request.service';
 
 @Controller('api/billing')
 export class BillingController {
   constructor(
     private readonly billingService: BillingService,
     private readonly entitlementService: EntitlementService,
+    private readonly upgradeRequestService: UpgradeRequestService,
     private readonly drizzle: DrizzleService,
   ) {}
 
@@ -62,10 +66,7 @@ export class BillingController {
 
   @Post('portal')
   @RequirePermissions(Permission.ORG_UPDATE)
-  async createPortalSession(
-    @CurrentUser() user: RequestUser,
-    @Body() body: CreatePortalDto,
-  ) {
+  async createPortalSession(@CurrentUser() user: RequestUser, @Body() body: CreatePortalDto) {
     const parsed = createPortalSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(parsed.error.errors);
@@ -77,6 +78,22 @@ export class BillingController {
       targetTier: parsed.data.targetTier,
       billingInterval: parsed.data.billingInterval,
     });
+  }
+
+  /**
+   * Member-level: lets non-admins ask their workspace admins to upgrade.
+   * Notifies every admin/owner via inbox (+ email fan-out), once per day.
+   */
+  @Post('upgrade-request')
+  @RequirePermissions(Permission.ORG_VIEW)
+  async requestUpgrade(@CurrentUser() user: RequestUser, @Body() body: UpgradeRequestDto) {
+    const parsed = upgradeRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+
+    const organizationId = this.requireOrganization(user);
+    return this.upgradeRequestService.requestUpgrade(user.id, organizationId, parsed.data);
   }
 
   @Get('status')

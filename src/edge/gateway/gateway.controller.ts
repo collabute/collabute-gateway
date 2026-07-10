@@ -23,7 +23,7 @@ export class GatewayController {
   private isSubscriptionExemptPath(path: string): boolean {
     return (
       /^\/api\/auth(?:\/|$)/i.test(path) ||
-      /^\/api\/billing\/(status|checkout|portal|entitlement)$/i.test(path) ||
+      /^\/api\/billing\/(status|checkout|portal|entitlement|upgrade-request)$/i.test(path) ||
       /^\/api\/webhooks\/stripe(?:\/|$)/i.test(path) ||
       /^\/api\/health(?:\/|$)/i.test(path) ||
       /^\/api\/google-oauth\/callback(?:\/|$)/i.test(path)

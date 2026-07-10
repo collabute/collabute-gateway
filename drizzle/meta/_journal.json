@@ -505,6 +505,27 @@
       "when": 1783588282650,
       "tag": "0069_pretty_ultimo",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1783675547341,
+      "tag": "0070_tranquil_menace",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1783701144001,
+      "tag": "0071_flashy_moon_knight",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1783702249143,
+      "tag": "0072_messy_calypso",
+      "breakpoints": true
     }
   ]
 }

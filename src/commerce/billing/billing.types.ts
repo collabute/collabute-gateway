@@ -31,8 +31,10 @@ export interface PublicBillingTierChange extends Omit<BillingTierChange, 'tier'>
   tier: PublicBillingTier;
 }
 
-export interface PublicBillingStatus
-  extends Omit<BillingStatus, 'currentTier' | 'pendingTierChange'> {
+export interface PublicBillingStatus extends Omit<
+  BillingStatus,
+  'currentTier' | 'pendingTierChange'
+> {
   currentTier: PublicBillingTier;
   pendingTierChange?: PublicBillingTierChange | null;
 }
@@ -72,8 +74,10 @@ export interface BillingEntitlement {
   requiresSubscription?: boolean;
 }
 
-export interface PublicBillingEntitlement
-  extends Omit<BillingEntitlement, 'currentTier' | 'requiredTier'> {
+export interface PublicBillingEntitlement extends Omit<
+  BillingEntitlement,
+  'currentTier' | 'requiredTier'
+> {
   currentTier: PublicBillingTier;
   requiredTier: PublicBillingTier;
 }
@@ -117,6 +121,15 @@ export const createPortalSchema = z.object({
 
 export type CreatePortalDto = z.infer<typeof createPortalSchema>;
 
+export const upgradeRequestSchema = z.object({
+  targetTier: billingTierInputSchema.refine((tier) => tier !== 'free', {
+    message: 'Paid billing tier is required',
+  }),
+  feature: z.string().max(200).optional(),
+});
+
+export type UpgradeRequestDto = z.infer<typeof upgradeRequestSchema>;
+
 const BILLING_TIER_ORDER: Record<BillingTier, number> = {
   free: 0,
   small_teams: 1,
@@ -143,7 +156,10 @@ export function compareBillingTiers(left: BillingTier, right: BillingTier): numb
   return BILLING_TIER_ORDER[left] - BILLING_TIER_ORDER[right];
 }
 
-export function isBillingTierSufficient(currentTier: BillingTier, requiredTier: BillingTier): boolean {
+export function isBillingTierSufficient(
+  currentTier: BillingTier,
+  requiredTier: BillingTier,
+): boolean {
   return compareBillingTiers(currentTier, requiredTier) >= 0;
 }
 

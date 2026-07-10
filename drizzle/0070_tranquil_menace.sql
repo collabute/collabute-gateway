@@ -1,0 +1,1 @@
+ALTER TYPE "public"."UserNotificationType" ADD VALUE 'UPGRADE_REQUESTED';

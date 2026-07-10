@@ -104,6 +104,7 @@ export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
   'TASK_OVERDUE',
   'INTEGRATION_CONNECTED',
   'INTEGRATION_DISCONNECTED',
+  'UPGRADE_REQUESTED',
 ]);
 
 export const NOTIFICATION_CATEGORIES = [

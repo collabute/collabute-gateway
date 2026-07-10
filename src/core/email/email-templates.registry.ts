@@ -73,7 +73,9 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
       ? rawActions
           .filter(
             (item): item is { title: string; quote?: string } =>
-              typeof item === 'object' && item !== null && typeof (item as { title?: unknown }).title === 'string',
+              typeof item === 'object' &&
+              item !== null &&
+              typeof (item as { title?: unknown }).title === 'string',
           )
           .map((item) => ({ title: item.title, quote: item.quote }))
       : [];
@@ -96,4 +98,5 @@ export const EMAIL_TEMPLATES: Partial<Record<UserNotificationType, EmailTemplate
   TASK_OVERDUE: simpleNotificationTemplate('View task'),
   INTEGRATION_CONNECTED: simpleNotificationTemplate('Manage integrations'),
   INTEGRATION_DISCONNECTED: simpleNotificationTemplate('Manage integrations'),
+  UPGRADE_REQUESTED: simpleNotificationTemplate('Review billing'),
 };
