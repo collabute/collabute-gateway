@@ -4,6 +4,12 @@ export interface NotionStatus {
   workspaceIcon?: string;
 }
 
+export interface NotionOAuthCallbackResult {
+  status: 'success' | 'error';
+  error?: string;
+  returnTo?: 'mobile';
+}
+
 export interface NotionInternalStatus {
   status: 'connected' | 'not_connected';
   workspaceName?: string;

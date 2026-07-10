@@ -1,16 +1,9 @@
-import {
-  Controller,
-  Get,
-  HttpException,
-  HttpStatus,
-  Post,
-  Query,
-  Res,
-} from '@nestjs/common';
+import { Controller, Get, HttpException, HttpStatus, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { Public } from '@/core/common/decorators/public.decorator';
 import type { RequestUser } from '@/identity/session/types';
+import { mobileOAuthCompletionUri } from '@/integrations/shared/mobile-oauth-return.util';
 import { NotionOauthService } from './notion-oauth.service';
 
 function escapeHtml(value: string): string {
@@ -54,7 +47,7 @@ export class NotionController {
   constructor(private readonly notionOauth: NotionOauthService) {}
 
   @Get('oauth/url')
-  async getOauthUrl(@CurrentUser() user: RequestUser) {
+  async getOauthUrl(@CurrentUser() user: RequestUser, @Query('returnTo') returnTo?: string) {
     const configurationError = this.notionOauth.getConfigurationError();
     if (configurationError) {
       throw new HttpException(configurationError, HttpStatus.SERVICE_UNAVAILABLE);
@@ -63,6 +56,7 @@ export class NotionController {
     return this.notionOauth.createAuthorizationUrl(
       user.id,
       user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
+      { returnTo: returnTo === 'mobile' ? 'mobile' : undefined },
     );
   }
 
@@ -75,6 +69,10 @@ export class NotionController {
     @Res() res: Response,
   ): Promise<void> {
     const result = await this.notionOauth.handleCallback({ code, state, error });
+    if (result.returnTo === 'mobile') {
+      res.redirect(mobileOAuthCompletionUri('notion', result.status, result.error));
+      return;
+    }
     res
       .status(result.status === 'success' ? HttpStatus.OK : HttpStatus.BAD_REQUEST)
       .type('html')

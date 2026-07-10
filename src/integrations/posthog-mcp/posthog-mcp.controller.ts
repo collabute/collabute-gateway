@@ -31,11 +31,18 @@ export class PosthogMcpController {
 
   @Get('oauth/url')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
-  async oauthUrl(@CurrentUser() user: RequestUser): Promise<{ url: string }> {
+  async oauthUrl(
+    @CurrentUser() user: RequestUser,
+    @Query('returnTo') returnTo?: string,
+  ): Promise<{ url: string }> {
     const organizationId = this.requireOrganization(user);
     await this.assertCanManage(user, organizationId, 'connect');
     try {
-      return { url: await this.posthog.getOAuthUrl(organizationId, user.id) };
+      return {
+        url: await this.posthog.getOAuthUrl(organizationId, user.id, {
+          returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+        }),
+      };
     } catch (error) {
       this.logger.error(
         `Failed to start PostHog OAuth for org ${organizationId}: ${this.describeError(error)}`,
@@ -54,15 +61,7 @@ export class PosthogMcpController {
     @Query('error') error: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
-    if (error) {
-      res.redirect(`/auth/oauth/complete?provider=posthog&status=error&error=${encodeURIComponent(error)}`);
-      return;
-    }
-    if (!code || !state) {
-      res.redirect('/auth/oauth/complete?provider=posthog&status=error&error=missing_code');
-      return;
-    }
-    const redirectUrl = await this.posthog.handleCallback({ code, state });
+    const redirectUrl = await this.posthog.handleCallback({ code, state, error });
     res.redirect(redirectUrl);
   }
 

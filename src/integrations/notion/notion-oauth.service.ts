@@ -5,8 +5,13 @@ import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { notionConnections, notionOAuthStates } from '@/database/schema';
 import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
-import { generateOAuthState, hashOAuthSecret } from '@/integrations/shared/oauth-state.util';
-import type { NotionStatus } from './notion.types';
+import {
+  generateBoundOAuthState,
+  hashOAuthSecret,
+  returnTargetFromValidatedOAuthState,
+  type OAuthReturnTarget,
+} from '@/integrations/shared/oauth-state.util';
+import type { NotionOAuthCallbackResult, NotionStatus } from './notion.types';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const NOTION_AUTHORIZE_URL = 'https://api.notion.com/v1/oauth/authorize';
@@ -50,9 +55,10 @@ export class NotionOauthService {
   async createAuthorizationUrl(
     userId: string,
     organizationId?: string | null,
+    options: { returnTo?: OAuthReturnTarget } = {},
   ): Promise<{ url: string; state: string }> {
     const redirectUri = this.redirectUri;
-    const state = generateOAuthState();
+    const state = generateBoundOAuthState(options.returnTo);
 
     await this.drizzle.db.insert(notionOAuthStates).values({
       stateHash: hashOAuthSecret(state),
@@ -81,7 +87,7 @@ export class NotionOauthService {
     code?: string;
     state?: string;
     error?: string;
-  }): Promise<{ status: 'success' | 'error'; error?: string }> {
+  }): Promise<NotionOAuthCallbackResult> {
     if (!input.state) {
       return { status: 'error', error: 'missing_params' };
     }
@@ -102,26 +108,30 @@ export class NotionOauthService {
       return { status: 'error', error: 'expired_or_invalid_state' };
     }
 
+    // The complete state value has matched the stored hash, so its fixed
+    // return marker can now be trusted. Never parse the marker before lookup.
+    const returnTo = returnTargetFromValidatedOAuthState(input.state);
+
     await this.drizzle.db
       .update(notionOAuthStates)
       .set({ consumedAt: new Date() })
       .where(eq(notionOAuthStates.id, stateRow.id));
 
     if (input.error) {
-      return { status: 'error', error: input.error };
+      return this.callbackResult('error', returnTo, input.error);
     }
 
     if (!input.code) {
-      return { status: 'error', error: 'missing_params' };
+      return this.callbackResult('error', returnTo, 'missing_params');
     }
 
     try {
       const tokens = await this.exchangeCode(input.code, stateRow.redirectUri);
       await this.saveConnection(stateRow.userId, tokens);
-      return { status: 'success' };
+      return this.callbackResult('success', returnTo);
     } catch (error) {
       this.logger.error(`Notion OAuth callback failed: ${String(error)}`);
-      return { status: 'error', error: 'oauth_exchange_failed' };
+      return this.callbackResult('error', returnTo, 'oauth_exchange_failed');
     }
   }
 
@@ -236,5 +246,17 @@ export class NotionOauthService {
 
   private trimTrailingSlash(value: string): string {
     return value.replace(/\/+$/, '');
+  }
+
+  private callbackResult(
+    status: 'success' | 'error',
+    returnTo: OAuthReturnTarget | undefined,
+    error?: string,
+  ): NotionOAuthCallbackResult {
+    return {
+      status,
+      ...(error ? { error } : {}),
+      ...(returnTo ? { returnTo } : {}),
+    };
   }
 }

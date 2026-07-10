@@ -5,7 +5,16 @@ import { ConfigService } from '@/core/config/config.service';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organizationIntegrationSettings, posthogMcpOAuthStates } from '@/database/schema';
-import { generateOAuthState, hashOAuthSecret } from '@/integrations/shared/oauth-state.util';
+import {
+  mobileOAuthCompletionUri,
+  safeOAuthErrorCode,
+} from '@/integrations/shared/mobile-oauth-return.util';
+import {
+  generateBoundOAuthState,
+  hashOAuthSecret,
+  returnTargetFromValidatedOAuthState,
+  type OAuthReturnTarget,
+} from '@/integrations/shared/oauth-state.util';
 import type { PosthogMcpConfig, PosthogMcpStatus, PosthogProjectOption } from './posthog-mcp.types';
 
 const INTEGRATION_TYPE = 'posthog';
@@ -104,7 +113,11 @@ export class PosthogMcpOAuthService {
     this.maxResultBytes = this.configService.get('POSTHOG_MCP_RESULT_MAX_BYTES');
   }
 
-  async getOAuthUrl(organizationId: string, userId: string): Promise<string> {
+  async getOAuthUrl(
+    organizationId: string,
+    userId: string,
+    options: { returnTo?: OAuthReturnTarget } = {},
+  ): Promise<string> {
     const metadata = await this.getOAuthMetadata();
     if (!metadata.registration_endpoint) {
       throw new BadRequestException('PostHog OAuth registration is unavailable');
@@ -113,7 +126,7 @@ export class PosthogMcpOAuthService {
     const client = await this.registerClient(metadata);
     const codeVerifier = randomBytes(48).toString('base64url');
     const codeChallenge = this.base64UrlSha256(codeVerifier);
-    const rawState = generateOAuthState();
+    const rawState = generateBoundOAuthState(options.returnTo);
 
     await this.drizzle.db.insert(posthogMcpOAuthStates).values({
       stateHash: hashOAuthSecret(rawState),
@@ -143,7 +156,11 @@ export class PosthogMcpOAuthService {
     return `${metadata.authorization_endpoint}?${params.toString()}`;
   }
 
-  async handleCallback(input: { code: string; state: string }): Promise<string> {
+  async handleCallback(input: { code?: string; state?: string; error?: string }): Promise<string> {
+    if (!input.state) {
+      return this.completeRedirect('error', input.error ?? 'missing_code');
+    }
+
     const [stateRow] = await this.drizzle.db
       .select()
       .from(posthogMcpOAuthStates)
@@ -160,10 +177,21 @@ export class PosthogMcpOAuthService {
       return this.completeRedirect('error', 'expired_or_invalid_state');
     }
 
+    // Only the complete state value that matched the stored hash can select
+    // the fixed native return target.
+    const returnTo = returnTargetFromValidatedOAuthState(input.state);
+
     await this.drizzle.db
       .update(posthogMcpOAuthStates)
       .set({ consumedAt: new Date() })
       .where(eq(posthogMcpOAuthStates.id, stateRow.id));
+
+    if (input.error) {
+      return this.completeRedirect('error', input.error, returnTo);
+    }
+    if (!input.code) {
+      return this.completeRedirect('error', 'missing_code', returnTo);
+    }
 
     try {
       const metadata = await this.getOAuthMetadata();
@@ -184,30 +212,34 @@ export class PosthogMcpOAuthService {
         return [];
       });
 
-      await this.upsertConfig(stateRow.organizationId, {
-        posthogAccessToken: this.tokenEncryption.encrypt(token.access_token),
-        posthogRefreshToken: token.refresh_token
-          ? this.tokenEncryption.encrypt(token.refresh_token)
-          : undefined,
-        posthogTokenType: token.token_type ?? 'Bearer',
-        posthogExpiresAt: token.expires_in
-          ? new Date(Date.now() + token.expires_in * 1000).toISOString()
-          : undefined,
-        posthogScope: token.scope ?? stateRow.scopes.join(' '),
-        posthogOAuthClientId: stateRow.clientId,
-        posthogOAuthClientSecret: clientSecret
-          ? this.tokenEncryption.encrypt(clientSecret)
-          : undefined,
-        posthogMcpResource: this.mcpResourceUrl,
-        posthogConnectedUser: connectedUser,
-        posthogAvailableProjects: projects,
-        posthogLastValidationError: null,
-      }, stateRow.userId);
+      await this.upsertConfig(
+        stateRow.organizationId,
+        {
+          posthogAccessToken: this.tokenEncryption.encrypt(token.access_token),
+          posthogRefreshToken: token.refresh_token
+            ? this.tokenEncryption.encrypt(token.refresh_token)
+            : undefined,
+          posthogTokenType: token.token_type ?? 'Bearer',
+          posthogExpiresAt: token.expires_in
+            ? new Date(Date.now() + token.expires_in * 1000).toISOString()
+            : undefined,
+          posthogScope: token.scope ?? stateRow.scopes.join(' '),
+          posthogOAuthClientId: stateRow.clientId,
+          posthogOAuthClientSecret: clientSecret
+            ? this.tokenEncryption.encrypt(clientSecret)
+            : undefined,
+          posthogMcpResource: this.mcpResourceUrl,
+          posthogConnectedUser: connectedUser,
+          posthogAvailableProjects: projects,
+          posthogLastValidationError: null,
+        },
+        stateRow.userId,
+      );
 
-      return this.completeRedirect('success');
+      return this.completeRedirect('success', undefined, returnTo);
     } catch (error) {
       this.logger.error(`PostHog OAuth callback failed: ${String(error)}`);
-      return this.completeRedirect('error', 'oauth_exchange_failed');
+      return this.completeRedirect('error', 'oauth_exchange_failed', returnTo);
     }
   }
 
@@ -302,9 +334,10 @@ export class PosthogMcpOAuthService {
     }
 
     const config = await this.getConfigOrThrow(organizationId);
-    const project = upstreamToolName === 'docs-search'
-      ? null
-      : await this.resolveProjectForTool(organizationId, config, options.projectId);
+    const project =
+      upstreamToolName === 'docs-search'
+        ? null
+        : await this.resolveProjectForTool(organizationId, config, options.projectId);
 
     const token = await this.getAccessToken(organizationId);
     const result = await this.callMcpTool(upstreamToolName, args, {
@@ -489,13 +522,7 @@ export class PosthogMcpOAuthService {
     if (!response.sessionId) {
       throw new Error('PostHog MCP initialize did not return a session id');
     }
-    await this.mcpRequest(
-      'notifications/initialized',
-      {},
-      options,
-      response.sessionId,
-      true,
-    ).catch(
+    await this.mcpRequest('notifications/initialized', {}, options, response.sessionId, true).catch(
       () => undefined,
     );
     return { sessionId: response.sessionId };
@@ -507,7 +534,9 @@ export class PosthogMcpOAuthService {
     options: McpRequestOptions,
     sessionId?: string | null,
     notification = false,
-  ): Promise<Record<string, unknown> & { sessionId?: string | null; error?: unknown; result?: unknown }> {
+  ): Promise<
+    Record<string, unknown> & { sessionId?: string | null; error?: unknown; result?: unknown }
+  > {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     const headers: Record<string, string> = {
@@ -797,16 +826,17 @@ export class PosthogMcpOAuthService {
         const organization = this.asRecord(record.organization) ?? {};
         return {
           id: this.safeString(record.id) ?? this.safeString(record.project_id) ?? '',
-          name: this.safeString(record.name) ?? this.safeString(record.project_name) ?? 'Untitled project',
+          name:
+            this.safeString(record.name) ??
+            this.safeString(record.project_name) ??
+            'Untitled project',
           organizationId:
             this.safeString(record.organization_id) ??
             this.safeString(organization.id) ??
             this.safeString(record.organization) ??
             null,
           organizationName:
-            this.safeString(record.organization_name) ??
-            this.safeString(organization.name) ??
-            null,
+            this.safeString(record.organization_name) ?? this.safeString(organization.name) ?? null,
         };
       })
       .filter((project) => project.id.length > 0);
@@ -905,11 +935,20 @@ export class PosthogMcpOAuthService {
     };
   }
 
-  private completeRedirect(status: 'success' | 'error', error?: string): string {
-    const base = this.trimTrailingSlash(this.configService.get('APP_URL') ?? 'http://localhost:8080');
+  private completeRedirect(
+    status: 'success' | 'error',
+    error?: string,
+    returnTo?: OAuthReturnTarget,
+  ): string {
+    if (returnTo === 'mobile') {
+      return mobileOAuthCompletionUri('posthog', status, error);
+    }
+    const base = this.trimTrailingSlash(
+      this.configService.get('FRONTEND_URL') ?? 'http://localhost:3000',
+    );
     const params = new URLSearchParams({ provider: 'posthog', status });
-    if (error) params.set('error', error);
-    return `${base}/auth/oauth/complete?${params.toString()}`;
+    if (status === 'error') params.set('error', safeOAuthErrorCode(error));
+    return `${base}/app/integrations?${params.toString()}`;
   }
 
   private parseScopes(scopeString: string): string[] {
