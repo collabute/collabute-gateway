@@ -7,6 +7,7 @@ import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { loadEnv } from './core/config/env';
 import { AppModule } from './app.module';
+import { jsonBodyLimitFor } from './core/http/json-body-limit';
 import { ConfigService } from './core/config/config.service';
 import { WebSocketProxyService } from './edge/proxy/services/websocket-proxy.service';
 import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './core/common/cors';
@@ -67,10 +68,10 @@ async function bootstrap() {
 
   // JSON body parser with route-specific limits
   // Default limit is conservative to prevent memory exhaustion attacks
-  // Only chat routes get the larger limit for file uploads via data URLs
+  // Chat file parts and durable audio chunks use bounded inline base64 data.
+  // All other JSON routes stay on the conservative default.
   app.use((req: Request, res: Response, next: NextFunction) => {
-    const isChatRoute = req.url?.startsWith('/api/chat');
-    const limit = isChatRoute ? '50mb' : '100kb';
+    const limit = jsonBodyLimitFor(req.url);
 
     json({
       limit,

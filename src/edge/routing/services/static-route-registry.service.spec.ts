@@ -163,6 +163,12 @@ describe('StaticRouteRegistryService', () => {
       expect(match.handlerType).toBe('file-upload');
       expect(match.service).toBe('meeting');
     });
+
+    it('should recognize the meeting-service audio controller route as a file upload', () => {
+      const match = service.getRouteMatch('/api/meetings/123/audio/chunks');
+      expect(match.handlerType).toBe('file-upload');
+      expect(match.service).toBe('meeting');
+    });
   });
 
   describe('getBackendUrl', () => {

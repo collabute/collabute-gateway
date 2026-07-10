@@ -192,6 +192,7 @@
     "/slack/commands": "webhook",
     "/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
+    "/api/meetings/*/audio/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse",
     "/api/chat/agent-stream": "sse",
