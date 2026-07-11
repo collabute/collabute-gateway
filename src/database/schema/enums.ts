@@ -212,6 +212,11 @@ export const meetingCaptureTranscriptIngestionJobStatusEnum = pgEnum(
   ['PENDING', 'LEASED', 'COMPLETED', 'DEAD_LETTER'],
 );
 
+export const meetingCaptureTranscriptReindexEventStatusEnum = pgEnum(
+  'MeetingCaptureTranscriptReindexEventStatus',
+  ['PENDING', 'LEASED', 'COMPLETED', 'DEAD_LETTER'],
+);
+
 /**
  * Server-only authority material for a BOT ownership generation. The
  * capability itself is encrypted; this state only controls whether a worker

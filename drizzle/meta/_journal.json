@@ -589,6 +589,20 @@
       "when": 1783759139927,
       "tag": "0081_blue_energizer",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1783770261035,
+      "tag": "0082_yielding_princess_powerful",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1783778570162,
+      "tag": "0083_yielding_darkhawk",
+      "breakpoints": true
     }
   ]
 }

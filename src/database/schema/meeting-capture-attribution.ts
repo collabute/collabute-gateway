@@ -20,6 +20,7 @@ import {
   meetingCaptureParticipantEventTypeEnum,
   meetingCapturePlatformEnum,
   meetingCaptureTranscriptIngestionJobStatusEnum,
+  meetingCaptureTranscriptReindexEventStatusEnum,
   meetingCaptureTranscriptRevisionStatusEnum,
 } from './enums';
 import {
@@ -27,6 +28,7 @@ import {
   meetingCaptureAttempts,
   meetingCaptureSessions,
 } from './meeting-capture';
+import { meetings } from './meetings';
 import { createId } from './utils';
 
 export type CaptureParticipantExtraData = Record<string, string | number | boolean | null>;
@@ -123,6 +125,39 @@ export const meetingCaptureTranscriptIngestionJobs = pgTable(
       'capture_transcript_ingestion_jobs_error_code_check',
       sql`${table.lastErrorCode} is null or ${table.lastErrorCode} in ('PROVIDER_RATE_LIMIT', 'PROVIDER_UNAVAILABLE', 'PROVIDER_AUTH', 'ARTIFACT_NOT_READY', 'PAYLOAD_INVALID', 'LEASE_EXHAUSTED', 'INTERNAL_RETRYABLE', 'INTERNAL_FATAL')`,
     ),
+  }),
+);
+
+/** Opaque canonical-promotion outbox. Transcript content and PII never enter this queue. */
+export const meetingCaptureTranscriptReindexEvents = pgTable(
+  'meeting_capture_transcript_reindex_events',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    meetingId: text('meeting_id').notNull(),
+    revisionId: text('revision_id').notNull(),
+    status: meetingCaptureTranscriptReindexEventStatusEnum('status').notNull().default('PENDING'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(10),
+    leaseGeneration: integer('lease_generation').notNull().default(0),
+    leaseTokenSha256: text('lease_token_sha256'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }).defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    deadLetteredAt: timestamp('dead_lettered_at', { withTimezone: true }),
+    lastErrorCode: text('last_error_code'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    revisionUidx: uniqueIndex('capture_reindex_events_revision_uidx').on(table.organizationId, table.revisionId),
+    readyIdx: index('capture_reindex_events_ready_idx').on(table.status, table.nextRunAt).where(sql`${table.status} = 'PENDING'`),
+    leaseIdx: index('capture_reindex_events_lease_idx').on(table.leaseExpiresAt).where(sql`${table.status} = 'LEASED'`),
+    sessionTenantFk: foreignKey({ columns: [table.sessionId, table.organizationId], foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId], name: 'capture_reindex_events_session_tenant_fk' }).onDelete('cascade'),
+    meetingTenantFk: foreignKey({ columns: [table.meetingId, table.organizationId], foreignColumns: [meetings.id, meetings.organizationId], name: 'capture_reindex_events_meeting_tenant_fk' }).onDelete('cascade'),
+    revisionTenantFk: foreignKey({ columns: [table.revisionId, table.organizationId, table.sessionId], foreignColumns: [meetingCaptureTranscriptRevisions.id, meetingCaptureTranscriptRevisions.organizationId, meetingCaptureTranscriptRevisions.sessionId], name: 'capture_reindex_events_revision_tenant_fk' }).onDelete('cascade'),
+    stateCheck: check('capture_reindex_events_state_check', sql`(${table.status} = 'PENDING' and ${table.attemptCount} < ${table.maxAttempts} and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.nextRunAt} is not null and ${table.completedAt} is null and ${table.deadLetteredAt} is null and (${table.lastErrorCode} is null or ${table.lastErrorCode} = 'REINDEX_FAILED')) or (${table.status} = 'LEASED' and ${table.leaseGeneration} > 0 and ${table.attemptCount} between 1 and ${table.maxAttempts} and ${table.leaseTokenSha256} ~ '^[0-9a-f]{64}$' and ${table.leaseExpiresAt} is not null and ${table.leaseExpiresAt} > ${table.updatedAt} and ${table.nextRunAt} is null and ${table.completedAt} is null and ${table.deadLetteredAt} is null and ${table.lastErrorCode} is null) or (${table.status} = 'COMPLETED' and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.nextRunAt} is null and ${table.completedAt} is not null and ${table.deadLetteredAt} is null and ${table.lastErrorCode} is null) or (${table.status} = 'DEAD_LETTER' and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.nextRunAt} is null and ${table.completedAt} is null and ${table.deadLetteredAt} is not null and ${table.lastErrorCode} in ('REINDEX_FAILED', 'LEASE_EXHAUSTED'))`),
   }),
 );
 
