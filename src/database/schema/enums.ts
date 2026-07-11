@@ -266,6 +266,32 @@ export const meetingCaptureArtifactStatusEnum = pgEnum('MeetingCaptureArtifactSt
   'UNKNOWN',
 ]);
 
+export const meetingCaptureParticipantEmailSourceEnum = pgEnum(
+  'MeetingCaptureParticipantEmailSource',
+  ['RECALL_IDENTIFICATION', 'CALENDAR_EXACT', 'USER_OVERRIDE', 'NONE'],
+);
+
+export const meetingCaptureParticipantEventTypeEnum = pgEnum('MeetingCaptureParticipantEventType', [
+  'JOIN',
+  'LEAVE',
+  'UPDATE',
+]);
+
+export const meetingCaptureTranscriptRevisionStatusEnum = pgEnum(
+  'MeetingCaptureTranscriptRevisionStatus',
+  ['PENDING', 'DOWNLOADED', 'PARSED', 'CANONICAL', 'SUPERSEDED', 'FAILED'],
+);
+
+export const meetingCaptureAttributionSourceEnum = pgEnum('MeetingCaptureAttributionSource', [
+  'RECALL_IDENTIFICATION',
+  'PROVIDER_PARTICIPANT_ID',
+  'CALENDAR_EXACT',
+  'USER_OVERRIDE',
+  'SPEAKER_CLUSTER',
+  'UNKNOWN',
+  'NONE',
+]);
+
 export const meetingCaptureWebhookStatusEnum = pgEnum('MeetingCaptureWebhookStatus', [
   'RECEIVED',
   'PROCESSING',

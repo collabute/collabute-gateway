@@ -675,6 +675,11 @@ export const meetingCaptureAttempts = pgTable(
       table.id,
       table.organizationId,
     ),
+    tenantSessionIdentityUnique: unique('capture_attempts_id_org_session_unique').on(
+      table.id,
+      table.organizationId,
+      table.sessionId,
+    ),
     sessionAttemptUidx: uniqueIndex('capture_attempts_session_number_uidx').on(
       table.sessionId,
       table.attemptNumber,
@@ -807,6 +812,18 @@ export const meetingCaptureArtifacts = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
+    tenantSessionAttemptIdentityUnique: unique(
+      'capture_artifacts_id_org_session_attempt_unique',
+    ).on(table.id, table.organizationId, table.sessionId, table.attemptId),
+    tenantRecordingIdentityUnique: unique(
+      'capture_artifacts_id_org_session_attempt_recording_unique',
+    ).on(
+      table.id,
+      table.organizationId,
+      table.sessionId,
+      table.attemptId,
+      table.providerRecordingId,
+    ),
     providerArtifactUidx: uniqueIndex('capture_artifacts_provider_artifact_uidx').on(
       table.provider,
       table.providerArtifactId,
