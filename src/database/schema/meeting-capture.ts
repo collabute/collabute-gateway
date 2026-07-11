@@ -74,6 +74,53 @@ export interface MeetingCaptureConsentSnapshot {
   occurredAt: string;
 }
 
+/**
+ * Gateway-owned, immutable disclosure registry.  Clients never select a
+ * version or hash: they can only accept the currently-valid entry for their
+ * signed capture surface.  Legal/content publication is deliberately a
+ * server-side operational action; an empty registry fails capture closed.
+ */
+export const meetingCaptureDisclosures = pgTable(
+  'meeting_capture_disclosures',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    surface: meetingCaptureSurfaceEnum('surface').notNull(),
+    version: text('version').notNull(),
+    sha256: text('sha256').notNull(),
+    documentUrl: text('document_url').notNull(),
+    publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    surfaceVersionUidx: uniqueIndex('capture_disclosures_surface_version_uidx').on(
+      table.surface,
+      table.version,
+    ),
+    activeLookupIdx: index('capture_disclosures_active_lookup_idx').on(
+      table.surface,
+      table.publishedAt,
+      table.expiresAt,
+      table.revokedAt,
+    ),
+    versionCheck: check(
+      'capture_disclosures_version_check',
+      sql`${table.version} = btrim(${table.version}) and length(${table.version}) between 1 and 100`,
+    ),
+    hashCheck: check('capture_disclosures_hash_check', sql`${table.sha256} ~ '^[0-9a-f]{64}$'`),
+    documentUrlCheck: check(
+      'capture_disclosures_document_url_check',
+      sql`${table.documentUrl} ~ '^https://' and length(${table.documentUrl}) <= 2048`,
+    ),
+    lifecycleCheck: check(
+      'capture_disclosures_lifecycle_check',
+      sql`(${table.expiresAt} is null or ${table.expiresAt} > ${table.publishedAt}) and (${table.revokedAt} is null or ${table.revokedAt} >= ${table.publishedAt})`,
+    ),
+  }),
+);
+
 export const meetingCapturePolicies = pgTable(
   'meeting_capture_policies',
   {
@@ -138,6 +185,9 @@ export const meetingCaptureConsentReceipts = pgTable(
       .references(() => organizations.id, { onDelete: 'cascade' }),
     userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
     policyId: text('policy_id'),
+    disclosureId: text('disclosure_id'),
+    surface: meetingCaptureSurfaceEnum('surface'),
+    acceptedClientSessionId: text('accepted_client_session_id'),
     action: meetingCaptureConsentActionEnum('action').notNull(),
     disclosureVersion: text('disclosure_version').notNull(),
     disclosureSha256: text('disclosure_sha256').notNull(),
@@ -146,6 +196,9 @@ export const meetingCaptureConsentReceipts = pgTable(
     ipAddressHash: text('ip_address_hash'),
     userAgent: text('user_agent'),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
@@ -167,9 +220,25 @@ export const meetingCaptureConsentReceipts = pgTable(
       foreignColumns: [meetingCapturePolicies.id, meetingCapturePolicies.organizationId],
       name: 'capture_consents_policy_tenant_fk',
     }).onDelete('restrict'),
+    disclosureFk: foreignKey({
+      columns: [table.disclosureId],
+      foreignColumns: [meetingCaptureDisclosures.id],
+      name: 'capture_consents_disclosure_fk',
+    }).onDelete('restrict'),
+    activeUserSurfaceIdx: index('capture_consents_active_user_surface_idx').on(
+      table.organizationId,
+      table.userId,
+      table.surface,
+      table.expiresAt,
+      table.revokedAt,
+    ),
     disclosureHashCheck: check(
       'capture_consents_disclosure_hash_check',
       sql`${table.disclosureSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    receiptLifecycleCheck: check(
+      'capture_consents_receipt_lifecycle_check',
+      sql`(${table.action} = 'GRANTED' and ${table.disclosureId} is not null and ${table.surface} is not null and ${table.acceptedClientSessionId} is not null and ${table.acceptedAt} is not null and ${table.expiresAt} is not null and ${table.expiresAt} > ${table.acceptedAt} and (${table.revokedAt} is null or ${table.revokedAt} >= ${table.acceptedAt})) or (${table.action} = 'REVOKED' and ${table.revokedAt} is not null)`,
     ),
   }),
 );
