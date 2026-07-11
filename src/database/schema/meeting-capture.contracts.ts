@@ -145,6 +145,30 @@ export interface CaptureCommandFingerprintInput {
   payload: Record<string, unknown>;
 }
 
+export interface CaptureCommandOwnershipFence {
+  type: CaptureCommandType;
+  targetKind: CaptureCommandTargetKind;
+  occurrenceId: string | null;
+  expectedOwnershipGeneration: number | null;
+}
+
+/** Legacy commands carry neither field; fenced PLAN may reserve generation zero. */
+export function assertCaptureCommandOwnershipFence(input: CaptureCommandOwnershipFence): void {
+  const legacy = input.occurrenceId === null && input.expectedOwnershipGeneration === null;
+  if (legacy) return;
+  if (
+    !input.occurrenceId ||
+    input.occurrenceId !== input.occurrenceId.trim() ||
+    input.occurrenceId.length > 200 ||
+    !Number.isSafeInteger(input.expectedOwnershipGeneration) ||
+    Number(input.expectedOwnershipGeneration) < 0 ||
+    (input.type !== 'PLAN' && Number(input.expectedOwnershipGeneration) === 0) ||
+    input.targetKind === 'GLOBAL'
+  ) {
+    throw new Error('Capture command ownership fence is invalid');
+  }
+}
+
 const PAYLOAD_KEYS: Record<string, readonly string[]> = {
   'PLAN:MANUAL': ['meetingUrl', 'platform', 'scheduledJoinAt'],
   'PLAN:CALENDAR': ['materialChangeVersion'],
@@ -425,6 +449,740 @@ const ERROR_MESSAGES: Record<CaptureCommandErrorCode, string> = {
 
 export function captureCommandErrorMessage(code: CaptureCommandErrorCode): string {
   return ERROR_MESSAGES[code];
+}
+
+export type CapturePreferredMode = 'BOT' | 'LOCAL_SYSTEM_AUDIO' | 'DISABLED';
+export type CaptureSurface = 'WEB' | 'DESKTOP' | 'AUTOMATION' | 'LEGACY';
+export type CaptureOwnerMode = Exclude<CapturePreferredMode, 'DISABLED'>;
+export type CaptureOwnershipState =
+  | 'RESERVED'
+  | 'CLAIMED'
+  | 'ACTIVE'
+  | 'RELEASING'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export const CAPTURE_HEARTBEAT_INTERVAL_MS = 15_000;
+export const CAPTURE_OWNERSHIP_LEASE_MS = 45_000;
+export const CAPTURE_OWNERSHIP_RECOVERY_GRACE_MS = 90_000;
+export const CAPTURE_OCCURRENCE_BUCKET_MS = 5 * 60_000;
+
+export interface CaptureOccurrenceIdentity {
+  platform: 'GOOGLE_MEET' | 'ZOOM';
+  canonicalTargetSha256: string;
+  scheduledAnchor: Date;
+  scheduledAnchorBucket: number;
+  occurrenceKeySha256: string;
+}
+
+/**
+ * Returns hashes only. Query parameters (including Zoom pwd) and the raw URL
+ * never enter occurrence identity or audit storage.
+ */
+export function canonicalCaptureOccurrenceIdentity(
+  meetingUrl: string,
+  scheduledAnchorInput: Date | string,
+): CaptureOccurrenceIdentity {
+  if (typeof meetingUrl !== 'string' || meetingUrl.length < 1 || meetingUrl.length > 2048) {
+    throw new Error('Capture occurrence meeting URL is invalid');
+  }
+  let url: URL;
+  try {
+    url = new URL(meetingUrl);
+  } catch {
+    throw new Error('Capture occurrence meeting URL is invalid');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.port) {
+    throw new Error('Capture occurrence meeting URL is invalid');
+  }
+
+  const hostname = url.hostname.toLowerCase();
+  let platform: CaptureOccurrenceIdentity['platform'];
+  let canonicalTarget: string;
+  const meetMatch = /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})\/?$/i.exec(url.pathname);
+  const zoomMatch = /^\/(?:j|wc)\/(\d+)\/?$/.exec(url.pathname);
+  if (hostname === 'meet.google.com' && meetMatch) {
+    platform = 'GOOGLE_MEET';
+    canonicalTarget = `google-meet:${meetMatch[1].toLowerCase()}`;
+  } else if ((hostname === 'zoom.us' || hostname.endsWith('.zoom.us')) && zoomMatch) {
+    platform = 'ZOOM';
+    // Numeric Zoom meeting IDs identify the same occurrence across the global,
+    // regional and vanity hosts users may receive for one call.
+    canonicalTarget = `zoom:${zoomMatch[1]}`;
+  } else {
+    throw new Error('Capture occurrence supports direct Google Meet and Zoom URLs only');
+  }
+
+  const scheduledAnchor =
+    scheduledAnchorInput instanceof Date
+      ? new Date(scheduledAnchorInput.getTime())
+      : new Date(scheduledAnchorInput);
+  if (!isValidDate(scheduledAnchor)) throw new Error('Capture occurrence anchor is invalid');
+  const scheduledAnchorBucket = Math.floor(
+    scheduledAnchor.getTime() / CAPTURE_OCCURRENCE_BUCKET_MS,
+  );
+  if (!Number.isSafeInteger(scheduledAnchorBucket) || scheduledAnchorBucket < 0) {
+    throw new Error('Capture occurrence anchor bucket is invalid');
+  }
+  const canonicalTargetSha256 = createHash('sha256').update(canonicalTarget).digest('hex');
+  const occurrenceKeySha256 = createHash('sha256')
+    .update(`${platform}|${canonicalTargetSha256}|${scheduledAnchorBucket}`)
+    .digest('hex');
+  return {
+    platform,
+    canonicalTargetSha256,
+    scheduledAnchor,
+    scheduledAnchorBucket,
+    occurrenceKeySha256,
+  };
+}
+
+export interface CapturePreferenceContract {
+  id: string;
+  organizationId: string;
+  userId: string;
+  membershipId: string;
+  webMode: 'BOT' | 'DISABLED';
+  desktopMode: CapturePreferredMode;
+  version: number;
+}
+
+export const DEFAULT_CAPTURE_PREFERENCE: Pick<
+  CapturePreferenceContract,
+  'webMode' | 'desktopMode' | 'version'
+> = {
+  webMode: 'BOT',
+  desktopMode: 'LOCAL_SYSTEM_AUDIO',
+  version: 1,
+};
+
+export function nextCapturePreferenceVersion(
+  current: CapturePreferenceContract,
+  expected: Pick<
+    CapturePreferenceContract,
+    'id' | 'organizationId' | 'userId' | 'membershipId' | 'version'
+  >,
+  patch: Pick<CapturePreferenceContract, 'webMode' | 'desktopMode'>,
+): CapturePreferenceContract {
+  if (
+    current.id !== expected.id ||
+    current.organizationId !== expected.organizationId ||
+    current.userId !== expected.userId ||
+    current.membershipId !== expected.membershipId ||
+    current.version !== expected.version
+  ) {
+    throw new Error('Capture preference CAS is stale');
+  }
+  if (!['BOT', 'DISABLED'].includes(patch.webMode)) {
+    throw new Error('Web capture preference must be BOT or DISABLED');
+  }
+  if (!['BOT', 'LOCAL_SYSTEM_AUDIO', 'DISABLED'].includes(patch.desktopMode)) {
+    throw new Error('Desktop capture preference is invalid');
+  }
+  return { ...current, ...patch, version: current.version + 1 };
+}
+
+export function defaultCapturePreferenceForMembership(
+  id: string,
+  membership: CaptureMembershipSnapshot,
+): CapturePreferenceContract {
+  if (!id.trim() || id.length > 200 || !membership.membershipId.trim()) {
+    throw new Error('Capture preference membership identity is invalid');
+  }
+  return {
+    id,
+    organizationId: membership.organizationId,
+    userId: membership.userId,
+    membershipId: membership.membershipId,
+    ...DEFAULT_CAPTURE_PREFERENCE,
+  };
+}
+
+export interface CaptureModeControlsContract {
+  allowWebBot: boolean;
+  allowDesktopBot: boolean;
+  allowDesktopLocal: boolean;
+  allowCalendarAutomation: boolean;
+  forcedWebMode: 'BOT' | 'DISABLED' | null;
+  forcedDesktopMode: CapturePreferredMode | null;
+  webBotRolloutPercent: number;
+  desktopBotRolloutPercent: number;
+  ownershipEnforcementPercent: number;
+}
+
+export const DEFAULT_CAPTURE_MODE_CONTROLS: CaptureModeControlsContract = {
+  allowWebBot: true,
+  allowDesktopBot: false,
+  allowDesktopLocal: true,
+  allowCalendarAutomation: false,
+  forcedWebMode: null,
+  forcedDesktopMode: null,
+  webBotRolloutPercent: 100,
+  desktopBotRolloutPercent: 0,
+  ownershipEnforcementPercent: 0,
+};
+
+export function resolvePreferredCaptureMode(input: {
+  surface: CaptureSurface;
+  preference?: Pick<CapturePreferenceContract, 'webMode' | 'desktopMode'> | null;
+  controls?: CaptureModeControlsContract | null;
+  /** Stable tenant/user/session key; never use a random per-request value. */
+  cohortKey: string;
+}): {
+  mode: CapturePreferredMode;
+  decisionSource: 'SURFACE_DEFAULT' | 'USER_PREFERENCE' | 'ORGANIZATION_POLICY' | 'LEGACY';
+  enforced: boolean;
+} {
+  if (!['WEB', 'DESKTOP', 'AUTOMATION', 'LEGACY'].includes(input.surface)) {
+    throw new Error('Capture surface is invalid');
+  }
+  if (
+    typeof input.cohortKey !== 'string' ||
+    input.cohortKey !== input.cohortKey.trim() ||
+    input.cohortKey.length < 8 ||
+    input.cohortKey.length > 512
+  ) {
+    throw new Error('Capture cohort key is invalid');
+  }
+  const cohort =
+    Number.parseInt(createHash('sha256').update(input.cohortKey).digest('hex').slice(0, 8), 16) %
+    100;
+  const controls = input.controls ?? DEFAULT_CAPTURE_MODE_CONTROLS;
+  const preference = input.preference ?? DEFAULT_CAPTURE_PREFERENCE;
+  const enforced = cohort < controls.ownershipEnforcementPercent;
+  if (input.surface === 'LEGACY') {
+    return { mode: 'LOCAL_SYSTEM_AUDIO', decisionSource: 'LEGACY', enforced };
+  }
+  if (input.surface === 'AUTOMATION') {
+    return {
+      mode: controls.allowCalendarAutomation && controls.allowWebBot ? 'BOT' : 'DISABLED',
+      decisionSource: 'ORGANIZATION_POLICY',
+      enforced,
+    };
+  }
+  if (input.surface === 'WEB') {
+    if (controls.forcedWebMode) {
+      if (controls.forcedWebMode === 'BOT' && !controls.allowWebBot) {
+        throw new Error('Forced web BOT mode conflicts with organization controls');
+      }
+      return {
+        mode: controls.forcedWebMode,
+        decisionSource: 'ORGANIZATION_POLICY',
+        enforced,
+      };
+    }
+    return {
+      mode:
+        preference.webMode === 'BOT' &&
+        controls.allowWebBot &&
+        cohort < controls.webBotRolloutPercent
+          ? 'BOT'
+          : 'DISABLED',
+      decisionSource: input.preference ? 'USER_PREFERENCE' : 'SURFACE_DEFAULT',
+      enforced,
+    };
+  }
+  if (controls.forcedDesktopMode) {
+    const forced = controls.forcedDesktopMode;
+    if (
+      (forced === 'BOT' && !controls.allowDesktopBot) ||
+      (forced === 'LOCAL_SYSTEM_AUDIO' && !controls.allowDesktopLocal)
+    ) {
+      throw new Error('Forced desktop mode conflicts with organization controls');
+    }
+    return { mode: forced, decisionSource: 'ORGANIZATION_POLICY', enforced };
+  }
+  const desired = preference.desktopMode;
+  if (desired === 'BOT') {
+    return {
+      mode:
+        controls.allowDesktopBot && cohort < controls.desktopBotRolloutPercent
+          ? 'BOT'
+          : controls.allowDesktopLocal
+            ? 'LOCAL_SYSTEM_AUDIO'
+            : 'DISABLED',
+      decisionSource: input.preference ? 'USER_PREFERENCE' : 'SURFACE_DEFAULT',
+      enforced,
+    };
+  }
+  if (desired === 'LOCAL_SYSTEM_AUDIO') {
+    return {
+      mode: controls.allowDesktopLocal ? desired : 'DISABLED',
+      decisionSource: input.preference ? 'USER_PREFERENCE' : 'SURFACE_DEFAULT',
+      enforced,
+    };
+  }
+  return {
+    mode: 'DISABLED',
+    decisionSource: input.preference ? 'USER_PREFERENCE' : 'SURFACE_DEFAULT',
+    enforced,
+  };
+}
+
+export interface CaptureOwnershipLeaseContract {
+  state: CaptureOwnershipState;
+  ownerMode: CaptureOwnerMode;
+  ownerSurface: CaptureSurface;
+  generation: number;
+  leaseTokenSha256: string | null;
+  leaseExpiresAt: Date | null;
+  heartbeatAt: Date | null;
+  claimedAt: Date | null;
+  activatedAt: Date | null;
+  releasedAt: Date | null;
+  botSessionId: string | null;
+  localMeetingId: string | null;
+}
+
+const OWNERSHIP_TRANSITIONS: Record<CaptureOwnershipState, readonly CaptureOwnershipState[]> = {
+  RESERVED: ['CLAIMED', 'CANCELLED', 'EXPIRED'],
+  CLAIMED: ['ACTIVE', 'RELEASING', 'CANCELLED', 'EXPIRED'],
+  ACTIVE: ['RELEASING', 'COMPLETED', 'EXPIRED'],
+  RELEASING: ['COMPLETED', 'CANCELLED', 'EXPIRED'],
+  COMPLETED: [],
+  CANCELLED: ['CLAIMED'],
+  EXPIRED: ['CLAIMED'],
+};
+
+export function assertCaptureOwnershipTransition(
+  from: CaptureOwnershipState,
+  to: CaptureOwnershipState,
+): void {
+  if (!OWNERSHIP_TRANSITIONS[from]?.includes(to)) {
+    throw new Error(`Capture ownership transition ${from} -> ${to} is invalid`);
+  }
+}
+
+export function hashCaptureOwnershipLeaseToken(token: string): string {
+  if (
+    typeof token !== 'string' ||
+    token !== token.trim() ||
+    token.length < 32 ||
+    token.length > 512
+  ) {
+    throw new Error('Capture ownership lease token must be 32..512 trimmed characters');
+  }
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function assertOwnerSurface(mode: CaptureOwnerMode, surface: CaptureSurface): void {
+  const valid =
+    (mode === 'BOT' && ['WEB', 'DESKTOP', 'AUTOMATION'].includes(surface)) ||
+    (mode === 'LOCAL_SYSTEM_AUDIO' && ['DESKTOP', 'LEGACY'].includes(surface));
+  if (!valid) throw new Error('Capture owner mode is not allowed on this surface');
+}
+
+export function claimCaptureOwnership(
+  current: CaptureOwnershipLeaseContract | null,
+  input: {
+    expectedGeneration: number;
+    ownerMode: CaptureOwnerMode;
+    ownerSurface: CaptureSurface;
+    leaseToken: string;
+    now: Date;
+  },
+): CaptureOwnershipLeaseContract {
+  if (!isValidDate(input.now)) throw new Error('Capture ownership now must be valid');
+  assertOwnerSurface(input.ownerMode, input.ownerSurface);
+  if (current === null) {
+    if (input.expectedGeneration !== 0) throw new Error('Capture ownership CAS is stale');
+  } else {
+    if (current.generation !== input.expectedGeneration) {
+      throw new Error('Capture ownership CAS is stale');
+    }
+    if (!['CANCELLED', 'EXPIRED'].includes(current.state)) {
+      throw new Error('Capture ownership is still fenced');
+    }
+  }
+  const generation = (current?.generation ?? 0) + 1;
+  return {
+    state: 'CLAIMED',
+    ownerMode: input.ownerMode,
+    ownerSurface: input.ownerSurface,
+    generation,
+    leaseTokenSha256: hashCaptureOwnershipLeaseToken(input.leaseToken),
+    leaseExpiresAt: new Date(input.now.getTime() + CAPTURE_OWNERSHIP_LEASE_MS),
+    heartbeatAt: input.now,
+    claimedAt: input.now,
+    activatedAt: null,
+    releasedAt: null,
+    botSessionId: null,
+    localMeetingId: null,
+  };
+}
+
+export function heartbeatCaptureOwnership(
+  current: CaptureOwnershipLeaseContract,
+  input: { expectedGeneration: number; leaseToken: string; now: Date },
+): CaptureOwnershipLeaseContract {
+  if (!isValidDate(input.now)) throw new Error('Capture ownership now must be valid');
+  if (
+    current.generation !== input.expectedGeneration ||
+    !current.leaseTokenSha256 ||
+    current.leaseTokenSha256 !== hashCaptureOwnershipLeaseToken(input.leaseToken) ||
+    !isValidDate(current.leaseExpiresAt) ||
+    current.leaseExpiresAt <= input.now ||
+    (isValidDate(current.heartbeatAt) && input.now < current.heartbeatAt) ||
+    !['RESERVED', 'CLAIMED', 'ACTIVE', 'RELEASING'].includes(current.state)
+  ) {
+    throw new Error('Capture ownership heartbeat is stale');
+  }
+  return {
+    ...current,
+    heartbeatAt: input.now,
+    leaseExpiresAt: new Date(input.now.getTime() + CAPTURE_OWNERSHIP_LEASE_MS),
+  };
+}
+
+export function activateCaptureOwnership(
+  current: CaptureOwnershipLeaseContract,
+  input: {
+    expectedGeneration: number;
+    leaseToken: string;
+    now: Date;
+    botSessionId?: string;
+    localMeetingId?: string;
+  },
+): CaptureOwnershipLeaseContract {
+  if (!isValidDate(input.now)) throw new Error('Capture ownership now must be valid');
+  if (
+    current.state !== 'CLAIMED' ||
+    current.generation !== input.expectedGeneration ||
+    !current.leaseTokenSha256 ||
+    current.leaseTokenSha256 !== hashCaptureOwnershipLeaseToken(input.leaseToken) ||
+    !isValidDate(current.claimedAt) ||
+    !isValidDate(current.leaseExpiresAt) ||
+    input.now < current.claimedAt ||
+    current.leaseExpiresAt <= input.now
+  ) {
+    throw new Error('Capture ownership activation is stale');
+  }
+  const botSessionId = input.botSessionId?.trim() || null;
+  const localMeetingId = input.localMeetingId?.trim() || null;
+  if (
+    (current.ownerMode === 'BOT' && (!botSessionId || localMeetingId)) ||
+    (current.ownerMode === 'LOCAL_SYSTEM_AUDIO' && (!localMeetingId || botSessionId))
+  ) {
+    throw new Error('Capture ownership activation requires the correct owner link');
+  }
+  return {
+    ...current,
+    state: 'ACTIVE',
+    activatedAt: input.now,
+    botSessionId,
+    localMeetingId,
+  };
+}
+
+export function releaseCaptureOwnership(
+  current: CaptureOwnershipLeaseContract,
+  input: {
+    expectedGeneration: number;
+    leaseToken: string;
+    terminalState: 'COMPLETED' | 'CANCELLED';
+    now: Date;
+  },
+): CaptureOwnershipLeaseContract {
+  if (!isValidDate(input.now)) throw new Error('Capture ownership now must be valid');
+  if (!['COMPLETED', 'CANCELLED'].includes(input.terminalState)) {
+    throw new Error('Voluntary capture ownership release state is invalid');
+  }
+  if (
+    current.generation !== input.expectedGeneration ||
+    !current.leaseTokenSha256 ||
+    current.leaseTokenSha256 !== hashCaptureOwnershipLeaseToken(input.leaseToken)
+  ) {
+    throw new Error('Capture ownership release is stale');
+  }
+  assertCaptureOwnershipTransition(current.state, input.terminalState);
+  const latestActivity = [current.claimedAt, current.activatedAt, current.heartbeatAt]
+    .filter(isValidDate)
+    .reduce((latest, value) => Math.max(latest, value.getTime()), 0);
+  if (input.now.getTime() < latestActivity) {
+    throw new Error('Capture ownership release time is stale');
+  }
+  return {
+    ...current,
+    state: input.terminalState,
+    leaseTokenSha256: null,
+    leaseExpiresAt: null,
+    releasedAt: input.now,
+  };
+}
+
+export interface CaptureOwnershipIdentity {
+  ownershipId: string;
+  organizationId: string;
+  occurrenceId: string;
+}
+
+/**
+ * Recovery never needs the dead owner's secret. The repository must persist
+ * this proposal with identity + exact state/generation/lease predicates.
+ */
+export function recoverCaptureOwnership(
+  current: CaptureOwnershipLeaseContract & CaptureOwnershipIdentity,
+  input: CaptureOwnershipIdentity & {
+    observedGeneration: number;
+    ownerMode: CaptureOwnerMode;
+    ownerSurface: CaptureSurface;
+    allowSurfaceChange?: boolean;
+    replacementLeaseToken: string;
+    now: Date;
+  },
+): CaptureOwnershipLeaseContract & CaptureOwnershipIdentity {
+  if (!isValidDate(input.now)) throw new Error('Capture ownership now must be valid');
+  if (
+    current.ownershipId !== input.ownershipId ||
+    current.organizationId !== input.organizationId ||
+    current.occurrenceId !== input.occurrenceId ||
+    current.generation !== input.observedGeneration ||
+    !isValidDate(current.leaseExpiresAt) ||
+    !['RESERVED', 'CLAIMED', 'ACTIVE', 'RELEASING'].includes(current.state)
+  ) {
+    throw new Error('Capture ownership recovery observation is stale');
+  }
+  assertOwnerSurface(input.ownerMode, input.ownerSurface);
+  if (input.ownerMode !== current.ownerMode) {
+    throw new Error('Capture ownership recovery requires an explicit cross-mode handoff');
+  }
+  if (input.ownerSurface !== current.ownerSurface && input.allowSurfaceChange !== true) {
+    throw new Error('Capture ownership recovery surface change is not rollout-authorized');
+  }
+  const recoverableAt = current.leaseExpiresAt.getTime() + CAPTURE_OWNERSHIP_RECOVERY_GRACE_MS;
+  if (input.now.getTime() < recoverableAt) {
+    throw new Error('Capture ownership recovery grace is active');
+  }
+  return {
+    ...current,
+    state: 'CLAIMED',
+    ownerMode: input.ownerMode,
+    ownerSurface: input.ownerSurface,
+    generation: current.generation + 1,
+    leaseTokenSha256: hashCaptureOwnershipLeaseToken(input.replacementLeaseToken),
+    leaseExpiresAt: new Date(input.now.getTime() + CAPTURE_OWNERSHIP_LEASE_MS),
+    heartbeatAt: input.now,
+    claimedAt: input.now,
+    activatedAt: null,
+    releasedAt: null,
+    botSessionId: null,
+    localMeetingId: null,
+  };
+}
+
+export async function recoverCaptureOwnershipAtomically(input: {
+  current: CaptureOwnershipLeaseContract & CaptureOwnershipIdentity;
+  proposal: Parameters<typeof recoverCaptureOwnership>[1];
+  compareAndSwap: (
+    observed: CaptureOwnershipIdentity & {
+      generation: number;
+      state: CaptureOwnershipState;
+      leaseExpiresAt: Date;
+    },
+    next: CaptureOwnershipLeaseContract & CaptureOwnershipIdentity,
+  ) => Promise<boolean>;
+}): Promise<CaptureOwnershipLeaseContract & CaptureOwnershipIdentity> {
+  const next = recoverCaptureOwnership(input.current, input.proposal);
+  const swapped = await input.compareAndSwap(
+    {
+      ownershipId: input.current.ownershipId,
+      organizationId: input.current.organizationId,
+      occurrenceId: input.current.occurrenceId,
+      generation: input.current.generation,
+      state: input.current.state,
+      leaseExpiresAt: input.current.leaseExpiresAt!,
+    },
+    next,
+  );
+  if (!swapped) throw new Error('Capture ownership recovery CAS lost');
+  return next;
+}
+
+export const CAPTURE_OWNERSHIP_AUDIT_REASONS = [
+  'SURFACE_DEFAULT',
+  'USER_PREFERENCE',
+  'OCCURRENCE_OVERRIDE',
+  'ORGANIZATION_POLICY',
+  'LEGACY_COMPATIBILITY',
+  'USER_REQUESTED',
+  'LEASE_EXPIRED',
+  'PROVIDER_FAILED',
+  'STALE_GENERATION',
+  'OWNER_CONFLICT',
+  'MEETING_ENDED',
+  'ROLLOUT_DISABLED',
+] as const;
+
+export function assertCaptureOwnershipAuditReason(value: string): void {
+  if (!(CAPTURE_OWNERSHIP_AUDIT_REASONS as readonly string[]).includes(value)) {
+    throw new Error('Capture ownership audit reason is not allowlisted');
+  }
+}
+
+export function hashCaptureClientSessionSid(sid: string): string {
+  if (typeof sid !== 'string' || sid !== sid.trim() || sid.length < 8 || sid.length > 512) {
+    throw new Error('Capture client session sid is invalid');
+  }
+  return createHash('sha256').update(sid).digest('hex');
+}
+
+export function hashCaptureInstallationId(installationId: string): string {
+  if (
+    typeof installationId !== 'string' ||
+    installationId !== installationId.trim() ||
+    installationId.length < 16 ||
+    installationId.length > 200 ||
+    !/^[A-Za-z0-9_-]+$/.test(installationId)
+  ) {
+    throw new Error('Capture installation ID is not canonical');
+  }
+  return createHash('sha256').update(installationId).digest('hex');
+}
+
+export interface CaptureClientSessionProvenanceContract {
+  sessionSidSha256: string;
+  surface: 'WEB' | 'DESKTOP' | 'LEGACY';
+  installationIdSha256: string | null;
+  membershipId: string | null;
+  userId: string | null;
+  organizationId: string | null;
+  membershipIdSnapshot: string;
+  userIdSnapshot: string;
+  organizationIdSnapshot: string;
+  issuedAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  version: number;
+}
+
+export function createCaptureClientSessionProvenance(input: {
+  verifiedSid: string;
+  surface: 'WEB' | 'DESKTOP' | 'LEGACY';
+  installationId?: string | null;
+  membership: CaptureMembershipSnapshot;
+  issuedAt: Date;
+  expiresAt: Date;
+  now: Date;
+}): CaptureClientSessionProvenanceContract {
+  if (
+    !isValidDate(input.now) ||
+    !isValidDate(input.issuedAt) ||
+    !isValidDate(input.expiresAt) ||
+    input.issuedAt > input.now ||
+    input.expiresAt <= input.issuedAt ||
+    !input.membership.membershipId.trim() ||
+    !input.membership.organizationId.trim() ||
+    !input.membership.userId.trim()
+  ) {
+    throw new Error('Capture client session provenance is invalid');
+  }
+  if (input.surface === 'DESKTOP' && !input.installationId) {
+    throw new Error('Desktop capture provenance requires an installation ID');
+  }
+  if (input.surface !== 'DESKTOP' && input.installationId) {
+    throw new Error('Only desktop capture provenance may bind an installation ID');
+  }
+  return {
+    sessionSidSha256: hashCaptureClientSessionSid(input.verifiedSid),
+    surface: input.surface,
+    installationIdSha256: input.installationId
+      ? hashCaptureInstallationId(input.installationId)
+      : null,
+    membershipId: input.membership.membershipId,
+    userId: input.membership.userId,
+    organizationId: input.membership.organizationId,
+    membershipIdSnapshot: input.membership.membershipId,
+    userIdSnapshot: input.membership.userId,
+    organizationIdSnapshot: input.membership.organizationId,
+    issuedAt: new Date(input.issuedAt),
+    expiresAt: new Date(input.expiresAt),
+    revokedAt: null,
+    version: 1,
+  };
+}
+
+export function resolveCaptureClientSessionProvenance(
+  current: CaptureClientSessionProvenanceContract,
+  input: {
+    verifiedSid: string;
+    membership: CaptureMembershipIdentity & { membershipId: string };
+    now: Date;
+  },
+): Pick<CaptureClientSessionProvenanceContract, 'surface' | 'installationIdSha256' | 'version'> {
+  if (
+    !isValidDate(input.now) ||
+    current.sessionSidSha256 !== hashCaptureClientSessionSid(input.verifiedSid) ||
+    current.revokedAt !== null ||
+    input.now < current.issuedAt ||
+    current.expiresAt <= input.now ||
+    current.membershipId === null ||
+    current.userId === null ||
+    current.organizationId === null ||
+    current.membershipId !== current.membershipIdSnapshot ||
+    current.userId !== current.userIdSnapshot ||
+    current.organizationId !== current.organizationIdSnapshot ||
+    input.membership.membershipId !== current.membershipIdSnapshot ||
+    input.membership.userId !== current.userIdSnapshot ||
+    input.membership.organizationId !== current.organizationIdSnapshot
+  ) {
+    throw new Error('Capture client session provenance is not authoritative');
+  }
+  return {
+    surface: current.surface,
+    installationIdSha256: current.installationIdSha256,
+    version: current.version,
+  };
+}
+
+export function rotateCaptureClientSessionProvenance(
+  current: CaptureClientSessionProvenanceContract,
+  input: {
+    expectedVersion: number;
+    currentVerifiedSid: string;
+    nextVerifiedSid: string;
+    nextExpiresAt: Date;
+    now: Date;
+  },
+): CaptureClientSessionProvenanceContract {
+  if (
+    current.version !== input.expectedVersion ||
+    current.sessionSidSha256 !== hashCaptureClientSessionSid(input.currentVerifiedSid)
+  ) {
+    throw new Error('Capture client session provenance CAS is stale');
+  }
+  if (
+    current.revokedAt !== null ||
+    !isValidDate(input.now) ||
+    input.now < current.issuedAt ||
+    current.expiresAt <= input.now ||
+    !isValidDate(input.nextExpiresAt) ||
+    input.nextExpiresAt <= input.now
+  ) {
+    throw new Error('Capture client session provenance cannot be rotated');
+  }
+  return {
+    ...current,
+    sessionSidSha256: hashCaptureClientSessionSid(input.nextVerifiedSid),
+    expiresAt: new Date(input.nextExpiresAt),
+    version: current.version + 1,
+  };
+}
+
+export function revokeCaptureClientSessionProvenance(
+  current: CaptureClientSessionProvenanceContract,
+  input: { expectedVersion: number; verifiedSid: string; now: Date },
+): CaptureClientSessionProvenanceContract {
+  if (
+    current.version !== input.expectedVersion ||
+    current.sessionSidSha256 !== hashCaptureClientSessionSid(input.verifiedSid) ||
+    !isValidDate(input.now) ||
+    input.now < current.issuedAt
+  ) {
+    throw new Error('Capture client session provenance CAS is stale');
+  }
+  if (current.revokedAt !== null) return current;
+  return { ...current, revokedAt: new Date(input.now), version: current.version + 1 };
 }
 
 export function retryCaptureCommand(

@@ -1,5 +1,5 @@
 import { relations, type InferSelectModel } from 'drizzle-orm';
-import { pgTable, text, timestamp, boolean, index, uniqueIndex } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, boolean, index, unique, uniqueIndex } from 'drizzle-orm/pg-core';
 import { createId } from './utils';
 import { referral } from './referrals';
 
@@ -104,6 +104,11 @@ export const member = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => ({
+    tenantIdentityUnique: unique('member_id_org_user_unique').on(
+      table.id,
+      table.organizationId,
+      table.userId,
+    ),
     organizationIdIdx: index('member_organizationId_idx').on(table.organizationId),
     userIdIdx: index('member_userId_idx').on(table.userId),
   }),

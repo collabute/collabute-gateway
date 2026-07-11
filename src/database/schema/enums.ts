@@ -149,6 +149,45 @@ export const meetingCapturePolicyScopeEnum = pgEnum('MeetingCapturePolicyScope',
   'USER',
 ]);
 
+// Capture selection and ownership are intentionally separate from bot policy.
+// A surface preference chooses who records an occurrence; meetingCapturePolicyMode
+// still controls whether a bot is eligible and what it may retain.
+export const meetingCapturePreferredModeEnum = pgEnum('MeetingCapturePreferredMode', [
+  'BOT',
+  'LOCAL_SYSTEM_AUDIO',
+  'DISABLED',
+]);
+
+export const meetingCaptureSurfaceEnum = pgEnum('MeetingCaptureSurface', [
+  'WEB',
+  'DESKTOP',
+  'AUTOMATION',
+  'LEGACY',
+]);
+
+export const meetingCaptureDecisionSourceEnum = pgEnum('MeetingCaptureDecisionSource', [
+  'SURFACE_DEFAULT',
+  'USER_PREFERENCE',
+  'OCCURRENCE_OVERRIDE',
+  'ORGANIZATION_POLICY',
+  'LEGACY',
+]);
+
+export const meetingCaptureOwnerModeEnum = pgEnum('MeetingCaptureOwnerMode', [
+  'BOT',
+  'LOCAL_SYSTEM_AUDIO',
+]);
+
+export const meetingCaptureOwnershipStateEnum = pgEnum('MeetingCaptureOwnershipState', [
+  'RESERVED',
+  'CLAIMED',
+  'ACTIVE',
+  'RELEASING',
+  'COMPLETED',
+  'CANCELLED',
+  'EXPIRED',
+]);
+
 export const meetingCaptureCommandTypeEnum = pgEnum('MeetingCaptureCommandType', [
   'PLAN',
   'CANCEL',
@@ -286,6 +325,14 @@ export type MeetingMode = (typeof meetingModeEnum.enumValues)[number];
 export type MeetingCapturePlatform = (typeof meetingCapturePlatformEnum.enumValues)[number];
 export type MeetingCapturePolicyMode = (typeof meetingCapturePolicyModeEnum.enumValues)[number];
 export type MeetingCapturePolicyScope = (typeof meetingCapturePolicyScopeEnum.enumValues)[number];
+export type MeetingCapturePreferredMode =
+  (typeof meetingCapturePreferredModeEnum.enumValues)[number];
+export type MeetingCaptureSurface = (typeof meetingCaptureSurfaceEnum.enumValues)[number];
+export type MeetingCaptureDecisionSource =
+  (typeof meetingCaptureDecisionSourceEnum.enumValues)[number];
+export type MeetingCaptureOwnerMode = (typeof meetingCaptureOwnerModeEnum.enumValues)[number];
+export type MeetingCaptureOwnershipState =
+  (typeof meetingCaptureOwnershipStateEnum.enumValues)[number];
 export type MeetingCaptureCommandType = (typeof meetingCaptureCommandTypeEnum.enumValues)[number];
 export type MeetingCaptureCommandStatus =
   (typeof meetingCaptureCommandStatusEnum.enumValues)[number];

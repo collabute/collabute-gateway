@@ -23,14 +23,19 @@ import {
   meetingCaptureCommandTargetKindEnum,
   meetingCaptureCommandTypeEnum,
   meetingCaptureConsentActionEnum,
+  meetingCaptureDecisionSourceEnum,
+  meetingCaptureOwnerModeEnum,
+  meetingCaptureOwnershipStateEnum,
   meetingCapturePlatformEnum,
   meetingCapturePolicyModeEnum,
   meetingCapturePolicyScopeEnum,
   meetingCaptureSessionStatusEnum,
+  meetingCaptureSurfaceEnum,
   meetingCaptureWebhookStatusEnum,
   meetingNoteStatusEnum,
 } from './enums';
 import { meetings } from './meetings';
+import { meetingCaptureOccurrenceCalendarEvents, meetingCaptureOccurrences } from './capture-mode';
 import { createId } from './utils';
 
 export type CaptureProviderName = 'recall' | 'fake' | (string & {});
@@ -180,6 +185,7 @@ export const meetingCaptureSessions = pgTable(
     consentReceiptId: text('consent_receipt_id'),
     calendarEventId: text('calendar_event_id'),
     meetingId: text('meeting_id'),
+    occurrenceId: text('occurrence_id'),
     policyModeSnapshot: meetingCapturePolicyModeEnum('policy_mode_snapshot').notNull(),
     policySnapshot: jsonb('policy_snapshot').$type<MeetingCapturePolicySnapshot>().notNull(),
     consentSnapshot: jsonb('consent_snapshot').$type<MeetingCaptureConsentSnapshot>(),
@@ -215,6 +221,11 @@ export const meetingCaptureSessions = pgTable(
     tenantIdentityUnique: unique('capture_sessions_id_org_unique').on(
       table.id,
       table.organizationId,
+    ),
+    occurrenceTenantIdentityUnique: unique('capture_sessions_id_org_occurrence_unique').on(
+      table.id,
+      table.organizationId,
+      table.occurrenceId,
     ),
     organizationIdempotencyUidx: uniqueIndex('capture_sessions_org_idempotency_uidx').on(
       table.organizationId,
@@ -264,6 +275,25 @@ export const meetingCaptureSessions = pgTable(
       foreignColumns: [meetings.id, meetings.organizationId],
       name: 'capture_sessions_meeting_tenant_fk',
     }).onDelete('restrict'),
+    meetingOccurrenceTenantFk: foreignKey({
+      columns: [table.meetingId, table.organizationId, table.occurrenceId],
+      foreignColumns: [meetings.id, meetings.organizationId, meetings.captureOccurrenceId],
+      name: 'capture_sessions_meeting_occurrence_tenant_fk',
+    }).onDelete('restrict'),
+    occurrenceTenantFk: foreignKey({
+      columns: [table.occurrenceId, table.organizationId],
+      foreignColumns: [meetingCaptureOccurrences.id, meetingCaptureOccurrences.organizationId],
+      name: 'capture_sessions_occurrence_tenant_fk',
+    }).onDelete('restrict'),
+    calendarOccurrenceTenantFk: foreignKey({
+      columns: [table.calendarEventId, table.organizationId, table.occurrenceId],
+      foreignColumns: [
+        meetingCaptureOccurrenceCalendarEvents.calendarEventId,
+        meetingCaptureOccurrenceCalendarEvents.organizationId,
+        meetingCaptureOccurrenceCalendarEvents.occurrenceId,
+      ],
+      name: 'capture_sessions_calendar_occurrence_tenant_fk',
+    }).onDelete('restrict'),
     providerCheck: check(
       'capture_sessions_provider_check',
       sql`length(trim(${table.provider})) > 0`,
@@ -306,6 +336,8 @@ export const meetingCaptureCommands = pgTable(
       .references(() => organizations.id, { onDelete: 'cascade' }),
     sessionId: text('session_id'),
     calendarEventId: text('calendar_event_id'),
+    occurrenceId: text('occurrence_id'),
+    expectedOwnershipGeneration: integer('expected_ownership_generation'),
     actorKind: meetingCaptureCommandActorKindEnum('actor_kind').notNull(),
     actorMembershipIdSnapshot: text('actor_membership_id_snapshot'),
     actorUserIdSnapshot: text('actor_user_id_snapshot'),
@@ -351,11 +383,38 @@ export const meetingCaptureCommands = pgTable(
       foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
       name: 'capture_commands_session_tenant_fk',
     }).onDelete('restrict'),
+    sessionOccurrenceTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId, table.occurrenceId],
+      foreignColumns: [
+        meetingCaptureSessions.id,
+        meetingCaptureSessions.organizationId,
+        meetingCaptureSessions.occurrenceId,
+      ],
+      name: 'capture_commands_session_occurrence_tenant_fk',
+    }).onDelete('restrict'),
     calendarTenantFk: foreignKey({
       columns: [table.calendarEventId, table.organizationId],
       foreignColumns: [calendarEvents.id, calendarEvents.organizationId],
       name: 'capture_commands_calendar_tenant_fk',
     }).onDelete('restrict'),
+    occurrenceTenantFk: foreignKey({
+      columns: [table.occurrenceId, table.organizationId],
+      foreignColumns: [meetingCaptureOccurrences.id, meetingCaptureOccurrences.organizationId],
+      name: 'capture_commands_occurrence_tenant_fk',
+    }).onDelete('restrict'),
+    calendarOccurrenceTenantFk: foreignKey({
+      columns: [table.calendarEventId, table.organizationId, table.occurrenceId],
+      foreignColumns: [
+        meetingCaptureOccurrenceCalendarEvents.calendarEventId,
+        meetingCaptureOccurrenceCalendarEvents.organizationId,
+        meetingCaptureOccurrenceCalendarEvents.occurrenceId,
+      ],
+      name: 'capture_commands_calendar_occurrence_tenant_fk',
+    }).onDelete('restrict'),
+    ownershipFenceCheck: check(
+      'capture_commands_ownership_fence_check',
+      sql`(${table.occurrenceId} is null and ${table.expectedOwnershipGeneration} is null) or (${table.occurrenceId} is not null and ${table.expectedOwnershipGeneration} is not null and ${table.expectedOwnershipGeneration} >= 0 and (${table.type} = 'PLAN' or ${table.expectedOwnershipGeneration} > 0) and ${table.targetKind} <> 'GLOBAL')`,
+    ),
     targetCheck: check(
       'capture_commands_target_check',
       sql`(${table.type} = 'PLAN' and ((${table.targetKind} = 'MANUAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null))) or (${table.type} = 'CANCEL' and ((${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null))) or (${table.type} in ('RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA') and ${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.type} = 'RECONCILE' and ((${table.targetKind} = 'GLOBAL' and ${table.sessionId} is null and ${table.calendarEventId} is null) or (${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null) or (${table.targetKind} = 'CALENDAR' and ${table.sessionId} is null and ${table.calendarEventId} is not null)))`,
@@ -403,6 +462,184 @@ export const meetingCaptureCommands = pgTable(
     errorCodeCheck: check(
       'capture_commands_error_code_check',
       sql`${table.lastErrorCode} is null or ${table.lastErrorCode} in ('RECALL_RATE_LIMIT', 'RECALL_UNAVAILABLE', 'RECALL_AUTH', 'INVALID_TARGET', 'LEASE_EXHAUSTED', 'INTERNAL_RETRYABLE', 'INTERNAL_FATAL')`,
+    ),
+  }),
+);
+
+/**
+ * The single fenced owner of an occurrence. High-frequency heartbeats update
+ * this row conditionally; audit events intentionally exclude heartbeats.
+ */
+export const meetingCaptureOwnerships = pgTable(
+  'meeting_capture_ownerships',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    occurrenceId: text('occurrence_id').notNull(),
+    canonicalTargetSha256: text('canonical_target_sha256').notNull(),
+    state: meetingCaptureOwnershipStateEnum('state').notNull(),
+    ownerMode: meetingCaptureOwnerModeEnum('owner_mode').notNull(),
+    ownerSurface: meetingCaptureSurfaceEnum('owner_surface').notNull(),
+    ownerUserIdSnapshot: text('owner_user_id_snapshot'),
+    ownerInstallationIdSha256: text('owner_installation_id_sha256'),
+    botSessionId: text('bot_session_id'),
+    localMeetingId: text('local_meeting_id'),
+    generation: integer('generation').notNull(),
+    leaseTokenSha256: text('lease_token_sha256'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    activatedAt: timestamp('activated_at', { withTimezone: true }),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_ownerships_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    occurrenceUidx: uniqueIndex('capture_ownerships_org_occurrence_uidx').on(
+      table.organizationId,
+      table.occurrenceId,
+    ),
+    botSessionUidx: uniqueIndex('capture_ownerships_org_bot_session_uidx')
+      .on(table.organizationId, table.botSessionId)
+      .where(sql`${table.botSessionId} is not null`),
+    localMeetingUidx: uniqueIndex('capture_ownerships_org_local_meeting_uidx')
+      .on(table.organizationId, table.localMeetingId)
+      .where(sql`${table.localMeetingId} is not null`),
+    liveTargetUidx: uniqueIndex('capture_ownerships_org_live_target_uidx')
+      .on(table.organizationId, table.canonicalTargetSha256)
+      .where(sql`${table.state} in ('CLAIMED', 'ACTIVE', 'RELEASING')`),
+    leaseRecoveryIdx: index('capture_ownerships_lease_recovery_idx')
+      .on(table.leaseExpiresAt)
+      .where(sql`${table.state} in ('RESERVED', 'CLAIMED', 'ACTIVE', 'RELEASING')`),
+    occurrenceTenantTargetFk: foreignKey({
+      columns: [table.occurrenceId, table.organizationId, table.canonicalTargetSha256],
+      foreignColumns: [
+        meetingCaptureOccurrences.id,
+        meetingCaptureOccurrences.organizationId,
+        meetingCaptureOccurrences.canonicalTargetSha256,
+      ],
+      name: 'capture_ownerships_occurrence_tenant_target_fk',
+    }).onDelete('restrict'),
+    botSessionTenantFk: foreignKey({
+      columns: [table.botSessionId, table.organizationId, table.occurrenceId],
+      foreignColumns: [
+        meetingCaptureSessions.id,
+        meetingCaptureSessions.organizationId,
+        meetingCaptureSessions.occurrenceId,
+      ],
+      name: 'capture_ownerships_bot_session_tenant_fk',
+    }).onDelete('restrict'),
+    localMeetingTenantFk: foreignKey({
+      columns: [table.localMeetingId, table.organizationId, table.occurrenceId],
+      foreignColumns: [meetings.id, meetings.organizationId, meetings.captureOccurrenceId],
+      name: 'capture_ownerships_local_meeting_tenant_fk',
+    }).onDelete('restrict'),
+    targetHashCheck: check(
+      'capture_ownerships_target_hash_check',
+      sql`${table.canonicalTargetSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    installationHashCheck: check(
+      'capture_ownerships_installation_hash_check',
+      sql`${table.ownerInstallationIdSha256} is null or ${table.ownerInstallationIdSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    generationCheck: check('capture_ownerships_generation_check', sql`${table.generation} > 0`),
+    leaseHashCheck: check(
+      'capture_ownerships_lease_hash_check',
+      sql`${table.leaseTokenSha256} is null or ${table.leaseTokenSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    modeLinkCheck: check(
+      'capture_ownerships_mode_link_check',
+      sql`(${table.ownerMode} = 'BOT' and ${table.localMeetingId} is null) or (${table.ownerMode} = 'LOCAL_SYSTEM_AUDIO' and ${table.botSessionId} is null)`,
+    ),
+    surfaceModeCheck: check(
+      'capture_ownerships_surface_mode_check',
+      sql`(${table.ownerMode} = 'BOT' and ${table.ownerSurface} in ('WEB', 'DESKTOP', 'AUTOMATION')) or (${table.ownerMode} = 'LOCAL_SYSTEM_AUDIO' and ${table.ownerSurface} in ('DESKTOP', 'LEGACY'))`,
+    ),
+    activeLinkCheck: check(
+      'capture_ownerships_active_link_check',
+      sql`${table.state} not in ('ACTIVE', 'RELEASING', 'COMPLETED') or (${table.ownerMode} = 'BOT' and ${table.botSessionId} is not null) or (${table.ownerMode} = 'LOCAL_SYSTEM_AUDIO' and ${table.localMeetingId} is not null)`,
+    ),
+    lifecycleLeaseCheck: check(
+      'capture_ownerships_lifecycle_lease_check',
+      sql`(${table.state} in ('RESERVED', 'CLAIMED', 'ACTIVE', 'RELEASING') and ${table.leaseTokenSha256} is not null and ${table.leaseExpiresAt} is not null and ${table.releasedAt} is null) or (${table.state} in ('COMPLETED', 'CANCELLED', 'EXPIRED') and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.releasedAt} is not null)`,
+    ),
+    heartbeatCheck: check(
+      'capture_ownerships_heartbeat_check',
+      sql`${table.heartbeatAt} is null or (${table.leaseExpiresAt} is not null and ${table.heartbeatAt} <= ${table.leaseExpiresAt}) or ${table.state} in ('COMPLETED', 'CANCELLED', 'EXPIRED')`,
+    ),
+    stateTimestampCheck: check(
+      'capture_ownerships_state_timestamp_check',
+      sql`(${table.state} = 'RESERVED' and ${table.claimedAt} is null and ${table.activatedAt} is null) or (${table.state} = 'CLAIMED' and ${table.claimedAt} is not null and ${table.activatedAt} is null) or (${table.state} = 'ACTIVE' and ${table.claimedAt} is not null and ${table.activatedAt} is not null) or (${table.state} = 'RELEASING' and ${table.claimedAt} is not null) or (${table.state} = 'COMPLETED' and ${table.claimedAt} is not null and ${table.activatedAt} is not null) or ${table.state} in ('CANCELLED', 'EXPIRED')`,
+    ),
+    timestampOrderCheck: check(
+      'capture_ownerships_timestamp_order_check',
+      sql`(${table.activatedAt} is null or (${table.claimedAt} is not null and ${table.activatedAt} >= ${table.claimedAt})) and (${table.heartbeatAt} is null or ${table.claimedAt} is null or ${table.heartbeatAt} >= ${table.claimedAt}) and (${table.leaseExpiresAt} is null or ${table.claimedAt} is null or ${table.leaseExpiresAt} >= ${table.claimedAt}) and (${table.releasedAt} is null or ${table.claimedAt} is null or ${table.releasedAt} >= ${table.claimedAt}) and (${table.releasedAt} is null or ${table.activatedAt} is null or ${table.releasedAt} >= ${table.activatedAt}) and (${table.releasedAt} is null or ${table.heartbeatAt} is null or ${table.releasedAt} >= ${table.heartbeatAt})`,
+    ),
+  }),
+);
+
+export const meetingCaptureOwnershipEvents = pgTable(
+  'meeting_capture_ownership_events',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    occurrenceId: text('occurrence_id').notNull(),
+    ownershipId: text('ownership_id'),
+    generation: integer('generation').notNull(),
+    action: text('action').notNull(),
+    reasonCode: text('reason_code').notNull(),
+    surfaceSnapshot: meetingCaptureSurfaceEnum('surface_snapshot').notNull(),
+    ownerModeSnapshot: meetingCaptureOwnerModeEnum('owner_mode_snapshot'),
+    decisionSourceSnapshot: meetingCaptureDecisionSourceEnum('decision_source_snapshot'),
+    actorUserIdSnapshot: text('actor_user_id_snapshot'),
+    actorInstallationIdSha256: text('actor_installation_id_sha256'),
+    requestIdSnapshot: text('request_id_snapshot'),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    occurrenceTimeIdx: index('capture_ownership_events_occurrence_time_idx').on(
+      table.organizationId,
+      table.occurrenceId,
+      table.occurredAt,
+    ),
+    occurrenceTenantFk: foreignKey({
+      columns: [table.occurrenceId, table.organizationId],
+      foreignColumns: [meetingCaptureOccurrences.id, meetingCaptureOccurrences.organizationId],
+      name: 'capture_ownership_events_occurrence_tenant_fk',
+    }).onDelete('restrict'),
+    ownershipTenantFk: foreignKey({
+      columns: [table.ownershipId, table.organizationId],
+      foreignColumns: [meetingCaptureOwnerships.id, meetingCaptureOwnerships.organizationId],
+      name: 'capture_ownership_events_ownership_tenant_fk',
+    }).onDelete('restrict'),
+    generationCheck: check(
+      'capture_ownership_events_generation_check',
+      sql`${table.generation} > 0`,
+    ),
+    actionCheck: check(
+      'capture_ownership_events_action_check',
+      sql`${table.action} in ('RESERVED', 'CLAIMED', 'ACTIVATED', 'RELEASE_REQUESTED', 'RELEASED', 'EXPIRED', 'TAKEOVER', 'CONFLICT_REJECTED', 'COMPLETED', 'CANCELLED')`,
+    ),
+    reasonCheck: check(
+      'capture_ownership_events_reason_check',
+      sql`${table.reasonCode} in ('SURFACE_DEFAULT', 'USER_PREFERENCE', 'OCCURRENCE_OVERRIDE', 'ORGANIZATION_POLICY', 'LEGACY_COMPATIBILITY', 'USER_REQUESTED', 'LEASE_EXPIRED', 'PROVIDER_FAILED', 'STALE_GENERATION', 'OWNER_CONFLICT', 'MEETING_ENDED', 'ROLLOUT_DISABLED')`,
+    ),
+    snapshotLengthCheck: check(
+      'capture_ownership_events_snapshot_length_check',
+      sql`length(${table.action}) <= 40 and length(${table.reasonCode}) <= 64 and (${table.actorUserIdSnapshot} is null or length(${table.actorUserIdSnapshot}) <= 200) and (${table.requestIdSnapshot} is null or length(${table.requestIdSnapshot}) <= 200)`,
+    ),
+    installationHashCheck: check(
+      'capture_ownership_events_installation_hash_check',
+      sql`${table.actorInstallationIdSha256} is null or ${table.actorInstallationIdSha256} ~ '^[0-9a-f]{64}$'`,
     ),
   }),
 );
@@ -858,6 +1095,8 @@ export type MeetingCapturePolicy = typeof meetingCapturePolicies.$inferSelect;
 export type MeetingCaptureConsentReceipt = typeof meetingCaptureConsentReceipts.$inferSelect;
 export type MeetingCaptureSession = typeof meetingCaptureSessions.$inferSelect;
 export type MeetingCaptureCommand = typeof meetingCaptureCommands.$inferSelect;
+export type MeetingCaptureOwnership = typeof meetingCaptureOwnerships.$inferSelect;
+export type MeetingCaptureOwnershipEvent = typeof meetingCaptureOwnershipEvents.$inferSelect;
 export type MeetingCaptureAttempt = typeof meetingCaptureAttempts.$inferSelect;
 export type MeetingCaptureWebhookEvent = typeof meetingCaptureWebhookEvents.$inferSelect;
 export type MeetingCaptureArtifact = typeof meetingCaptureArtifacts.$inferSelect;
