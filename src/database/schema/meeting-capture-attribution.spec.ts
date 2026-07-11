@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   assertFinalizedRecallSegmentAttribution,
+  assertTranscriptIngestionLease,
   assertParticipantProviderIdentityImmutable,
   assertSegmentProviderAttributionImmutable,
   buildParticipantIdentityCorrectionTransaction,
@@ -32,6 +33,7 @@ import {
 import {
   meetingCaptureParticipantEvents,
   meetingCaptureParticipants,
+  meetingCaptureTranscriptIngestionJobs,
   meetingCaptureTranscriptRevisions,
 } from './meeting-capture-attribution';
 import { meetingSearchChunks } from './meeting-search-chunks';
@@ -64,6 +66,76 @@ describe('meeting capture participant attribution contracts', () => {
     );
     expect(index?.config.unique).toBe(true);
     expect(index?.config.columns).toHaveLength(4);
+  });
+
+  it('models a durable bounded transcript ingestion lease without plaintext tokens', () => {
+    const config = getTableConfig(meetingCaptureTranscriptIngestionJobs);
+    expect(config.indexes.map((index) => index.config.name)).toEqual(
+      expect.arrayContaining([
+        'capture_transcript_ingestion_jobs_worker_ready_idx',
+        'capture_transcript_ingestion_jobs_lease_recovery_idx',
+      ]),
+    );
+    expect(() =>
+      assertTranscriptIngestionLease({
+        status: 'LEASED',
+        attemptCount: 1,
+        maxAttempts: 10,
+        leaseGeneration: 1,
+        leaseTokenSha256: 'a'.repeat(64),
+        leaseExpiresAt: new Date(now.getTime() + 30_000),
+        nextRunAt: null,
+        completedAt: null,
+        deadLetteredAt: null,
+        lastErrorCode: null,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertTranscriptIngestionLease({
+        status: 'COMPLETED',
+        attemptCount: 1,
+        maxAttempts: 10,
+        leaseGeneration: 1,
+        leaseTokenSha256: 'a'.repeat(64),
+        leaseExpiresAt: new Date(now.getTime() + 30_000),
+        nextRunAt: null,
+        completedAt: new Date(),
+        deadLetteredAt: null,
+        lastErrorCode: null,
+      }),
+    ).toThrow(/lease/);
+    expect(() =>
+      assertTranscriptIngestionLease({
+        status: 'PENDING',
+        attemptCount: 10,
+        maxAttempts: 10,
+        leaseGeneration: 10,
+        leaseTokenSha256: null,
+        leaseExpiresAt: null,
+        nextRunAt: new Date(now.getTime() + 30_000),
+        completedAt: null,
+        deadLetteredAt: null,
+        lastErrorCode: 'customer@example.com',
+      }),
+    ).toThrow(/lease/);
+    expect(() =>
+      assertTranscriptIngestionLease({
+        status: 'COMPLETED',
+        attemptCount: 1,
+        maxAttempts: 10,
+        leaseGeneration: 1,
+        leaseTokenSha256: null,
+        leaseExpiresAt: null,
+        nextRunAt: new Date(now.getTime() + 30_000),
+        completedAt: new Date(),
+        deadLetteredAt: null,
+        lastErrorCode: null,
+      }),
+    ).toThrow(/lease/);
+    const migration = readFileSync('drizzle/0079_wooden_next_avengers.sql', 'utf8');
+    expect(migration).toContain('EXCEPTION WHEN duplicate_object THEN null');
+    expect(migration).toContain('JOIN pg_class t ON t.oid=c.conrelid');
+    expect(migration).toContain("t.relname='meeting_capture_transcript_ingestion_jobs'");
   });
 
   it('does not collapse two devices that share one email', () => {

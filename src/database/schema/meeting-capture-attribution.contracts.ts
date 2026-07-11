@@ -19,6 +19,85 @@ const EXTRA_DATA_ALLOWLIST = new Set([
   'source_label',
 ]);
 
+export interface TranscriptIngestionLeaseContract {
+  status: 'PENDING' | 'LEASED' | 'COMPLETED' | 'DEAD_LETTER';
+  attemptCount: number;
+  maxAttempts: number;
+  leaseGeneration: number;
+  leaseTokenSha256: string | null;
+  leaseExpiresAt: Date | null;
+  nextRunAt: Date | null;
+  completedAt: Date | null;
+  deadLetteredAt: Date | null;
+  lastErrorCode: string | null;
+}
+
+/** Stable machine codes only. Never persist provider messages or payload content here. */
+export const TRANSCRIPT_INGESTION_ERROR_CODES = [
+  'PROVIDER_RATE_LIMIT',
+  'PROVIDER_UNAVAILABLE',
+  'PROVIDER_AUTH',
+  'ARTIFACT_NOT_READY',
+  'PAYLOAD_INVALID',
+  'LEASE_EXHAUSTED',
+  'INTERNAL_RETRYABLE',
+  'INTERNAL_FATAL',
+] as const;
+
+export type TranscriptIngestionErrorCode = (typeof TRANSCRIPT_INGESTION_ERROR_CODES)[number];
+
+function isTranscriptIngestionErrorCode(value: string | null): boolean {
+  return value === null || (TRANSCRIPT_INGESTION_ERROR_CODES as readonly string[]).includes(value);
+}
+
+/** Mirrors the durable job check constraint before a repository issues a CAS. */
+export function assertTranscriptIngestionLease(job: TranscriptIngestionLeaseContract): void {
+  const activeLease =
+    job.leaseTokenSha256 !== null &&
+    /^[0-9a-f]{64}$/.test(job.leaseTokenSha256) &&
+    job.leaseExpiresAt instanceof Date;
+  const noLease = job.leaseTokenSha256 === null && job.leaseExpiresAt === null;
+  const validCounters =
+    Number.isSafeInteger(job.attemptCount) &&
+    Number.isSafeInteger(job.maxAttempts) &&
+    Number.isSafeInteger(job.leaseGeneration) &&
+    job.attemptCount >= 0 &&
+    job.maxAttempts >= 1 &&
+    job.maxAttempts <= 100 &&
+    job.attemptCount <= job.maxAttempts &&
+    job.leaseGeneration >= 0;
+  const valid =
+    (job.status === 'PENDING' &&
+      noLease &&
+      job.attemptCount < job.maxAttempts &&
+      job.leaseGeneration >= 0 &&
+      job.nextRunAt instanceof Date &&
+      !job.completedAt &&
+      !job.deadLetteredAt &&
+      isTranscriptIngestionErrorCode(job.lastErrorCode)) ||
+    (job.status === 'LEASED' &&
+      activeLease &&
+      job.leaseGeneration > 0 &&
+      job.nextRunAt === null &&
+      !job.completedAt &&
+      !job.deadLetteredAt &&
+      job.lastErrorCode === null) ||
+    (job.status === 'COMPLETED' &&
+      noLease &&
+      job.nextRunAt === null &&
+      job.completedAt instanceof Date &&
+      !job.deadLetteredAt &&
+      job.lastErrorCode === null) ||
+    (job.status === 'DEAD_LETTER' &&
+      noLease &&
+      job.nextRunAt === null &&
+      !job.completedAt &&
+      job.deadLetteredAt instanceof Date &&
+      typeof job.lastErrorCode === 'string' &&
+      isTranscriptIngestionErrorCode(job.lastErrorCode));
+  if (!validCounters || !valid) throw new Error('Transcript ingestion job lease is invalid');
+}
+
 export type AttributionSource =
   | 'RECALL_IDENTIFICATION'
   | 'PROVIDER_PARTICIPANT_ID'

@@ -19,6 +19,7 @@ import {
   meetingCaptureParticipantEmailSourceEnum,
   meetingCaptureParticipantEventTypeEnum,
   meetingCapturePlatformEnum,
+  meetingCaptureTranscriptIngestionJobStatusEnum,
   meetingCaptureTranscriptRevisionStatusEnum,
 } from './enums';
 import {
@@ -29,6 +30,101 @@ import {
 import { createId } from './utils';
 
 export type CaptureParticipantExtraData = Record<string, string | number | boolean | null>;
+
+/**
+ * Gateway-owned durable lease row. A worker claims a PENDING job by atomically
+ * setting LEASED, increasing leaseGeneration, and storing only a token hash.
+ * Expired leases are eligible for a new generation; terminal rows never lease.
+ */
+export const meetingCaptureTranscriptIngestionJobs = pgTable(
+  'meeting_capture_transcript_ingestion_jobs',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull(),
+    attemptId: text('attempt_id').notNull(),
+    artifactId: text('artifact_id').notNull(),
+    providerRecordingId: text('provider_recording_id').notNull(),
+    status: meetingCaptureTranscriptIngestionJobStatusEnum('status').notNull().default('PENDING'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(10),
+    leaseGeneration: integer('lease_generation').notNull().default(0),
+    leaseTokenSha256: text('lease_token_sha256'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    nextRunAt: timestamp('next_run_at', { withTimezone: true }).defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    deadLetteredAt: timestamp('dead_lettered_at', { withTimezone: true }),
+    lastErrorCode: text('last_error_code'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    artifactTenantUidx: uniqueIndex('capture_transcript_ingestion_jobs_artifact_uidx').on(
+      table.organizationId,
+      table.artifactId,
+    ),
+    workerReadyIdx: index('capture_transcript_ingestion_jobs_worker_ready_idx')
+      .on(table.status, table.nextRunAt)
+      .where(sql`${table.status} = 'PENDING'`),
+    leaseRecoveryIdx: index('capture_transcript_ingestion_jobs_lease_recovery_idx')
+      .on(table.leaseExpiresAt)
+      .where(sql`${table.status} = 'LEASED'`),
+    sessionStatusIdx: index('capture_transcript_ingestion_jobs_session_status_idx').on(
+      table.organizationId,
+      table.sessionId,
+      table.status,
+    ),
+    sessionTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId],
+      foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
+      name: 'capture_transcript_ingestion_jobs_session_tenant_fk',
+    }).onDelete('cascade'),
+    attemptSessionTenantFk: foreignKey({
+      columns: [table.attemptId, table.organizationId, table.sessionId],
+      foreignColumns: [
+        meetingCaptureAttempts.id,
+        meetingCaptureAttempts.organizationId,
+        meetingCaptureAttempts.sessionId,
+      ],
+      name: 'capture_transcript_ingestion_jobs_attempt_session_tenant_fk',
+    }).onDelete('cascade'),
+    artifactTenantFk: foreignKey({
+      columns: [
+        table.artifactId,
+        table.organizationId,
+        table.sessionId,
+        table.attemptId,
+        table.providerRecordingId,
+      ],
+      foreignColumns: [
+        meetingCaptureArtifacts.id,
+        meetingCaptureArtifacts.organizationId,
+        meetingCaptureArtifacts.sessionId,
+        meetingCaptureArtifacts.attemptId,
+        meetingCaptureArtifacts.providerRecordingId,
+      ],
+      name: 'capture_transcript_ingestion_jobs_artifact_tenant_fk',
+    }).onDelete('cascade'),
+    attemptsCheck: check(
+      'capture_transcript_ingestion_jobs_attempts_check',
+      sql`${table.attemptCount} >= 0 and ${table.maxAttempts} between 1 and 100 and ${table.attemptCount} <= ${table.maxAttempts}`,
+    ),
+    leaseGenerationCheck: check(
+      'capture_transcript_ingestion_jobs_lease_generation_check',
+      sql`${table.leaseGeneration} >= 0`,
+    ),
+    stateCheck: check(
+      'capture_transcript_ingestion_jobs_state_check',
+      sql`(${table.status} = 'PENDING' and ${table.attemptCount} < ${table.maxAttempts} and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.nextRunAt} is not null and ${table.completedAt} is null and ${table.deadLetteredAt} is null) or (${table.status} = 'LEASED' and ${table.leaseGeneration} > 0 and ${table.leaseTokenSha256} ~ '^[0-9a-f]{64}$' and ${table.leaseExpiresAt} is not null and ${table.leaseExpiresAt} > ${table.updatedAt} and ${table.nextRunAt} is null and ${table.completedAt} is null and ${table.deadLetteredAt} is null and ${table.lastErrorCode} is null) or (${table.status} = 'COMPLETED' and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.nextRunAt} is null and ${table.completedAt} is not null and ${table.deadLetteredAt} is null and ${table.lastErrorCode} is null) or (${table.status} = 'DEAD_LETTER' and ${table.leaseTokenSha256} is null and ${table.leaseExpiresAt} is null and ${table.nextRunAt} is null and ${table.completedAt} is null and ${table.deadLetteredAt} is not null and ${table.lastErrorCode} is not null)`,
+    ),
+    errorCodeCheck: check(
+      'capture_transcript_ingestion_jobs_error_code_check',
+      sql`${table.lastErrorCode} is null or ${table.lastErrorCode} in ('PROVIDER_RATE_LIMIT', 'PROVIDER_UNAVAILABLE', 'PROVIDER_AUTH', 'ARTIFACT_NOT_READY', 'PAYLOAD_INVALID', 'LEASE_EXHAUSTED', 'INTERNAL_RETRYABLE', 'INTERNAL_FATAL')`,
+    ),
+  }),
+);
 
 /**
  * A provider participant is scoped to one tenant + provider recording. A user

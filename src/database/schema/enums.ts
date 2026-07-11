@@ -206,6 +206,22 @@ export const meetingCaptureCommandStatusEnum = pgEnum('MeetingCaptureCommandStat
   'CANCELLED',
 ]);
 
+/** Durable, cross-instance work state for Recall transcript artifact ingestion. */
+export const meetingCaptureTranscriptIngestionJobStatusEnum = pgEnum(
+  'MeetingCaptureTranscriptIngestionJobStatus',
+  ['PENDING', 'LEASED', 'COMPLETED', 'DEAD_LETTER'],
+);
+
+/**
+ * Server-only authority material for a BOT ownership generation. The
+ * capability itself is encrypted; this state only controls whether a worker
+ * may attempt to unwrap it after re-reading the ownership fence.
+ */
+export const meetingCaptureBotAuthorityStatusEnum = pgEnum('MeetingCaptureBotAuthorityStatus', [
+  'ISSUED',
+  'REVOKED',
+]);
+
 export const meetingCaptureCommandTargetKindEnum = pgEnum('MeetingCaptureCommandTargetKind', [
   'MANUAL',
   'CALENDAR',
@@ -362,6 +378,9 @@ export type MeetingCaptureOwnershipState =
 export type MeetingCaptureCommandType = (typeof meetingCaptureCommandTypeEnum.enumValues)[number];
 export type MeetingCaptureCommandStatus =
   (typeof meetingCaptureCommandStatusEnum.enumValues)[number];
+
+export type MeetingCaptureTranscriptIngestionJobStatus =
+  (typeof meetingCaptureTranscriptIngestionJobStatusEnum.enumValues)[number];
 export type MeetingCaptureCommandTargetKind =
   (typeof meetingCaptureCommandTargetKindEnum.enumValues)[number];
 export type MeetingCaptureCommandActorKind =
