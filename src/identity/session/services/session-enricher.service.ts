@@ -105,7 +105,10 @@ export class SessionEnricherService implements ISessionEnricher {
         .where(eq(member.userId, resolvedUserId))
         .limit(MAX_MEMBERSHIPS_CONSIDERED);
 
-      const preferred = pickPreferredMembership(membershipRows);
+      const preferred =
+        membershipRows.find(
+          (candidate) => candidate.organizationId === sessionUser.organizationId,
+        ) ?? pickPreferredMembership(membershipRows);
       const membership = preferred
         ? {
             id: preferred.id,
@@ -144,6 +147,7 @@ export class SessionEnricherService implements ISessionEnricher {
           activeOrganizationId: membership?.organizationId ?? null,
         },
         activeOrganizationId: membership?.organizationId ?? null,
+        captureSession: legacyCaptureSession(),
         organizationName,
         membership: membership ?? null,
         permissions,
@@ -187,6 +191,7 @@ export class SessionEnricherService implements ISessionEnricher {
         activeOrganizationId: organizationId,
       },
       activeOrganizationId: organizationId,
+      captureSession: legacyCaptureSession(),
       membership: organizationId
         ? {
             id: sessionUser.id,
@@ -245,11 +250,23 @@ export class SessionEnricherService implements ISessionEnricher {
         activeOrganizationId: provisioned.organizationId,
       },
       activeOrganizationId: provisioned.organizationId,
+      captureSession: legacyCaptureSession(),
       membership: provisioned.membership,
       permissions,
       slackIdentity: null,
     };
   }
+}
+
+function legacyCaptureSession(): RequestUser['captureSession'] {
+  return {
+    surface: 'LEGACY',
+    clientSessionId: null,
+    installationIdSha256: null,
+    membershipId: null,
+    version: null,
+    expiresAt: null,
+  };
 }
 
 /**

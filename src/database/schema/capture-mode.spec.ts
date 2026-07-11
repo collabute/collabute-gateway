@@ -704,7 +704,7 @@ describe('capture ownership fencing contracts', () => {
     const provenance = createCaptureClientSessionProvenance({
       verifiedSid: 'verified-workos-session-sid',
       surface: 'DESKTOP',
-      installationId: 'desktop_installation_123',
+      installationIdSha256: hashCaptureInstallationId('desktop_installation_123'),
       membership,
       issuedAt: now,
       expiresAt: new Date(now.getTime() + 3_600_000),

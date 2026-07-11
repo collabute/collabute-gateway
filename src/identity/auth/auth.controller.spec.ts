@@ -6,6 +6,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { OnboardingService } from '@/identity/onboarding/onboarding.service';
 import { SESSION_VALIDATOR } from '@/identity/session/interfaces/session-validator.interface';
+import { createHash, createHmac } from 'node:crypto';
 
 function createJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
@@ -17,11 +18,16 @@ const TEST_CODE_CHALLENGE = 'A'.repeat(43);
 const TEST_CLIENT_STATE = 's'.repeat(32);
 
 function encodeState(payload: Record<string, unknown>): string {
-  return Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return signedState(payload);
 }
 
 function encodeLoginState(payload: Record<string, unknown>): string {
-  return Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return signedState(payload);
+}
+
+function signedState(payload: Record<string, unknown>): string {
+  const stateMac = createHmac('sha256', '').update(JSON.stringify(payload)).digest('base64url');
+  return Buffer.from(JSON.stringify({ ...payload, state_mac: stateMac })).toString('base64url');
 }
 
 const validMobileChallenge = 'a'.repeat(43);
@@ -67,11 +73,13 @@ describe('AuthController (desktop org assignment)', () => {
   const sessionValidatorMock = {
     validateSession: jest.fn(),
     getVerifiedSessionId: jest.fn(),
+    getVerifiedSessionMetadata: jest.fn(),
   };
 
   beforeEach(async () => {
     jest.clearAllMocks();
     sessionValidatorMock.getVerifiedSessionId.mockResolvedValue(null);
+    sessionValidatorMock.getVerifiedSessionMetadata.mockResolvedValue(null);
     jitProvisioningMock.resolveUserId.mockResolvedValue(null);
     jitProvisioningMock.provisionUser.mockImplementation(
       async (
@@ -350,6 +358,9 @@ describe('AuthController (desktop org assignment)', () => {
   });
 
   it('stages desktop auth with the internal user id and briefing profile from the resolved user', async () => {
+    (controller as unknown as { captureProvenance: unknown }).captureProvenance = {
+      establishFromVerifiedCallback: jest.fn().mockRejectedValue(new Error('database unavailable')),
+    };
     const accessToken = createJwt({
       sub: 'workos-user-cto',
       org_id: 'org-existing',
@@ -429,11 +440,13 @@ describe('AuthController (desktop org assignment)', () => {
           code_challenge: TEST_CODE_CHALLENGE,
           code_challenge_method: 'S256',
           desktop_state: TEST_CLIENT_STATE,
+          installation_id_sha256: 'a'.repeat(64),
         }),
       },
     } as unknown as Request;
 
-    await controller.desktopCallback(request, { redirect: jest.fn() } as unknown as Response);
+    const redirect = jest.fn();
+    await controller.desktopCallback(request, { redirect } as unknown as Response);
 
     expect(checkOnboardingStatusMock).toHaveBeenCalledWith(
       'local-user-cto',
@@ -455,8 +468,15 @@ describe('AuthController (desktop org assignment)', () => {
         jobTitle: 'CTO',
         briefingProfile: 'cto',
         timezone: 'Asia/Dubai',
+        captureCapability: {
+          trusted: false,
+          setupUnavailable: true,
+          setupRetry: true,
+        },
       }),
     );
+    expect(redirect.mock.calls[0][0]).toContain('capture_setup_unavailable=true');
+    expect(redirect.mock.calls[0][0]).toContain('capture_setup_retry=true');
   });
 
   it('mobile login redirects to WorkOS with /api/auth/mobile/callback redirect_uri', async () => {
@@ -573,7 +593,16 @@ describe('AuthController (desktop org assignment)', () => {
 
   it('mobile callback surfaces errors via collabute-mobile:// scheme', async () => {
     const request = {
-      query: { error: 'access_denied', error_description: 'User cancelled' },
+      query: {
+        error: 'access_denied',
+        error_description: 'User cancelled',
+        state: encodeLoginState({
+          client: 'mobile',
+          code_challenge: validMobileChallenge,
+          code_challenge_method: 'S256',
+          mobile_state: validMobileState,
+        }),
+      },
     } as unknown as Request;
     const redirectMock = jest.fn();
     const response = { redirect: redirectMock } as unknown as Response;
@@ -666,6 +695,69 @@ describe('AuthController (desktop org assignment)', () => {
     });
   });
 
+  it('uses an unprefixed OAuth cookie for local HTTP and a Secure __Host cookie in production', async () => {
+    const issue = jest.fn().mockResolvedValue({
+      browserNonce: 'browser-nonce',
+      oauth_nonce_sha256: 'a'.repeat(64),
+      state_iat: Date.now(),
+      state_exp: Date.now() + 300_000,
+    });
+    (controller as unknown as { oauthTransactions: unknown }).oauthTransactions = { issue };
+    const request = {
+      query: { return_to: 'https://collabute.ai/app' },
+      headers: {},
+      get: jest.fn(),
+    } as unknown as Request;
+    const local = { cookie: jest.fn(), redirect: jest.fn() } as unknown as Response;
+    await controller.webLogin(request, local);
+    expect(local.cookie).toHaveBeenCalledWith(
+      'collabute-oauth',
+      'browser-nonce',
+      expect.objectContaining({ httpOnly: true, secure: false, sameSite: 'lax' }),
+    );
+
+    configServiceMock.isProduction = true;
+    const production = { cookie: jest.fn(), redirect: jest.fn() } as unknown as Response;
+    await controller.webLogin(request, production);
+    expect(production.cookie).toHaveBeenCalledWith(
+      '__Host-collabute-oauth',
+      'browser-nonce',
+      expect.objectContaining({ httpOnly: true, secure: true, sameSite: 'lax', path: '/' }),
+    );
+    configServiceMock.isProduction = false;
+  });
+
+  it('rejects a raw desktop installation id and detects installation hash state tampering', async () => {
+    const request = {
+      query: {
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+        state: TEST_CLIENT_STATE,
+        installation_id: 'raw_stable_installation_id',
+      },
+    } as unknown as Request;
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+    await controller.desktopLogin(request, response);
+    expect(response.status).toHaveBeenCalledWith(400);
+
+    const helpers = controller as unknown as {
+      encodeLoginState(value: Record<string, unknown>): string;
+      decodeLoginState(value: string): Record<string, unknown> | null;
+    };
+    const encoded = helpers.encodeLoginState({ installation_id_sha256: 'a'.repeat(64) });
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+    payload.installation_id_sha256 = 'b'.repeat(64);
+    expect(
+      helpers.decodeLoginState(Buffer.from(JSON.stringify(payload)).toString('base64url')),
+    ).toBeNull();
+  });
+
   it('returns unauthorized only when WorkOS rejects the refresh token itself', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,
@@ -687,6 +779,180 @@ describe('AuthController (desktop org assignment)', () => {
       error: 'Unauthorized',
       message: 'Refresh token is invalid or expired',
     });
+  });
+
+  it('extends trusted capture only when refresh preserves the exact verified SID', async () => {
+    const oldSession = {
+      sid: 'session-stable',
+      userId: 'user-1',
+      organizationId: 'org-1',
+      issuedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    const nextSession = { ...oldSession, expiresAt: new Date(Date.now() + 120_000) };
+    sessionValidatorMock.getVerifiedSessionMetadata
+      .mockResolvedValueOnce(oldSession)
+      .mockResolvedValueOnce(nextSession);
+    const rotateVerifiedSid = jest.fn().mockResolvedValue(true);
+    (controller as unknown as { captureProvenance: unknown }).captureProvenance = {
+      requiresTrustedContinuity: jest.fn().mockResolvedValue(true),
+      rotateVerifiedSid,
+    };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'new-access-token',
+        refresh_token: 'new-refresh-token',
+        user: { id: 'user-1', email: 'user@example.com', first_name: 'User', last_name: 'One' },
+      }),
+    }) as unknown as typeof fetch;
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships.mockResolvedValue({
+      autoPagination: jest.fn().mockResolvedValue([]),
+    });
+    jest
+      .spyOn(
+        controller as unknown as { buildSessionUserInfo: (...args: unknown[]) => Promise<unknown> },
+        'buildSessionUserInfo',
+      )
+      .mockResolvedValue({ id: 'user-1' });
+    const response = { json: jest.fn(), status: jest.fn().mockReturnThis() } as unknown as Response;
+    await controller.refreshToken({ refreshToken: 'refresh-token' }, response, {
+      headers: { authorization: 'Bearer current-access-token' },
+    } as unknown as Request);
+    expect(rotateVerifiedSid).toHaveBeenCalledWith(
+      expect.objectContaining({
+        currentVerifiedSid: 'session-stable',
+        nextVerifiedSid: 'session-stable',
+      }),
+    );
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        captureTrusted: true,
+        captureReauthRequired: false,
+        captureReauthReason: null,
+      }),
+    );
+  });
+
+  it('never transfers trusted capture to a rotated same-user session family', async () => {
+    const base = {
+      userId: 'user-1',
+      organizationId: 'org-1',
+      issuedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    sessionValidatorMock.getVerifiedSessionMetadata
+      .mockResolvedValueOnce({ ...base, sid: 'session-a' })
+      .mockResolvedValueOnce({ ...base, sid: 'session-b' });
+    const rotateVerifiedSid = jest.fn();
+    (controller as unknown as { captureProvenance: unknown }).captureProvenance = {
+      requiresTrustedContinuity: jest.fn().mockResolvedValue(true),
+      rotateVerifiedSid,
+    };
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'new-access-token',
+        user: { id: 'user-1', email: 'user@example.com', first_name: 'User', last_name: 'One' },
+      }),
+    }) as unknown as typeof fetch;
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships.mockResolvedValue({
+      autoPagination: jest.fn().mockResolvedValue([]),
+    });
+    jest
+      .spyOn(
+        controller as unknown as { buildSessionUserInfo: (...args: unknown[]) => Promise<unknown> },
+        'buildSessionUserInfo',
+      )
+      .mockResolvedValue({ id: 'user-1' });
+    const response = { json: jest.fn(), status: jest.fn().mockReturnThis() } as unknown as Response;
+    await controller.refreshToken({ refreshToken: 'refresh-token-b' }, response, {
+      headers: { authorization: 'Bearer access-token-a' },
+    } as unknown as Request);
+    expect(rotateVerifiedSid).not.toHaveBeenCalled();
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        captureTrusted: false,
+        captureReauthRequired: true,
+        captureReauthReason: 'SESSION_FAMILY_CHANGED',
+      }),
+    );
+  });
+
+  it('does not burn a PKCE exchange code on a wrong verifier and allows the later correct one', async () => {
+    const correctVerifier = 'v'.repeat(43);
+    const record = {
+      id: 'exchange-1',
+      codeChallenge: createHash('sha256').update(correctVerifier).digest('base64url'),
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      userPayload: JSON.stringify({
+        id: 'user-1',
+        captureCapability: { trusted: false, setupUnavailable: true, setupRetry: true },
+      }),
+    };
+    const returning = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([record]);
+    dbMock.delete.mockReturnValue({ where: jest.fn(() => ({ returning })) });
+    const first = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    const second = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+
+    await controller.exchangeDesktopCode(
+      { exchange_code: 'exchange-code', code_verifier: 'x'.repeat(43) },
+      first,
+    );
+    await controller.exchangeDesktopCode(
+      { exchange_code: 'exchange-code', code_verifier: correctVerifier },
+      second,
+    );
+
+    expect(first.status).toHaveBeenCalledWith(401);
+    expect(second.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        token: 'access-token',
+        refreshToken: 'refresh-token',
+        captureTrusted: false,
+        captureSetupUnavailable: true,
+        captureSetupRetry: true,
+      }),
+    );
+  });
+
+  it('allows only one concurrent correct PKCE exchange winner', async () => {
+    const verifier = 'z'.repeat(43);
+    const record = {
+      id: 'exchange-1',
+      codeChallenge: createHash('sha256').update(verifier).digest('base64url'),
+      accessToken: 'access-token',
+      refreshToken: null,
+      userPayload: '{}',
+    };
+    const returning = jest.fn().mockResolvedValueOnce([record]).mockResolvedValueOnce([]);
+    dbMock.delete.mockReturnValue({ where: jest.fn(() => ({ returning })) });
+    const responses = [0, 1].map(
+      () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() }) as unknown as Response,
+    );
+    await Promise.all(
+      responses.map((response) =>
+        controller.exchangeDesktopCode(
+          { exchange_code: 'exchange-code', code_verifier: verifier },
+          response,
+        ),
+      ),
+    );
+    expect(
+      responses.filter((response) => (response.json as jest.Mock).mock.calls.length > 0),
+    ).toHaveLength(2);
+    expect(
+      responses.filter((response) => (response.status as jest.Mock).mock.calls[0]?.[0] === 401),
+    ).toHaveLength(1);
   });
 
   it('revokes the WorkOS session from the access token session id', async () => {

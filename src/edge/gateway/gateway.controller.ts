@@ -209,6 +209,13 @@ export class GatewayController {
       userName: user?.name ?? undefined,
       userRole: user?.membership?.role,
       userPermissions: user?.permissions ? [...user.permissions].join(',') : undefined,
+      captureSurface: user?.captureSession?.surface ?? (user ? 'LEGACY' : undefined),
+      captureClientSessionId: user?.captureSession?.clientSessionId ?? undefined,
+      captureInstallationIdSha256: user?.captureSession?.installationIdSha256 ?? undefined,
+      captureMembershipId: user?.captureSession?.membershipId ?? undefined,
+      captureProvenanceVersion: user?.captureSession?.version ?? undefined,
+      captureProvenanceExpiresAt: user?.captureSession?.expiresAt?.getTime() ?? undefined,
+      verifiedSessionExpiresAt: user?.verifiedSessionExpiresAt?.getTime(),
     });
 
     if (!organizationId || hasInternalAuth || subscriptionEnforcementDisabled) {

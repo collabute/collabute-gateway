@@ -1059,7 +1059,7 @@ export interface CaptureClientSessionProvenanceContract {
 export function createCaptureClientSessionProvenance(input: {
   verifiedSid: string;
   surface: 'WEB' | 'DESKTOP' | 'LEGACY';
-  installationId?: string | null;
+  installationIdSha256?: string | null;
   membership: CaptureMembershipSnapshot;
   issuedAt: Date;
   expiresAt: Date;
@@ -1077,18 +1077,20 @@ export function createCaptureClientSessionProvenance(input: {
   ) {
     throw new Error('Capture client session provenance is invalid');
   }
-  if (input.surface === 'DESKTOP' && !input.installationId) {
+  const suppliedInstallationHash = input.installationIdSha256 ?? null;
+  if (suppliedInstallationHash && !/^[0-9a-f]{64}$/.test(suppliedInstallationHash)) {
+    throw new Error('Capture installation hash is not canonical');
+  }
+  if (input.surface === 'DESKTOP' && !suppliedInstallationHash) {
     throw new Error('Desktop capture provenance requires an installation ID');
   }
-  if (input.surface !== 'DESKTOP' && input.installationId) {
+  if (input.surface !== 'DESKTOP' && suppliedInstallationHash) {
     throw new Error('Only desktop capture provenance may bind an installation ID');
   }
   return {
     sessionSidSha256: hashCaptureClientSessionSid(input.verifiedSid),
     surface: input.surface,
-    installationIdSha256: input.installationId
-      ? hashCaptureInstallationId(input.installationId)
-      : null,
+    installationIdSha256: suppliedInstallationHash,
     membershipId: input.membership.membershipId,
     userId: input.membership.userId,
     organizationId: input.membership.organizationId,
@@ -1143,6 +1145,7 @@ export function rotateCaptureClientSessionProvenance(
     nextVerifiedSid: string;
     nextExpiresAt: Date;
     now: Date;
+    allowExpiredStableSidRefresh?: boolean;
   },
 ): CaptureClientSessionProvenanceContract {
   if (
@@ -1155,7 +1158,11 @@ export function rotateCaptureClientSessionProvenance(
     current.revokedAt !== null ||
     !isValidDate(input.now) ||
     input.now < current.issuedAt ||
-    current.expiresAt <= input.now ||
+    (current.expiresAt <= input.now &&
+      !(
+        input.allowExpiredStableSidRefresh === true &&
+        input.currentVerifiedSid === input.nextVerifiedSid
+      )) ||
     !isValidDate(input.nextExpiresAt) ||
     input.nextExpiresAt <= input.now
   ) {

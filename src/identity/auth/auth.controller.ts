@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Inject,
   Logger,
+  Optional,
   Patch,
   Post,
   Req,
@@ -13,7 +14,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { WorkOS } from '@workos-inc/node';
-import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { z } from 'zod';
 import { ConfigService } from '@/core/config/config.service';
 import { Public } from '@/core/common/decorators/public.decorator';
@@ -27,7 +28,7 @@ import {
   organizationBilling,
   mobileAuthExchangeCodes,
 } from '@/database/schema';
-import { eq, count, and, lt, asc } from 'drizzle-orm';
+import { eq, count, and, asc, gt, isNull } from 'drizzle-orm';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { OnboardingService } from '@/identity/onboarding/onboarding.service';
 import {
@@ -35,8 +36,17 @@ import {
   type ISessionValidator,
 } from '@/identity/session/interfaces/session-validator.interface';
 import type { RequestUser } from '@/identity/session/types';
+import { CaptureSessionProvenanceService } from '@/identity/session/services/capture-session-provenance.service';
+import {
+  OAUTH_TRANSACTION_COOKIE,
+  OAUTH_TRANSACTION_HOST_COOKIE,
+  OAuthTransactionService,
+  type OAuthTransactionState,
+} from './oauth-transaction.service';
 
 interface LoginStatePayload {
+  /** Gateway HMAC over every other field. Never accepted from a caller. */
+  state_mac?: string;
   return_to?: string;
   /** Which client kicked off the OAuth flow. Drives the final deep-link scheme. */
   client?: ClientKind;
@@ -48,6 +58,11 @@ interface LoginStatePayload {
   mobile_state?: string;
   /** Client-generated nonce echoed back to the desktop app for CSRF protection. */
   desktop_state?: string;
+  /** One-way desktop installation binding; raw stable IDs never enter gateway. */
+  installation_id_sha256?: string;
+  oauth_nonce_sha256?: OAuthTransactionState['oauth_nonce_sha256'];
+  state_iat?: OAuthTransactionState['state_iat'];
+  state_exp?: OAuthTransactionState['state_exp'];
 }
 
 /** Window during which the mobile app must redeem an exchange_code. */
@@ -127,6 +142,8 @@ export class AuthController {
     private readonly onboardingService: OnboardingService,
     @Inject(SESSION_VALIDATOR)
     private readonly sessionValidator: ISessionValidator,
+    @Optional() private readonly captureProvenance?: CaptureSessionProvenanceService,
+    @Optional() private readonly oauthTransactions?: OAuthTransactionService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -394,6 +411,19 @@ export class AuthController {
       });
     }
 
+    const oauthTransaction = this.oauthTransactions
+      ? await this.oauthTransactions.issue(client)
+      : undefined;
+    if (client === 'web' && oauthTransaction) {
+      response.cookie(this.oauthTransactionCookieName(), oauthTransaction.browserNonce, {
+        httpOnly: true,
+        secure: this.configService.isProduction,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: oauthTransaction.state_exp - oauthTransaction.state_iat,
+      });
+    }
+
     if (sanitizedReturnTo || client !== 'desktop' || mobilePkce || desktopPkce) {
       authUrl.searchParams.set(
         'state',
@@ -402,6 +432,13 @@ export class AuthController {
           ...(desktopPkce ?? {}),
           ...(client !== 'desktop' ? { client } : {}),
           ...(mobilePkce ?? {}),
+          ...(oauthTransaction
+            ? {
+                oauth_nonce_sha256: oauthTransaction.oauth_nonce_sha256,
+                state_iat: oauthTransaction.state_iat,
+                state_exp: oauthTransaction.state_exp,
+              }
+            : {}),
         }),
       );
     }
@@ -415,6 +452,52 @@ export class AuthController {
     const state = this.coerceQueryString(request.query.state);
     const loginState = this.decodeLoginState(state);
     const returnTo = this.resolveClientReturnTo(client, loginState?.return_to, request);
+    const browserNonce =
+      typeof request.cookies?.[this.oauthTransactionCookieName()] === 'string'
+        ? request.cookies[this.oauthTransactionCookieName()]
+        : undefined;
+    response.clearCookie?.(this.oauthTransactionCookieName(), {
+      path: '/',
+      httpOnly: true,
+      secure: this.configService.isProduction,
+      sameSite: 'lax',
+    });
+
+    if (!loginState) {
+      this.logger.warn(`${client} callback rejected: missing or tampered OAuth state`);
+      if (client === 'web') {
+        return response.status(HttpStatus.BAD_REQUEST).json({
+          error: 'invalid_state',
+          message: 'Authentication state was invalid',
+        });
+      }
+      return response.redirect(
+        `${flow.scheme}://auth/callback?error=invalid_state&message=Authentication state was invalid`,
+      );
+    }
+
+    if (this.oauthTransactions) {
+      const consumed = await this.oauthTransactions.consume({
+        client,
+        nonceSha256: loginState.oauth_nonce_sha256 ?? '',
+        issuedAt: loginState.state_iat ?? 0,
+        expiresAt: loginState.state_exp ?? 0,
+        browserNonce,
+        requireBrowserBinding: client === 'web',
+      });
+      if (!consumed) {
+        this.logger.warn(`${client} callback rejected: OAuth transaction was invalid or replayed`);
+        if (client === 'web') {
+          return response.status(HttpStatus.BAD_REQUEST).json({
+            error: 'invalid_state',
+            message: 'Authentication state was invalid or expired',
+          });
+        }
+        return response.redirect(
+          `${flow.scheme}://auth/callback?error=invalid_state&message=Authentication state was invalid or expired`,
+        );
+      }
+    }
 
     if (error) {
       this.logger.error(`${client} auth error: ${error} - ${error_description}`);
@@ -462,8 +545,7 @@ export class AuthController {
       });
 
       if (!tokenResponse.ok) {
-        const errorData = await tokenResponse.text();
-        this.logger.error(`WorkOS token exchange failed: ${errorData}`);
+        this.logger.error(`WorkOS token exchange failed with status ${tokenResponse.status}`);
         if (returnTo) {
           const redirectUrl = this.withQuery(returnTo, {
             auth_error: 'token_exchange_failed',
@@ -580,11 +662,36 @@ export class AuthController {
         logContext: `${client} callback`,
       });
 
+      let captureSetupUnavailable = false;
+      let captureTrusted = false;
+      if (client === 'web') {
+        captureTrusted = await this.establishCaptureProvenance(tokenData.access_token, 'WEB');
+        captureSetupUnavailable = !captureTrusted;
+      } else if (
+        (client === 'desktop' || client === 'desktop-dev') &&
+        loginState.installation_id_sha256
+      ) {
+        captureTrusted = await this.establishCaptureProvenance(
+          tokenData.access_token,
+          'DESKTOP',
+          loginState.installation_id_sha256,
+        );
+        captureSetupUnavailable = !captureTrusted;
+      }
+
       const encodedUser = Buffer.from(JSON.stringify(sessionUserInfo)).toString('base64url');
 
       if (returnTo || client === 'web') {
         this.setSessionCookie(response, tokenData.access_token);
-        return response.redirect(returnTo ?? this.defaultWebReturnTo(request));
+        const destination = returnTo ?? this.defaultWebReturnTo(request);
+        return response.redirect(
+          captureSetupUnavailable
+            ? this.withQuery(destination, {
+                capture_setup_unavailable: 'true',
+                capture_setup_retry: 'true',
+              })
+            : destination,
+        );
       }
 
       if (client === 'mobile' || client === 'desktop' || client === 'desktop-dev') {
@@ -603,15 +710,25 @@ export class AuthController {
           codeChallengeMethod: 'S256',
           accessToken: tokenData.access_token,
           refreshToken: tokenData.refresh_token ?? null,
-          userPayload: JSON.stringify(sessionUserInfo),
+          userPayload: JSON.stringify({
+            ...sessionUserInfo,
+            captureCapability: {
+              trusted: captureTrusted,
+              setupUnavailable: captureSetupUnavailable,
+              setupRetry: captureSetupUnavailable,
+            },
+          }),
           expiresAt: new Date(Date.now() + EXCHANGE_CODE_TTL_MS),
         });
 
         const clientState =
           client === 'mobile' ? (loginState.mobile_state ?? '') : (loginState.desktop_state ?? '');
-        const successUrl =
+        let successUrl =
           `${flow.scheme}://auth/callback?exchange_code=${encodeURIComponent(exchangeCode)}` +
           (clientState ? `&state=${encodeURIComponent(clientState)}` : '');
+        if (captureSetupUnavailable) {
+          successUrl += '&capture_setup_unavailable=true&capture_setup_retry=true';
+        }
 
         this.logger.log(
           `${client} auth staged for ${sessionUserInfo.email} (hasRefreshToken: ${!!tokenData.refresh_token})`,
@@ -650,21 +767,30 @@ export class AuthController {
   @Get('logout')
   @Public()
   async logout(@Req() request: Request, @Res() response: Response) {
-    response.clearCookie('wos-session', {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: this.configService.isProduction,
-    });
-
     const sessionId = await this.extractWorkOSSessionId(request);
     if (sessionId) {
+      try {
+        await this.captureProvenance?.revokeByVerifiedSid(sessionId);
+      } catch {
+        this.logger.error('Logout blocked because capture provenance revocation was not confirmed');
+        return response.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+          error: 'Logout temporarily unavailable',
+          message: 'Session revocation could not be confirmed; please retry',
+        });
+      }
       try {
         await this.workos.userManagement.revokeSession({ sessionId });
       } catch (error) {
         this.logger.warn(`Failed to revoke WorkOS session: ${String(error)}`);
       }
     }
+
+    response.clearCookie('wos-session', {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: this.configService.isProduction,
+    });
 
     return response.json({ success: true });
   }
@@ -732,9 +858,7 @@ export class AuthController {
         .select({ organizationId: member.organizationId })
         .from(member)
         .innerJoin(organization, eq(organization.id, member.organizationId))
-        .where(
-          and(eq(member.userId, resolvedUserId), eq(organization.onboardingCompleted, true)),
-        )
+        .where(and(eq(member.userId, resolvedUserId), eq(organization.onboardingCompleted, true)))
         .limit(1);
       if (completedMembership) {
         return { needsOnboarding: false, needsPersonalOnboarding };
@@ -1001,62 +1125,68 @@ export class AuthController {
     }
 
     const codeHash = this.hashExchangeCode(exchangeCode);
-    const [record] = await this.drizzle.db
-      .select()
-      .from(mobileAuthExchangeCodes)
-      .where(eq(mobileAuthExchangeCodes.codeHash, codeHash))
-      .limit(1);
+    const computedChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    const records = await this.drizzle.db
+      .delete(mobileAuthExchangeCodes)
+      .where(
+        and(
+          eq(mobileAuthExchangeCodes.codeHash, codeHash),
+          eq(mobileAuthExchangeCodes.codeChallenge, computedChallenge),
+          eq(mobileAuthExchangeCodes.codeChallengeMethod, 'S256'),
+          isNull(mobileAuthExchangeCodes.consumedAt),
+          gt(mobileAuthExchangeCodes.expiresAt, new Date()),
+        ),
+      )
+      .returning();
+    const record = records.length === 1 ? records[0] : undefined;
 
-    if (!record || record.consumedAt || record.expiresAt.getTime() < Date.now()) {
-      if (record) {
-        // Consume even on failure so brute-forcing verifiers is bounded to one
-        // attempt per exchange_code.
-        await this.drizzle.db
-          .delete(mobileAuthExchangeCodes)
-          .where(eq(mobileAuthExchangeCodes.id, record.id));
-      }
+    if (!record) {
       return response.status(HttpStatus.UNAUTHORIZED).json({
         error: 'Unauthorized',
         message: 'exchange_code is invalid or expired',
       });
     }
 
-    const computedChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
-    const expected = Buffer.from(record.codeChallenge, 'utf8');
-    const actual = Buffer.from(computedChallenge, 'utf8');
-    const challengeMatches = expected.length === actual.length && timingSafeEqual(expected, actual);
-
-    // One-shot: delete before returning tokens so a replay cannot reuse the code.
-    await this.drizzle.db
-      .delete(mobileAuthExchangeCodes)
-      .where(eq(mobileAuthExchangeCodes.id, record.id));
-
-    if (!challengeMatches) {
-      this.logger.warn('PKCE verifier mismatch on mobile exchange');
-      return response.status(HttpStatus.UNAUTHORIZED).json({
-        error: 'Unauthorized',
-        message: 'code_verifier did not match code_challenge',
-      });
-    }
-
-    let user: unknown = {};
+    let user: Record<string, unknown> = {};
     try {
-      user = JSON.parse(record.userPayload);
+      user = JSON.parse(record.userPayload) as Record<string, unknown>;
     } catch {
       this.logger.warn('Stored user_payload was not JSON — returning empty user');
     }
 
+    const capability =
+      user.captureCapability && typeof user.captureCapability === 'object'
+        ? (user.captureCapability as {
+            trusted?: boolean;
+            setupUnavailable?: boolean;
+            setupRetry?: boolean;
+          })
+        : {};
+    const { captureCapability: _internalCapability, ...publicUser } = user;
     return response.json({
       token: record.accessToken,
       refreshToken: record.refreshToken,
-      user,
+      user: publicUser,
+      captureTrusted: capability.trusted === true,
+      captureSetupUnavailable: capability.setupUnavailable === true,
+      captureSetupRetry: capability.setupRetry === true,
     });
   }
 
   @Post('token/refresh')
   @Public()
-  async refreshToken(@Body() body: { refreshToken: string }, @Res() response: Response) {
+  async refreshToken(
+    @Body() body: { refreshToken: string },
+    @Res() response: Response,
+    @Req() request?: Request,
+  ) {
     const { refreshToken } = body;
+    const currentAccessToken = request?.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : undefined;
+    const currentSession = currentAccessToken
+      ? await this.sessionValidator.getVerifiedSessionMetadata(currentAccessToken)
+      : null;
 
     if (!refreshToken) {
       return response.status(HttpStatus.BAD_REQUEST).json({
@@ -1088,9 +1218,7 @@ export class AuthController {
           tokenResponse.status,
           errorBody,
         );
-        this.logger.warn(
-          `Token refresh failed: ${tokenResponse.status}${errorBody ? ` - ${errorBody}` : ''}`,
-        );
+        this.logger.warn(`Token refresh failed with status ${tokenResponse.status}`);
 
         if (invalidRefreshToken) {
           return response.status(HttpStatus.UNAUTHORIZED).json({
@@ -1144,7 +1272,10 @@ export class AuthController {
           organizationName = allMemberships[0].organizationName;
         }
       } catch (membershipError) {
-        this.logger.warn('Could not fetch organization memberships during token refresh:', membershipError);
+        this.logger.warn(
+          'Could not fetch organization memberships during token refresh:',
+          membershipError,
+        );
       }
 
       const sessionUserInfo = await this.buildSessionUserInfo({
@@ -1157,10 +1288,59 @@ export class AuthController {
         logContext: 'token refresh',
       });
 
+      let captureTrusted = false;
+      let captureReauthRequired = !currentSession;
+      let captureReauthReason: string | null = currentSession ? null : 'CURRENT_SESSION_REQUIRED';
+      if (this.captureProvenance) {
+        try {
+          const nextSession = await this.sessionValidator.getVerifiedSessionMetadata(
+            tokenData.access_token,
+          );
+          if (!currentSession) {
+            captureReauthRequired = true;
+            captureReauthReason = 'CURRENT_SESSION_REQUIRED';
+          } else if (!nextSession) {
+            captureReauthRequired = true;
+            captureReauthReason = 'REFRESHED_SESSION_INVALID';
+          } else if (
+            currentSession.userId !== nextSession.userId ||
+            currentSession.organizationId !== nextSession.organizationId
+          ) {
+            captureReauthRequired = true;
+            captureReauthReason = 'SESSION_IDENTITY_CHANGED';
+          } else if (currentSession.sid !== nextSession.sid) {
+            captureReauthRequired = true;
+            captureReauthReason = 'SESSION_FAMILY_CHANGED';
+          } else {
+            const requiresContinuity = await this.captureProvenance.requiresTrustedContinuity(
+              currentSession.sid,
+            );
+            if (requiresContinuity) {
+              const extended = await this.captureProvenance.rotateVerifiedSid({
+                currentVerifiedSid: currentSession.sid,
+                nextVerifiedSid: currentSession.sid,
+                nextExpiresAt: nextSession.expiresAt,
+              });
+              if (!extended) throw new Error('Trusted capture provenance disappeared');
+              captureTrusted = true;
+              captureReauthRequired = false;
+              captureReauthReason = null;
+            }
+          }
+        } catch {
+          this.logger.warn('Capture session provenance was not extended during token refresh');
+          captureReauthRequired = true;
+          captureReauthReason = 'PROVENANCE_CAS_FAILED';
+        }
+      }
+
       return response.json({
         token: tokenData.access_token,
         refreshToken: tokenData.refresh_token,
         user: sessionUserInfo,
+        captureTrusted,
+        captureReauthRequired,
+        captureReauthReason,
       });
     } catch (error) {
       this.logger.error('Token refresh error:', error);
@@ -1200,6 +1380,9 @@ export class AuthController {
       query.set('code_challenge', loginState.code_challenge);
       query.set('code_challenge_method', 'S256');
       query.set('state', clientState);
+      if (client !== 'mobile' && loginState.installation_id_sha256) {
+        query.set('installation_id_sha256', loginState.installation_id_sha256);
+      }
     }
 
     return `${appUrl}${CLIENT_FLOWS[client].loginPath}?${query.toString()}`;
@@ -1272,20 +1455,30 @@ export class AuthController {
         code_challenge: string;
         code_challenge_method: 'S256';
         desktop_state: string;
+        installation_id_sha256?: string;
       }
     | undefined {
     const challenge = this.coerceQueryString(request.query.code_challenge);
     const method = this.coerceQueryString(request.query.code_challenge_method) ?? 'S256';
     const desktopState = this.coerceQueryString(request.query.state);
+    const rawInstallationId = this.coerceQueryString(request.query.installation_id);
+    const installationIdSha256 = this.coerceQueryString(request.query.installation_id_sha256);
 
     if (!challenge || !desktopState || method !== 'S256') return undefined;
     if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return undefined;
     if (desktopState.length < 22 || desktopState.length > 128) return undefined;
+    if (
+      rawInstallationId ||
+      (installationIdSha256 && !/^[0-9a-f]{64}$/.test(installationIdSha256))
+    ) {
+      return undefined;
+    }
 
     return {
       code_challenge: challenge,
       code_challenge_method: 'S256',
       desktop_state: desktopState,
+      ...(installationIdSha256 ? { installation_id_sha256: installationIdSha256 } : {}),
     };
   }
 
@@ -1299,7 +1492,12 @@ export class AuthController {
   }
 
   private encodeLoginState(payload: LoginStatePayload): string {
-    return Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const { state_mac: _ignored, ...unsigned } = payload;
+    const canonical = JSON.stringify(unsigned);
+    const stateMac = createHmac('sha256', this.loginStateSecret())
+      .update(canonical)
+      .digest('base64url');
+    return Buffer.from(JSON.stringify({ ...unsigned, state_mac: stateMac })).toString('base64url');
   }
 
   private decodeLoginState(state: string | undefined): LoginStatePayload | null {
@@ -1310,13 +1508,59 @@ export class AuthController {
         Buffer.from(state, 'base64url').toString('utf-8'),
       ) as LoginStatePayload;
       if (!parsed || typeof parsed !== 'object') return null;
-      return parsed;
+      const { state_mac: stateMac, ...unsigned } = parsed;
+      if (typeof stateMac !== 'string') return null;
+      const expected = createHmac('sha256', this.loginStateSecret())
+        .update(JSON.stringify(unsigned))
+        .digest('base64url');
+      const actualBuffer = Buffer.from(stateMac);
+      const expectedBuffer = Buffer.from(expected);
+      if (
+        actualBuffer.length !== expectedBuffer.length ||
+        !timingSafeEqual(actualBuffer, expectedBuffer)
+      ) {
+        this.logger.warn('OAuth state integrity check failed');
+        return null;
+      }
+      return unsigned;
     } catch {
       return null;
     }
   }
 
-  private defaultWebReturnTo(request: Request): string {
+  private loginStateSecret(): string {
+    return this.configService.get('WORKOS_COOKIE_PASSWORD');
+  }
+
+  private oauthTransactionCookieName(): string {
+    return this.configService.isProduction
+      ? OAUTH_TRANSACTION_HOST_COOKIE
+      : OAUTH_TRANSACTION_COOKIE;
+  }
+
+  private async establishCaptureProvenance(
+    accessToken: string,
+    surface: 'WEB' | 'DESKTOP',
+    installationIdSha256?: string,
+  ): Promise<boolean> {
+    if (!this.captureProvenance) return false;
+    try {
+      await this.captureProvenance.establishFromVerifiedCallback({
+        accessToken,
+        surface,
+        installationIdSha256,
+      });
+      this.logger.log(`Capture session provenance established for ${surface}`);
+      return true;
+    } catch {
+      // Authentication remains backward compatible, but downstream receives
+      // LEGACY and therefore cannot authorize bot capture for this session.
+      this.logger.warn(`Capture session provenance unavailable for ${surface}; using LEGACY`);
+      return false;
+    }
+  }
+
+  private defaultWebReturnTo(_request: Request): string {
     const landingUrl = this.configService.get('LANDING_URL') ?? 'https://collabute.ai';
     try {
       return new URL('/app', landingUrl).toString();

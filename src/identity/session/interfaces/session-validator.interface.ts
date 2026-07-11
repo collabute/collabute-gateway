@@ -1,8 +1,9 @@
-import type { SessionUser, RequestUser } from '../types';
+import type { SessionUser, RequestUser, VerifiedSessionMetadata } from '../types';
 
 export interface ISessionValidator {
   validateSession(sealedSession: string | undefined): Promise<SessionUser | null>;
   getVerifiedSessionId(token: string | undefined): Promise<string | null>;
+  getVerifiedSessionMetadata(token: string | undefined): Promise<VerifiedSessionMetadata | null>;
 }
 
 export interface ISessionEnricher {

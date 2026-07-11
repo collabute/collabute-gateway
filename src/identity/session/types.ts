@@ -12,6 +12,24 @@ export interface SessionUser {
   name: string | null;
   image: string | null;
   organizationId?: string;
+  verifiedSession?: VerifiedSessionMetadata;
+}
+
+export interface VerifiedSessionMetadata {
+  sid: string;
+  userId: string;
+  organizationId?: string;
+  issuedAt: Date;
+  expiresAt: Date;
+}
+
+export interface CaptureSessionContext {
+  surface: 'WEB' | 'DESKTOP' | 'LEGACY';
+  clientSessionId: string | null;
+  installationIdSha256: string | null;
+  membershipId: string | null;
+  version: number | null;
+  expiresAt: Date | null;
 }
 
 export interface RequestUser {
@@ -35,6 +53,8 @@ export interface RequestUser {
     activeOrganizationId: string | null;
   };
   activeOrganizationId: string | null;
+  verifiedSessionExpiresAt?: Date;
+  captureSession?: CaptureSessionContext;
   organizationName?: string | null;
   membership: {
     id: string;

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
 import {
   ROUTE_REGISTRY,
@@ -17,6 +18,7 @@ import type { ProxyContext } from '../types';
 import {
   INTERNAL_CONTEXT_HEADER,
   INTERNAL_CONTEXT_TTL_MS,
+  buildCaptureContextBinding,
   signInternalContext,
 } from '../internal-context';
 
@@ -116,7 +118,10 @@ export class HttpProxyService implements IBackendProxy {
       'X-Request-ID': requestId,
     };
 
-    const internalContextHeader = this.buildSignedInternalContextHeader(context);
+    const internalContextHeader = this.buildSignedInternalContextHeader(
+      context,
+      routeMatch.service,
+    );
     if (internalContextHeader) {
       headers[INTERNAL_CONTEXT_HEADER] = internalContextHeader;
     }
@@ -547,6 +552,15 @@ export class HttpProxyService implements IBackendProxy {
       'x-user-permissions',
       'x-internal-key',
       'x-internal-service-key',
+      'x-capture-surface',
+      'x-capture-client-session-id',
+      'x-capture-installation-id',
+      'x-capture-installation-id-sha256',
+      'x-capture-provenance-version',
+      'x-capture-provenance-expires-at',
+      'x-capture-binding',
+      'x-collabute-internal-context-v2',
+      'x-collabute-capture-context',
       INTERNAL_CONTEXT_HEADER,
     ];
     return !skipHeaders.includes(lowerName);
@@ -963,15 +977,45 @@ export class HttpProxyService implements IBackendProxy {
     return headers;
   }
 
-  private buildSignedInternalContextHeader(context: ProxyContext): string | null {
+  private buildSignedInternalContextHeader(
+    context: ProxyContext,
+    audience = 'gateway-internal',
+  ): string | null {
     const secret = this.configService.get('INTERNAL_SERVICE_KEY');
     if (!secret || !context.userId || !context.organizationId) {
       return null;
     }
 
     const now = Date.now();
+    const expiryCandidates = [
+      now + INTERNAL_CONTEXT_TTL_MS,
+      context.verifiedSessionExpiresAt,
+      context.captureProvenanceExpiresAt,
+    ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+    const expiresAt = Math.min(...expiryCandidates);
+    const normalizedPath = (context.request.path.replace(/^\/api/, '') || '/').replace(
+      /\/{2,}/g,
+      '/',
+    );
+    const captureBinding =
+      context.captureClientSessionId &&
+      context.captureMembershipId &&
+      context.captureProvenanceVersion !== undefined
+        ? buildCaptureContextBinding({
+            userId: context.userId,
+            organizationId: context.organizationId,
+            membershipId: context.captureMembershipId,
+            clientSessionId: context.captureClientSessionId,
+            version: context.captureProvenanceVersion,
+          })
+        : undefined;
     return signInternalContext(
       {
+        version: 2,
+        audience,
+        method: context.request.method.toUpperCase(),
+        path: normalizedPath,
+        jti: randomUUID(),
         userId: context.userId,
         organizationId: context.organizationId,
         userEmail: context.userEmail,
@@ -979,9 +1023,16 @@ export class HttpProxyService implements IBackendProxy {
         organizationName: context.organizationName,
         userRole: context.userRole,
         userPermissions: context.userPermissions,
+        captureSurface: context.captureSurface ?? 'LEGACY',
+        captureClientSessionId: context.captureClientSessionId,
+        captureInstallationIdSha256: context.captureInstallationIdSha256,
+        captureMembershipId: context.captureMembershipId,
+        captureProvenanceVersion: context.captureProvenanceVersion,
+        captureProvenanceExpiresAt: context.captureProvenanceExpiresAt,
+        captureBinding,
         requestId: context.requestId,
         iat: now,
-        exp: now + INTERNAL_CONTEXT_TTL_MS,
+        exp: expiresAt,
       },
       secret,
     );

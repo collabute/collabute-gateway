@@ -120,6 +120,8 @@ describe('HttpProxyService', () => {
       const requestHeaders: Record<string, string> = {
         'content-type': 'application/json',
         'x-collabute-internal-context': 'forged.unsigned',
+        'x-capture-surface': 'DESKTOP',
+        'x-capture-installation-id': 'raw-secret-installation-id',
       };
       if (idempotencyKey) requestHeaders['idempotency-key'] = idempotencyKey;
       const request = {
@@ -149,6 +151,12 @@ describe('HttpProxyService', () => {
         userName: 'Capture User',
         userRole: 'owner',
         userPermissions: 'meeting:write',
+        captureSurface: 'WEB',
+        captureClientSessionId: 'capture-client-session-1',
+        captureMembershipId: 'member-1',
+        captureProvenanceVersion: 2,
+        captureProvenanceExpiresAt: now + 300_000,
+        verifiedSessionExpiresAt: now + 30_000,
       });
 
       expect(mockRouteRegistry.getRouteMatch).toHaveBeenCalledWith(path);
@@ -174,12 +182,26 @@ describe('HttpProxyService', () => {
         Buffer.from(signedContext.split('.')[0], 'base64url').toString('utf8'),
       ) as Parameters<typeof signInternalContext>[0];
       expect(payload).toMatchObject({
+        version: 2,
+        audience: 'meeting',
+        method,
+        path: path.replace(/^\/api/, ''),
         userId: 'user-1',
         organizationId: 'org-1',
         requestId: 'req-capture-1',
         iat: now,
-        exp: now + 60_000,
+        exp: now + 30_000,
+        captureSurface: 'WEB',
+        captureClientSessionId: 'capture-client-session-1',
+        captureMembershipId: 'member-1',
+        captureProvenanceVersion: 2,
+        captureProvenanceExpiresAt: now + 300_000,
       });
+      expect(payload.jti).toEqual(expect.any(String));
+      expect(payload.captureBinding).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(payload)).not.toContain('raw-secret-installation-id');
+      expect(headers).not.toHaveProperty('x-capture-surface');
+      expect(headers).not.toHaveProperty('x-capture-installation-id');
       expect(signedContext).toBe(signInternalContext(payload, 'test-internal-secret'));
       expect(response.status).toHaveBeenCalledWith(202);
     },
