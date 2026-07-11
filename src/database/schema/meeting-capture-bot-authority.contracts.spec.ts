@@ -2,11 +2,17 @@ import { readFileSync } from 'node:fs';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   assertCaptureBotAuthorityCommandFence,
+  assertCaptureBotAttemptLineage,
+  assertCaptureBotExecutionCommandFence,
   hashCaptureBotAuthorityLeaseToken,
   sealCaptureBotAuthority,
   unsealCaptureBotAuthority,
 } from './meeting-capture-bot-authority.contracts';
-import { meetingCaptureBotAuthorities, meetingCaptureCommands } from './meeting-capture';
+import {
+  meetingCaptureAttempts,
+  meetingCaptureBotAuthorities,
+  meetingCaptureCommands,
+} from './meeting-capture';
 import { meetingCaptureBotAuthorityStatusEnum } from './enums';
 
 const binding = {
@@ -34,6 +40,7 @@ describe('meeting capture bot authority contracts', () => {
     expect(meetingCaptureBotAuthorityStatusEnum.enumValues).toEqual(['ISSUED', 'REVOKED']);
     const authority = getTableConfig(meetingCaptureBotAuthorities);
     const commands = getTableConfig(meetingCaptureCommands);
+    const attempts = getTableConfig(meetingCaptureAttempts);
     expect(authority.columns.map((column) => column.name)).toEqual(
       expect.arrayContaining([
         'organization_id',
@@ -53,6 +60,19 @@ describe('meeting capture bot authority contracts', () => {
     });
     expect(commands.foreignKeys.map((key) => key.getName())).toContain(
       'capture_commands_bot_authority_fence_tenant_fk',
+    );
+    expect(attempts.columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining([
+        'bot_authority_id',
+        'bot_occurrence_id',
+        'bot_ownership_generation',
+      ]),
+    );
+    expect(attempts.foreignKeys.map((key) => key.getName())).toEqual(
+      expect.arrayContaining([
+        'capture_attempts_session_bot_occurrence_tenant_fk',
+        'capture_attempts_bot_authority_fence_tenant_fk',
+      ]),
     );
     expect(authority.foreignKeys.map((key) => key.getName())).toEqual(
       expect.arrayContaining([
@@ -195,5 +215,76 @@ describe('meeting capture bot authority contracts', () => {
         targetKind: 'SESSION',
       }),
     ).toThrow('Capture bot authority command fence is invalid');
+  });
+
+  it('permits only a system session dispatch as executable BOT work', () => {
+    expect(() =>
+      assertCaptureBotExecutionCommandFence({
+        botAuthorityId: 'authority_1',
+        occurrenceId: 'occurrence_1',
+        expectedOwnershipGeneration: 3,
+        actorKind: 'SYSTEM',
+        targetKind: 'SESSION',
+        type: 'REJOIN',
+        botExecutionKind: 'BOT_EXECUTION',
+        sessionId: 'session_1',
+        calendarEventId: null,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertCaptureBotExecutionCommandFence({
+        botAuthorityId: 'authority_1',
+        occurrenceId: 'occurrence_1',
+        expectedOwnershipGeneration: 3,
+        actorKind: 'SYSTEM',
+        targetKind: 'MANUAL',
+        type: 'REJOIN',
+        botExecutionKind: 'BOT_EXECUTION',
+        sessionId: 'session_1',
+        calendarEventId: null,
+      }),
+    ).toThrow('Capture bot execution command fence is invalid');
+  });
+
+  it('requires the attempt BOT lineage to match the session occurrence exactly', () => {
+    expect(() =>
+      assertCaptureBotAttemptLineage({
+        organizationId: 'org_1',
+        sessionId: 'session_1',
+        sessionOccurrenceId: 'occurrence_1',
+        botAuthorityId: 'authority_1',
+        botOccurrenceId: 'occurrence_1',
+        botOwnershipGeneration: 3,
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertCaptureBotAttemptLineage({
+        organizationId: 'org_1',
+        sessionId: 'session_1',
+        sessionOccurrenceId: 'occurrence_1',
+        botAuthorityId: 'authority_1',
+        botOccurrenceId: 'other_occurrence',
+        botOwnershipGeneration: 3,
+      }),
+    ).toThrow('Capture bot attempt lineage is invalid');
+  });
+
+  it('enforces authority state and immutable BOT lineage in the forward migration', () => {
+    const migration = readFileSync('drizzle/0081_blue_energizer.sql', 'utf8');
+    expect(migration).toContain('"bot_execution_kind" text');
+    expect(migration).toContain('capture_commands_bot_execution_shape_check');
+    expect(migration).toContain('capture_bot_execution_command_enforce_fence_trigger');
+    expect(migration).toContain('ownership then authority everywhere');
+    expect(migration).toContain('FOR UPDATE;');
+    expect(migration).not.toContain('FOR UPDATE OF a, o');
+    expect(migration).toContain('capture_attempts_bot_authority_fence_tenant_fk');
+    expect(migration).toContain('capture_bot_attempt_enforce_lineage_trigger');
+    expect(migration).toContain('capture bot attempt authority lineage is immutable');
+    expect(migration).toContain('capture_attempts_provider_metadata_secret_check');
+    expect(migration).toContain('ELSE\n      NULL;');
+    expect(migration).toContain("NEW.status = 'PROCESSING'");
+    expect(migration).toContain("OLD.status <> 'PROCESSING' OR NEW.lease_generation > OLD.lease_generation");
+    expect(migration).toContain('Terminal/reconciliation writes retain their immutable lineage');
+    expect(migration).toContain('Later provider terminal and');
   });
 });

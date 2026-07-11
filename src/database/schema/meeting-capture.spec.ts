@@ -146,6 +146,7 @@ describe('meeting capture schema contracts', () => {
         'capture_commands_idempotency_key_check',
         'capture_commands_actor_check',
         'capture_commands_cancel_actor_check',
+        'capture_commands_bot_execution_shape_check',
       ]),
     );
     expect(commands.columns.map((column) => column.name)).toEqual(
@@ -153,6 +154,7 @@ describe('meeting capture schema contracts', () => {
         'actor_kind',
         'actor_user_id_snapshot',
         'actor_membership_id_snapshot',
+        'bot_execution_kind',
       ]),
     );
     expect(commands.foreignKeys.map((key) => key.getName()).join(' ')).not.toContain('actor');
@@ -217,6 +219,18 @@ describe('meeting capture schema contracts', () => {
 
     expect(attempts.foreignKeys.map((key) => key.getName())).toContain(
       'capture_attempts_session_tenant_fk',
+    );
+    expect(attempts.foreignKeys.map((key) => key.getName())).toEqual(
+      expect.arrayContaining([
+        'capture_attempts_session_bot_occurrence_tenant_fk',
+        'capture_attempts_bot_authority_fence_tenant_fk',
+      ]),
+    );
+    expect(attempts.checks.map((constraint) => constraint.name)).toEqual(
+      expect.arrayContaining([
+        'capture_attempts_bot_authority_binding_check',
+        'capture_attempts_provider_metadata_secret_check',
+      ]),
     );
     expect(webhooks.foreignKeys.map((key) => key.getName())).toEqual(
       expect.arrayContaining([

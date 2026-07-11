@@ -221,6 +221,14 @@ export interface CaptureBotAuthorityCommandFence {
   targetKind: 'MANUAL' | 'CALENDAR' | 'SESSION' | 'GLOBAL';
 }
 
+export interface CaptureBotExecutionCommandFence extends CaptureBotAuthorityCommandFence {
+  /** Existing outbox lifecycle type; bot_execution_kind gives it its explicit shape. */
+  type: 'REJOIN';
+  botExecutionKind: 'BOT_EXECUTION';
+  sessionId: string | null;
+  calendarEventId: string | null;
+}
+
 /**
  * A BOT command carries only an opaque authority ID. Its tenant, occurrence,
  * and generation are enforced again by the composite database FK.
@@ -239,5 +247,60 @@ export function assertCaptureBotAuthorityCommandFence(
     fence.targetKind === 'GLOBAL'
   ) {
     throw new Error('Capture bot authority command fence is invalid');
+  }
+}
+
+/**
+ * This is deliberately narrower than the generic authority fence: the only
+ * executable BOT command is a server-issued, session-targeted dispatch.
+ * Manual web intent remains PLAN:MANUAL and cannot be upgraded into execution.
+ */
+export function assertCaptureBotExecutionCommandFence(
+  fence: CaptureBotExecutionCommandFence,
+): void {
+  assertCaptureBotAuthorityCommandFence(fence);
+  if (
+    fence.type !== 'REJOIN' ||
+    fence.botExecutionKind !== 'BOT_EXECUTION' ||
+    fence.actorKind !== 'SYSTEM' ||
+    fence.targetKind !== 'SESSION' ||
+    !fence.sessionId ||
+    !ID_PATTERN.test(fence.sessionId) ||
+    fence.calendarEventId !== null
+  ) {
+    throw new Error('Capture bot execution command fence is invalid');
+  }
+}
+
+export interface CaptureBotAttemptLineage {
+  organizationId: string;
+  sessionId: string;
+  sessionOccurrenceId: string | null;
+  botAuthorityId: string | null;
+  botOccurrenceId: string | null;
+  botOwnershipGeneration: number | null;
+}
+
+/** Mirrors the durable composite FKs before a worker accepts an attempt. */
+export function assertCaptureBotAttemptLineage(lineage: CaptureBotAttemptLineage): void {
+  if (!ID_PATTERN.test(lineage.organizationId) || !ID_PATTERN.test(lineage.sessionId)) {
+    throw new Error('Capture bot attempt lineage is invalid');
+  }
+  const localOrLegacy =
+    lineage.botAuthorityId === null &&
+    lineage.botOccurrenceId === null &&
+    lineage.botOwnershipGeneration === null;
+  if (localOrLegacy) return;
+  if (
+    !lineage.botAuthorityId ||
+    !lineage.botOccurrenceId ||
+    !lineage.sessionOccurrenceId ||
+    !ID_PATTERN.test(lineage.botAuthorityId) ||
+    !ID_PATTERN.test(lineage.botOccurrenceId) ||
+    lineage.botOccurrenceId !== lineage.sessionOccurrenceId ||
+    !Number.isSafeInteger(lineage.botOwnershipGeneration) ||
+    Number(lineage.botOwnershipGeneration) <= 0
+  ) {
+    throw new Error('Capture bot attempt lineage is invalid');
   }
 }
