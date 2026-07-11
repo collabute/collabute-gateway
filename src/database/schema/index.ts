@@ -53,6 +53,7 @@ export * from './proactive-decks';
 export * from './meeting-detected-actions';
 export * from './capture-mode';
 export * from './meeting-capture';
+export * from './meeting-capture-bot-authority.contracts';
 export * from './meeting-capture-attribution';
 export * from './meeting-capture-attribution.contracts';
 export * from './email-log';

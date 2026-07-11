@@ -212,9 +212,30 @@ function assertPlainJson(value: unknown, path = 'payload'): void {
   );
 }
 
+const CAPTURE_PAYLOAD_SECRET_KEY =
+  /(?:lease[_-]?token|ownership[_-]?token|capability|authorization|bearer|api[_-]?key|secret|password)/i;
+
+/** Commands are durable/outbox-visible; credentials belong only in the encrypted authority table. */
+export function assertCaptureCommandPayloadHasNoSecrets(value: unknown, path = 'payload'): void {
+  if (value === null || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) =>
+      assertCaptureCommandPayloadHasNoSecrets(entry, `${path}[${index}]`),
+    );
+    return;
+  }
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (CAPTURE_PAYLOAD_SECRET_KEY.test(key)) {
+      throw new Error(`${path} cannot contain capture credentials`);
+    }
+    assertCaptureCommandPayloadHasNoSecrets(entry, `${path}.${key}`);
+  }
+}
+
 export function assertCaptureCommandTarget(input: CaptureCommandFingerprintInput): void {
   const { type, target, payload } = input;
   assertPlainJson(payload);
+  assertCaptureCommandPayloadHasNoSecrets(payload);
   if (input.payloadVersion !== 1) throw new Error('Unsupported capture command payload version');
   const sessionOnly = ['RETRY', 'REJOIN', 'DELETE_VENDOR_MEDIA'].includes(type);
   const validTarget =

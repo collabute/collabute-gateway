@@ -18,6 +18,7 @@ import {
   meetingCaptureArtifactStatusEnum,
   meetingCaptureArtifactTypeEnum,
   meetingCaptureAttemptStatusEnum,
+  meetingCaptureBotAuthorityStatusEnum,
   meetingCaptureCommandStatusEnum,
   meetingCaptureCommandActorKindEnum,
   meetingCaptureCommandTargetKindEnum,
@@ -326,6 +327,94 @@ export const meetingCaptureSessions = pgTable(
   }),
 );
 
+/**
+ * An encrypted, server-only capability for one BOT ownership generation.
+ *
+ * This intentionally stores no plaintext ownership lease. Workers must unwrap
+ * the capability with a configured keyring and then re-read the ownership row
+ * with the same tenant and generation before they may heartbeat, activate, or
+ * release the provider session.
+ */
+export const meetingCaptureBotAuthorities = pgTable(
+  'meeting_capture_bot_authorities',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    organizationId: text('organization_id').notNull(),
+    occurrenceId: text('occurrence_id').notNull(),
+    ownershipId: text('ownership_id').notNull(),
+    generation: integer('generation').notNull(),
+    encryptedCapability: text('encrypted_capability').notNull(),
+    encryptionKeyId: text('encryption_key_id').notNull(),
+    capabilitySha256: text('capability_sha256').notNull(),
+    status: meetingCaptureBotAuthorityStatusEnum('status').notNull().default('ISSUED'),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    tenantIdentityUnique: unique('capture_bot_authorities_id_org_unique').on(
+      table.id,
+      table.organizationId,
+    ),
+    commandFenceIdentityUnique: unique('capture_bot_authorities_command_fence_unique').on(
+      table.id,
+      table.organizationId,
+      table.occurrenceId,
+      table.generation,
+    ),
+    ownershipGenerationUidx: uniqueIndex('capture_bot_authorities_ownership_generation_uidx').on(
+      table.organizationId,
+      table.ownershipId,
+      table.generation,
+    ),
+    resumableIdx: index('capture_bot_authorities_resumable_idx')
+      .on(table.organizationId, table.occurrenceId, table.generation, table.expiresAt)
+      .where(sql`${table.status} = 'ISSUED'`),
+    occurrenceTenantFk: foreignKey({
+      columns: [table.occurrenceId, table.organizationId],
+      foreignColumns: [meetingCaptureOccurrences.id, meetingCaptureOccurrences.organizationId],
+      name: 'capture_bot_authorities_occurrence_tenant_fk',
+    }).onDelete('restrict'),
+    organizationTenantFk: foreignKey({
+      columns: [table.organizationId],
+      foreignColumns: [organizations.id],
+      name: 'capture_bot_authorities_org_fk',
+    }).onDelete('cascade'),
+    ownershipTenantFk: foreignKey({
+      columns: [table.ownershipId, table.organizationId],
+      foreignColumns: [meetingCaptureOwnerships.id, meetingCaptureOwnerships.organizationId],
+      name: 'capture_bot_authorities_ownership_tenant_fk',
+    }).onDelete('restrict'),
+    generationCheck: check(
+      'capture_bot_authorities_generation_check',
+      sql`${table.generation} > 0`,
+    ),
+    keyIdCheck: check(
+      'capture_bot_authorities_key_id_check',
+      sql`${table.encryptionKeyId} = btrim(${table.encryptionKeyId}) and ${table.encryptionKeyId} ~ '^[A-Za-z0-9_-]{1,128}$'`,
+    ),
+    capabilityCiphertextCheck: check(
+      'capture_bot_authorities_ciphertext_check',
+      sql`${table.encryptedCapability} ~ '^v1:[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{16,64}:[A-Za-z0-9_-]{16,64}:[A-Za-z0-9_-]+$' and length(${table.encryptedCapability}) <= 20000`,
+    ),
+    capabilityHashCheck: check(
+      'capture_bot_authorities_capability_hash_check',
+      sql`${table.capabilitySha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    lifecycleCheck: check(
+      'capture_bot_authorities_lifecycle_check',
+      sql`(${table.status} = 'ISSUED' and ${table.revokedAt} is null) or (${table.status} = 'REVOKED' and ${table.revokedAt} is not null)`,
+    ),
+    timestampOrderCheck: check(
+      'capture_bot_authorities_timestamp_order_check',
+      sql`${table.expiresAt} > ${table.issuedAt} and (${table.lastUsedAt} is null or ${table.lastUsedAt} >= ${table.issuedAt}) and (${table.revokedAt} is null or ${table.revokedAt} >= ${table.issuedAt})`,
+    ),
+  }),
+);
+
 /** Durable gateway-owned outbox consumed by meeting-service workers. */
 export const meetingCaptureCommands = pgTable(
   'meeting_capture_commands',
@@ -338,6 +427,7 @@ export const meetingCaptureCommands = pgTable(
     calendarEventId: text('calendar_event_id'),
     occurrenceId: text('occurrence_id'),
     expectedOwnershipGeneration: integer('expected_ownership_generation'),
+    botAuthorityId: text('bot_authority_id'),
     actorKind: meetingCaptureCommandActorKindEnum('actor_kind').notNull(),
     actorMembershipIdSnapshot: text('actor_membership_id_snapshot'),
     actorUserIdSnapshot: text('actor_user_id_snapshot'),
@@ -402,6 +492,21 @@ export const meetingCaptureCommands = pgTable(
       foreignColumns: [meetingCaptureOccurrences.id, meetingCaptureOccurrences.organizationId],
       name: 'capture_commands_occurrence_tenant_fk',
     }).onDelete('restrict'),
+    botAuthorityFenceTenantFk: foreignKey({
+      columns: [
+        table.botAuthorityId,
+        table.organizationId,
+        table.occurrenceId,
+        table.expectedOwnershipGeneration,
+      ],
+      foreignColumns: [
+        meetingCaptureBotAuthorities.id,
+        meetingCaptureBotAuthorities.organizationId,
+        meetingCaptureBotAuthorities.occurrenceId,
+        meetingCaptureBotAuthorities.generation,
+      ],
+      name: 'capture_commands_bot_authority_fence_tenant_fk',
+    }).onDelete('restrict'),
     calendarOccurrenceTenantFk: foreignKey({
       columns: [table.calendarEventId, table.organizationId, table.occurrenceId],
       foreignColumns: [
@@ -414,6 +519,10 @@ export const meetingCaptureCommands = pgTable(
     ownershipFenceCheck: check(
       'capture_commands_ownership_fence_check',
       sql`(${table.occurrenceId} is null and ${table.expectedOwnershipGeneration} is null) or (${table.occurrenceId} is not null and ${table.expectedOwnershipGeneration} is not null and ${table.expectedOwnershipGeneration} >= 0 and (${table.type} = 'PLAN' or ${table.expectedOwnershipGeneration} > 0) and ${table.targetKind} <> 'GLOBAL')`,
+    ),
+    botAuthorityFenceCheck: check(
+      'capture_commands_bot_authority_fence_check',
+      sql`${table.botAuthorityId} is null or (${table.occurrenceId} is not null and ${table.expectedOwnershipGeneration} > 0 and ${table.actorKind} = 'SYSTEM' and ${table.targetKind} <> 'GLOBAL')`,
     ),
     targetCheck: check(
       'capture_commands_target_check',
@@ -442,6 +551,10 @@ export const meetingCaptureCommands = pgTable(
     payloadObjectCheck: check(
       'capture_commands_payload_object_check',
       sql`jsonb_typeof(${table.requestPayload}) = 'object'`,
+    ),
+    payloadSecretCheck: check(
+      'capture_commands_payload_secret_check',
+      sql`not public.capture_command_payload_contains_secret_key(${table.requestPayload})`,
     ),
     attemptCheck: check(
       'capture_commands_attempt_check',
@@ -1113,6 +1226,7 @@ export type MeetingCaptureConsentReceipt = typeof meetingCaptureConsentReceipts.
 export type MeetingCaptureSession = typeof meetingCaptureSessions.$inferSelect;
 export type MeetingCaptureCommand = typeof meetingCaptureCommands.$inferSelect;
 export type MeetingCaptureOwnership = typeof meetingCaptureOwnerships.$inferSelect;
+export type MeetingCaptureBotAuthority = typeof meetingCaptureBotAuthorities.$inferSelect;
 export type MeetingCaptureOwnershipEvent = typeof meetingCaptureOwnershipEvents.$inferSelect;
 export type MeetingCaptureAttempt = typeof meetingCaptureAttempts.$inferSelect;
 export type MeetingCaptureWebhookEvent = typeof meetingCaptureWebhookEvents.$inferSelect;

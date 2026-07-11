@@ -1,5 +1,6 @@
 import {
   assertCaptureCommandLease,
+  assertCaptureCommandPayloadHasNoSecrets,
   assertCaptureCommandTarget,
   assertCaptureMembership,
   captureCommandFingerprint,
@@ -34,6 +35,17 @@ const consentSnapshot = {
 };
 
 describe('meeting capture persistence contracts', () => {
+  it('rejects secrets from durable command payloads', () => {
+    expect(() =>
+      assertCaptureCommandPayloadHasNoSecrets({ nested: { leaseToken: 'must-not-persist' } }),
+    ).toThrow('payload.nested cannot contain capture credentials');
+    expect(() =>
+      assertCaptureCommandPayloadHasNoSecrets({
+        meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      }),
+    ).not.toThrow();
+  });
+
   it('rejects actors and creators outside the target organization', () => {
     expect(() =>
       assertCaptureMembership(

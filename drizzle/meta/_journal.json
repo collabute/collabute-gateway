@@ -575,6 +575,13 @@
       "when": 1783756554294,
       "tag": "0079_wooden_next_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1783758319887,
+      "tag": "0080_bent_doctor_doom",
+      "breakpoints": true
     }
   ]
 }
