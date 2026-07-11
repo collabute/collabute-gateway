@@ -428,6 +428,8 @@ export const meetingCaptureCommands = pgTable(
     occurrenceId: text('occurrence_id'),
     expectedOwnershipGeneration: integer('expected_ownership_generation'),
     botAuthorityId: text('bot_authority_id'),
+    /** Explicit server-only BOT execution shape; null for every other command. */
+    botExecutionKind: text('bot_execution_kind'),
     actorKind: meetingCaptureCommandActorKindEnum('actor_kind').notNull(),
     actorMembershipIdSnapshot: text('actor_membership_id_snapshot'),
     actorUserIdSnapshot: text('actor_user_id_snapshot'),
@@ -523,6 +525,10 @@ export const meetingCaptureCommands = pgTable(
     botAuthorityFenceCheck: check(
       'capture_commands_bot_authority_fence_check',
       sql`${table.botAuthorityId} is null or (${table.occurrenceId} is not null and ${table.expectedOwnershipGeneration} > 0 and ${table.actorKind} = 'SYSTEM' and ${table.targetKind} <> 'GLOBAL')`,
+    ),
+    botExecutionShapeCheck: check(
+      'capture_commands_bot_execution_shape_check',
+      sql`(${table.botExecutionKind} is null and ${table.botAuthorityId} is null) or (${table.botExecutionKind} = 'BOT_EXECUTION' and ${table.type} = 'REJOIN' and ${table.actorKind} = 'SYSTEM' and ${table.targetKind} = 'SESSION' and ${table.sessionId} is not null and ${table.calendarEventId} is null and ${table.botAuthorityId} is not null and ${table.occurrenceId} is not null and ${table.expectedOwnershipGeneration} > 0)`,
     ),
     targetCheck: check(
       'capture_commands_target_check',
@@ -767,6 +773,10 @@ export const meetingCaptureAttempts = pgTable(
     sessionId: text('session_id').notNull(),
     provider: text('provider').$type<CaptureProviderName>().notNull().default('recall'),
     providerAttemptId: text('provider_attempt_id'),
+    /** Immutable BOT authority lineage; null for local/legacy capture attempts. */
+    botAuthorityId: text('bot_authority_id'),
+    botOccurrenceId: text('bot_occurrence_id'),
+    botOwnershipGeneration: integer('bot_ownership_generation'),
     idempotencyKey: text('idempotency_key').notNull(),
     attemptNumber: integer('attempt_number').notNull(),
     status: meetingCaptureAttemptStatusEnum('status').notNull().default('CREATED'),
@@ -814,6 +824,30 @@ export const meetingCaptureAttempts = pgTable(
       foreignColumns: [meetingCaptureSessions.id, meetingCaptureSessions.organizationId],
       name: 'capture_attempts_session_tenant_fk',
     }).onDelete('cascade'),
+    sessionBotOccurrenceTenantFk: foreignKey({
+      columns: [table.sessionId, table.organizationId, table.botOccurrenceId],
+      foreignColumns: [
+        meetingCaptureSessions.id,
+        meetingCaptureSessions.organizationId,
+        meetingCaptureSessions.occurrenceId,
+      ],
+      name: 'capture_attempts_session_bot_occurrence_tenant_fk',
+    }).onDelete('cascade'),
+    botAuthorityFenceTenantFk: foreignKey({
+      columns: [
+        table.botAuthorityId,
+        table.organizationId,
+        table.botOccurrenceId,
+        table.botOwnershipGeneration,
+      ],
+      foreignColumns: [
+        meetingCaptureBotAuthorities.id,
+        meetingCaptureBotAuthorities.organizationId,
+        meetingCaptureBotAuthorities.occurrenceId,
+        meetingCaptureBotAuthorities.generation,
+      ],
+      name: 'capture_attempts_bot_authority_fence_tenant_fk',
+    }).onDelete('restrict'),
     providerCheck: check(
       'capture_attempts_provider_check',
       sql`length(trim(${table.provider})) > 0`,
@@ -822,6 +856,14 @@ export const meetingCaptureAttempts = pgTable(
     rawStatusCheck: check(
       'capture_attempts_raw_status_check',
       sql`length(trim(${table.rawStatusCode})) > 0`,
+    ),
+    botAuthorityBindingCheck: check(
+      'capture_attempts_bot_authority_binding_check',
+      sql`(${table.botAuthorityId} is null and ${table.botOccurrenceId} is null and ${table.botOwnershipGeneration} is null) or (${table.botAuthorityId} is not null and ${table.botOccurrenceId} is not null and ${table.botOwnershipGeneration} > 0 and ${table.provider} = 'recall')`,
+    ),
+    providerMetadataSecretCheck: check(
+      'capture_attempts_provider_metadata_secret_check',
+      sql`${table.providerMetadata} is null or not public.capture_command_payload_contains_secret_key(${table.providerMetadata})`,
     ),
   }),
 );

@@ -582,6 +582,13 @@
       "when": 1783758319887,
       "tag": "0080_bent_doctor_doom",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1783759139927,
+      "tag": "0081_blue_energizer",
+      "breakpoints": true
     }
   ]
 }

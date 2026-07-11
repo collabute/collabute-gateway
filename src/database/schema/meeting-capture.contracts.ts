@@ -17,7 +17,8 @@ export type CaptureCommandReservationOrigin =
   | 'WEB_USER'
   | 'CALENDAR_AUTOMATION'
   | 'SYSTEM_RECONCILER'
-  | 'VENDOR_RETENTION';
+  | 'VENDOR_RETENTION'
+  | 'BOT_EXECUTION';
 
 export function deriveCaptureCommandActorKind(
   origin: CaptureCommandReservationOrigin,
@@ -37,7 +38,8 @@ export function deriveCaptureCommandActorKind(
         (type === 'CANCEL' && targetKind === 'CALENDAR') ||
         (type === 'RECONCILE' && targetKind === 'CALENDAR'))) ||
     (origin === 'SYSTEM_RECONCILER' && type === 'RECONCILE') ||
-    (origin === 'VENDOR_RETENTION' && type === 'DELETE_VENDOR_MEDIA' && targetKind === 'SESSION')
+    (origin === 'VENDOR_RETENTION' && type === 'DELETE_VENDOR_MEDIA' && targetKind === 'SESSION') ||
+    (origin === 'BOT_EXECUTION' && type === 'REJOIN' && targetKind === 'SESSION')
   ) {
     return 'SYSTEM';
   }
