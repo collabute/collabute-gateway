@@ -37,6 +37,7 @@ import {
 } from '@/identity/session/interfaces/session-validator.interface';
 import type { RequestUser } from '@/identity/session/types';
 import { CaptureSessionProvenanceService } from '@/identity/session/services/capture-session-provenance.service';
+import { SessionResolverService } from '@/identity/session/services/session-resolver.service';
 import { pickPreferredMembership } from '@/identity/session/services/session-enricher.service';
 import {
   OAUTH_TRANSACTION_COOKIE,
@@ -144,6 +145,7 @@ export class AuthController {
     @Inject(SESSION_VALIDATOR)
     private readonly sessionValidator: ISessionValidator,
     @Optional() private readonly captureProvenance?: CaptureSessionProvenanceService,
+    @Optional() private readonly sessionResolver?: SessionResolverService,
     @Optional() private readonly oauthTransactions?: OAuthTransactionService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
@@ -378,10 +380,12 @@ export class AuthController {
     }
 
     try {
+      const accessToken = authHeader.slice('Bearer '.length);
       await this.captureProvenance.establishFromVerifiedCallback({
-        accessToken: authHeader.slice('Bearer '.length),
+        accessToken,
         surface: 'WEB',
       });
+      this.sessionResolver?.invalidate(accessToken);
       return response.status(HttpStatus.NO_CONTENT).send();
     } catch {
       this.logger.warn('Capture provenance bootstrap rejected for a web session');

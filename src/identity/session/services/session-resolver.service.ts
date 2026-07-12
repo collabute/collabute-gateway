@@ -61,6 +61,17 @@ export class SessionResolverService {
     return promise;
   }
 
+  /**
+   * Trusted capture provenance is created immediately after a dashboard OAuth
+   * callback. Remove a legacy result for that exact token so the next request
+   * resolves the newly-persisted capture session instead of waiting for the
+   * normal cache TTL.
+   */
+  invalidate(token: string): void {
+    const key = createHash('sha256').update(token).digest('hex');
+    this.cache.delete(key);
+  }
+
   private async validateAndEnrich(key: string, token: string): Promise<RequestUser | null> {
     const sessionUser = await this.sessionValidator.validateSession(token);
     if (!sessionUser) return null;

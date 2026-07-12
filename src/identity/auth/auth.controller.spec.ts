@@ -289,9 +289,11 @@ describe('AuthController (desktop org assignment)', () => {
 
   it('establishes trusted WEB capture provenance from the dashboard callback bearer', async () => {
     const establishFromVerifiedCallback = jest.fn().mockResolvedValue(undefined);
+    const invalidate = jest.fn();
     (controller as unknown as { captureProvenance: unknown }).captureProvenance = {
       establishFromVerifiedCallback,
     };
+    (controller as unknown as { sessionResolver: unknown }).sessionResolver = { invalidate };
     const response = {
       status: jest.fn().mockReturnThis(),
       send: jest.fn(),
@@ -307,6 +309,7 @@ describe('AuthController (desktop org assignment)', () => {
       accessToken: 'fresh-workos-token',
       surface: 'WEB',
     });
+    expect(invalidate).toHaveBeenCalledWith('fresh-workos-token');
     expect(response.status).toHaveBeenCalledWith(204);
     expect(response.send).toHaveBeenCalledWith();
   });
