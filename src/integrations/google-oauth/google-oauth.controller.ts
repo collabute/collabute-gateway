@@ -37,6 +37,16 @@ function mobileOAuthRedirect(status: 'success' | 'error', error?: string): strin
   return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
 }
 
+function webOAuthRedirect(
+  frontendUrl: string,
+  status: 'success' | 'error',
+  error?: string,
+): string {
+  const params = new URLSearchParams({ provider: 'google', status });
+  if (error) params.set('error', error);
+  return `${frontendUrl.replace(/\/$/, '')}/app/integrations?${params.toString()}`;
+}
+
 @Controller('api/google-oauth')
 export class GoogleOAuthController {
   private readonly logger = new Logger(GoogleOAuthController.name);
@@ -73,48 +83,75 @@ export class GoogleOAuthController {
   }
 
   /**
-   * GET /api/google-oauth/oauth/url?returnTo=mobile
-   * Mobile-hosted OAuth URL. Callback is handled by the gateway, then redirected
-   * back to the iOS URL scheme so ASWebAuthenticationSession can close.
+   * GET /api/google-oauth/oauth/url?returnTo=mobile|web
+   * Hosted OAuth URL. Callback is handled by the gateway and returns only to a
+   * fixed native deep link or the configured web integrations page.
    */
   @Get('oauth/url')
-  async getMobileOAuthUrl(
-    @CurrentUser() user: RequestUser,
-    @Query('returnTo') returnTo?: string,
-  ) {
-    if (returnTo !== 'mobile') {
-      throw new HttpException('returnTo=mobile is required', HttpStatus.BAD_REQUEST);
+  async getHostedOAuthUrl(@CurrentUser() user: RequestUser, @Query('returnTo') returnTo?: string) {
+    if (returnTo !== 'mobile' && returnTo !== 'web') {
+      throw new HttpException(
+        'returnTo=mobile or returnTo=web is required',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
-    return this.googleOAuth.getMobileAuthUrl(user.id);
+    return this.googleOAuth.getHostedAuthUrl(
+      user.id,
+      returnTo,
+      user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
+    );
   }
 
   @Get('oauth/callback')
   @Public()
-  async handleMobileCallback(
+  async handleHostedCallback(
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
     @Query('error') error: string | undefined,
     @Res() res: Response,
   ): Promise<void> {
+    let returnTo: 'mobile' | 'web' = 'web';
+    if (state) {
+      try {
+        returnTo = this.googleOAuth.getHostedReturnTarget(state);
+      } catch {
+        res.redirect(this.hostedOAuthRedirect('web', 'error', 'expired_or_invalid_state'));
+        return;
+      }
+    }
+
     if (error) {
-      res.redirect(mobileOAuthRedirect('error', error));
+      res.redirect(this.hostedOAuthRedirect(returnTo, 'error', error));
       return;
     }
 
     if (!code || !state) {
-      res.redirect(mobileOAuthRedirect('error', 'missing_params'));
+      res.redirect(this.hostedOAuthRedirect(returnTo, 'error', 'missing_params'));
       return;
     }
 
     try {
-      await this.googleOAuth.handleMobileCallback(code, state);
-      res.redirect(mobileOAuthRedirect('success'));
+      const result = await this.googleOAuth.handleHostedCallback(code, state);
+      res.redirect(this.hostedOAuthRedirect(result.returnTo, 'success'));
     } catch (callbackError) {
-      this.logger.error('Mobile Google OAuth callback failed:', callbackError);
+      this.logger.error('Hosted Google OAuth callback failed:', callbackError);
       const message = callbackError instanceof Error ? callbackError.message : 'callback_failed';
-      res.redirect(mobileOAuthRedirect('error', message));
+      res.redirect(this.hostedOAuthRedirect(returnTo, 'error', message));
     }
+  }
+
+  private hostedOAuthRedirect(
+    returnTo: 'mobile' | 'web',
+    status: 'success' | 'error',
+    error?: string,
+  ): string {
+    if (returnTo === 'mobile') return mobileOAuthRedirect(status, error);
+    return webOAuthRedirect(
+      this.config.get('FRONTEND_URL') ?? 'http://localhost:3000',
+      status,
+      error,
+    );
   }
 
   /**

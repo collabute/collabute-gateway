@@ -161,4 +161,36 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
     );
     expect(updateWhere).toHaveBeenCalled();
   });
+
+  it('persists the selected PostHog project before returning status', async () => {
+    const configRow = {
+      posthogAccessToken: 'enc:token',
+      posthogAvailableProjects: [
+        {
+          id: 'project-2',
+          name: 'Production',
+          organizationId: 'posthog-org-1',
+          organizationName: 'Acme',
+        },
+      ],
+    };
+    jest.spyOn(service as never, 'getConfigOrThrow').mockResolvedValue(configRow as never);
+    const upsert = jest
+      .spyOn(service as never, 'upsertConfig')
+      .mockResolvedValue(undefined as never);
+    jest.spyOn(service, 'getStatus').mockResolvedValue({ connected: true } as never);
+
+    await service.selectProject('org-1', 'project-2');
+
+    expect(upsert).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({
+        posthogProjectId: 'project-2',
+        posthogProjectName: 'Production',
+        posthogOrganizationId: 'posthog-org-1',
+        posthogOrganizationName: 'Acme',
+        posthogLastValidationError: null,
+      }),
+    );
+  });
 });

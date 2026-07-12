@@ -15,6 +15,7 @@ describe('MicrosoftOAuthService', () => {
         if (key === 'MICROSOFT_CLIENT_SECRET') return 'client-secret';
         if (key === 'MICROSOFT_TENANT_ID') return 'common';
         if (key === 'APP_URL') return 'https://gateway.example';
+        if (key === 'FRONTEND_URL') return 'https://app.example/';
         return undefined;
       }),
     };
@@ -46,6 +47,27 @@ describe('MicrosoftOAuthService', () => {
     expect(
       service.hasRequiredScopes('Calendars.ReadWrite User.Read profile openid email', false),
     ).toBe(false);
+  });
+
+  it('stores a fixed hosted web return URI without changing the provider callback URI', async () => {
+    const { service, db } = buildService();
+    const values = jest.fn().mockResolvedValue(undefined);
+    db.insert.mockReturnValue({ values });
+
+    const { url } = await service.getWebAuthUrl('user-1', 'org-1');
+
+    expect(values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user-1',
+        organizationId: 'org-1',
+        returnTo: 'web',
+        returnUri: 'https://app.example/app/integrations',
+        redirectUri: 'https://gateway.example/api/microsoft-oauth/oauth/callback',
+      }),
+    );
+    expect(new URL(url).searchParams.get('redirect_uri')).toBe(
+      'https://gateway.example/api/microsoft-oauth/oauth/callback',
+    );
   });
 
   it('rejects OAuth callback accounts that cannot read calendars', async () => {
@@ -145,7 +167,9 @@ describe('MicrosoftOAuthService', () => {
             where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([{ id: 'row_1' }]) })),
           })),
         })),
-        update: jest.fn(() => ({ set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })) })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+        })),
       },
     };
     const configMock = { get: jest.fn(() => undefined) };

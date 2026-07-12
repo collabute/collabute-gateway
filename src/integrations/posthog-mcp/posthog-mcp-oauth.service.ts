@@ -302,6 +302,16 @@ export class PosthogMcpOAuthService {
       throw new BadRequestException('Select a project from your connected PostHog account');
     }
 
+    await this.upsertConfig(organizationId, {
+      ...config,
+      posthogProjectId: project.id,
+      posthogProjectName: project.name,
+      posthogOrganizationId: project.organizationId ?? config.posthogOrganizationId,
+      posthogOrganizationName: project.organizationName ?? config.posthogOrganizationName,
+      posthogAvailableProjects: projects,
+      posthogLastValidationError: null,
+    });
+
     return this.getStatus(organizationId);
   }
 

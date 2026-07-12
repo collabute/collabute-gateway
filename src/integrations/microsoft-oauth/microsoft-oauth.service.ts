@@ -44,7 +44,7 @@ interface MicrosoftUserInfo {
   displayName?: string | null;
 }
 
-type MicrosoftOAuthReturnTarget = 'desktop' | 'mobile';
+type MicrosoftOAuthReturnTarget = 'desktop' | 'mobile' | 'web';
 
 @Injectable()
 export class MicrosoftOAuthService {
@@ -53,6 +53,7 @@ export class MicrosoftOAuthService {
   private readonly clientSecret: string;
   private readonly tenantId: string;
   private readonly appUrl: string;
+  private readonly frontendUrl: string;
   private readonly scopes = ['offline_access', 'User.Read', 'Calendars.ReadWrite'] as const;
 
   constructor(
@@ -65,6 +66,7 @@ export class MicrosoftOAuthService {
     this.clientSecret = this.config.get('MICROSOFT_CLIENT_SECRET') ?? '';
     this.tenantId = this.config.get('MICROSOFT_TENANT_ID') ?? 'common';
     this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
+    this.frontendUrl = this.config.get('FRONTEND_URL') ?? 'http://localhost:3000';
   }
 
   getConfigurationError(): string | null {
@@ -107,6 +109,18 @@ export class MicrosoftOAuthService {
       organizationId,
       returnTo: 'mobile',
       returnUri: MOBILE_COMPLETION_URI,
+    });
+  }
+
+  async getWebAuthUrl(
+    userId: string,
+    organizationId?: string | null,
+  ): Promise<{ url: string; state: string }> {
+    return this.createAuthUrl({
+      userId,
+      organizationId,
+      returnTo: 'web',
+      returnUri: `${this.trimTrailingSlash(this.frontendUrl)}/app/integrations`,
     });
   }
 

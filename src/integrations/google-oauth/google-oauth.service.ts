@@ -21,10 +21,13 @@ interface GoogleUserInfo {
   picture?: string;
 }
 
-interface GoogleMobileOAuthState {
+type GoogleHostedOAuthReturnTarget = 'mobile' | 'web';
+
+interface GoogleHostedOAuthState {
   provider: 'google';
   userId: string;
-  returnTo: 'mobile';
+  organizationId?: string;
+  returnTo: GoogleHostedOAuthReturnTarget;
   nonce: string;
   signature: string;
 }
@@ -92,13 +95,17 @@ export class GoogleOAuthService {
     return { url, state };
   }
 
-  getMobileAuthUrl(userId: string): { url: string; state: string } {
+  getHostedAuthUrl(
+    userId: string,
+    returnTo: GoogleHostedOAuthReturnTarget,
+    organizationId?: string,
+  ): { url: string; state: string } {
     if (!this.hmacSecret) {
-      throw new Error('INTERNAL_SERVICE_KEY must be configured for mobile Google OAuth');
+      throw new Error('INTERNAL_SERVICE_KEY must be configured for hosted Google OAuth');
     }
 
     const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
-    const state = this.createMobileState(userId);
+    const state = this.createHostedState(userId, returnTo, organizationId);
 
     const params = new URLSearchParams({
       client_id: this.clientId,
@@ -114,8 +121,19 @@ export class GoogleOAuthService {
     return { url, state };
   }
 
-  async handleMobileCallback(code: string, stateParam: string): Promise<{ email?: string }> {
-    const state = this.parseMobileState(stateParam);
+  getMobileAuthUrl(userId: string, organizationId?: string): { url: string; state: string } {
+    return this.getHostedAuthUrl(userId, 'mobile', organizationId);
+  }
+
+  getHostedReturnTarget(stateParam: string): GoogleHostedOAuthReturnTarget {
+    return this.parseHostedState(stateParam).returnTo;
+  }
+
+  async handleHostedCallback(
+    code: string,
+    stateParam: string,
+  ): Promise<{ email?: string; returnTo: GoogleHostedOAuthReturnTarget }> {
+    const state = this.parseHostedState(stateParam);
     const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
     const tokens = await this.exchangeCode(code, redirectUri);
 
@@ -130,7 +148,16 @@ export class GoogleOAuthService {
     }
 
     await this.saveTokens(state.userId, tokens, email);
-    return { email };
+    void this.activateMeetingServiceCalendar(state.userId, state.organizationId);
+    return { email, returnTo: state.returnTo };
+  }
+
+  async handleMobileCallback(code: string, stateParam: string): Promise<{ email?: string }> {
+    const result = await this.handleHostedCallback(code, stateParam);
+    if (result.returnTo !== 'mobile') {
+      throw new Error('Invalid Google OAuth return target');
+    }
+    return { email: result.email };
   }
 
   /**
@@ -162,26 +189,31 @@ export class GoogleOAuthService {
     return response.json() as Promise<GoogleTokenResponse>;
   }
 
-  private createMobileState(userId: string): string {
+  private createHostedState(
+    userId: string,
+    returnTo: GoogleHostedOAuthReturnTarget,
+    organizationId?: string,
+  ): string {
     const nonce = randomBytes(16).toString('hex');
-    const payload = `google:${userId}:mobile:${nonce}`;
+    const payload = this.hostedStatePayload(userId, returnTo, nonce, organizationId);
     const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
-    const state: GoogleMobileOAuthState = {
+    const state: GoogleHostedOAuthState = {
       provider: 'google',
       userId,
-      returnTo: 'mobile',
+      ...(organizationId ? { organizationId } : {}),
+      returnTo,
       nonce,
       signature,
     };
     return Buffer.from(JSON.stringify(state)).toString('base64url');
   }
 
-  private parseMobileState(stateParam: string): GoogleMobileOAuthState {
+  private parseHostedState(stateParam: string): GoogleHostedOAuthState {
     const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
-    const state = JSON.parse(decoded) as Partial<GoogleMobileOAuthState>;
+    const state = JSON.parse(decoded) as Partial<GoogleHostedOAuthState>;
     if (
       state.provider !== 'google' ||
-      state.returnTo !== 'mobile' ||
+      (state.returnTo !== 'mobile' && state.returnTo !== 'web') ||
       !state.userId ||
       !state.nonce ||
       !state.signature
@@ -189,15 +221,35 @@ export class GoogleOAuthService {
       throw new Error('Invalid Google OAuth state');
     }
 
-    const payload = `google:${state.userId}:mobile:${state.nonce}`;
+    const payload = this.hostedStatePayload(
+      state.userId,
+      state.returnTo,
+      state.nonce,
+      state.organizationId,
+    );
     const expected = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
     const actualBuffer = Buffer.from(state.signature, 'hex');
     const expectedBuffer = Buffer.from(expected, 'hex');
-    if (actualBuffer.length !== expectedBuffer.length || !timingSafeEqual(actualBuffer, expectedBuffer)) {
+    if (
+      actualBuffer.length !== expectedBuffer.length ||
+      !timingSafeEqual(actualBuffer, expectedBuffer)
+    ) {
       throw new Error('Invalid Google OAuth state signature');
     }
 
-    return state as GoogleMobileOAuthState;
+    return state as GoogleHostedOAuthState;
+  }
+
+  private hostedStatePayload(
+    userId: string,
+    returnTo: GoogleHostedOAuthReturnTarget,
+    nonce: string,
+    organizationId?: string,
+  ): string {
+    // Preserve the existing mobile signature when no organization was present
+    // so an in-flight native authorization remains valid across deployment.
+    if (!organizationId) return `google:${userId}:${returnTo}:${nonce}`;
+    return `google:${userId}:${organizationId}:${returnTo}:${nonce}`;
   }
 
   /**
