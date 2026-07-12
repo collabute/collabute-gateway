@@ -78,7 +78,7 @@ export class JiraController {
     }
 
     const url = this.oauthService.getInstallUrl(organizationId, user.id, {
-      returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+      returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
     });
     return { url };
   }
@@ -99,7 +99,9 @@ export class JiraController {
     }
 
     if (!query.code || !query.state) {
-      res.redirect(this.oauthService.resolveCallbackRedirect('error', 'missing_params', query.state));
+      res.redirect(
+        this.oauthService.resolveCallbackRedirect('error', 'missing_params', query.state),
+      );
       return;
     }
 
@@ -155,10 +157,7 @@ export class JiraController {
 
   @Post('default-project')
   @RequirePermissions(Permission.INTEGRATION_CONFIGURE)
-  async setDefaultProject(
-    @CurrentUser() user: RequestUser,
-    @Body() body: { projectId?: string },
-  ) {
+  async setDefaultProject(@CurrentUser() user: RequestUser, @Body() body: { projectId?: string }) {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');

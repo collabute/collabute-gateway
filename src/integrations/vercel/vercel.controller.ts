@@ -58,7 +58,7 @@ export class VercelController {
 
     return {
       url: this.oauthService.getInstallUrl(organizationId, user.id, {
-        returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+        returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
       }),
     };
   }

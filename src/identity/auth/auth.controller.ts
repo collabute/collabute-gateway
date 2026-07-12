@@ -37,6 +37,7 @@ import {
 } from '@/identity/session/interfaces/session-validator.interface';
 import type { RequestUser } from '@/identity/session/types';
 import { CaptureSessionProvenanceService } from '@/identity/session/services/capture-session-provenance.service';
+import { pickPreferredMembership } from '@/identity/session/services/session-enricher.service';
 import {
   OAUTH_TRANSACTION_COOKIE,
   OAUTH_TRANSACTION_HOST_COOKIE,
@@ -203,9 +204,13 @@ export class AuthController {
           statuses: ['active'],
         });
         const allMemberships = await memberships.autoPagination();
-        if (allMemberships.length >= 1) {
-          organizationId = allMemberships[0].organizationId;
-          organizationName = allMemberships[0].organizationName;
+        const preferredOrganization = await this.resolvePreferredSessionOrganization(
+          user.id,
+          allMemberships,
+        );
+        if (preferredOrganization) {
+          organizationId = preferredOrganization.organizationId;
+          organizationName = preferredOrganization.organizationName;
         } else {
           // No memberships: try to auto-add user to org matching their email domain
           const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
@@ -1078,6 +1083,60 @@ export class AuthController {
       timezone: userTimezone,
       ...(input.includePlan ? { plan: planTier ?? null } : {}),
     };
+  }
+
+  /**
+   * Keep the browser session payload on the same workspace chosen by request
+   * session enrichment. WorkOS returns memberships in API order, which is not
+   * an active-workspace decision and can put a subscribed multi-org user in a
+   * duplicate free workspace. The local membership/billing data is canonical;
+   * WorkOS remains the fallback for a user who has not been provisioned yet.
+   */
+  private async resolvePreferredSessionOrganization(
+    workosUserId: string,
+    workosMemberships: Array<{ organizationId: string; organizationName?: string | null }>,
+  ): Promise<{ organizationId: string; organizationName: string | null } | null> {
+    const workosFallback = workosMemberships[0]
+      ? {
+          organizationId: workosMemberships[0].organizationId,
+          organizationName: workosMemberships[0].organizationName ?? null,
+        }
+      : null;
+
+    try {
+      const resolvedUserId =
+        (await this.jitProvisioning.resolveUserId(workosUserId)) ?? workosUserId;
+      const membershipRows = await this.drizzle.db
+        .select({
+          id: member.id,
+          organizationId: member.organizationId,
+          role: member.role,
+          createdAt: member.createdAt,
+          billingStatus: organizationBilling.status,
+          billingTier: organizationBilling.currentTier,
+          organizationName: organization.name,
+        })
+        .from(member)
+        .leftJoin(
+          organizationBilling,
+          eq(organizationBilling.organizationId, member.organizationId),
+        )
+        .leftJoin(organization, eq(organization.id, member.organizationId))
+        .where(eq(member.userId, resolvedUserId))
+        .limit(50);
+
+      const preferred = pickPreferredMembership(membershipRows);
+      if (preferred) {
+        return {
+          organizationId: preferred.organizationId,
+          organizationName: preferred.organizationName ?? null,
+        };
+      }
+    } catch (error) {
+      this.logger.warn('Could not resolve preferred session organization:', error);
+    }
+
+    return workosFallback;
   }
 
   @Post('mobile/exchange')

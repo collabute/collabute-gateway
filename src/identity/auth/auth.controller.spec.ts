@@ -37,6 +37,7 @@ function createSelectChain(result: unknown[] = []) {
   return {
     from: jest.fn().mockReturnThis(),
     innerJoin: jest.fn().mockReturnThis(),
+    leftJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     limit: jest.fn().mockResolvedValue(result),
   };
@@ -116,10 +117,92 @@ describe('AuthController (desktop org assignment)', () => {
     controller = module.get<AuthController>(AuthController);
     (controller as unknown as { workos: unknown }).workos = {
       userManagement: {
+        getUser: jest.fn(),
         listOrganizationMemberships: jest.fn(),
         revokeSession: jest.fn().mockResolvedValue(undefined),
       },
     };
+  });
+
+  it('returns the same subscribed workspace selected by request session enrichment', async () => {
+    const workos = (
+      controller as unknown as {
+        workos: {
+          userManagement: {
+            getUser: jest.Mock;
+            listOrganizationMemberships: jest.Mock;
+          };
+        };
+      }
+    ).workos;
+    workos.userManagement.getUser.mockResolvedValue({
+      id: 'workos-user-1',
+      email: 'user@example.com',
+      firstName: 'Example',
+      lastName: 'User',
+      profilePictureUrl: null,
+    });
+    workos.userManagement.listOrganizationMemberships.mockResolvedValue({
+      autoPagination: jest.fn().mockResolvedValue([
+        { organizationId: 'org-free', organizationName: 'Free workspace' },
+        { organizationId: 'org-paid', organizationName: 'Paid workspace from WorkOS' },
+      ]),
+    });
+    jitProvisioningMock.resolveUserId.mockResolvedValue('local-user-1');
+    dbMock.select.mockReturnValue(
+      createSelectChain([
+        {
+          id: 'membership-free',
+          organizationId: 'org-free',
+          role: 'owner',
+          createdAt: new Date('2025-01-01T00:00:00.000Z'),
+          billingStatus: 'inactive',
+          billingTier: 'free',
+          organizationName: 'Free workspace',
+        },
+        {
+          id: 'membership-paid',
+          organizationId: 'org-paid',
+          role: 'member',
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          billingStatus: 'active',
+          billingTier: 'teams',
+          organizationName: 'Paid workspace',
+        },
+      ]),
+    );
+    const buildSessionUserInfo = jest
+      .spyOn(
+        controller as unknown as {
+          buildSessionUserInfo: (input: Record<string, unknown>) => Promise<unknown>;
+        },
+        'buildSessionUserInfo',
+      )
+      .mockResolvedValue({ id: 'local-user-1', organizationId: 'org-paid' });
+
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+    await controller.getSession(
+      {
+        headers: {
+          authorization: `Bearer ${createJwt({ sub: 'workos-user-1', exp: 4_102_444_800 })}`,
+        },
+      } as unknown as Request,
+      response,
+    );
+
+    expect(buildSessionUserInfo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: 'org-paid',
+        organizationName: 'Paid workspace',
+      }),
+    );
+    expect(onboardingServiceMock.tryAddUserToOrgByDomain).not.toHaveBeenCalled();
+    expect(response.json).toHaveBeenCalledWith({
+      user: { id: 'local-user-1', organizationId: 'org-paid' },
+    });
   });
 
   it('re-authenticates with organization_id when domain auto-join adds org after token issuance', async () => {

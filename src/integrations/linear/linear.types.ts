@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 
 export interface LinearOAuthCallbackInput {
   code?: string;
@@ -12,7 +13,7 @@ export interface OAuthState {
   userId: string;
   nonce: string;
   signature: string;
-  returnTo?: 'mobile';
+  returnTo?: OAuthReturnTarget;
 }
 
 export interface LinearOAuthTokenResponse {

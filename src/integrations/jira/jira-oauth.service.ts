@@ -13,6 +13,8 @@ import { getTaskProviderSyncMeta } from '@/core/common/utils/task-provider-sync-
 import { WebhookRegistrationService } from '@/core/common/services/webhook-registration.service';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { InngestService } from '@/jobs/inngest/inngest.service';
+import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
+import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 import type {
   JiraCloudResource,
   JiraOAuthState,
@@ -58,7 +60,7 @@ export class JiraOAuthService {
   getInstallUrl(
     organizationId: string,
     userId: string,
-    options: { returnTo?: 'mobile' } = {},
+    options: { returnTo?: OAuthReturnTarget } = {},
   ): string {
     const redirectUri = `${this.appUrl}/api/jira/oauth/callback`;
     const state = this.createOAuthState(organizationId, userId, options.returnTo);
@@ -79,7 +81,11 @@ export class JiraOAuthService {
   async handleCallback(
     code: string,
     stateParam: string,
-  ): Promise<{ organizationId: string; success: boolean; returnTo?: 'mobile' }> {
+  ): Promise<{
+    organizationId: string;
+    success: boolean;
+    returnTo?: OAuthReturnTarget;
+  }> {
     const state = this.parseOAuthState(stateParam);
     const redirectUri = `${this.appUrl}/api/jira/oauth/callback`;
 
@@ -90,7 +96,9 @@ export class JiraOAuthService {
     const resources = await this.getAccessibleResources(tokenData.access_token);
 
     if (resources.length === 0) {
-      throw new BadRequestException('No Jira Cloud sites found. Ensure you granted access to at least one site.');
+      throw new BadRequestException(
+        'No Jira Cloud sites found. Ensure you granted access to at least one site.',
+      );
     }
 
     // Use the first accessible resource (most common case: single Jira site)
@@ -189,9 +197,7 @@ export class JiraOAuthService {
       fullSync: true,
     });
 
-    this.logger.log(
-      `Jira site "${site.name}" connected to org ${state.organizationId}`,
-    );
+    this.logger.log(`Jira site "${site.name}" connected to org ${state.organizationId}`);
 
     return { organizationId: state.organizationId, success: true, returnTo: state.returnTo };
   }
@@ -209,6 +215,11 @@ export class JiraOAuthService {
       return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
     }
 
+    if (returnTo === 'web') {
+      if (error) params.set('error', safeOAuthErrorCode(error));
+      return `${this.frontendUrl}/app/integrations?${params.toString()}`;
+    }
+
     return `${this.appUrl}/auth/oauth/complete?${params.toString()}`;
   }
 
@@ -223,11 +234,7 @@ export class JiraOAuthService {
       return { isConnected: false };
     }
 
-    const syncMeta = await getTaskProviderSyncMeta(
-      this.drizzle,
-      organizationId,
-      'JIRA',
-    );
+    const syncMeta = await getTaskProviderSyncMeta(this.drizzle, organizationId, 'JIRA');
 
     return {
       isConnected: true,
@@ -268,10 +275,7 @@ export class JiraOAuthService {
     }));
   }
 
-  async setDefaultProject(
-    organizationId: string,
-    projectId: string,
-  ): Promise<JiraWorkspaceStatus> {
+  async setDefaultProject(organizationId: string, projectId: string): Promise<JiraWorkspaceStatus> {
     const [site] = await this.drizzle.db
       .select()
       .from(jiraSites)
@@ -379,7 +383,9 @@ export class JiraOAuthService {
       .limit(1);
 
     if (!connection?.accessToken || !connection.providerWorkspaceId) {
-      this.logger.warn(`No Jira connection found for org ${organizationId}, skipping webhook scope update`);
+      this.logger.warn(
+        `No Jira connection found for org ${organizationId}, skipping webhook scope update`,
+      );
       return;
     }
 
@@ -390,9 +396,15 @@ export class JiraOAuthService {
     // Delete old webhook if exists
     if (connection.webhookId) {
       try {
-        await this.webhookRegistration.deleteJiraWebhook(decryptedToken, cloudId, connection.webhookId);
+        await this.webhookRegistration.deleteJiraWebhook(
+          decryptedToken,
+          cloudId,
+          connection.webhookId,
+        );
       } catch (error) {
-        this.logger.warn(`Failed to delete old Jira webhook ${connection.webhookId}: ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.warn(
+          `Failed to delete old Jira webhook ${connection.webhookId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
 
@@ -419,7 +431,9 @@ export class JiraOAuthService {
 
       this.logger.log(`Jira webhook re-scoped to project ${projectKey} for org ${organizationId}`);
     } catch (error) {
-      this.logger.error(`Failed to register scoped Jira webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Failed to register scoped Jira webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -457,9 +471,15 @@ export class JiraOAuthService {
 
       if (existingConnection?.webhookId) {
         try {
-          await this.webhookRegistration.deleteJiraWebhook(rawAccessToken, cloudId, existingConnection.webhookId);
+          await this.webhookRegistration.deleteJiraWebhook(
+            rawAccessToken,
+            cloudId,
+            existingConnection.webhookId,
+          );
         } catch (error) {
-          this.logger.warn(`Failed to delete old Jira webhook on reconnect: ${error instanceof Error ? error.message : String(error)}`);
+          this.logger.warn(
+            `Failed to delete old Jira webhook on reconnect: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
       }
 
@@ -479,7 +499,9 @@ export class JiraOAuthService {
 
       this.logger.log(`Jira webhook registered for org ${organizationId}: ${result.webhookId}`);
     } catch (error) {
-      this.logger.error(`Failed to register Jira webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Failed to register Jira webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       await this.inngestService.emitWebhookRegistrationRetry({
         organizationId,
         providerType: 'JIRA',
@@ -506,21 +528,30 @@ export class JiraOAuthService {
       )
       .limit(1);
 
-    if (!connection?.webhookId || !connection.accessToken || !connection.providerWorkspaceId) return;
+    if (!connection?.webhookId || !connection.accessToken || !connection.providerWorkspaceId)
+      return;
 
     try {
       const decryptedToken = this.tokenEncryption.decrypt(connection.accessToken);
-      await this.webhookRegistration.deleteJiraWebhook(decryptedToken, connection.providerWorkspaceId, connection.webhookId);
-      this.logger.log(`Jira webhook ${connection.webhookId} deleted on disconnect for org ${organizationId}`);
+      await this.webhookRegistration.deleteJiraWebhook(
+        decryptedToken,
+        connection.providerWorkspaceId,
+        connection.webhookId,
+      );
+      this.logger.log(
+        `Jira webhook ${connection.webhookId} deleted on disconnect for org ${organizationId}`,
+      );
     } catch (error) {
-      this.logger.warn(`Failed to delete Jira webhook on disconnect for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.warn(
+        `Failed to delete Jira webhook on disconnect for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
   private createOAuthState(
     organizationId: string,
     userId: string,
-    returnTo?: 'mobile',
+    returnTo?: OAuthReturnTarget,
   ): JiraOAuthState {
     const nonce = randomBytes(16).toString('hex');
     const payload = `jira:${organizationId}:${userId}:${nonce}:${returnTo ?? ''}`;
@@ -555,20 +586,25 @@ export class JiraOAuthService {
       const matchesCurrent =
         sigBuffer.length === expectedBuffer.length && timingSafeEqual(sigBuffer, expectedBuffer);
       const matchesPrevious =
+        !state.returnTo &&
         sigBuffer.length === previousExpectedBuffer.length &&
         timingSafeEqual(sigBuffer, previousExpectedBuffer);
       if (!matchesCurrent && !matchesPrevious) {
         throw new BadRequestException('Invalid Jira OAuth state signature');
       }
 
-      return { ...state, returnTo: state.returnTo === 'mobile' ? 'mobile' : undefined };
+      return {
+        ...state,
+        returnTo:
+          state.returnTo === 'mobile' ? 'mobile' : state.returnTo === 'web' ? 'web' : undefined,
+      };
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
       throw new BadRequestException('Failed to parse Jira OAuth state');
     }
   }
 
-  private tryParseReturnTo(stateParam: string): 'mobile' | undefined {
+  private tryParseReturnTo(stateParam: string): OAuthReturnTarget | undefined {
     try {
       return this.parseOAuthState(stateParam).returnTo;
     } catch {
@@ -576,15 +612,16 @@ export class JiraOAuthService {
     }
   }
 
-  private peekReturnTo(stateParam: string): 'mobile' | undefined {
-    try {
-      const decoded = JSON.parse(Buffer.from(stateParam, 'base64url').toString('utf8')) as {
-        returnTo?: unknown;
-      };
-      return decoded.returnTo === 'mobile' ? 'mobile' : undefined;
-    } catch {
-      return this.tryParseReturnTo(stateParam);
-    }
+  private peekReturnTo(stateParam: string): OAuthReturnTarget | undefined {
+    return this.tryParseReturnTo(stateParam);
+  }
+
+  private get frontendUrl(): string {
+    return (
+      this.configService.get('FRONTEND_URL') ??
+      this.configService.get('LANDING_URL') ??
+      'http://localhost:3000'
+    ).replace(/\/+$/, '');
   }
 
   private async exchangeCodeForToken(
@@ -713,7 +750,10 @@ export class JiraOAuthService {
         this.logger.error(`Task-service Jira cleanup failed: ${response.status}`);
       }
     } catch (error) {
-      this.logger.error(`Failed to clean up Jira task-service data for org ${organizationId}:`, error);
+      this.logger.error(
+        `Failed to clean up Jira task-service data for org ${organizationId}:`,
+        error,
+      );
       // Don't re-throw: cleanup failure should not block disconnect
     }
   }

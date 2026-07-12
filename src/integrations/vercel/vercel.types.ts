@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 
 export interface VercelOAuthTokenResponse {
   access_token: string;
@@ -46,7 +47,7 @@ export interface VercelOAuthState {
   appUrl?: string;
   timestamp: number;
   nonce: string;
-  returnTo?: 'mobile';
+  returnTo?: OAuthReturnTarget;
 }
 
 export interface VercelCallbackMetadata {
