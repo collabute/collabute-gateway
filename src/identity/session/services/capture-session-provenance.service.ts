@@ -72,10 +72,33 @@ export class CaptureSessionProvenanceService {
       now: new Date(),
     });
 
-    await this.drizzle.db
-      .insert(meetingCaptureClientSessions)
-      .values(contract)
-      .onConflictDoNothing({ target: meetingCaptureClientSessions.sessionSidSha256 });
+    const existing = await this.loadBySid(metadata.sid);
+    if (existing) {
+      this.assertSameBinding(existing, contract);
+      try {
+        await this.rotateVerifiedSid({
+          currentVerifiedSid: metadata.sid,
+          nextVerifiedSid: metadata.sid,
+          nextExpiresAt: metadata.expiresAt,
+          allowExpiredStableSidRefresh: true,
+        });
+      } catch (error) {
+        // Readiness and policy load together in the dashboard. If both try to
+        // renew the same SID, one CAS wins; the loser can safely accept the
+        // winner only after the authoritative reload and binding checks below.
+        if (
+          !(error instanceof Error) ||
+          error.message !== 'Capture session provenance rotation CAS was not confirmed'
+        ) {
+          throw error;
+        }
+      }
+    } else {
+      await this.drizzle.db
+        .insert(meetingCaptureClientSessions)
+        .values(contract)
+        .onConflictDoNothing({ target: meetingCaptureClientSessions.sessionSidSha256 });
+    }
 
     const authoritative = await this.loadBySid(metadata.sid);
     if (!authoritative) throw new Error('Capture session provenance was not persisted');
@@ -88,13 +111,9 @@ export class CaptureSessionProvenanceService {
       },
       now: new Date(),
     });
-    if (
-      resolved.surface !== input.surface ||
-      (input.surface === 'DESKTOP' &&
-        authoritative.installationIdSha256 !== contract.installationIdSha256)
-    ) {
+    this.assertSameBinding(authoritative, contract);
+    if (resolved.surface !== input.surface)
       throw new Error('Capture session provenance cannot be rebound');
-    }
     return this.toContext(authoritative);
   }
 
@@ -235,5 +254,21 @@ export class CaptureSessionProvenanceService {
       version: row.version,
       expiresAt: row.expiresAt,
     };
+  }
+
+  private assertSameBinding(
+    current: CaptureClientSessionProvenanceContract,
+    requested: CaptureClientSessionProvenanceContract,
+  ): void {
+    if (
+      current.surface !== requested.surface ||
+      current.membershipIdSnapshot !== requested.membershipIdSnapshot ||
+      current.userIdSnapshot !== requested.userIdSnapshot ||
+      current.organizationIdSnapshot !== requested.organizationIdSnapshot ||
+      (requested.surface === 'DESKTOP' &&
+        current.installationIdSha256 !== requested.installationIdSha256)
+    ) {
+      throw new Error('Capture session provenance cannot be rebound');
+    }
   }
 }
