@@ -147,6 +147,56 @@ describe('SessionEnricherService', () => {
     expect(result?.slackIdentity).toEqual(mockSlackIdentity);
   });
 
+  it('does not let an ambient token org displace the subscribed workspace', async () => {
+    const sessionUser: SessionUser = {
+      id: 'user-123',
+      workosId: 'workos-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: null,
+      organizationId: 'org-free',
+    };
+
+    const mockUser = {
+      id: 'user-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: null,
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const freeMembership = {
+      id: 'member-free',
+      organizationId: 'org-free',
+      userId: 'user-123',
+      role: 'member',
+      createdAt: new Date('2026-06-01T00:00:00Z'),
+      billingStatus: null,
+      billingTier: null,
+    };
+    const paidMembership = {
+      id: 'member-paid',
+      organizationId: 'org-paid',
+      userId: 'user-123',
+      role: 'owner',
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      billingStatus: 'active',
+      billingTier: 'small_teams',
+    };
+
+    mockLimit
+      .mockResolvedValueOnce([{ user: mockUser, slackIdentity: null }])
+      .mockResolvedValueOnce([freeMembership, paidMembership])
+      .mockResolvedValueOnce([{ name: 'Paid workspace' }]);
+
+    const result = await service.enrichUser(sessionUser);
+
+    expect(result?.activeOrganizationId).toBe('org-paid');
+    expect(result?.membership?.id).toBe('member-paid');
+    expect(result?.organizationName).toBe('Paid workspace');
+  });
+
   it('should enrich user without membership', async () => {
     const sessionUser: SessionUser = {
       id: 'user-123',

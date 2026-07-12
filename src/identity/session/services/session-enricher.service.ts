@@ -105,10 +105,14 @@ export class SessionEnricherService implements ISessionEnricher {
         .where(eq(member.userId, resolvedUserId))
         .limit(MAX_MEMBERSHIPS_CONSIDERED);
 
-      const preferred =
-        membershipRows.find(
-          (candidate) => candidate.organizationId === sessionUser.organizationId,
-        ) ?? pickPreferredMembership(membershipRows);
+      // WorkOS may issue a token with an ambient/default `org_id` when the
+      // user belongs to multiple organizations. That claim is proof of
+      // membership, not an explicit in-product workspace selection. Letting it
+      // override the deterministic resolver can strand a subscribed user in a
+      // duplicate free organization (and hide all data owned by the paid org).
+      // Until Collabute exposes an explicit workspace switcher, resolve the
+      // active organization by entitlement, role, and membership age.
+      const preferred = pickPreferredMembership(membershipRows);
       const membership = preferred
         ? {
             id: preferred.id,
