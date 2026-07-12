@@ -1,11 +1,12 @@
 import { createHash, randomBytes } from 'crypto';
 
-export type OAuthReturnTarget = 'mobile';
+export type OAuthReturnTarget = 'mobile' | 'web';
 
 // Base64url secrets never contain `.`, so this marker is unambiguous while
 // leaving the state cryptographically opaque. The complete value is hashed in
 // the pending OAuth row; changing the marker invalidates the state lookup.
 const MOBILE_RETURN_MARKER = '.mobile';
+const WEB_RETURN_MARKER = '.web';
 
 /**
  * Hashes an OAuth `state` (or similar one-time secret) for storage. Every
@@ -29,7 +30,9 @@ export function generateOAuthState(): string {
  */
 export function generateBoundOAuthState(returnTo?: OAuthReturnTarget): string {
   const state = generateOAuthState();
-  return returnTo === 'mobile' ? `${state}${MOBILE_RETURN_MARKER}` : state;
+  if (returnTo === 'mobile') return `${state}${MOBILE_RETURN_MARKER}`;
+  if (returnTo === 'web') return `${state}${WEB_RETURN_MARKER}`;
+  return state;
 }
 
 /**
@@ -39,5 +42,7 @@ export function generateBoundOAuthState(returnTo?: OAuthReturnTarget): string {
 export function returnTargetFromValidatedOAuthState(
   validatedState: string,
 ): OAuthReturnTarget | undefined {
-  return validatedState.endsWith(MOBILE_RETURN_MARKER) ? 'mobile' : undefined;
+  if (validatedState.endsWith(MOBILE_RETURN_MARKER)) return 'mobile';
+  if (validatedState.endsWith(WEB_RETURN_MARKER)) return 'web';
+  return undefined;
 }

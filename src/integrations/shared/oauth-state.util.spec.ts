@@ -49,6 +49,13 @@ describe('return-target-bound OAuth state', () => {
     expect(returnTargetFromValidatedOAuthState(state)).toBeUndefined();
   });
 
+  it('binds an explicit web return target to the one-time state', () => {
+    const state = generateBoundOAuthState('web');
+
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}\.web$/);
+    expect(returnTargetFromValidatedOAuthState(state)).toBe('web');
+  });
+
   it('makes a tampered return marker fail the stored hash comparison', () => {
     const mobileState = generateBoundOAuthState('mobile');
     const tampered = mobileState.replace(/\.mobile$/, '');

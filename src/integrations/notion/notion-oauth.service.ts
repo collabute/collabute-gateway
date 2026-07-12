@@ -5,6 +5,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { notionConnections, notionOAuthStates } from '@/database/schema';
 import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
+import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
 import {
   generateBoundOAuthState,
   hashOAuthSecret,
@@ -50,6 +51,17 @@ export class NotionOauthService {
     if (!missing.length) return null;
 
     return `Notion OAuth is not configured. Missing ${missing.join(', ')}.`;
+  }
+
+  getWebCallbackUrl(status: 'success' | 'error', error?: string): string {
+    const base = this.trimTrailingSlash(
+      this.config.get('FRONTEND_URL') ??
+        this.config.get('LANDING_URL') ??
+        'http://localhost:3000',
+    );
+    const params = new URLSearchParams({ provider: 'notion', status });
+    if (status === 'error') params.set('error', safeOAuthErrorCode(error));
+    return `${base}/app/integrations?${params.toString()}`;
   }
 
   async createAuthorizationUrl(

@@ -56,7 +56,10 @@ export class NotionController {
     return this.notionOauth.createAuthorizationUrl(
       user.id,
       user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
-      { returnTo: returnTo === 'mobile' ? 'mobile' : undefined },
+      {
+        returnTo:
+          returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
+      },
     );
   }
 
@@ -71,6 +74,10 @@ export class NotionController {
     const result = await this.notionOauth.handleCallback({ code, state, error });
     if (result.returnTo === 'mobile') {
       res.redirect(mobileOAuthCompletionUri('notion', result.status, result.error));
+      return;
+    }
+    if (result.returnTo === 'web') {
+      res.redirect(this.notionOauth.getWebCallbackUrl(result.status, result.error));
       return;
     }
     res

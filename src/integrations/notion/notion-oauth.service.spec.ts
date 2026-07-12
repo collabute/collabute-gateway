@@ -31,7 +31,7 @@ describe('NotionOauthService', () => {
   };
 
   const configServiceMock = {
-    get: jest.fn((key: string) => {
+    get: jest.fn((key: string): string | undefined => {
       switch (key) {
         case 'NOTION_CLIENT_ID':
           return 'client-id';
@@ -103,6 +103,37 @@ describe('NotionOauthService', () => {
       expect(new URL(url).searchParams.get('state')).toBe(state);
       expect(insertValuesMock.mock.calls[0][0].stateHash).toBe(
         createHash('sha256').update(state).digest('hex'),
+      );
+    });
+
+    it('binds the web return target into the hashed state', async () => {
+      const { url, state } = await service.createAuthorizationUrl('user-1', 'org-1', {
+        returnTo: 'web',
+      });
+
+      expect(state).toMatch(/\.web$/);
+      expect(new URL(url).searchParams.get('state')).toBe(state);
+      expect(insertValuesMock.mock.calls[0][0].stateHash).toBe(
+        createHash('sha256').update(state).digest('hex'),
+      );
+    });
+  });
+
+  describe('getWebCallbackUrl', () => {
+    it('returns to the fixed frontend integrations route with a safe status', () => {
+      configServiceMock.get.mockImplementation((key: string) => {
+        if (key === 'FRONTEND_URL') return 'https://dev.collabute.ai/';
+        if (key === 'NOTION_CLIENT_ID') return 'client-id';
+        if (key === 'NOTION_CLIENT_SECRET') return 'client-secret';
+        if (key === 'APP_URL') return 'https://api.example.com/';
+        return undefined;
+      });
+
+      expect(service.getWebCallbackUrl('success')).toBe(
+        'https://dev.collabute.ai/app/integrations?provider=notion&status=success',
+      );
+      expect(service.getWebCallbackUrl('error', 'untrusted provider description')).toBe(
+        'https://dev.collabute.ai/app/integrations?provider=notion&status=error&error=oauth_failed',
       );
     });
   });
@@ -193,6 +224,23 @@ describe('NotionOauthService', () => {
         status: 'error',
         error: 'access_denied',
         returnTo: 'mobile',
+      });
+    });
+
+    it('returns web only after the complete state matched a pending row', async () => {
+      selectLimitMock.mockResolvedValueOnce([
+        { id: 'state-row', userId: 'user-1', redirectUri: 'https://x/cb' },
+      ]);
+
+      const result = await service.handleCallback({
+        state: 'opaque-secret.web',
+        error: 'access_denied',
+      });
+
+      expect(result).toEqual({
+        status: 'error',
+        error: 'access_denied',
+        returnTo: 'web',
       });
     });
 

@@ -7,7 +7,7 @@ export interface NotionStatus {
 export interface NotionOAuthCallbackResult {
   status: 'success' | 'error';
   error?: string;
-  returnTo?: 'mobile';
+  returnTo?: 'mobile' | 'web';
 }
 
 export interface NotionInternalStatus {
