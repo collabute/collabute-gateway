@@ -51,9 +51,12 @@ export class CaptureSessionProvenanceService {
     if (!user?.membership || !user.activeOrganizationId) {
       throw new Error('Verified callback session has no authoritative membership');
     }
-    if (metadata.organizationId && metadata.organizationId !== user.membership.organizationId) {
-      throw new Error('Verified callback organization does not match local membership');
-    }
+    // WorkOS `org_id` is the session's ambient/default organization, not an
+    // explicit in-product workspace selection. SessionEnricher deliberately
+    // resolves the canonical local membership (preferring the subscribed
+    // workspace for multi-org users), so rejecting a different ambient org
+    // would prevent a valid dashboard callback from establishing capture
+    // provenance for the same authenticated user.
 
     const contract = createCaptureClientSessionProvenance({
       verifiedSid: metadata.sid,

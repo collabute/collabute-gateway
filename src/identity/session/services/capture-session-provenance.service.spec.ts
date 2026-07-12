@@ -49,6 +49,66 @@ function createService(rows: unknown[][], updates: Array<unknown[] | Error>) {
 }
 
 describe('CaptureSessionProvenanceService CAS', () => {
+  it('establishes WEB provenance for the selected local membership when WorkOS has another ambient org', async () => {
+    const row = provenanceRow();
+    const insertValues = jest.fn(() => ({
+      onConflictDoNothing: jest.fn().mockResolvedValue(undefined),
+    }));
+    const select = jest.fn(() => ({
+      from: jest.fn(() => ({
+        where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([row]) })),
+      })),
+    }));
+    const service = new CaptureSessionProvenanceService(
+      {
+        db: {
+          insert: jest.fn(() => ({ values: insertValues })),
+          select,
+        },
+      } as never,
+      {
+        getVerifiedSessionMetadata: jest.fn().mockResolvedValue({
+          sid,
+          userId: 'workos-user-1',
+          organizationId: 'org-ambient-default',
+          issuedAt: new Date(Date.now() - 1_000),
+          expiresAt: new Date(Date.now() + 60_000),
+        }),
+        validateSession: jest.fn().mockResolvedValue({ id: 'workos-user-1' }),
+      } as never,
+      {
+        enrichUser: jest.fn().mockResolvedValue({
+          id: 'user-1',
+          activeOrganizationId: 'org-1',
+          membership: {
+            id: 'member-1',
+            organizationId: 'org-1',
+            userId: 'user-1',
+            role: 'owner',
+            createdAt: new Date(),
+          },
+        }),
+      } as never,
+    );
+
+    await expect(
+      service.establishFromVerifiedCallback({ accessToken: 'verified-token', surface: 'WEB' }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        surface: 'WEB',
+        clientSessionId: 'capture-client-1',
+      }),
+    );
+
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        membershipIdSnapshot: 'member-1',
+        userIdSnapshot: 'user-1',
+        organizationIdSnapshot: 'org-1',
+      }),
+    );
+  });
+
   it('retries a lost revoke CAS and confirms exactly one terminal update', async () => {
     const row = provenanceRow();
     const { service, update } = createService([[row], [row]], [[], [{ id: row.id }]]);
