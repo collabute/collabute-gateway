@@ -287,6 +287,66 @@ describe('AuthController (desktop org assignment)', () => {
     );
   });
 
+  it('establishes trusted WEB capture provenance from the dashboard callback bearer', async () => {
+    const establishFromVerifiedCallback = jest.fn().mockResolvedValue(undefined);
+    (controller as unknown as { captureProvenance: unknown }).captureProvenance = {
+      establishFromVerifiedCallback,
+    };
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.establishWebCaptureProvenance(
+      { headers: { authorization: 'Bearer fresh-workos-token' } } as unknown as Request,
+      response,
+    );
+
+    expect(establishFromVerifiedCallback).toHaveBeenCalledWith({
+      accessToken: 'fresh-workos-token',
+      surface: 'WEB',
+    });
+    expect(response.status).toHaveBeenCalledWith(204);
+    expect(response.send).toHaveBeenCalledWith();
+  });
+
+  it('refuses a capture provenance bootstrap without a bearer token', async () => {
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.establishWebCaptureProvenance({ headers: {} } as unknown as Request, response);
+
+    expect(response.status).toHaveBeenCalledWith(401);
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'AUTHENTICATION_REQUIRED' }),
+    );
+  });
+
+  it('fails closed when the gateway cannot establish trusted capture provenance', async () => {
+    (controller as unknown as { captureProvenance: unknown }).captureProvenance = {
+      establishFromVerifiedCallback: jest.fn().mockRejectedValue(new Error('invalid session')),
+    };
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      send: jest.fn(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.establishWebCaptureProvenance(
+      { headers: { authorization: 'Bearer rejected-token' } } as unknown as Request,
+      response,
+    );
+
+    expect(response.status).toHaveBeenCalledWith(403);
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'CAPTURE_PROVENANCE_REJECTED' }),
+    );
+  });
+
   it('sets wos-session cookie and redirects back to return_to during browser callback flow', async () => {
     const accessToken = createJwt({ sub: 'workos-user-3', org_id: 'org-web' });
     const fetchMock = jest.fn().mockResolvedValue({

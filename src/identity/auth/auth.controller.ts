@@ -351,6 +351,48 @@ export class AuthController {
     return this.completeWorkOSLogin(request, response, 'web');
   }
 
+  /**
+   * The Vercel dashboard completes its own WorkOS callback so it can write
+   * host-only HttpOnly cookies. It then calls this protected endpoint from the
+   * server with the newly-issued bearer token, allowing the gateway to create
+   * the trusted WEB capture record required by the meeting-capture service.
+   */
+  @Post('web/capture-provenance')
+  async establishWebCaptureProvenance(@Req() request: Request, @Res() response: Response) {
+    const authHeader = request.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ') || authHeader.length <= 'Bearer '.length) {
+      return response.status(HttpStatus.UNAUTHORIZED).json({
+        error: 'Unauthorized',
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'A current session token is required.',
+      });
+    }
+
+    if (!this.captureProvenance) {
+      this.logger.error('Capture provenance bootstrap requested but the service is unavailable');
+      return response.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        error: 'Service Unavailable',
+        code: 'CAPTURE_PROVENANCE_UNAVAILABLE',
+        message: 'Trusted meeting capture is temporarily unavailable.',
+      });
+    }
+
+    try {
+      await this.captureProvenance.establishFromVerifiedCallback({
+        accessToken: authHeader.slice('Bearer '.length),
+        surface: 'WEB',
+      });
+      return response.status(HttpStatus.NO_CONTENT).send();
+    } catch {
+      this.logger.warn('Capture provenance bootstrap rejected for a web session');
+      return response.status(HttpStatus.FORBIDDEN).json({
+        error: 'Forbidden',
+        code: 'CAPTURE_PROVENANCE_REJECTED',
+        message: 'A trusted meeting capture session could not be established.',
+      });
+    }
+  }
+
   private async beginWorkOSLogin(request: Request, response: Response, client: ClientKind) {
     const flow = CLIENT_FLOWS[client];
     const workosClientId = this.configService.get('WORKOS_CLIENT_ID');
