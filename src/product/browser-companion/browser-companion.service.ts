@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { and, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -43,7 +43,7 @@ export class BrowserCompanionService {
 
   async getStatus(user: RequestUser) {
     const { organizationId } = this.requireMember(user);
-    const [active] = await this.drizzle.db
+    const [installation] = await this.drizzle.db
       .select()
       .from(browserCompanionInstallations)
       .where(
@@ -51,25 +51,13 @@ export class BrowserCompanionService {
           eq(browserCompanionInstallations.organizationId, organizationId),
           eq(browserCompanionInstallations.userId, user.id),
           isNull(browserCompanionInstallations.revokedAt),
-          isNotNull(browserCompanionInstallations.credentialSha256),
         ),
       )
+      .orderBy(
+        desc(browserCompanionInstallations.pairedAt),
+        desc(browserCompanionInstallations.createdAt),
+      )
       .limit(1);
-    const [pending] = active
-      ? [undefined]
-      : await this.drizzle.db
-          .select()
-          .from(browserCompanionInstallations)
-          .where(
-            and(
-              eq(browserCompanionInstallations.organizationId, organizationId),
-              eq(browserCompanionInstallations.userId, user.id),
-              isNull(browserCompanionInstallations.revokedAt),
-              isNull(browserCompanionInstallations.credentialSha256),
-            ),
-          )
-          .limit(1);
-    const installation = active ?? pending;
     return {
       connected: Boolean(installation?.credentialSha256 && installation?.pairedAt),
       installationId: installation?.credentialSha256 ? installation.id : null,
@@ -87,15 +75,29 @@ export class BrowserCompanionService {
     const now = new Date();
     const pairingCode = randomBytes(24).toString('base64url');
     const installationId = randomUUID().replaceAll('-', '');
-    const [installation] = await this.drizzle.db
-      .insert(browserCompanionInstallations)
-      .values({
-        id: installationId,
-        organizationId,
-        userId: user.id,
-        membershipId,
-      })
-      .returning();
+    const [installation] = await this.drizzle.db.transaction(async (tx) => {
+      // Replacement is deliberate: the dashboard only exposes one companion,
+      // so no prior credential may remain live after a new pairing begins.
+      await tx
+        .update(browserCompanionInstallations)
+        .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
+        .where(
+          and(
+            eq(browserCompanionInstallations.organizationId, organizationId),
+            eq(browserCompanionInstallations.userId, user.id),
+            isNull(browserCompanionInstallations.revokedAt),
+          ),
+        );
+      return tx
+        .insert(browserCompanionInstallations)
+        .values({
+          id: installationId,
+          organizationId,
+          userId: user.id,
+          membershipId,
+        })
+        .returning();
+    });
 
     try {
       // The dashboard is the consent screen. This receipt is bound to the
@@ -188,12 +190,9 @@ export class BrowserCompanionService {
     const installation = await this.requireInstallation(credential);
     const user = await this.resolveCurrentActor(installation);
     this.requireCapturePermission(user);
-    await this.drizzle.db
-      .update(browserCompanionInstallations)
-      .set({ lastSeenAt: new Date(), updatedAt: new Date() })
-      .where(eq(browserCompanionInstallations.id, installation.id));
+    const liveInstallation = await this.touchLiveInstallation(installation, credential);
     return this.forwardToMeeting({
-      installation,
+      installation: liveInstallation,
       method: 'POST',
       path: '/meeting-capture/browser',
       user,
@@ -234,6 +233,34 @@ export class BrowserCompanionService {
       .limit(1);
     if (!installation) throw new UnauthorizedException('Browser companion authentication failed.');
     return installation;
+  }
+
+  /**
+   * Recheck liveness immediately before minting the signed internal context.
+   * The credential-hash predicate prevents a request that began before a
+   * concurrent disconnect from being forwarded after that disconnect wins.
+   */
+  private async touchLiveInstallation(
+    installation: BrowserInstallation,
+    credential: string,
+  ): Promise<BrowserInstallation> {
+    const now = new Date();
+    const [liveInstallation] = await this.drizzle.db
+      .update(browserCompanionInstallations)
+      .set({ lastSeenAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(browserCompanionInstallations.id, installation.id),
+          eq(browserCompanionInstallations.organizationId, installation.organizationId),
+          eq(browserCompanionInstallations.credentialSha256, this.hash(credential)),
+          isNull(browserCompanionInstallations.revokedAt),
+        ),
+      )
+      .returning();
+    if (!liveInstallation) {
+      throw new UnauthorizedException('Browser companion authentication failed.');
+    }
+    return liveInstallation;
   }
 
   private async resolveCurrentActor(installation: BrowserInstallation): Promise<RequestUser> {

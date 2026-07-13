@@ -124,6 +124,11 @@ export const browserCompanionInstallations = pgTable(
       table.userId,
       table.revokedAt,
     ),
+    // A dashboard account has one authoritative browser companion. Re-pairing
+    // replaces it rather than leaving undiscoverable credentials active.
+    currentUserUidx: uniqueIndex('browser_companion_installations_current_user_uidx')
+      .on(table.organizationId, table.userId)
+      .where(sql`${table.revokedAt} is null`),
     membershipTenantFk: foreignKey({
       columns: [table.membershipId, table.organizationId, table.userId],
       foreignColumns: [members.id, members.organizationId, members.userId],
@@ -135,7 +140,7 @@ export const browserCompanionInstallations = pgTable(
     ),
     pairedCredentialCheck: check(
       'browser_companion_installations_paired_credential_check',
-      sql`(${table.pairedAt} is null and ${table.credentialSha256} is null) or (${table.pairedAt} is not null and ${table.credentialSha256} is not null)`,
+      sql`(${table.revokedAt} is not null and ${table.credentialSha256} is null) or (${table.revokedAt} is null and ${table.pairedAt} is null and ${table.credentialSha256} is null) or (${table.revokedAt} is null and ${table.pairedAt} is not null and ${table.credentialSha256} is not null)`,
     ),
     versionCheck: check('browser_companion_installations_version_check', sql`${table.version} > 0`),
   }),
