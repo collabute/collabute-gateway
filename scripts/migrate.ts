@@ -71,6 +71,26 @@ async function runMigrations() {
       migrationsSchema: 'public',
     });
 
+    // PostgreSQL cannot safely use a newly-added enum value inside the same
+    // transaction that adds it. Drizzle wraps pending migrations in one
+    // transaction, so publish this consent surface only after that commit.
+    await migrationClient`
+      INSERT INTO "meeting_capture_disclosures" (
+        "id", "surface", "version", "sha256", "document_url", "published_at", "expires_at", "revoked_at", "created_at", "updated_at"
+      ) VALUES (
+        'capture_disclosure_browser_extension_privacy_2026_05',
+        'BROWSER_EXTENSION',
+        'privacy-2026-05',
+        'aedd4426087bc626312fc0c04ff9a7cfc861588e0c63cb23b8572b8f78ca1664',
+        'https://collabute.ai/privacy-policy',
+        '2026-05-01T00:00:00.000Z',
+        NULL,
+        NULL,
+        NOW(),
+        NOW()
+      ) ON CONFLICT ("surface", "version") DO NOTHING
+    `;
+
     console.log('✅ Migrations completed successfully');
 
     console.log('🧪 Running migration postflight guard');

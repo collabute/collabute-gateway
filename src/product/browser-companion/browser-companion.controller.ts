@@ -1,0 +1,63 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
+import { Public } from '@/core/common/decorators/public.decorator';
+import type { RequestUser } from '@/identity/session/types';
+import { BrowserCompanionService } from './browser-companion.service';
+import {
+  browserCompanionCaptureSchema,
+  exchangeBrowserCompanionPairingSchema,
+  parseBrowserCompanionCredential,
+} from './browser-companion.types';
+
+@Controller('api/browser-companion')
+export class BrowserCompanionController {
+  constructor(private readonly companion: BrowserCompanionService) {}
+
+  @Get()
+  getStatus(@CurrentUser() user: RequestUser) {
+    return this.companion.getStatus(user);
+  }
+
+  @Post('pairings')
+  @HttpCode(HttpStatus.CREATED)
+  createPairing(@CurrentUser() user: RequestUser) {
+    return this.companion.createPairing(user);
+  }
+
+  @Post('pairings/exchange')
+  @Public()
+  exchange(@Body() body: unknown) {
+    const parsed = exchangeBrowserCompanionPairingSchema.safeParse(body);
+    if (!parsed.success) throw new UnauthorizedException('Browser companion pairing is invalid.');
+    return this.companion.exchangePairing(parsed.data);
+  }
+
+  @Post('capture')
+  @Public()
+  @HttpCode(HttpStatus.ACCEPTED)
+  capture(@Headers('authorization') authorization: string | undefined, @Body() body: unknown) {
+    const credential = parseBrowserCompanionCredential(authorization);
+    const parsed = browserCompanionCaptureSchema.safeParse(body);
+    if (!credential || !parsed.success) {
+      throw new UnauthorizedException('Browser companion capture request is invalid.');
+    }
+    return this.companion.capture(credential, parsed.data);
+  }
+
+  @Delete('installations/:installationId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  revoke(@CurrentUser() user: RequestUser, @Param('installationId') installationId: string) {
+    return this.companion.revoke(user, installationId);
+  }
+}

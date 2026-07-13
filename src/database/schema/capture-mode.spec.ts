@@ -62,6 +62,7 @@ describe('capture mode schema', () => {
     expect(meetingCaptureSurfaceEnum.enumValues).toEqual([
       'WEB',
       'DESKTOP',
+      'BROWSER_EXTENSION',
       'AUTOMATION',
       'LEGACY',
     ]);
