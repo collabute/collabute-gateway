@@ -49,6 +49,10 @@ export const ConfigSchema = z
     // Google OAuth (for calendar integration)
     GOOGLE_CLIENT_ID: z.string().min(1).optional(),
     GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+    // Hosted browser and mobile OAuth use a web application client, while the
+    // desktop app retains its loopback client credentials above.
+    GOOGLE_WEB_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_WEB_CLIENT_SECRET: z.string().min(1).optional(),
 
     // Microsoft OAuth (for Outlook calendar integration)
     MICROSOFT_CLIENT_ID: z.string().min(1).optional(),

@@ -6,6 +6,8 @@ describe('GoogleOAuthService', () => {
     get: jest.fn((key: string) => {
       if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
       if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
+      if (key === 'GOOGLE_WEB_CLIENT_ID') return 'web-client-id';
+      if (key === 'GOOGLE_WEB_CLIENT_SECRET') return 'web-client-secret';
       if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
       if (key === 'APP_URL') return 'https://api.collabute.com';
       return undefined;
@@ -22,6 +24,7 @@ describe('GoogleOAuthService', () => {
     const { url } = service.getAuthUrl('user_123', 'http://127.0.0.1:3000/callback');
     const params = new URL(url).searchParams;
 
+    expect(params.get('client_id')).toBe('client-id');
     const scope = params.get('scope');
     expect(scope).toBe(
       [
@@ -48,6 +51,7 @@ describe('GoogleOAuthService', () => {
     expect(params.get('redirect_uri')).toBe(
       'https://api.collabute.com/api/google-oauth/oauth/callback',
     );
+    expect(params.get('client_id')).toBe('web-client-id');
     expect(params.get('state')).toBe(state);
 
     jest.spyOn(service, 'exchangeCode').mockResolvedValue({
@@ -70,11 +74,13 @@ describe('GoogleOAuthService', () => {
     expect(service.exchangeCode).toHaveBeenCalledWith(
       'auth-code',
       'https://api.collabute.com/api/google-oauth/oauth/callback',
+      'hosted',
     );
     expect(service.saveTokens).toHaveBeenCalledWith(
       'user_123',
       expect.objectContaining({ access_token: 'access-token' }),
       'calendar@example.com',
+      'hosted',
     );
   });
 
@@ -89,6 +95,7 @@ describe('GoogleOAuthService', () => {
     expect(new URL(url).searchParams.get('redirect_uri')).toBe(
       'https://api.collabute.com/api/google-oauth/oauth/callback',
     );
+    expect(new URL(url).searchParams.get('client_id')).toBe('web-client-id');
     expect(service.getHostedReturnTarget(state)).toBe('web');
 
     jest.spyOn(service, 'exchangeCode').mockResolvedValue({
@@ -116,6 +123,89 @@ describe('GoogleOAuthService', () => {
     expect(() =>
       service.getHostedReturnTarget(Buffer.from(JSON.stringify(decoded)).toString('base64url')),
     ).toThrow('Invalid Google OAuth state signature');
+  });
+
+  it('uses the web client credentials when exchanging a hosted authorization code', async () => {
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+        scope: 'scope',
+      }),
+    });
+    const originalFetch = global.fetch;
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      await service.exchangeCode(
+        'auth-code',
+        'https://api.collabute.com/api/google-oauth/oauth/callback',
+        'hosted',
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = new URLSearchParams(request.body as string);
+    expect(body.get('client_id')).toBe('web-client-id');
+    expect(body.get('client_secret')).toBe('web-client-secret');
+  });
+
+  it('uses the issuing web client credentials when refreshing a hosted token', async () => {
+    const updateWhereMock = jest.fn().mockResolvedValue(undefined);
+    const updateSetMock = jest.fn().mockReturnValue({ where: updateWhereMock });
+    const selectLimitMock = jest.fn().mockResolvedValue([
+      {
+        accessToken: 'expired-token',
+        refreshToken: 'refresh-token',
+        expiresAt: new Date(Date.now() - 60_000),
+        clientKind: 'hosted',
+      },
+    ]);
+    const service = new GoogleOAuthService(
+      {
+        db: {
+          select: jest.fn().mockReturnValue({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({ limit: selectLimitMock }),
+            }),
+          }),
+          update: jest.fn().mockReturnValue({ set: updateSetMock }),
+        },
+      } as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'fresh-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+        scope: 'scope',
+      }),
+    });
+    const originalFetch = global.fetch;
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      await expect(service.getAccessToken('user_123')).resolves.toBe('fresh-token');
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = new URLSearchParams(request.body as string);
+    expect(body.get('client_id')).toBe('web-client-id');
+    expect(body.get('client_secret')).toBe('web-client-secret');
   });
 
   it('recovers missing email from Google and persists it during status check', async () => {
