@@ -33,6 +33,11 @@ const PAIRING_TTL_MS = 10 * 60 * 1000;
 
 type BrowserInstallation = typeof browserCompanionInstallations.$inferSelect;
 
+interface BrowserCompanionMarketplaceConfig {
+  installUrl: string;
+  extensionId: string;
+}
+
 @Injectable()
 export class BrowserCompanionService {
   constructor(
@@ -42,6 +47,7 @@ export class BrowserCompanionService {
   ) {}
 
   async getStatus(user: RequestUser) {
+    const marketplace = this.getMarketplaceConfig();
     const { organizationId } = this.requireMember(user);
     const [installation] = await this.drizzle.db
       .select()
@@ -63,8 +69,8 @@ export class BrowserCompanionService {
       installationId: installation?.credentialSha256 ? installation.id : null,
       extensionVersion: installation?.credentialSha256 ? installation.extensionVersion : null,
       lastSeenAt: installation?.credentialSha256 ? installation.lastSeenAt?.toISOString() ?? null : null,
-      installUrl: this.config.get('BROWSER_COMPANION_INSTALL_URL') ?? null,
-      extensionId: this.config.get('BROWSER_COMPANION_EXTENSION_ID') ?? null,
+      installUrl: marketplace?.installUrl ?? null,
+      extensionId: marketplace?.extensionId ?? null,
     };
   }
 
@@ -72,6 +78,12 @@ export class BrowserCompanionService {
     const { organizationId, membershipId } = this.requireMember(user);
     this.requireTrustedWebSession(user);
     this.requireCapturePermission(user);
+    const marketplace = this.getMarketplaceConfig();
+    if (!marketplace) {
+      throw new ServiceUnavailableException(
+        'Browser Companion is not available until its Chrome Web Store listing is configured.',
+      );
+    }
     const now = new Date();
     const pairingCode = randomBytes(24).toString('base64url');
     const installationId = randomUUID().replaceAll('-', '');
@@ -127,14 +139,34 @@ export class BrowserCompanionService {
       expiresAt,
     });
 
-    const extensionId = this.config.get('BROWSER_COMPANION_EXTENSION_ID') ?? null;
     return {
       code: pairingCode,
       expiresAt: expiresAt.toISOString(),
-      installUrl: this.config.get('BROWSER_COMPANION_INSTALL_URL') ?? null,
-      extensionId,
-      deepLink: extensionId ? `chrome-extension://${extensionId}/pair.html?code=${pairingCode}` : null,
+      installUrl: marketplace.installUrl,
+      extensionId: marketplace.extensionId,
+      deepLink: `chrome-extension://${marketplace.extensionId}/pair.html?code=${pairingCode}`,
     };
+  }
+
+  private getMarketplaceConfig(): BrowserCompanionMarketplaceConfig | null {
+    const installUrl = this.config.get('BROWSER_COMPANION_INSTALL_URL');
+    const extensionId = this.config.get('BROWSER_COMPANION_EXTENSION_ID');
+    if (!installUrl || !extensionId) return null;
+
+    try {
+      const parsed = new URL(installUrl);
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.hostname !== 'chromewebstore.google.com' ||
+        !parsed.pathname.startsWith('/detail/')
+      ) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+
+    return { installUrl, extensionId };
   }
 
   async exchangePairing(input: ExchangeBrowserCompanionPairingInput) {

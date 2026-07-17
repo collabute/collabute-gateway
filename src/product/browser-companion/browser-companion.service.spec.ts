@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { BrowserCompanionService } from './browser-companion.service';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
@@ -113,6 +113,57 @@ describe('BrowserCompanionService', () => {
     });
   });
 
+  it('does not offer a non-Marketplace browser companion install flow', async () => {
+    const service = new BrowserCompanionService(
+      { db: {} } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'BROWSER_COMPANION_INSTALL_URL') {
+            return 'https://github.com/collabute/collabute-browser-companion/releases/latest';
+          }
+          if (key === 'BROWSER_COMPANION_EXTENSION_ID') return 'a'.repeat(32);
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+    const user = requestUser();
+    user.captureSession = {
+      surface: 'WEB',
+      clientSessionId: 'capture-session-1',
+      installationIdSha256: null,
+      membershipId: 'member-1',
+      version: 1,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+
+    await expect(service.createPairing(user as never)).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+  });
+
+  it('does not advertise a non-Marketplace install URL in companion status', async () => {
+    const select = selectResults([]);
+    const service = new BrowserCompanionService(
+      { db: { select } } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'BROWSER_COMPANION_INSTALL_URL') {
+            return 'https://github.com/collabute/collabute-browser-companion/releases/latest';
+          }
+          if (key === 'BROWSER_COMPANION_EXTENSION_ID') return 'a'.repeat(32);
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+
+    await expect(service.getStatus(requestUser() as never)).resolves.toMatchObject({
+      installUrl: null,
+      extensionId: null,
+    });
+  });
+
   it('supersedes the previously active companion before issuing a replacement pairing', async () => {
     const callOrder: string[] = [];
     const tx = {
@@ -136,7 +187,16 @@ describe('BrowserCompanionService', () => {
     };
     const service = new BrowserCompanionService(
       { db } as never,
-      { get: jest.fn((key: string) => (key === 'INTERNAL_SERVICE_KEY' ? 'service-key' : undefined)) } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'INTERNAL_SERVICE_KEY') return 'service-key';
+          if (key === 'BROWSER_COMPANION_INSTALL_URL') {
+            return 'https://chromewebstore.google.com/detail/collabute-browser-companion/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+          }
+          if (key === 'BROWSER_COMPANION_EXTENSION_ID') return 'a'.repeat(32);
+          return undefined;
+        }),
+      } as never,
       { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
     );
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
