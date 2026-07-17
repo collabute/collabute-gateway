@@ -16,7 +16,7 @@ export type InternalContextPayload = {
   organizationName?: string;
   userRole?: string;
   userPermissions?: string;
-  captureSurface?: 'WEB' | 'DESKTOP' | 'LEGACY';
+  captureSurface?: 'WEB' | 'DESKTOP' | 'BROWSER_EXTENSION' | 'LEGACY';
   captureClientSessionId?: string;
   captureInstallationIdSha256?: string;
   captureMembershipId?: string;

@@ -6,6 +6,7 @@ export function buildAllowedCorsOrigins(configService: ConfigService): string[] 
   const frontendUrl = configService.get('FRONTEND_URL');
   const appUrl = configService.get('APP_URL');
   const landingUrl = configService.get('LANDING_URL');
+  const browserCompanionExtensionId = configService.get('BROWSER_COMPANION_EXTENSION_ID');
 
   if (frontendUrl) {
     origins.push(frontendUrl);
@@ -17,6 +18,13 @@ export function buildAllowedCorsOrigins(configService: ConfigService): string[] 
 
   if (landingUrl) {
     origins.push(landingUrl);
+  }
+
+  // Never allow a wildcard chrome-extension origin. The signed device
+  // credential is the primary gate, and this exact ID keeps browser CORS
+  // narrow as an additional browser-side boundary.
+  if (browserCompanionExtensionId) {
+    origins.push(`chrome-extension://${browserCompanionExtensionId}`);
   }
 
   origins.push(

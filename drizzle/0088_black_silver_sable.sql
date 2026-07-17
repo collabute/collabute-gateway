@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX IF NOT EXISTS "browser_companion_installations_id_org_uidx" ON "browser_companion_installations" USING btree ("id","organization_id");

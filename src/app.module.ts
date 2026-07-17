@@ -41,6 +41,7 @@ import { PushProducerModule } from './product/push-producer/push-producer.module
 import { WebsiteSignupsModule } from './product/website-signups/website-signups.module';
 import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
+import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
 
 @Module({
   imports: [
@@ -85,6 +86,7 @@ import { EmailModule } from './core/email/email.module';
     PushProducerModule, // APNs producer; fans out to registered tokens
     InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway
     EmailModule, // Transactional email sending (Resend, via Inngest)
+    BrowserCompanionModule, // Browser Meet detector pairing and device credentials
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

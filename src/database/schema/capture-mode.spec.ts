@@ -28,6 +28,7 @@ import {
   rotateCaptureClientSessionProvenance,
 } from './meeting-capture.contracts';
 import {
+  browserCompanionInstallations,
   meetingCaptureClientSessions,
   meetingCaptureModeControls,
   meetingCaptureOccurrenceCalendarEvents,
@@ -62,6 +63,7 @@ describe('capture mode schema', () => {
     expect(meetingCaptureSurfaceEnum.enumValues).toEqual([
       'WEB',
       'DESKTOP',
+      'BROWSER_EXTENSION',
       'AUTOMATION',
       'LEGACY',
     ]);
@@ -119,6 +121,7 @@ describe('capture mode schema', () => {
     const ownership = getTableConfig(meetingCaptureOwnerships);
     const events = getTableConfig(meetingCaptureOwnershipEvents);
     const provenance = getTableConfig(meetingCaptureClientSessions);
+    const browserInstallations = getTableConfig(browserCompanionInstallations);
 
     expect(occurrence.columns.map((column) => column.name)).not.toEqual(
       expect.arrayContaining(['meeting_url', 'passcode', 'password']),
@@ -165,6 +168,12 @@ describe('capture mode schema', () => {
     );
     expect(provenance.foreignKeys.map((fk) => fk.getName())).toContain(
       'capture_client_sessions_membership_tenant_fk',
+    );
+    expect(browserInstallations.indexes.map((index) => index.config.name)).toContain(
+      'browser_companion_installations_current_user_uidx',
+    );
+    expect(browserInstallations.checks.map((check) => check.name)).toContain(
+      'browser_companion_installations_paired_credential_check',
     );
     expect(
       getTableConfig(meetingCaptureOccurrenceCalendarEvents).uniqueConstraints.map(
@@ -239,6 +248,9 @@ describe('capture preference and rollout contracts', () => {
     });
     expect(
       resolvePreferredCaptureMode({ surface: 'WEB', cohortKey: 'org-1:user-1' }),
+    ).toMatchObject({ mode: 'BOT', decisionSource: 'SURFACE_DEFAULT', enforced: false });
+    expect(
+      resolvePreferredCaptureMode({ surface: 'BROWSER_EXTENSION', cohortKey: 'org-1:user-1' }),
     ).toMatchObject({ mode: 'BOT', decisionSource: 'SURFACE_DEFAULT', enforced: false });
     expect(
       resolvePreferredCaptureMode({ surface: 'DESKTOP', cohortKey: 'org-1:user-1' }),

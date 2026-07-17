@@ -19,7 +19,7 @@ export interface ProxyContext {
   userRole?: string;
   /** User permissions (comma-separated for header transport) */
   userPermissions?: string;
-  captureSurface?: 'WEB' | 'DESKTOP' | 'LEGACY';
+  captureSurface?: 'WEB' | 'DESKTOP' | 'BROWSER_EXTENSION' | 'LEGACY';
   captureClientSessionId?: string;
   captureInstallationIdSha256?: string;
   captureMembershipId?: string;
