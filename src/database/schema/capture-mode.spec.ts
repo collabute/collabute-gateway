@@ -65,6 +65,18 @@ describe('capture mode schema', () => {
     ).toMatchObject({ mode: 'BOT', decisionSource: 'ORGANIZATION_POLICY' });
   });
 
+  it('keeps desktop capture local by default while permitting an opted-in bot policy', () => {
+    expect(DEFAULT_CAPTURE_MODE_CONTROLS.allowDesktopBot).toBe(true);
+    expect(DEFAULT_CAPTURE_MODE_CONTROLS.desktopBotRolloutPercent).toBe(100);
+    expect(
+      resolvePreferredCaptureMode({
+        surface: 'DESKTOP',
+        controls: DEFAULT_CAPTURE_MODE_CONTROLS,
+        cohortKey: 'desktop-default-user-1',
+      }),
+    ).toMatchObject({ mode: 'LOCAL_SYSTEM_AUDIO', decisionSource: 'SURFACE_DEFAULT' });
+  });
+
   it('exports the stable selection and ownership enum vocabulary', () => {
     expect(meetingCapturePreferredModeEnum.enumValues).toEqual([
       'BOT',
@@ -251,7 +263,7 @@ describe('capture occurrence identity', () => {
 });
 
 describe('capture preference and rollout contracts', () => {
-  it('defaults web to BOT and desktop/legacy to LOCAL without enabling desktop bots', () => {
+  it('defaults web to BOT and desktop/legacy to LOCAL without selecting desktop bots', () => {
     expect(DEFAULT_CAPTURE_PREFERENCE).toEqual({
       webMode: 'BOT',
       desktopMode: 'LOCAL_SYSTEM_AUDIO',
