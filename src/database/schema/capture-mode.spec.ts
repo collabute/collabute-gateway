@@ -54,6 +54,17 @@ const token = 'opaque-ownership-token-that-is-long-enough';
 const now = new Date('2026-07-11T12:00:00.000Z');
 
 describe('capture mode schema', () => {
+  it('permits calendar automation at the control layer', () => {
+    expect(DEFAULT_CAPTURE_MODE_CONTROLS.allowCalendarAutomation).toBe(true);
+    expect(
+      resolvePreferredCaptureMode({
+        surface: 'AUTOMATION',
+        controls: DEFAULT_CAPTURE_MODE_CONTROLS,
+        cohortKey: 'calendar-automation-user-1',
+      }),
+    ).toMatchObject({ mode: 'BOT', decisionSource: 'ORGANIZATION_POLICY' });
+  });
+
   it('exports the stable selection and ownership enum vocabulary', () => {
     expect(meetingCapturePreferredModeEnum.enumValues).toEqual([
       'BOT',
