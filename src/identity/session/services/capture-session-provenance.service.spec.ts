@@ -173,6 +173,145 @@ describe('CaptureSessionProvenanceService CAS', () => {
     expect(returning).toHaveBeenCalledTimes(1);
   });
 
+  it('re-establishes revoked provenance when WorkOS issues a newer token for the same SID', async () => {
+    const revokedAt = new Date(Date.now() - 10_000);
+    const revoked = provenanceRow({ revokedAt, version: 4 });
+    const nextIssuedAt = new Date(Date.now() - 5_000);
+    const nextExpiresAt = new Date(Date.now() + 300_000);
+    const reestablished = provenanceRow({
+      issuedAt: nextIssuedAt,
+      expiresAt: nextExpiresAt,
+      revokedAt: null,
+      version: 5,
+    });
+    const rows = [[revoked], [reestablished]];
+    const returning = jest.fn().mockResolvedValue([{ id: revoked.id }]);
+    const update = jest.fn(() => ({
+      set: jest.fn(() => ({
+        where: jest.fn(() => ({ returning })),
+      })),
+    }));
+    const service = new CaptureSessionProvenanceService(
+      {
+        db: {
+          insert: jest.fn(),
+          select: jest.fn(() => ({
+            from: jest.fn(() => ({
+              where: jest.fn(() => ({ limit: jest.fn(async () => rows.shift() ?? []) })),
+            })),
+          })),
+          update,
+        },
+      } as never,
+      {
+        getVerifiedSessionMetadata: jest.fn().mockResolvedValue({
+          sid,
+          userId: 'workos-user-1',
+          organizationId: 'org-ambient-default',
+          issuedAt: nextIssuedAt,
+          expiresAt: nextExpiresAt,
+        }),
+        validateSession: jest.fn().mockResolvedValue({ id: 'workos-user-1' }),
+      } as never,
+      {
+        enrichUser: jest.fn().mockResolvedValue({
+          id: 'user-1',
+          activeOrganizationId: 'org-1',
+          membership: {
+            id: 'member-1',
+            organizationId: 'org-1',
+            userId: 'user-1',
+            role: 'owner',
+            createdAt: new Date(),
+          },
+        }),
+      } as never,
+    );
+
+    await expect(
+      service.establishFromVerifiedCallback({ accessToken: 'new-login-token', surface: 'WEB' }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        surface: 'WEB',
+        clientSessionId: 'capture-client-1',
+        version: 5,
+        expiresAt: nextExpiresAt,
+      }),
+    );
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('rebinds an expired desktop SID to web after a newer interactive login', async () => {
+    const expiredAt = new Date(Date.now() - 10_000);
+    const expiredDesktop = provenanceRow({
+      surface: 'DESKTOP',
+      installationIdSha256: 'a'.repeat(64),
+      expiresAt: expiredAt,
+      version: 6,
+    });
+    const nextIssuedAt = new Date(Date.now() - 5_000);
+    const nextExpiresAt = new Date(Date.now() + 300_000);
+    const webSession = provenanceRow({
+      issuedAt: nextIssuedAt,
+      expiresAt: nextExpiresAt,
+      version: 7,
+    });
+    const rows = [[expiredDesktop], [webSession]];
+    const returning = jest.fn().mockResolvedValue([{ id: expiredDesktop.id }]);
+    const update = jest.fn(() => ({
+      set: jest.fn(() => ({
+        where: jest.fn(() => ({ returning })),
+      })),
+    }));
+    const service = new CaptureSessionProvenanceService(
+      {
+        db: {
+          insert: jest.fn(),
+          select: jest.fn(() => ({
+            from: jest.fn(() => ({
+              where: jest.fn(() => ({ limit: jest.fn(async () => rows.shift() ?? []) })),
+            })),
+          })),
+          update,
+        },
+      } as never,
+      {
+        getVerifiedSessionMetadata: jest.fn().mockResolvedValue({
+          sid,
+          userId: 'workos-user-1',
+          organizationId: 'org-ambient-default',
+          issuedAt: nextIssuedAt,
+          expiresAt: nextExpiresAt,
+        }),
+        validateSession: jest.fn().mockResolvedValue({ id: 'workos-user-1' }),
+      } as never,
+      {
+        enrichUser: jest.fn().mockResolvedValue({
+          id: 'user-1',
+          activeOrganizationId: 'org-1',
+          membership: {
+            id: 'member-1',
+            organizationId: 'org-1',
+            userId: 'user-1',
+            role: 'owner',
+            createdAt: new Date(),
+          },
+        }),
+      } as never,
+    );
+
+    await expect(
+      service.establishFromVerifiedCallback({ accessToken: 'new-web-token', surface: 'WEB' }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        surface: 'WEB',
+        clientSessionId: 'capture-client-1',
+        version: 7,
+      }),
+    );
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts a concurrent same-binding renewal only after reloading the CAS winner', async () => {
     const expired = provenanceRow({
       expiresAt: new Date(Date.now() - 60_000),
