@@ -4,11 +4,13 @@ import {
   Controller,
   Get,
   HttpCode,
+  HttpStatus,
   Post,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import { PosthogAnalyticsService } from '@/intelligence/ai';
 import {
@@ -24,6 +26,7 @@ import {
   toolsCallParamsSchema,
 } from './mcp.schemas';
 import { McpAuthGuard } from './mcp-auth.guard';
+import { McpTransportGuard } from './mcp-transport.guard';
 import {
   McpIntegrationAccessError,
   McpRegistryService,
@@ -31,13 +34,14 @@ import {
 } from './mcp-registry.service';
 import { MCP_ERROR_CODES, type McpAuthContext, type McpJsonRpcRequest } from './mcp.types';
 import { McpAuditService } from './mcp-audit.service';
+import { negotiateMcpProtocolVersion } from './mcp-protocol';
 
 type McpRequest = Request & { mcpAuth?: McpAuthContext };
 const MAX_RESULT_BYTES = 1_000_000;
-const MCP_PROTOCOL_VERSION = '2025-06-18';
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|cookie|api[_-]?key|refresh)/i;
 
 @Controller('api/mcp')
+@UseGuards(McpTransportGuard)
 export class McpController {
   constructor(
     private readonly registry: McpRegistryService,
@@ -47,18 +51,10 @@ export class McpController {
 
   @Get()
   @Public()
-  discovery() {
-    return {
-      name: 'Collabute MCP',
-      transport: 'http',
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      jsonRpcEndpoint: '/api/mcp',
-      auth: {
-        type: 'oauth2',
-        protectedResourceMetadata: '/.well-known/oauth-protected-resource',
-        authorizationServerMetadata: '/api/mcp/.well-known/oauth-authorization-server',
-      },
-    };
+  stream(@Res() response: Response) {
+    // We deliberately do not maintain a server-initiated SSE stream. Streamable
+    // HTTP requires a 405 here instead of an unrelated discovery document.
+    return response.status(HttpStatus.METHOD_NOT_ALLOWED).setHeader('Allow', 'POST').end();
   }
 
   @Post()
@@ -93,9 +89,7 @@ export class McpController {
     }
     const method = parsed.data.method;
     const toolName =
-      parsed.data.method === 'tools/call'
-        ? this.extractToolName(parsed.data.params)
-        : undefined;
+      parsed.data.method === 'tools/call' ? this.extractToolName(parsed.data.params) : undefined;
 
     const auth = request.mcpAuth;
     const id = parsed.data.id ?? null;
@@ -204,7 +198,9 @@ export class McpController {
         }
 
         return this.success(id, {
-          protocolVersion: MCP_PROTOCOL_VERSION,
+          protocolVersion: negotiateMcpProtocolVersion(
+            parsed.data?.protocolVersion ?? '2025-03-26',
+          ),
           serverInfo: {
             name: 'collabute-mcp',
             version: '1.0.0',
