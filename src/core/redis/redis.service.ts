@@ -57,9 +57,20 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async setIfAbsent(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    if (!this.client) throw new Error('Redis is not configured');
+    const result = await this.client.set(key, value, 'EX', ttlSeconds, 'NX');
+    return result === 'OK';
+  }
+
   async get(key: string): Promise<string | null> {
     if (!this.client) throw new Error('Redis is not configured');
     return this.client.get(key);
+  }
+
+  async getDel(key: string): Promise<string | null> {
+    if (!this.client) throw new Error('Redis is not configured');
+    return this.client.getdel(key);
   }
 
   async del(key: string): Promise<void> {

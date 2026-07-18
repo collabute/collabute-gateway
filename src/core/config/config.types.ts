@@ -31,11 +31,17 @@ export const ConfigSchema = z
     FRONTEND_URL: z.string().url().optional(),
     APP_URL: z.string().url().optional(),
     LANDING_URL: z.string().url().default('https://collabute.ai'),
+    BROWSER_COMPANION_INSTALL_URL: z.string().url().optional(),
+    BROWSER_COMPANION_EXTENSION_ID: z.string().regex(/^[a-p]{32}$/).optional(),
 
     // Resend Contacts / Segments
     RESEND_API_KEY: z.string().min(1).optional(),
     RESEND_USER_SEGMENT_ID: z.string().min(1).optional(),
     RESEND_AUDIENCE_ID: z.string().min(1).optional(),
+
+    // Transactional email (Resend send + preference-center links)
+    EMAIL_FROM_ADDRESS: z.string().min(1).default('notifications@collabute.com'),
+    EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
 
     // Internal service authentication (for service-to-service calls)
     INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
@@ -43,11 +49,20 @@ export const ConfigSchema = z
     // Google OAuth (for calendar integration)
     GOOGLE_CLIENT_ID: z.string().min(1).optional(),
     GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+    // Hosted browser and mobile OAuth use a web application client, while the
+    // desktop app retains its loopback client credentials above.
+    GOOGLE_WEB_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_WEB_CLIENT_SECRET: z.string().min(1).optional(),
 
     // Microsoft OAuth (for Outlook calendar integration)
     MICROSOFT_CLIENT_ID: z.string().min(1).optional(),
     MICROSOFT_CLIENT_SECRET: z.string().min(1).optional(),
     MICROSOFT_TENANT_ID: z.string().min(1).default('common'),
+
+    // Notion OAuth (for AI agent workspace access)
+    NOTION_CLIENT_ID: z.string().min(1).optional(),
+    NOTION_CLIENT_SECRET: z.string().min(1).optional(),
+    NOTION_OAUTH_REDIRECT_URI: z.string().url().optional(),
 
     // Redis (for integration codes, caching)
     REDIS_URL: z.string().url().optional(),

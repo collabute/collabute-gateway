@@ -1,0 +1,2 @@
+ALTER TABLE "external_tasks" ADD COLUMN IF NOT EXISTS "due_soon_reminder_sent_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "external_tasks" ADD COLUMN IF NOT EXISTS "overdue_reminder_sent_at" timestamp with time zone;

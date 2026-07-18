@@ -1,10 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { SessionResolverService } from './session-resolver.service';
 import { ConfigService } from '@/core/config/config.service';
-import {
-  SESSION_VALIDATOR,
-  SESSION_ENRICHER,
-} from '../interfaces/session-validator.interface';
+import { SESSION_VALIDATOR, SESSION_ENRICHER } from '../interfaces/session-validator.interface';
 import type { RequestUser, SessionUser } from '../types';
 
 describe('SessionResolverService', () => {
@@ -56,7 +53,10 @@ describe('SessionResolverService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SessionResolverService,
-        { provide: SESSION_VALIDATOR, useValue: { validateSession, getVerifiedSessionId: jest.fn() } },
+        {
+          provide: SESSION_VALIDATOR,
+          useValue: { validateSession, getVerifiedSessionId: jest.fn() },
+        },
         { provide: SESSION_ENRICHER, useValue: { enrichUser } },
         {
           provide: ConfigService,
@@ -95,6 +95,21 @@ describe('SessionResolverService', () => {
     await resolver.resolveUser('token-b');
 
     expect(validateSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('invalidates a cached legacy session after capture provenance is established', async () => {
+    validateSession.mockResolvedValue(sessionUser);
+    enrichUser.mockResolvedValue(enrichedUser);
+
+    await resolver.resolveUser('token-a');
+    await resolver.resolveUser('token-a');
+    expect(validateSession).toHaveBeenCalledTimes(1);
+
+    resolver.invalidate('token-a');
+    await resolver.resolveUser('token-a');
+
+    expect(validateSession).toHaveBeenCalledTimes(2);
+    expect(enrichUser).toHaveBeenCalledTimes(2);
   });
 
   it('does not cache failed validation', async () => {

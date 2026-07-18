@@ -12,6 +12,8 @@ import {
 } from '@/database/schema';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
+import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
+import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 import type {
   VercelCallbackMetadata,
   VercelCallbackResult,
@@ -100,7 +102,7 @@ export class VercelOAuthService {
   getInstallUrl(
     organizationId: string,
     userId: string,
-    options: { returnTo?: 'mobile' } = {},
+    options: { returnTo?: OAuthReturnTarget } = {},
   ): string {
     if (this.integrationSlug.length === 0) {
       throw new BadRequestException(
@@ -327,6 +329,15 @@ export class VercelOAuthService {
       return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
     }
 
+    if (returnTo === 'web') {
+      const params = new URLSearchParams({
+        provider: 'vercel',
+        status: 'error',
+        error: safeOAuthErrorCode(error),
+      });
+      return `${this.frontendUrl}/app/integrations?${params.toString()}`;
+    }
+
     return `${this.appUrl}/auth/oauth/complete?provider=vercel&status=error&error=${encodeURIComponent(
       error,
     )}`;
@@ -496,9 +507,13 @@ export class VercelOAuthService {
       .filter((row): row is VercelConnectionRecord => row !== null);
   }
 
-  private resolveSuccessRedirect(next?: string, returnTo?: 'mobile'): string {
+  private resolveSuccessRedirect(next?: string, returnTo?: OAuthReturnTarget): string {
     if (returnTo === 'mobile') {
       return 'collabute-mobile://integrations/oauth-complete?provider=vercel&status=success';
+    }
+
+    if (returnTo === 'web') {
+      return `${this.frontendUrl}/app/integrations?provider=vercel&status=success`;
     }
 
     if (next && this.isTrustedNextUrl(next)) {
@@ -688,7 +703,11 @@ export class VercelOAuthService {
     });
   }
 
-  private createState(organizationId: string, userId: string, returnTo?: 'mobile'): string {
+  private createState(
+    organizationId: string,
+    userId: string,
+    returnTo?: OAuthReturnTarget,
+  ): string {
     const payload: VercelOAuthState = {
       v: 1,
       organizationId,
@@ -744,11 +763,12 @@ export class VercelOAuthService {
 
     return {
       ...(parsed as VercelOAuthState),
-      returnTo: parsed.returnTo === 'mobile' ? 'mobile' : undefined,
+      returnTo:
+        parsed.returnTo === 'mobile' ? 'mobile' : parsed.returnTo === 'web' ? 'web' : undefined,
     };
   }
 
-  private tryParseReturnTo(stateParam: string): 'mobile' | undefined {
+  private tryParseReturnTo(stateParam: string): OAuthReturnTarget | undefined {
     try {
       return this.parseState(stateParam).returnTo;
     } catch {
@@ -756,17 +776,16 @@ export class VercelOAuthService {
     }
   }
 
-  private peekReturnTo(stateParam: string): 'mobile' | undefined {
-    try {
-      const [encodedPayload] = stateParam.split('.');
-      if (!encodedPayload) return undefined;
-      const decoded = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf-8')) as {
-        returnTo?: unknown;
-      };
-      return decoded.returnTo === 'mobile' ? 'mobile' : undefined;
-    } catch {
-      return this.tryParseReturnTo(stateParam);
-    }
+  private peekReturnTo(stateParam: string): OAuthReturnTarget | undefined {
+    return this.tryParseReturnTo(stateParam);
+  }
+
+  private get frontendUrl(): string {
+    return (
+      this.configService.get('FRONTEND_URL') ??
+      this.configService.get('LANDING_URL') ??
+      'http://localhost:3000'
+    ).replace(/\/+$/, '');
   }
 
   private async exchangeCodeForToken(code: string): Promise<VercelOAuthTokenResponse> {

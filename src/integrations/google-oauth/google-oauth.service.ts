@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import { googleOAuthTokens, type GoogleOAuthToken } from '@/database/schema';
+import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
 
 interface GoogleTokenResponse {
   access_token: string;
@@ -20,10 +21,19 @@ interface GoogleUserInfo {
   picture?: string;
 }
 
-interface GoogleMobileOAuthState {
+type GoogleHostedOAuthReturnTarget = 'mobile' | 'web';
+type GoogleOAuthClientKind = 'desktop' | 'hosted';
+
+interface GoogleOAuthClientCredentials {
+  clientId: string;
+  clientSecret: string;
+}
+
+interface GoogleHostedOAuthState {
   provider: 'google';
   userId: string;
-  returnTo: 'mobile';
+  organizationId?: string;
+  returnTo: GoogleHostedOAuthReturnTarget;
   nonce: string;
   signature: string;
 }
@@ -31,8 +41,8 @@ interface GoogleMobileOAuthState {
 @Injectable()
 export class GoogleOAuthService {
   private readonly logger = new Logger(GoogleOAuthService.name);
-  private readonly clientId: string;
-  private readonly clientSecret: string;
+  private readonly desktopClient: GoogleOAuthClientCredentials;
+  private readonly hostedClient: GoogleOAuthClientCredentials;
   private readonly hmacSecret: string;
   private readonly appUrl: string;
   private readonly scopes = [
@@ -57,9 +67,26 @@ export class GoogleOAuthService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
+    private readonly integrationNotifications: IntegrationNotificationService,
   ) {
-    this.clientId = this.config.get('GOOGLE_CLIENT_ID') ?? '';
-    this.clientSecret = this.config.get('GOOGLE_CLIENT_SECRET') ?? '';
+    this.desktopClient = {
+      clientId: this.config.get('GOOGLE_CLIENT_ID') ?? '',
+      clientSecret: this.config.get('GOOGLE_CLIENT_SECRET') ?? '',
+    };
+    const webClientId = this.config.get('GOOGLE_WEB_CLIENT_ID');
+    const webClientSecret = this.config.get('GOOGLE_WEB_CLIENT_SECRET');
+    const hasCompleteWebCredentials = Boolean(webClientId && webClientSecret);
+    if ((webClientId || webClientSecret) && !hasCompleteWebCredentials) {
+      this.logger.warn(
+        'Ignoring incomplete hosted Google OAuth credentials; both GOOGLE_WEB_CLIENT_ID and GOOGLE_WEB_CLIENT_SECRET are required.',
+      );
+    }
+    // Keep existing deployments compatible until both web credentials are
+    // configured, while preventing a partial web configuration from mixing
+    // credentials from different Google OAuth clients.
+    this.hostedClient = hasCompleteWebCredentials
+      ? { clientId: webClientId!, clientSecret: webClientSecret! }
+      : this.desktopClient;
     this.hmacSecret = this.config.get('INTERNAL_SERVICE_KEY') ?? '';
     this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
   }
@@ -75,7 +102,7 @@ export class GoogleOAuthService {
     );
 
     const params = new URLSearchParams({
-      client_id: this.clientId,
+      client_id: this.desktopClient.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: this.scopes.join(' '),
@@ -90,16 +117,20 @@ export class GoogleOAuthService {
     return { url, state };
   }
 
-  getMobileAuthUrl(userId: string): { url: string; state: string } {
+  getHostedAuthUrl(
+    userId: string,
+    returnTo: GoogleHostedOAuthReturnTarget,
+    organizationId?: string,
+  ): { url: string; state: string } {
     if (!this.hmacSecret) {
-      throw new Error('INTERNAL_SERVICE_KEY must be configured for mobile Google OAuth');
+      throw new Error('INTERNAL_SERVICE_KEY must be configured for hosted Google OAuth');
     }
 
     const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
-    const state = this.createMobileState(userId);
+    const state = this.createHostedState(userId, returnTo, organizationId);
 
     const params = new URLSearchParams({
-      client_id: this.clientId,
+      client_id: this.hostedClient.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: this.scopes.join(' '),
@@ -112,10 +143,21 @@ export class GoogleOAuthService {
     return { url, state };
   }
 
-  async handleMobileCallback(code: string, stateParam: string): Promise<{ email?: string }> {
-    const state = this.parseMobileState(stateParam);
+  getMobileAuthUrl(userId: string, organizationId?: string): { url: string; state: string } {
+    return this.getHostedAuthUrl(userId, 'mobile', organizationId);
+  }
+
+  getHostedReturnTarget(stateParam: string): GoogleHostedOAuthReturnTarget {
+    return this.parseHostedState(stateParam).returnTo;
+  }
+
+  async handleHostedCallback(
+    code: string,
+    stateParam: string,
+  ): Promise<{ email?: string; returnTo: GoogleHostedOAuthReturnTarget }> {
+    const state = this.parseHostedState(stateParam);
     const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
-    const tokens = await this.exchangeCode(code, redirectUri);
+    const tokens = await this.exchangeCode(code, redirectUri, 'hosted');
 
     let email: string | undefined;
     try {
@@ -127,8 +169,17 @@ export class GoogleOAuthService {
       );
     }
 
-    await this.saveTokens(state.userId, tokens, email);
-    return { email };
+    await this.saveTokens(state.userId, tokens, email, 'hosted');
+    void this.activateMeetingServiceCalendar(state.userId, state.organizationId);
+    return { email, returnTo: state.returnTo };
+  }
+
+  async handleMobileCallback(code: string, stateParam: string): Promise<{ email?: string }> {
+    const result = await this.handleHostedCallback(code, stateParam);
+    if (result.returnTo !== 'mobile') {
+      throw new Error('Invalid Google OAuth return target');
+    }
+    return { email: result.email };
   }
 
   /**
@@ -136,15 +187,20 @@ export class GoogleOAuthService {
    * @param code Authorization code from Google
    * @param redirectUri Must match the redirect_uri used in the auth request
    */
-  async exchangeCode(code: string, redirectUri: string): Promise<GoogleTokenResponse> {
+  async exchangeCode(
+    code: string,
+    redirectUri: string,
+    clientKind: GoogleOAuthClientKind = 'desktop',
+  ): Promise<GoogleTokenResponse> {
+    const client = this.getOAuthClient(clientKind);
     const response = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({
-        client_id: this.clientId,
-        client_secret: this.clientSecret,
+        client_id: client.clientId,
+        client_secret: client.clientSecret,
         code,
         grant_type: 'authorization_code',
         redirect_uri: redirectUri,
@@ -160,26 +216,31 @@ export class GoogleOAuthService {
     return response.json() as Promise<GoogleTokenResponse>;
   }
 
-  private createMobileState(userId: string): string {
+  private createHostedState(
+    userId: string,
+    returnTo: GoogleHostedOAuthReturnTarget,
+    organizationId?: string,
+  ): string {
     const nonce = randomBytes(16).toString('hex');
-    const payload = `google:${userId}:mobile:${nonce}`;
+    const payload = this.hostedStatePayload(userId, returnTo, nonce, organizationId);
     const signature = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
-    const state: GoogleMobileOAuthState = {
+    const state: GoogleHostedOAuthState = {
       provider: 'google',
       userId,
-      returnTo: 'mobile',
+      ...(organizationId ? { organizationId } : {}),
+      returnTo,
       nonce,
       signature,
     };
     return Buffer.from(JSON.stringify(state)).toString('base64url');
   }
 
-  private parseMobileState(stateParam: string): GoogleMobileOAuthState {
+  private parseHostedState(stateParam: string): GoogleHostedOAuthState {
     const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8');
-    const state = JSON.parse(decoded) as Partial<GoogleMobileOAuthState>;
+    const state = JSON.parse(decoded) as Partial<GoogleHostedOAuthState>;
     if (
       state.provider !== 'google' ||
-      state.returnTo !== 'mobile' ||
+      (state.returnTo !== 'mobile' && state.returnTo !== 'web') ||
       !state.userId ||
       !state.nonce ||
       !state.signature
@@ -187,15 +248,35 @@ export class GoogleOAuthService {
       throw new Error('Invalid Google OAuth state');
     }
 
-    const payload = `google:${state.userId}:mobile:${state.nonce}`;
+    const payload = this.hostedStatePayload(
+      state.userId,
+      state.returnTo,
+      state.nonce,
+      state.organizationId,
+    );
     const expected = createHmac('sha256', this.hmacSecret).update(payload).digest('hex');
     const actualBuffer = Buffer.from(state.signature, 'hex');
     const expectedBuffer = Buffer.from(expected, 'hex');
-    if (actualBuffer.length !== expectedBuffer.length || !timingSafeEqual(actualBuffer, expectedBuffer)) {
+    if (
+      actualBuffer.length !== expectedBuffer.length ||
+      !timingSafeEqual(actualBuffer, expectedBuffer)
+    ) {
       throw new Error('Invalid Google OAuth state signature');
     }
 
-    return state as GoogleMobileOAuthState;
+    return state as GoogleHostedOAuthState;
+  }
+
+  private hostedStatePayload(
+    userId: string,
+    returnTo: GoogleHostedOAuthReturnTarget,
+    nonce: string,
+    organizationId?: string,
+  ): string {
+    // Preserve the existing mobile signature when no organization was present
+    // so an in-flight native authorization remains valid across deployment.
+    if (!organizationId) return `google:${userId}:${returnTo}:${nonce}`;
+    return `google:${userId}:${organizationId}:${returnTo}:${nonce}`;
   }
 
   /**
@@ -218,7 +299,12 @@ export class GoogleOAuthService {
   /**
    * Save tokens to database
    */
-  async saveTokens(userId: string, tokens: GoogleTokenResponse, email?: string): Promise<void> {
+  async saveTokens(
+    userId: string,
+    tokens: GoogleTokenResponse,
+    email?: string,
+    clientKind: GoogleOAuthClientKind = 'desktop',
+  ): Promise<void> {
     const db = this.drizzle.db;
     const expiresAt = new Date(Date.now() + tokens.expires_in * 1000);
 
@@ -238,6 +324,7 @@ export class GoogleOAuthService {
           ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
           expiresAt,
           scopes: tokens.scope,
+          clientKind,
           ...(email && { email }),
         })
         .where(eq(googleOAuthTokens.userId, userId));
@@ -255,9 +342,11 @@ export class GoogleOAuthService {
         refreshToken: tokens.refresh_token,
         expiresAt,
         scopes: tokens.scope,
+        clientKind,
         email,
       });
 
+      this.integrationNotifications.notifyConnected(userId, 'google');
       this.logger.log(`Saved new tokens for user ${userId}`);
     }
   }
@@ -290,14 +379,15 @@ export class GoogleOAuthService {
     this.logger.debug(`Refreshing expired token for user ${userId}`);
 
     try {
+      const client = this.getOAuthClient(record.clientKind);
       const response = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: new URLSearchParams({
-          client_id: this.clientId,
-          client_secret: this.clientSecret,
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
           refresh_token: record.refreshToken,
           grant_type: 'refresh_token',
         }),
@@ -331,6 +421,10 @@ export class GoogleOAuthService {
       this.logger.error(`Failed to refresh token for user ${userId}:`, error);
       return null;
     }
+  }
+
+  private getOAuthClient(clientKind: string | null | undefined): GoogleOAuthClientCredentials {
+    return clientKind === 'hosted' ? this.hostedClient : this.desktopClient;
   }
 
   /**
@@ -384,6 +478,7 @@ export class GoogleOAuthService {
     // Calendar cleanup is non-critical and should not block disconnect UX.
     void this.cleanupMeetingServiceData(userId);
 
+    this.integrationNotifications.notifyDisconnected(userId, 'google');
     this.logger.log(`Disconnected Google account for user ${userId}`);
   }
 
@@ -458,6 +553,15 @@ export class GoogleOAuthService {
         error,
       );
     }
+  }
+
+  /** All userIds with a stored Google connection, for the proactive health-check cron. */
+  async listConnectedUserIds(): Promise<string[]> {
+    const rows = await this.drizzle.db
+      .select({ userId: googleOAuthTokens.userId })
+      .from(googleOAuthTokens);
+
+    return rows.map((row) => row.userId);
   }
 
   /**

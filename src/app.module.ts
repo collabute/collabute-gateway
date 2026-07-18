@@ -31,6 +31,7 @@ import { BillingModule } from './commerce/billing/billing.module';
 import { RetrievalModule } from './intelligence/retrieval/retrieval.module';
 import { VercelModule } from './integrations/vercel/vercel.module';
 import { PosthogMcpModule } from './integrations/posthog-mcp';
+import { NotionModule } from './integrations/notion';
 import { AgentTokensModule } from './agent/agent-tokens/agent-tokens.module';
 import { McpModule } from './agent/mcp/mcp.module';
 import { AgentProposalsModule } from './agent/agent-proposals/agent-proposals.module';
@@ -38,6 +39,9 @@ import { EarlyBirdModule } from './product/early-bird/early-bird.module';
 import { PushTokensModule } from './product/push-tokens/push-tokens.module';
 import { PushProducerModule } from './product/push-producer/push-producer.module';
 import { WebsiteSignupsModule } from './product/website-signups/website-signups.module';
+import { InngestModule } from './jobs/inngest/inngest.module';
+import { EmailModule } from './core/email/email.module';
+import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
 
 @Module({
   imports: [
@@ -72,6 +76,7 @@ import { WebsiteSignupsModule } from './product/website-signups/website-signups.
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
     PosthogMcpModule, // PostHog hosted MCP OAuth integration
+    NotionModule, // Notion OAuth + REST tools for AI agents
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     McpModule, // MCP transport and capability registry for external AI agents
@@ -79,6 +84,9 @@ import { WebsiteSignupsModule } from './product/website-signups/website-signups.
     WebsiteSignupsModule, // Public website download signup capture
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
+    InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway
+    EmailModule, // Transactional email sending (Resend, via Inngest)
+    BrowserCompanionModule, // Browser Meet detector pairing and device credentials
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })

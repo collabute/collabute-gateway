@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { user, organization, member, account, createId } from '@/database/schema';
+import { isUniqueViolation } from '@/database/pg-error.util';
 import { eq, and } from 'drizzle-orm';
 import { ResendAudienceService } from '@/integrations/resend/resend-audience.service';
 
@@ -53,17 +54,6 @@ export class JITProvisioningService {
   }
 
   private readonly WORKOS_PROVIDER_ID = 'workos';
-
-  /** Extract PostgreSQL error code from error (handles Drizzle/pg wrapping) */
-  private extractPgErrorCode(error: unknown): string | undefined {
-    let current: unknown = error;
-    while (current) {
-      const err = current as { code?: string; cause?: unknown };
-      if (typeof err?.code === 'string') return err.code;
-      current = err?.cause;
-    }
-    return undefined;
-  }
 
   /**
    * Resolve WorkOS user id to our internal user id. When user exists by email with different id,
@@ -160,10 +150,9 @@ export class JITProvisioningService {
       await this.syncResendUser(email, name, 'jit_provisioning');
       return userId;
     } catch (error) {
-      const pgCode = this.extractPgErrorCode(error);
       // 23505 = unique_violation. User table unique constraints: email, referral_code.
       // We only provide email; referral_code uses default. So 23505 => duplicate email.
-      if (pgCode === '23505') {
+      if (isUniqueViolation(error)) {
         const [existing] = await this.drizzle.db
           .select({ id: user.id })
           .from(user)

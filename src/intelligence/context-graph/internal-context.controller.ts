@@ -35,6 +35,7 @@ import {
   type TrustEvaluationInput,
   type TrustOutcomeInput,
 } from './interfaces/behavior-learning.interface';
+import { AgentMemoryService } from './services/agent-memory.service';
 
 interface GetUserContextRequest {
   userId: string;
@@ -195,6 +196,26 @@ const relationshipContextSchema = z.object({
   participants: z.array(relationshipParticipantSchema).max(200),
 });
 
+const agentMemorySchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  type: z.enum(['fact', 'preference', 'decision', 'context']),
+  content: z.string().trim().min(1).max(10_000),
+  source: z.enum(['conversation', 'meeting', 'user_explicit']),
+  confidence: z.number().min(0).max(1),
+  expiresAt: z.string().datetime().optional(),
+  createdAt: z.string().datetime(),
+  lastReferencedAt: z.string().datetime(),
+});
+
+const agentMemoryStoreSchema = z.object({
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  conversationId: z.string().trim().min(1).max(200).optional(),
+  memories: z.array(agentMemorySchema).min(1).max(8),
+});
+
 const evaluateTrustSchema = z.object({
   userId: z.string().trim().min(1).max(160),
   organizationId: z.string().trim().min(1).max(160),
@@ -223,6 +244,7 @@ export class InternalContextController {
     private readonly graphRAG: GraphRAGService,
     private readonly embeddingService: EmbeddingService,
     private readonly memoryInjector: MemoryInjectorService,
+    private readonly agentMemory: AgentMemoryService,
     private readonly contextPublisher: ContextPublisherService,
     private readonly participantContext: ParticipantContextService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
@@ -518,6 +540,36 @@ export class InternalContextController {
       this.logger.error(`Failed to inject memory: ${message}`);
       throw new HttpException('Failed to inject memory', HttpStatus.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /** Store durable user memories extracted from a completed agent conversation. */
+  @Post('memory/store')
+  @Public()
+  async storeAgentMemories(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ): Promise<{ success: true; stored: number }> {
+    this.validateInternalKey(internalKey);
+
+    const parsed = agentMemoryStoreSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    const hasTenantMismatch = parsed.data.memories.some(
+      (memory) =>
+        memory.userId !== parsed.data.userId ||
+        memory.organizationId !== parsed.data.organizationId,
+    );
+    if (hasTenantMismatch) {
+      throw new HttpException(
+        'Memory userId and organizationId must match the request owner',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const stored = await this.agentMemory.store(parsed.data);
+    return { success: true, stored };
   }
 
   /**

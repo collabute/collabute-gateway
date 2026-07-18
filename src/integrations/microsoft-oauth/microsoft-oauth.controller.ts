@@ -66,12 +66,12 @@ export class MicrosoftOAuthController {
   }
 
   @Get('oauth/url')
-  async getMobileOAuthUrl(
-    @CurrentUser() user: RequestUser,
-    @Query('returnTo') returnTo?: string,
-  ) {
-    if (returnTo !== 'mobile') {
-      throw new HttpException('returnTo=mobile is required', HttpStatus.BAD_REQUEST);
+  async getHostedOAuthUrl(@CurrentUser() user: RequestUser, @Query('returnTo') returnTo?: string) {
+    if (returnTo !== 'mobile' && returnTo !== 'web') {
+      throw new HttpException(
+        'returnTo=mobile or returnTo=web is required',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     const configurationError = this.microsoftOAuth.getConfigurationError();
@@ -79,10 +79,11 @@ export class MicrosoftOAuthController {
       throw new HttpException(configurationError, HttpStatus.SERVICE_UNAVAILABLE);
     }
 
-    return this.microsoftOAuth.getMobileAuthUrl(
-      user.id,
-      user.activeOrganizationId ?? user.membership?.organizationId ?? undefined,
-    );
+    const organizationId =
+      user.activeOrganizationId ?? user.membership?.organizationId ?? undefined;
+    return returnTo === 'web'
+      ? this.microsoftOAuth.getWebAuthUrl(user.id, organizationId)
+      : this.microsoftOAuth.getMobileAuthUrl(user.id, organizationId);
   }
 
   @Get('oauth/callback')

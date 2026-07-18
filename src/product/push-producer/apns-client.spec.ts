@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { buildNotificationBody, classify, APNsClient } from './apns-client';
-import type { APNsPayload } from './apns-client';
 
 describe('buildNotificationBody', () => {
   it('flattens aps alert and merges userInfo', () => {

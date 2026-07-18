@@ -1,0 +1,60 @@
+import { Controller, All, Req, Res, Logger } from '@nestjs/common';
+import { serve } from 'inngest/express';
+import type { Request, Response } from 'express';
+import { Public } from '@/core/common/decorators/public.decorator';
+import { inngest } from './inngest.client';
+import { EmailSenderWorker } from '@/core/email/email-sender.worker';
+import { createEmailSendWorkflow } from './workflows/email-send.workflow';
+
+// NOTE: this is deliberately NOT `api/inngest` -- that path is proxied
+// (via the `specialHandlers` "webhook" entry in
+// `src/edge/routing/config/routes.json`) to meeting-service, whose Inngest
+// app is already registered with Inngest Cloud at the gateway's public URL
+// (backend services are private on Railway, so the gateway is the only
+// reachable endpoint). Registering this controller at `api/inngest` would
+// shadow that proxy with the gateway's own Inngest app/signing key and
+// silently break meeting-service's serve URL. Keep this on its own path
+// until meeting-service's functions are migrated here (if ever).
+@Controller('api/inngest-gateway')
+export class InngestController {
+  private readonly logger = new Logger(InngestController.name);
+  // `serve()`'s own type declaration returns `any` deliberately (see
+  // node_modules/inngest/express.d.ts) so that no required type match is
+  // enforced between the express/vercel/etc. serve variants. Typing this
+  // field as Express's `RequestHandler` re-imposes a 3-arg (req, res, next)
+  // call signature that doesn't match how this handler is actually invoked
+  // below (2 args) and fails `tsc` under `nest build`; mirror the sibling
+  // services' pattern (collabute-task-management-service /
+  // collabute-communication-service) of leaving it as `ReturnType<typeof serve>`.
+  private readonly handler: ReturnType<typeof serve>;
+
+  constructor(sender: EmailSenderWorker) {
+    this.handler = serve({
+      client: inngest,
+      functions: [
+        createEmailSendWorkflow({ sender }),
+        // Gateway also defines feedback-processing / recommendation-generation /
+        // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,
+        // but those need their own service dependencies wired in — out of scope
+        // for email notifications. Add `...createInngestFunctions(deps)` here
+        // once that's done separately.
+      ],
+    });
+  }
+
+  // Only the methods Inngest's serve API actually handles (GET/POST/PUT) may
+  // reach the handler; other verbs get a 405 (CVE-2026-42047 defense-in-depth
+  // — see https://www.inngest.com/blog/cve-2026-42047). NOTE: this must be
+  // @All() + an in-handler check — stacking @Get()/@Post()/@Put() overwrites
+  // a single METHOD_METADATA value and registers only GET.
+  @Public()
+  @All()
+  async handleInngest(@Req() req: Request, @Res() res: Response): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'PUT') {
+      res.status(405).set('Allow', 'GET, POST, PUT').send('Method Not Allowed');
+      return;
+    }
+    this.logger.debug(`Inngest ${req.method} request received`);
+    await this.handler(req, res);
+  }
+}

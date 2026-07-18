@@ -8,15 +8,17 @@ import { EmailDomainService } from './email-domain.service';
 import { ConfigModule } from '@/core/config/config.module';
 import { SessionModule } from '@/identity/session/session.module';
 import { OnboardingModule } from '@/identity/onboarding/onboarding.module';
+import { RedisModule } from '@/core/redis/redis.module';
+import { OAuthTransactionService } from './oauth-transaction.service';
 
 @Module({
-  imports: [ConfigModule, SessionModule, OnboardingModule, AiModule],
+  imports: [ConfigModule, SessionModule, OnboardingModule, AiModule, RedisModule],
   controllers: [
     AuthController,
     AuthActionsController,
     InternalAuthController,
     OAuthCallbackController,
   ],
-  providers: [EmailDomainService],
+  providers: [EmailDomainService, OAuthTransactionService],
 })
 export class AuthModule {}

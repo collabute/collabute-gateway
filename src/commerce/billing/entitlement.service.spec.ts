@@ -14,6 +14,7 @@ describe('EntitlementService', () => {
       select: jest.fn(),
       insert: jest.fn(() => ({ values: jest.fn(() => ({ onConflictDoNothing: jest.fn() })) })),
       update: jest.fn(() => ({ set: jest.fn(() => ({ where: jest.fn() })) })),
+      transaction: jest.fn(),
     },
   };
 
@@ -46,6 +47,8 @@ describe('EntitlementService', () => {
   function mockUsageCounter(values?: {
     meetingsUsed?: number;
     aiActionsUsed?: number;
+    captureSessionsUsed?: number;
+    captureMinutesUsed?: number;
     periodStart?: string;
     periodEnd?: string;
   }) {
@@ -56,6 +59,8 @@ describe('EntitlementService', () => {
             {
               meetingsUsed: values?.meetingsUsed ?? 0,
               aiActionsUsed: values?.aiActionsUsed ?? 0,
+              captureSessionsUsed: values?.captureSessionsUsed ?? 0,
+              captureMinutesUsed: values?.captureMinutesUsed ?? 0,
               periodStart: new Date(values?.periodStart ?? '2026-04-01T00:00:00.000Z'),
               periodEnd: new Date(values?.periodEnd ?? '2026-05-01T00:00:00.000Z'),
             },
@@ -152,6 +157,83 @@ describe('EntitlementService', () => {
     expect(result.requiresPlanUpgrade).toBe(true);
     expect(result.gates.canUsePremiumIntegrations).toBe(false);
     expect(result.gates.reason).toBe('PAST_DUE');
+  });
+
+  it('exposes meeting capture gating and usage through the existing entitlement model', async () => {
+    billingServiceMock.getStatus.mockResolvedValue({
+      subscribed: true,
+      status: 'active',
+      currentTier: 'small_teams',
+      pendingTierChange: null,
+    });
+    billingServiceMock.getReservedTeamCounts.mockResolvedValue({
+      acceptedMemberCount: 2,
+      pendingInviteCount: 0,
+      billingTeamSize: 2,
+    });
+    mockUsageCounter({ captureSessionsUsed: 4, captureMinutesUsed: 137 });
+
+    const result = await service.getEntitlement('org-capture');
+
+    expect(result.gates.canUseMeetingCapture).toBe(true);
+    expect(result.usage).toMatchObject({ captureSessionsUsed: 4, captureMinutesUsed: 137 });
+    expect(result.capturePolicy).toEqual({
+      gating: 'CORE_ENTITLEMENT',
+      metering: 'METERED_UNCAPPED',
+    });
+  });
+
+  describe('capture usage metering', () => {
+    function mockCaptureTransaction(inserted: boolean) {
+      const updateWhere = jest.fn().mockResolvedValue(undefined);
+      const tx = {
+        insert: jest
+          .fn()
+          .mockReturnValueOnce({
+            values: jest.fn(() => ({
+              onConflictDoNothing: jest.fn(() => ({
+                returning: jest.fn().mockResolvedValue(inserted ? [{ id: 'usage_1' }] : []),
+              })),
+            })),
+          })
+          .mockReturnValueOnce({
+            values: jest.fn(() => ({
+              onConflictDoNothing: jest.fn().mockResolvedValue(undefined),
+            })),
+          }),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: updateWhere })),
+        })),
+      };
+      drizzleServiceMock.db.transaction.mockImplementationOnce(
+        async (callback: (transaction: typeof tx) => Promise<boolean>) => callback(tx),
+      );
+      return { tx, updateWhere };
+    }
+
+    it('claims a session event and increments counters once in the same transaction', async () => {
+      const { tx, updateWhere } = mockCaptureTransaction(true);
+
+      await expect(
+        service.incrementCaptureUsage('org_1', 'session_1', 'completed:v1', 12.2),
+      ).resolves.toBe(true);
+
+      expect(tx.insert).toHaveBeenCalledTimes(2);
+      expect(updateWhere).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not increment or invalidate for a retried usage event', async () => {
+      const invalidate = jest.spyOn(cache, 'invalidate');
+      const { tx, updateWhere } = mockCaptureTransaction(false);
+
+      await expect(
+        service.incrementCaptureUsage('org_1', 'session_1', 'completed:v1', 12.2),
+      ).resolves.toBe(false);
+
+      expect(tx.insert).toHaveBeenCalledTimes(1);
+      expect(updateWhere).not.toHaveBeenCalled();
+      expect(invalidate).not.toHaveBeenCalled();
+    });
   });
 
   describe('caching', () => {

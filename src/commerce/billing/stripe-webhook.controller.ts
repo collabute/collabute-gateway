@@ -123,6 +123,26 @@ export class StripeWebhookController {
         await this.billingService.handleSubscriptionDeleted(subscription);
         break;
       }
+      case 'invoice.payment_failed': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
+        const invoice = event.data.object as Stripe.Invoice;
+        if (typeof invoice.id !== 'string') {
+          this.logger.warn('invoice.payment_failed missing invoice id');
+          break;
+        }
+        await this.billingService.handlePaymentFailed(invoice);
+        break;
+      }
+      case 'customer.subscription.trial_will_end': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
+        const subscription = event.data.object as Stripe.Subscription;
+        if (typeof subscription.id !== 'string') {
+          this.logger.warn('customer.subscription.trial_will_end missing subscription id');
+          break;
+        }
+        await this.billingService.handleTrialWillEnd(subscription);
+        break;
+      }
       default:
         this.logger.debug(`Ignoring unhandled Stripe webhook event type: ${event.type}`);
         break;

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
 import { TtlCache } from '@/core/common/utils/ttl-cache';
@@ -9,6 +9,7 @@ import {
   type ISessionEnricher,
 } from '../interfaces/session-validator.interface';
 import type { RequestUser } from '../types';
+import { CaptureSessionProvenanceService } from './capture-session-provenance.service';
 
 /**
  * Resolves a session token to an enriched RequestUser, caching the result so
@@ -35,6 +36,7 @@ export class SessionResolverService {
     @Inject(SESSION_ENRICHER)
     private readonly sessionEnricher: ISessionEnricher,
     configService: ConfigService,
+    @Optional() private readonly captureProvenance?: CaptureSessionProvenanceService,
   ) {
     this.cache = new TtlCache({
       ttlMs: configService.get('SESSION_CACHE_TTL_MS'),
@@ -59,16 +61,41 @@ export class SessionResolverService {
     return promise;
   }
 
+  /**
+   * Trusted capture provenance is created immediately after a dashboard OAuth
+   * callback. Remove a legacy result for that exact token so the next request
+   * resolves the newly-persisted capture session instead of waiting for the
+   * normal cache TTL.
+   */
+  invalidate(token: string): void {
+    const key = createHash('sha256').update(token).digest('hex');
+    this.cache.delete(key);
+  }
+
   private async validateAndEnrich(key: string, token: string): Promise<RequestUser | null> {
     const sessionUser = await this.sessionValidator.validateSession(token);
     if (!sessionUser) return null;
 
     const enrichedUser = await this.sessionEnricher.enrichUser(sessionUser);
     if (!enrichedUser) return null;
+    enrichedUser.verifiedSessionExpiresAt = sessionUser.verifiedSession?.expiresAt;
+
+    if (this.captureProvenance) {
+      enrichedUser.captureSession = await this.captureProvenance.resolveForUser(
+        sessionUser.verifiedSession,
+        enrichedUser,
+      );
+    }
 
     // A degraded fallback user (enricher DB blip: no membership, no org)
     // should not be pinned for the TTL — let the next request retry.
-    if (enrichedUser.membership !== null || enrichedUser.activeOrganizationId !== null) {
+    // Trusted capture provenance must be re-resolved on every request so a
+    // logout/revoke/expiry cannot remain BOT-capable for the general session
+    // cache TTL. Legacy sessions retain the existing cache performance.
+    if (
+      (enrichedUser.membership !== null || enrichedUser.activeOrganizationId !== null) &&
+      (enrichedUser.captureSession?.surface ?? 'LEGACY') === 'LEGACY'
+    ) {
       this.cache.set(key, enrichedUser);
     }
 

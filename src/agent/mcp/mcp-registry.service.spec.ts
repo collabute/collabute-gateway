@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { McpAuthContext } from './mcp.types';
+import { McpRegistryService, McpScopeError } from './mcp-registry.service';
 
 jest.mock('@paralleldrive/cuid2', () => ({
   createId: () => 'mock_id',
@@ -8,10 +9,6 @@ jest.mock('@paralleldrive/cuid2', () => ({
 jest.mock('@/intelligence/context-graph/services/memory-injector.service', () => ({
   MemoryInjectorService: class MemoryInjectorService {},
 }));
-
-const { McpRegistryService, McpScopeError } = require('./mcp-registry.service') as typeof import(
-  './mcp-registry.service'
-);
 
 function createService(overrides?: {
   drizzle?: { db: { select: (...args: unknown[]) => unknown } };
@@ -70,6 +67,9 @@ function createService(overrides?: {
     vercel as never,
     {} as never,
     posthog as never,
+    {} as never,
+    {} as never,
+    {} as never,
   );
 }
 

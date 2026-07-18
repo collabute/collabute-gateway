@@ -7,7 +7,9 @@ import {
   type UserNotificationType,
   type NotificationCategory,
 } from '@/database/schema';
+import { extractPgErrorCode, PG_FOREIGN_KEY_VIOLATION } from '@/database/pg-error.util';
 import { PushProducerService } from '@/product/push-producer/push-producer.service';
+import { EmailService } from '@/core/email/email.service';
 import type {
   CreateNotificationInput,
   ListNotificationsInput,
@@ -15,8 +17,6 @@ import type {
 } from './inbox.types';
 import { formatNotificationResponse } from './inbox.types';
 import { NotificationPreferencesService } from './notification-preferences.service';
-
-const PG_FK_VIOLATION = '23503';
 
 export type CreateNotificationResult =
   | { notification: InboxNotificationResponse }
@@ -33,17 +33,8 @@ export class InboxService {
     // Optional so tests don't have to wire PushProducer; when unavailable the
     // fan-out is silently skipped.
     @Optional() private readonly pushProducer?: PushProducerService,
+    @Optional() private readonly emailService?: EmailService,
   ) {}
-
-  private extractPgErrorCode(error: unknown): string | undefined {
-    let current: unknown = error;
-    while (current) {
-      const err = current as { code?: string; cause?: unknown };
-      if (typeof err?.code === 'string') return err.code;
-      current = err?.cause;
-    }
-    return undefined;
-  }
 
   async create(
     input: CreateNotificationInput,
@@ -92,9 +83,15 @@ export class InboxService {
         );
       });
 
+      this.emailService?.sendForNotification(input, notification.id).catch((err) => {
+        this.logger.error(
+          `Email send failed for notification ${notification.id}: ${(err as Error).message}`,
+        );
+      });
+
       return { notification: formatNotificationResponse(notification) };
     } catch (error) {
-      if (this.extractPgErrorCode(error) === PG_FK_VIOLATION) {
+      if (extractPgErrorCode(error) === PG_FOREIGN_KEY_VIOLATION) {
         this.logger.warn(
           `Skipped inbox notification for user ${input.userId}: FK violation (user or organization no longer exists)`,
         );

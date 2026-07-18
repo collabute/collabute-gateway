@@ -1,0 +1,14 @@
+const AUDIO_CHUNK_PATH = /^\/api\/meetings\/[^/]+\/audio\/chunks(?:\?|$)/i;
+const CHAT_PATH = /^\/api\/chat(?:\/stream)?(?:\?|$)/i;
+const RECALL_CAPTURE_WEBHOOK_PATH = /^\/api\/capture\/webhooks\/recall(?:\?[^#]*)?$/;
+
+export function isRecallCaptureWebhookUrl(url: string | undefined): boolean {
+  return Boolean(url && RECALL_CAPTURE_WEBHOOK_PATH.test(url));
+}
+
+export function jsonBodyLimitFor(url: string | undefined): string {
+  if (isRecallCaptureWebhookUrl(url)) return '256kb';
+  if (url && CHAT_PATH.test(url)) return '50mb';
+  if (url && AUDIO_CHUNK_PATH.test(url)) return '20mb';
+  return '100kb';
+}

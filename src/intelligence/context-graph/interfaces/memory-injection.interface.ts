@@ -6,6 +6,7 @@ import type {
   TopicContext,
 } from '../services/graph-rag.service';
 import type { BehaviorAdaptationProfile } from './behavior-learning.interface';
+import type { AgentMemory, AgentMemoryUserContext } from './agent-memory.interface';
 
 export const MEMORY_INTENTS = [
   'chat',
@@ -68,4 +69,7 @@ export interface MemoryInjectionResponse {
   sources: string[];
   /** Lightweight metadata about each memory source used, for UI attribution */
   traces: MemoryTrace[];
+  /** Durable user-specific memories extracted from earlier conversations. */
+  memories?: AgentMemory[];
+  userContext?: AgentMemoryUserContext | null;
 }

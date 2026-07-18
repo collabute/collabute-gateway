@@ -1,12 +1,15 @@
 import { createHmac } from 'crypto';
 import { EventEmitter } from 'events';
 import type { IncomingMessage } from 'http';
-import * as net from 'net';
+import net from 'net';
 import type { Duplex } from 'stream';
-import * as tls from 'tls';
+import tls from 'tls';
 import { WebSocketProxyService } from './websocket-proxy.service';
 import type { IRouteRegistry } from '@/edge/routing/interfaces/route-registry.interface';
-import type { ISessionEnricher, ISessionValidator } from '@/identity/session/interfaces/session-validator.interface';
+import type {
+  ISessionEnricher,
+  ISessionValidator,
+} from '@/identity/session/interfaces/session-validator.interface';
 import type { RequestUser, SessionUser } from '@/identity/session/types';
 import type { ConfigService } from '@/core/config/config.service';
 import { INTERNAL_CONTEXT_HEADER } from '../internal-context';
@@ -66,6 +69,7 @@ describe('WebSocketProxyService', () => {
     sessionValidator = {
       validateSession: jest.fn(),
       getVerifiedSessionId: jest.fn(),
+      getVerifiedSessionMetadata: jest.fn(),
     };
 
     sessionEnricher = {
@@ -103,9 +107,7 @@ describe('WebSocketProxyService', () => {
     expect(sessionValidator.validateSession).not.toHaveBeenCalled();
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
     expect(socket.destroy).toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('missing_token'),
-    );
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('missing_token'));
   });
 
   it('rejects websocket upgrades with an invalid session token', async () => {
@@ -126,10 +128,23 @@ describe('WebSocketProxyService', () => {
     expect(sessionEnricher.enrichUser).not.toHaveBeenCalled();
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
     expect(socket.destroy).toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('invalid_token'),
-    );
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('invalid_token'));
     expect(warnSpy.mock.calls.join('\n')).not.toContain('bad-token');
+  });
+
+  it('never logs websocket query secrets', async () => {
+    const socket = createSocket();
+    const request = createRequest({ authorization: 'Bearer invalid-token' });
+    request.url = '/socket.io/?access_token=super-secret&meeting=private';
+    sessionValidator.validateSession.mockResolvedValue(null);
+    const warnSpy = jest.spyOn(
+      (service as unknown as { logger: { warn: (message: string) => void } }).logger,
+      'warn',
+    );
+    await service.proxyWebSocket({ request, socket, head: Buffer.alloc(0) });
+    expect(warnSpy.mock.calls.join('\n')).toContain('/socket.io/');
+    expect(warnSpy.mock.calls.join('\n')).not.toContain('super-secret');
+    expect(warnSpy.mock.calls.join('\n')).not.toContain('meeting=private');
   });
 
   it('rejects websocket upgrades when the user has no active organization', async () => {
@@ -152,9 +167,7 @@ describe('WebSocketProxyService', () => {
 
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
     expect(socket.destroy).toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('missing_active_organization'),
-    );
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('missing_active_organization'));
   });
 
   it('builds a signed internal context for authenticated websocket upgrades', () => {
@@ -172,13 +185,20 @@ describe('WebSocketProxyService', () => {
 
     const signedContext = headers[INTERNAL_CONTEXT_HEADER];
     const [payload, signature] = signedContext.split('.');
-    const expectedSignature = createHmac('sha256', internalKey)
-      .update(payload)
-      .digest('base64url');
+    const expectedSignature = createHmac('sha256', internalKey).update(payload).digest('base64url');
     const decodedPayload = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       userId: string;
       organizationId: string;
       requestId: string;
+      captureSurface: string;
+      captureClientSessionId: string;
+      captureProvenanceVersion: number;
+      captureBinding: string;
+      version: number;
+      audience: string;
+      method: string;
+      path: string;
+      jti: string;
     };
 
     expect(signature).toBe(expectedSignature);
@@ -187,10 +207,91 @@ describe('WebSocketProxyService', () => {
         userId: 'user-1',
         organizationId: 'org-1',
         requestId: 'req-1',
+        version: 2,
+        audience: 'meeting',
+        method: 'GET',
+        path: '/socket.io/',
+        captureSurface: 'WEB',
+        captureClientSessionId: 'capture-client-session-1',
+        captureProvenanceVersion: 1,
       }),
     );
+    expect(decodedPayload.captureBinding).toMatch(/^[0-9a-f]{64}$/);
+    expect(decodedPayload.jti).toEqual(expect.any(String));
     expect(headers['X-User-ID']).toBe('user-1');
     expect(headers['X-Organization-ID']).toBe('org-1');
+  });
+
+  it('closes a trusted capture socket within 15 seconds after provenance revocation', async () => {
+    jest.useFakeTimers();
+    try {
+      const socket = createSocket();
+      const user = createUser();
+      sessionValidator.validateSession.mockResolvedValue({
+        id: 'user-1',
+        workosId: 'user-1',
+        email: user.email,
+        name: user.name,
+        image: null,
+        verifiedSession: {
+          sid: 'verified-session-1',
+          userId: 'user-1',
+          organizationId: 'org-1',
+          issuedAt: new Date(Date.now() - 1_000),
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      sessionEnricher.enrichUser.mockResolvedValue(user);
+      (service as unknown as { captureProvenance: unknown }).captureProvenance = {
+        resolveForUser: jest.fn().mockResolvedValue({
+          surface: 'LEGACY',
+          clientSessionId: null,
+          installationIdSha256: null,
+          membershipId: null,
+          version: null,
+          expiresAt: null,
+        }),
+      };
+      (
+        service as unknown as {
+          scheduleTrustedCaptureRevalidation(
+            socket: Duplex,
+            token: string,
+            user: RequestUser,
+          ): void;
+        }
+      ).scheduleTrustedCaptureRevalidation(socket, 'valid-token', user);
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      expect(socket.destroy).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not overflow the Node timer and close a long-lived trusted socket immediately', () => {
+    jest.useFakeTimers();
+    try {
+      const socket = createSocket();
+      const user = createUser();
+      const farFuture = new Date(Date.now() + 100 * 24 * 60 * 60 * 1000);
+      user.verifiedSessionExpiresAt = farFuture;
+      user.captureSession!.expiresAt = farFuture;
+      (
+        service as unknown as {
+          scheduleTrustedCaptureRevalidation(
+            socket: Duplex,
+            token: string,
+            user: RequestUser,
+          ): void;
+        }
+      ).scheduleTrustedCaptureRevalidation(socket, 'valid-token', user);
+      jest.advanceTimersByTime(1);
+      expect(socket.destroy).not.toHaveBeenCalled();
+      socket.emit('close');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('proxies authenticated websocket upgrades with a raw tunnel', async () => {
@@ -335,6 +436,14 @@ function createUser(): RequestUser {
       activeOrganizationId: 'org-1',
     },
     activeOrganizationId: 'org-1',
+    captureSession: {
+      surface: 'WEB',
+      clientSessionId: 'capture-client-session-1',
+      installationIdSha256: null,
+      membershipId: 'membership-1',
+      version: 1,
+      expiresAt: new Date(Date.now() + 60_000),
+    },
     membership: {
       id: 'membership-1',
       organizationId: 'org-1',

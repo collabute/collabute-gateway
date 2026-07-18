@@ -1,0 +1,1 @@
+ALTER TABLE "google_oauth_tokens" ADD COLUMN IF NOT EXISTS "client_kind" text DEFAULT 'desktop' NOT NULL;

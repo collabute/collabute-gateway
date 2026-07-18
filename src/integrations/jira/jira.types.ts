@@ -1,3 +1,5 @@
+import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
+
 export interface JiraOAuthCallbackInput {
   code?: string;
   state?: string;
@@ -9,7 +11,7 @@ export interface JiraOAuthState {
   userId: string;
   nonce: string;
   signature: string;
-  returnTo?: 'mobile';
+  returnTo?: OAuthReturnTarget;
 }
 
 export interface JiraOAuthTokenResponse {

@@ -8,6 +8,7 @@ import { SESSION_VALIDATOR, SESSION_ENRICHER } from './interfaces/session-valida
 import { DatabaseModule } from '@/database/database.module';
 import { ConfigModule } from '@/core/config/config.module';
 import { ResendModule } from '@/integrations/resend/resend.module';
+import { CaptureSessionProvenanceService } from './services/capture-session-provenance.service';
 
 @Module({
   imports: [ConfigModule, DatabaseModule, ResendModule],
@@ -24,6 +25,7 @@ import { ResendModule } from '@/integrations/resend/resend.module';
       useClass: SessionEnricherService,
     },
     SessionResolverService,
+    CaptureSessionProvenanceService,
   ],
   exports: [
     SessionExtractionService,
@@ -31,6 +33,7 @@ import { ResendModule } from '@/integrations/resend/resend.module';
     SESSION_VALIDATOR,
     SESSION_ENRICHER,
     SessionResolverService,
+    CaptureSessionProvenanceService,
     JITProvisioningService,
   ],
 })

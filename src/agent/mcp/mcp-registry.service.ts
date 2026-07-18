@@ -13,6 +13,7 @@ import {
   meetingParticipants,
   meetingSummaries,
   members,
+  notionConnections,
   slackMessageBuffer,
   slackSuggestions,
   slackWorkspaces,
@@ -27,6 +28,11 @@ import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
+import {
+  NotionApiService,
+  NotionNotConnectedError,
+  NotionOauthService,
+} from '@/integrations/notion';
 import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
 import type { AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
 import type {
@@ -200,6 +206,59 @@ const posthogDocsSearchArgsSchema = z.object({
   query: z.string().trim().min(1),
 });
 
+const notionSearchArgsSchema = z.object({
+  query: z.string().trim().min(1),
+  limit: z.number().int().min(1).max(25).default(10),
+  objectType: z.enum(['page', 'data_source']).optional(),
+});
+const notionGetPageArgsSchema = z.object({
+  pageId: z.string().trim().min(1),
+  maxBlocks: z.number().int().min(1).max(1000).default(300),
+});
+const notionDataSourceRefSchema = z
+  .object({
+    dataSourceId: z.string().trim().min(1).optional(),
+    databaseId: z.string().trim().min(1).optional(),
+  })
+  .refine((value) => Boolean(value.dataSourceId ?? value.databaseId), {
+    message: 'Provide dataSourceId or databaseId',
+  });
+const notionQueryDataSourceArgsSchema = z.object({
+  dataSourceId: z.string().trim().min(1).optional(),
+  databaseId: z.string().trim().min(1).optional(),
+  filter: z.record(z.string(), z.unknown()).optional(),
+  sorts: z.array(z.record(z.string(), z.unknown())).optional(),
+  limit: z.number().int().min(1).max(100).default(25),
+  cursor: z.string().trim().min(1).optional(),
+});
+const notionCreatePageArgsSchema = z
+  .object({
+    parentPageId: z.string().trim().min(1).optional(),
+    parentDataSourceId: z.string().trim().min(1).optional(),
+    title: z.string().trim().min(1),
+    markdown: z.string().optional(),
+    properties: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine((value) => Boolean(value.parentPageId) !== Boolean(value.parentDataSourceId), {
+    message: 'Provide exactly one of parentPageId or parentDataSourceId',
+  });
+const notionAppendToPageArgsSchema = z.object({
+  pageId: z.string().trim().min(1),
+  markdown: z.string().trim().min(1),
+});
+const notionUpdatePagePropertiesArgsSchema = z
+  .object({
+    pageId: z.string().trim().min(1),
+    properties: z.record(z.string(), z.unknown()).optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine(
+    (value) =>
+      (value.properties && Object.keys(value.properties).length > 0) ||
+      value.archived !== undefined,
+    { message: 'Provide properties and/or archived' },
+  );
+
 const memoryProposeWriteArgsSchema = z.object({
   type: z.string().trim().min(1),
   content: z.string().trim().min(1),
@@ -296,6 +355,13 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'posthog.web_analytics_digest': 'posthog:read',
   'posthog.llm_cost_summary': 'posthog:read',
   'posthog.search_docs': 'posthog:read',
+  'notion.search': 'notion:read',
+  'notion.get_page': 'notion:read',
+  'notion.get_data_source': 'notion:read',
+  'notion.query_data_source': 'notion:read',
+  'notion.create_page': 'notion:write',
+  'notion.append_to_page': 'notion:write',
+  'notion.update_page_properties': 'notion:write',
   'memory.propose_write': 'write:propose',
   'integration.propose_action': 'write:propose',
   'meeting.propose_task_from_meeting': 'write:propose',
@@ -309,7 +375,8 @@ export type McpIntegrationProvider =
   | 'outlook_calendar'
   | 'vercel'
   | 'github'
-  | 'posthog';
+  | 'posthog'
+  | 'notion';
 
 const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   linear: 'linear.',
@@ -320,6 +387,7 @@ const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   vercel: 'vercel.',
   github: 'github.',
   posthog: 'posthog.',
+  notion: 'notion.',
 };
 
 const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
@@ -331,6 +399,7 @@ const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
   vercel: 'vercel:read',
   github: 'github:read',
   posthog: 'posthog:read',
+  notion: 'notion:read',
 };
 
 const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
@@ -342,6 +411,7 @@ const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
   vercel: 'Vercel',
   github: 'GitHub',
   posthog: 'PostHog',
+  notion: 'Notion',
 };
 
 const RESOURCE_URIS = {
@@ -461,6 +531,8 @@ export class McpRegistryService {
     private readonly agentProposals: AgentProposalsService,
     private readonly posthog: PosthogMcpOAuthService,
     private readonly microsoftOAuth: MicrosoftOAuthService,
+    private readonly notionOauth: NotionOauthService,
+    private readonly notionApi: NotionApiService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -1101,6 +1173,153 @@ export class McpRegistryService {
         },
       },
       {
+        name: 'notion.search',
+        description:
+          'Search Notion pages and databases by title. Notion search only matches page/database titles, not body text — search first, then read pages with notion.get_page.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            limit: { type: 'number' },
+            objectType: { type: 'string', enum: ['page', 'data_source'] },
+          },
+          required: ['query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search Notion',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'notion.get_page',
+        description:
+          'Fetch a Notion page by ID or URL. Returns title, url, flattened properties, and the page body as markdown (with a truncated flag when content exceeds maxBlocks).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            pageId: { type: 'string' },
+            maxBlocks: { type: 'number' },
+          },
+          required: ['pageId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Notion Page',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'notion.get_data_source',
+        description:
+          'Fetch a Notion database schema (property names, types, select/status options). Call this before querying with filters or creating/updating database rows.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            dataSourceId: { type: 'string' },
+            databaseId: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Notion Database Schema',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'notion.query_data_source',
+        description:
+          'Query rows of a Notion database with optional Notion filter/sorts JSON. Returns rows with flattened property values and a nextCursor for pagination.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            dataSourceId: { type: 'string' },
+            databaseId: { type: 'string' },
+            filter: { type: 'object' },
+            sorts: { type: 'array', items: { type: 'object' } },
+            limit: { type: 'number' },
+            cursor: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Query Notion Database',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'notion.create_page',
+        description:
+          'Create a Notion page under a parent page, or as a row in a database. Body is markdown; database row properties are flattened JSON (get the schema first).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            parentPageId: { type: 'string' },
+            parentDataSourceId: { type: 'string' },
+            title: { type: 'string' },
+            markdown: { type: 'string' },
+            properties: { type: 'object' },
+          },
+          required: ['title'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Create Notion Page',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'notion.append_to_page',
+        description:
+          'Append markdown content to the end of an existing Notion page. Append-only; existing content is never modified.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            pageId: { type: 'string' },
+            markdown: { type: 'string' },
+          },
+          required: ['pageId', 'markdown'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Append To Notion Page',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'notion.update_page_properties',
+        description:
+          'Update properties of a Notion page or database row (title, status, select, date, etc.) and optionally archive it. Get the database schema first for property names/types.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            pageId: { type: 'string' },
+            properties: { type: 'object' },
+            archived: { type: 'boolean' },
+          },
+          required: ['pageId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Update Notion Page Properties',
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+        },
+      },
+      {
         name: 'memory.propose_write',
         description:
           'Create a pending proposal to write memory data. This does not mutate data immediately.',
@@ -1223,6 +1442,9 @@ export class McpRegistryService {
     this.assertScopeForTool(input.name, input.auth.scopes);
     if (input.name.startsWith('posthog.')) {
       await this.assertIntegrationUse(input.auth, 'posthog');
+    }
+    if (input.name.startsWith('notion.')) {
+      await this.assertIntegrationUse(input.auth, 'notion');
     }
 
     switch (input.name) {
@@ -1470,6 +1692,37 @@ export class McpRegistryService {
             input.auth.organizationId,
             'docs-search',
             posthogDocsSearchArgsSchema.parse(input.args),
+          ),
+        );
+      case 'notion.search':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.search(userId, notionSearchArgsSchema.parse(input.args)),
+        );
+      case 'notion.get_page':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.getPage(userId, notionGetPageArgsSchema.parse(input.args)),
+        );
+      case 'notion.get_data_source':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.getDataSource(userId, notionDataSourceRefSchema.parse(input.args)),
+        );
+      case 'notion.query_data_source':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.queryDataSource(userId, notionQueryDataSourceArgsSchema.parse(input.args)),
+        );
+      case 'notion.create_page':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.createPage(userId, notionCreatePageArgsSchema.parse(input.args)),
+        );
+      case 'notion.append_to_page':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.appendToPage(userId, notionAppendToPageArgsSchema.parse(input.args)),
+        );
+      case 'notion.update_page_properties':
+        return this.callNotionTool(input.auth, (userId) =>
+          this.notionApi.updatePageProperties(
+            userId,
+            notionUpdatePagePropertiesArgsSchema.parse(input.args),
           ),
         );
       case 'memory.propose_write':
@@ -3202,6 +3455,43 @@ export class McpRegistryService {
       }
       case 'posthog':
         return this.posthog.isReady(auth.organizationId);
+      case 'notion': {
+        // Notion connections are per-user, not per-organization.
+        const [connection] = await this.drizzle.db
+          .select({ id: notionConnections.id })
+          .from(notionConnections)
+          .where(eq(notionConnections.userId, auth.userId))
+          .limit(1);
+        return Boolean(connection);
+      }
+    }
+  }
+
+  /**
+   * Runs one Notion API call for the authenticated user, converting a
+   * missing/revoked connection into the standard connect-prompt payload.
+   *
+   * Bypasses redactSensitive: Notion results carry USER-DEFINED database
+   * column names as object keys (e.g. "Token Count", "Refresh Date"), which
+   * would false-positive the sensitive-key pattern and corrupt real data.
+   * NotionApiService never returns credentials, so redaction adds no value.
+   */
+  private async callNotionTool(
+    auth: McpAuthContext,
+    run: (userId: string) => Promise<unknown>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const data = (await run(auth.userId)) as Record<string, unknown>;
+      return {
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+        data,
+        isError: false,
+      };
+    } catch (error) {
+      if (error instanceof NotionNotConnectedError) {
+        return this.integrationNotConnected('notion');
+      }
+      throw error;
     }
   }
 

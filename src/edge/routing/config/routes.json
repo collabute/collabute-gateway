@@ -21,6 +21,7 @@
     "/api/integrations/google-calendar/connect",
     "/api/integrations/google-calendar/callback",
     "/api/microsoft-oauth/oauth/callback",
+    "/api/notion/oauth/callback",
     "/api/slack/oauth/callback",
     "/api/slack/events",
     "/api/slack/commands",
@@ -38,6 +39,7 @@
     "/api/inngest",
     "/api/calendar/webhooks/google",
     "/api/calendar/webhooks/microsoft",
+    "/api/capture/webhooks/recall",
     "/api/webhooks/linear",
     "/api/webhooks/jira",
     "/api/webhooks/workos",
@@ -63,7 +65,15 @@
   },
   "routes": [
     {
+      "pattern": "/api/capture/webhooks/recall",
+      "service": "meeting"
+    },
+    {
       "pattern": "/api/share*",
+      "service": "meeting"
+    },
+    {
+      "pattern": "/api/meeting-capture*",
       "service": "meeting"
     },
     {
@@ -161,6 +171,10 @@
       "service": "communication"
     },
     {
+      "pattern": "/api/imessage*",
+      "service": "communication"
+    },
+    {
       "pattern": "/slack*",
       "service": "communication"
     },
@@ -175,6 +189,7 @@
     }
   ],
   "specialHandlers": {
+    "/api/capture/webhooks/recall": "webhook",
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
     "/api/webhooks/jira": "webhook",
@@ -187,6 +202,7 @@
     "/slack/commands": "webhook",
     "/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
+    "/api/meetings/*/audio/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse",
     "/api/chat/agent-stream": "sse",

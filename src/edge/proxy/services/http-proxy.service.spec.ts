@@ -5,6 +5,7 @@ import { ROUTE_REGISTRY } from '@/edge/routing/interfaces/route-registry.interfa
 import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
 import type { ProxyContext } from '../types';
 import type { Request, Response } from 'express';
+import { signInternalContext } from '../internal-context';
 
 describe('HttpProxyService', () => {
   let service: HttpProxyService;
@@ -12,6 +13,7 @@ describe('HttpProxyService', () => {
     getRouteMatch: jest.Mock;
   };
   let fetchMock: jest.Mock;
+  let mockConfigService: { get: jest.Mock };
 
   beforeEach(async () => {
     mockRouteRegistry = {
@@ -24,7 +26,7 @@ describe('HttpProxyService', () => {
       }),
     };
 
-    const mockConfigService = {
+    mockConfigService = {
       get: jest.fn(),
     };
 
@@ -54,6 +56,7 @@ describe('HttpProxyService', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.resetAllMocks();
   });
 
@@ -65,6 +68,144 @@ describe('HttpProxyService', () => {
     expect(service).toBeDefined();
     expect(mockRouteRegistry.getRouteMatch).toBeDefined();
   });
+
+  it.each([
+    {
+      method: 'GET',
+      path: '/api/meeting-capture/sessions',
+      url: '/api/meeting-capture/sessions?status=ACTIVE&limit=25',
+      target: 'http://localhost:3001/meeting-capture/sessions?status=ACTIVE&limit=25',
+      body: undefined,
+      idempotencyKey: undefined,
+    },
+    {
+      method: 'POST',
+      path: '/api/meeting-capture/manual',
+      url: '/api/meeting-capture/manual?source=dashboard',
+      target: 'http://localhost:3001/meeting-capture/manual?source=dashboard',
+      body: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
+      idempotencyKey: 'capture-manual-create-1',
+    },
+    {
+      method: 'PUT',
+      path: '/api/meeting-capture/policies/policy-1',
+      url: '/api/meeting-capture/policies/policy-1?expectedVersion=2',
+      target: 'http://localhost:3001/meeting-capture/policies/policy-1?expectedVersion=2',
+      body: { mode: 'AUTO_JOIN' },
+      idempotencyKey: 'capture-policy-update-1',
+    },
+    {
+      method: 'PATCH',
+      path: '/api/meeting-capture/sessions/session-1',
+      url: '/api/meeting-capture/sessions/session-1?action=cancel&source=dashboard',
+      target:
+        'http://localhost:3001/meeting-capture/sessions/session-1?action=cancel&source=dashboard',
+      body: { reasonCode: 'USER_REQUESTED' },
+      idempotencyKey: 'capture-cancel-session-1',
+    },
+  ])(
+    'proxies protected meeting-capture $method with its query, body, idempotency, and signed context',
+    async ({ method, path, url, target, body, idempotencyKey }) => {
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'INTERNAL_SERVICE_KEY' ? 'test-internal-secret' : undefined,
+      );
+      fetchMock.mockResolvedValue({
+        status: 202,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: jest.fn().mockResolvedValue(JSON.stringify({ accepted: true })),
+      });
+      const now = 1_783_720_000_000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+
+      const requestHeaders: Record<string, string> = {
+        'content-type': 'application/json',
+        'x-collabute-internal-context': 'forged.unsigned',
+        'x-capture-surface': 'DESKTOP',
+        'x-capture-installation-id': 'raw-secret-installation-id',
+      };
+      if (idempotencyKey) requestHeaders['idempotency-key'] = idempotencyKey;
+      const request = {
+        method,
+        path,
+        url,
+        headers: requestHeaders,
+        body,
+        protocol: 'https',
+        ip: '127.0.0.1',
+        socket: { remoteAddress: '127.0.0.1' },
+        get: jest.fn().mockReturnValue('gateway.collabute.test'),
+      } as unknown as Request;
+      const response = {
+        status: jest.fn().mockReturnThis(),
+        setHeader: jest.fn(),
+        send: jest.fn(),
+      } as unknown as Response;
+
+      await service.proxyRequest({
+        request,
+        response,
+        requestId: 'req-capture-1',
+        userId: 'user-1',
+        organizationId: 'org-1',
+        userEmail: 'user@example.com',
+        userName: 'Capture User',
+        userRole: 'owner',
+        userPermissions: 'meeting:write',
+        captureSurface: 'WEB',
+        captureClientSessionId: 'capture-client-session-1',
+        captureMembershipId: 'member-1',
+        captureProvenanceVersion: 2,
+        captureProvenanceExpiresAt: now + 300_000,
+        verifiedSessionExpiresAt: now + 30_000,
+      });
+
+      expect(mockRouteRegistry.getRouteMatch).toHaveBeenCalledWith(path);
+      const expectedHeaders: Record<string, string> = {
+        'X-Request-ID': 'req-capture-1',
+        'X-User-ID': 'user-1',
+        'X-Organization-ID': 'org-1',
+      };
+      if (idempotencyKey) expectedHeaders['idempotency-key'] = idempotencyKey;
+      expect(fetchMock).toHaveBeenCalledWith(
+        target,
+        expect.objectContaining({
+          method,
+          headers: expect.objectContaining(expectedHeaders),
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      );
+      const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+      if (!idempotencyKey) expect(headers).not.toHaveProperty('idempotency-key');
+      const signedContext = headers['x-collabute-internal-context'];
+      expect(signedContext).not.toBe('forged.unsigned');
+      const payload = JSON.parse(
+        Buffer.from(signedContext.split('.')[0], 'base64url').toString('utf8'),
+      ) as Parameters<typeof signInternalContext>[0];
+      expect(payload).toMatchObject({
+        version: 2,
+        audience: 'meeting',
+        method,
+        path: path.replace(/^\/api/, ''),
+        userId: 'user-1',
+        organizationId: 'org-1',
+        requestId: 'req-capture-1',
+        iat: now,
+        exp: now + 30_000,
+        captureSurface: 'WEB',
+        captureClientSessionId: 'capture-client-session-1',
+        captureMembershipId: 'member-1',
+        captureProvenanceVersion: 2,
+        captureProvenanceExpiresAt: now + 300_000,
+      });
+      expect(payload.jti).toEqual(expect.any(String));
+      expect(payload.captureBinding).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(payload)).not.toContain('raw-secret-installation-id');
+      expect(headers).not.toHaveProperty('x-capture-surface');
+      expect(headers).not.toHaveProperty('x-capture-installation-id');
+      expect(signedContext).toBe(signInternalContext(payload, 'test-internal-secret'));
+      expect(response.status).toHaveBeenCalledWith(202);
+    },
+  );
 
   it('should forward redirect responses without following them', async () => {
     const setHeader = jest.fn();
@@ -183,6 +324,71 @@ describe('HttpProxyService', () => {
     );
     expect(response.status).toHaveBeenCalledWith(202);
     expect(response.send).toHaveBeenCalledWith(JSON.stringify({ accepted: true }));
+  });
+
+  it('forwards the exact Recall raw bytes, query, content type, and signature headers', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: true,
+      handlerType: 'webhook',
+      service: 'meeting',
+      backendUrl: 'http://meeting-service:3001',
+      timeout: 30000,
+    });
+    fetchMock.mockResolvedValue({
+      status: 204,
+      headers: new Headers(),
+      text: jest.fn().mockResolvedValue(''),
+    });
+
+    const rawBody = Buffer.from('{\n  "event": "bot.done",  "data": { "id": "bot_1" }\n}\n');
+    const request = {
+      method: 'POST',
+      path: '/api/capture/webhooks/recall',
+      url: '/api/capture/webhooks/recall?source=recall',
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': String(rawBody.byteLength),
+        'webhook-id': 'webhook_123',
+        'webhook-timestamp': '1783700000',
+        'webhook-signature': 'v1,webhook-signature',
+        'svix-id': 'svix_123',
+        'svix-timestamp': '1783700000',
+        'svix-signature': 'v1,svix-signature',
+      },
+      body: { event: 'bot.done', data: { id: 'bot_1' } },
+      rawBody,
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('gateway.collabute.test'),
+    } as unknown as Request;
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      send: jest.fn(),
+    } as unknown as Response;
+
+    await service.proxyRequest({ request, response, requestId: 'req-recall' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://meeting-service:3001/capture/webhooks/recall?source=recall',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'content-type': 'application/json; charset=utf-8',
+          'webhook-id': 'webhook_123',
+          'webhook-timestamp': '1783700000',
+          'webhook-signature': 'v1,webhook-signature',
+          'svix-id': 'svix_123',
+          'svix-timestamp': '1783700000',
+          'svix-signature': 'v1,svix-signature',
+        }),
+      }),
+    );
+    const forwardedBody = fetchMock.mock.calls[0]?.[1]?.body;
+    expect(Buffer.isBuffer(forwardedBody)).toBe(true);
+    expect(Buffer.compare(forwardedBody as Buffer, rawBody)).toBe(0);
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty('content-length');
   });
 
   it('should retry once when upstream closes the socket before request bytes are written', async () => {

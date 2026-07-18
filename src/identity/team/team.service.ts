@@ -28,6 +28,7 @@ import type {
 } from './team.types';
 import { RoleValue, isRoleAtLeast } from '@/identity/permissions/permissions.constants';
 import { BillingService } from '@/commerce/billing/billing.service';
+import { EmailService } from '@/core/email/email.service';
 
 @Injectable()
 export class TeamService {
@@ -38,6 +39,7 @@ export class TeamService {
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
     private readonly billingService: BillingService,
+    private readonly emailService: EmailService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -542,6 +544,24 @@ export class TeamService {
       targetUserId: targetMember.userId,
     });
 
+    // Fire-and-forget notification email. A send failure must never fail the
+    // role-change operation itself.
+    void this.emailService
+      .sendTransactional({
+        userId: targetMember.userId,
+        organizationId,
+        transactionalKind: 'ROLE_CHANGED',
+        // Includes `newRole`: without it, a promote-then-revert within the
+        // same minute bucket would dedupe the second (genuinely different)
+        // role-change email away.
+        dedupeKey: `transactional:role-changed:${memberId}:${newRole}:${Math.floor(Date.now() / 60_000)}`,
+        title: `Your role was changed to ${newRole}`,
+        description: `Your role in this organization has been updated to ${newRole}.`,
+      })
+      .catch((err) => {
+        this.logger.error(`Role-changed email failed for member ${memberId}: ${(err as Error).message}`);
+      });
+
     // Return updated member
     const members = await this.listMembers(organizationId);
     return members.find((m) => m.id === memberId)!;
@@ -595,6 +615,22 @@ export class TeamService {
     } catch {
       this.logger.warn(`Failed to remove member ${memberId} from WorkOS`);
     }
+
+    // Fire-and-forget notification email. Captured BEFORE the local delete
+    // below removes the member row (a post-delete lookup would return
+    // nothing). A send failure must never fail the removal itself.
+    void this.emailService
+      .sendTransactional({
+        userId: targetMember.userId,
+        organizationId,
+        transactionalKind: 'MEMBER_REMOVED',
+        dedupeKey: `transactional:member-removed:${memberId}:${Math.floor(Date.now() / 60_000)}`,
+        title: `You were removed from this organization`,
+        description: `You no longer have access to this organization on Collabute.`,
+      })
+      .catch((err) => {
+        this.logger.error(`Member-removed email failed for member ${memberId}: ${(err as Error).message}`);
+      });
 
     // Remove locally
     await this.drizzle.db.delete(member).where(eq(member.id, memberId));

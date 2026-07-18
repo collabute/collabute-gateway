@@ -29,8 +29,8 @@ Wait ~2 minutes after deploy for Docker pull, then:
 
 Memgraph Bolt must **not** stay open to `0.0.0.0/0` in production.
 
-1. Enable **Static Outbound IPs** on `collabute-gateway` (DEV + PROD) in Railway Settings → Networking.
-2. Redeploy gateway after enabling static IPs.
+1. Enable **Static Outbound IPs** on `collabute-gateway` and `collabute-cron` (DEV + PROD) in Railway Settings → Networking.
+2. Redeploy gateway and cron after enabling static IPs.
 3. Lock the AWS security group:
 
 ```bash
