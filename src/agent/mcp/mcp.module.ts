@@ -15,6 +15,7 @@ import { InternalMcpController } from './internal-mcp.controller';
 import { McpProviderIntegrationsController } from './mcp-provider-integrations.controller';
 import { McpRegistryService } from './mcp-registry.service';
 import { McpAuthGuard } from './mcp-auth.guard';
+import { McpTransportGuard } from './mcp-transport.guard';
 import { McpAuditService } from './mcp-audit.service';
 import { McpRateLimitService } from './mcp-rate-limit.service';
 import { McpOAuthService } from './mcp-oauth.service';
@@ -42,6 +43,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
   providers: [
     McpRegistryService,
     McpAuthGuard,
+    McpTransportGuard,
     McpAuditService,
     McpRateLimitService,
     McpOAuthService,

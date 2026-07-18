@@ -10,7 +10,10 @@ import {
   mcpOauthRefreshTokens,
 } from '@/database/schema';
 import { ConfigService } from '@/core/config/config.service';
-import { AGENT_TOKEN_SCOPES, type AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
+import {
+  AGENT_TOKEN_SCOPES,
+  type AgentTokenScope,
+} from '@/agent/agent-tokens/agent-tokens.service';
 
 const DEVICE_CODE_LENGTH = 48;
 const USER_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -620,7 +623,42 @@ export class McpOAuthService {
 
   getBearerAuthenticateHeader(): string {
     const base = this.issuer();
-    return `Bearer realm="collabute-mcp", error="invalid_token", authorization_uri="${base}/api/mcp/oauth/authorize", token_uri="${base}/api/mcp/oauth/token"`;
+    const scope = AGENT_TOKEN_SCOPES.join(' ');
+    return `Bearer realm="collabute-mcp", error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource", scope="${scope}"`;
+  }
+
+  validateResourceIndicator(resource: string | undefined): void {
+    // RFC 8707 resource indicators identify the exact MCP endpoint a token
+    // will be used against. Keep missing values temporarily compatible with
+    // older MCP clients, but reject any supplied cross-resource value.
+    if (!resource) return;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(resource);
+    } catch {
+      throw new BadRequestException({
+        error: 'invalid_target',
+        error_description: 'resource must be an absolute MCP endpoint URL',
+      });
+    }
+
+    const canonicalResource = new URL(`${this.issuer()}/api/mcp`);
+    const isCanonical =
+      parsed.protocol.toLowerCase() === canonicalResource.protocol.toLowerCase() &&
+      parsed.host.toLowerCase() === canonicalResource.host.toLowerCase() &&
+      parsed.pathname === canonicalResource.pathname &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash;
+
+    if (!isCanonical) {
+      throw new BadRequestException({
+        error: 'invalid_target',
+        error_description: 'resource must identify this MCP endpoint',
+      });
+    }
   }
 
   validateClientRedirect(redirectUri: string): string {

@@ -41,6 +41,10 @@ describe('CorsInterceptor', () => {
       'Access-Control-Allow-Origin',
       'https://collabute.ai',
     );
+    expect(response.setHeader).toHaveBeenCalledWith(
+      'Access-Control-Allow-Headers',
+      expect.stringContaining('MCP-Protocol-Version'),
+    );
     expect(response.status).toHaveBeenCalledWith(204);
     expect(response.send).toHaveBeenCalledTimes(1);
   });

@@ -54,6 +54,9 @@ async function bootstrap() {
       'Accept',
       'Authorization',
       'X-Request-ID',
+      'MCP-Protocol-Version',
+      'MCP-Session-Id',
+      'Last-Event-ID',
     ],
     maxAge: 86400,
   });

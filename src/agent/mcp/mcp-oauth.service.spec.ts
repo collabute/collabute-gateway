@@ -54,4 +54,26 @@ describe('McpOAuthService redirect URI validation', () => {
       BadRequestException,
     );
   });
+
+  it('accepts the canonical MCP resource indicator', () => {
+    expect(() =>
+      createService().validateResourceIndicator(
+        'https://collabute-gateway-dev.up.railway.app/api/mcp',
+      ),
+    ).not.toThrow();
+  });
+
+  it('rejects cross-resource OAuth token requests', () => {
+    expect(() =>
+      createService().validateResourceIndicator('https://attacker.example/api/mcp'),
+    ).toThrow(BadRequestException);
+  });
+
+  it('rejects a resource indicator that embeds credentials', () => {
+    expect(() =>
+      createService().validateResourceIndicator(
+        'https://user:password@collabute-gateway-dev.up.railway.app/api/mcp',
+      ),
+    ).toThrow(BadRequestException);
+  });
 });

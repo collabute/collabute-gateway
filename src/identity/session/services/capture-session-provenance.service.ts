@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, lte } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { meetingCaptureClientSessions } from '@/database/schema';
 import {
@@ -74,23 +74,27 @@ export class CaptureSessionProvenanceService {
 
     const existing = await this.loadBySid(metadata.sid);
     if (existing) {
-      this.assertSameBinding(existing, contract);
-      try {
-        await this.rotateVerifiedSid({
-          currentVerifiedSid: metadata.sid,
-          nextVerifiedSid: metadata.sid,
-          nextExpiresAt: metadata.expiresAt,
-          allowExpiredStableSidRefresh: true,
-        });
-      } catch (error) {
-        // Readiness and policy load together in the dashboard. If both try to
-        // renew the same SID, one CAS wins; the loser can safely accept the
-        // winner only after the authoritative reload and binding checks below.
-        if (
-          !(error instanceof Error) ||
-          error.message !== 'Capture session provenance rotation CAS was not confirmed'
-        ) {
-          throw error;
+      if (this.canReestablishStaleBinding(existing, contract)) {
+        await this.reestablishStaleBinding(existing, contract);
+      } else {
+        this.assertSameBinding(existing, contract);
+        try {
+          await this.rotateVerifiedSid({
+            currentVerifiedSid: metadata.sid,
+            nextVerifiedSid: metadata.sid,
+            nextExpiresAt: metadata.expiresAt,
+            allowExpiredStableSidRefresh: true,
+          });
+        } catch (error) {
+          // Readiness and policy load together in the dashboard. If both try to
+          // renew the same SID, one CAS wins; the loser can safely accept the
+          // winner only after the authoritative reload and binding checks below.
+          if (
+            !(error instanceof Error) ||
+            error.message !== 'Capture session provenance rotation CAS was not confirmed'
+          ) {
+            throw error;
+          }
         }
       }
     } else {
@@ -256,19 +260,82 @@ export class CaptureSessionProvenanceService {
     };
   }
 
+  private canReestablishStaleBinding(
+    current: CaptureClientSessionProvenanceContract,
+    requested: CaptureClientSessionProvenanceContract,
+  ): boolean {
+    const issuedAfterInvalidation = current.revokedAt
+      ? requested.issuedAt > current.revokedAt
+      : requested.issuedAt >= current.expiresAt;
+    return Boolean(
+      issuedAfterInvalidation &&
+      requested.issuedAt > current.issuedAt &&
+      current.userIdSnapshot === requested.userIdSnapshot &&
+      (current.revokedAt !== null || !this.hasSameBinding(current, requested)),
+    );
+  }
+
+  private async reestablishStaleBinding(
+    current: CaptureClientSessionProvenanceContract & { id: string },
+    requested: CaptureClientSessionProvenanceContract,
+  ): Promise<void> {
+    const invalidatedBinding = current.revokedAt
+      ? eq(meetingCaptureClientSessions.revokedAt, current.revokedAt)
+      : and(
+          isNull(meetingCaptureClientSessions.revokedAt),
+          lte(meetingCaptureClientSessions.expiresAt, requested.issuedAt),
+        );
+    await this.drizzle.db
+      .update(meetingCaptureClientSessions)
+      .set({
+        surface: requested.surface,
+        installationIdSha256: requested.installationIdSha256,
+        membershipId: requested.membershipId,
+        userId: requested.userId,
+        organizationId: requested.organizationId,
+        membershipIdSnapshot: requested.membershipIdSnapshot,
+        userIdSnapshot: requested.userIdSnapshot,
+        organizationIdSnapshot: requested.organizationIdSnapshot,
+        issuedAt: requested.issuedAt,
+        expiresAt: requested.expiresAt,
+        revokedAt: null,
+        version: current.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(meetingCaptureClientSessions.id, current.id),
+          eq(meetingCaptureClientSessions.sessionSidSha256, current.sessionSidSha256),
+          eq(meetingCaptureClientSessions.version, current.version),
+          invalidatedBinding,
+        ),
+      )
+      .returning({ id: meetingCaptureClientSessions.id });
+    // A concurrent callback may win this CAS. The authoritative reload below
+    // accepts that winner only after the full user, membership, and surface
+    // binding checks pass.
+  }
+
   private assertSameBinding(
     current: CaptureClientSessionProvenanceContract,
     requested: CaptureClientSessionProvenanceContract,
   ): void {
-    if (
-      current.surface !== requested.surface ||
-      current.membershipIdSnapshot !== requested.membershipIdSnapshot ||
-      current.userIdSnapshot !== requested.userIdSnapshot ||
-      current.organizationIdSnapshot !== requested.organizationIdSnapshot ||
-      (requested.surface === 'DESKTOP' &&
-        current.installationIdSha256 !== requested.installationIdSha256)
-    ) {
+    if (!this.hasSameBinding(current, requested)) {
       throw new Error('Capture session provenance cannot be rebound');
     }
+  }
+
+  private hasSameBinding(
+    current: CaptureClientSessionProvenanceContract,
+    requested: CaptureClientSessionProvenanceContract,
+  ): boolean {
+    return (
+      current.surface === requested.surface &&
+      current.membershipIdSnapshot === requested.membershipIdSnapshot &&
+      current.userIdSnapshot === requested.userIdSnapshot &&
+      current.organizationIdSnapshot === requested.organizationIdSnapshot &&
+      (requested.surface !== 'DESKTOP' ||
+        current.installationIdSha256 === requested.installationIdSha256)
+    );
   }
 }

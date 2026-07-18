@@ -27,7 +27,7 @@ export class CorsInterceptor implements NestInterceptor {
     response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     response.setHeader(
       'Access-Control-Allow-Headers',
-      'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Request-ID',
+      'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Request-ID, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID',
     );
     response.setHeader('Access-Control-Max-Age', '86400');
 

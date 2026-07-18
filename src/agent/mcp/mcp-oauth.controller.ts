@@ -19,6 +19,7 @@ const deviceStartSchema = z.object({
   client_id: z.string().trim().min(2).max(80).optional(),
   scopes: z.array(z.string().trim().min(1)).optional(),
   scope: z.string().trim().min(1).optional(),
+  resource: z.string().trim().min(1).max(2_000).optional(),
 });
 
 const deviceApproveSchema = z.object({
@@ -34,6 +35,7 @@ const authorizeRequestSchema = z.object({
   state: optionalText(500),
   code_challenge: z.string().trim().min(43).max(128),
   code_challenge_method: z.literal('S256').default('S256'),
+  resource: z.string().trim().min(1).max(2_000).optional(),
 });
 
 const authorizeDecisionSchema = authorizeRequestSchema.extend({
@@ -53,10 +55,12 @@ const tokenRequestSchema = z.union([
   z.object({
     grant_type: z.literal('urn:ietf:params:oauth:grant-type:device_code'),
     device_code: z.string().min(1),
+    resource: z.string().trim().min(1).max(2_000).optional(),
   }),
   z.object({
     grant_type: z.literal('refresh_token'),
     refresh_token: z.string().min(1),
+    resource: z.string().trim().min(1).max(2_000).optional(),
   }),
   z.object({
     grant_type: z.literal('authorization_code'),
@@ -64,6 +68,7 @@ const tokenRequestSchema = z.union([
     client_id: z.string().trim().min(2).max(80),
     redirect_uri: z.string().trim().min(1),
     code_verifier: z.string().trim().min(43).max(128),
+    resource: z.string().trim().min(1).max(2_000).optional(),
   }),
 ]);
 
@@ -104,6 +109,7 @@ export class McpOAuthController {
     }
 
     const safeRedirectUri = this.oauth.validateClientRedirect(parsed.data.redirect_uri);
+    this.oauth.validateResourceIndicator(parsed.data.resource);
     const scopeString = (this.resolveScopes(parsed.data.scope) ?? []).join(' ');
 
     if (!user?.id || !user.activeOrganizationId) {
@@ -155,6 +161,7 @@ export class McpOAuthController {
     }
 
     const redirectUri = this.oauth.validateClientRedirect(parsed.data.redirect_uri);
+    this.oauth.validateResourceIndicator(parsed.data.resource);
 
     if (!user?.id || !user.activeOrganizationId) {
       const deniedUrl = this.withOAuthQuery(redirectUri, {
@@ -242,6 +249,8 @@ export class McpOAuthController {
       });
     }
 
+    this.oauth.validateResourceIndicator(parsed.data.resource);
+
     const result = await this.oauth.startDeviceAuthorization({
       clientId: parsed.data.client_id,
       clientName: parsed.data.clientName ?? parsed.data.client_name,
@@ -318,6 +327,7 @@ export class McpOAuthController {
 
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Pragma', 'no-cache');
+    this.oauth.validateResourceIndicator(parsed.data.resource);
 
     if (parsed.data.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {
       const token = await this.oauth.exchangeDeviceCode({
