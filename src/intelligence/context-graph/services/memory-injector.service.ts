@@ -11,6 +11,7 @@ import { AgentPreferencesService } from '@/agent/agent-preferences/agent-prefere
 import { OrgContextService, type OrganizationContextData } from './org-context.service';
 import { EmbeddingService } from './embedding.service';
 import { UserPreferenceService } from './user-preference.service';
+import { AgentMemoryService } from './agent-memory.service';
 import {
   GraphRAGService,
   type DecisionContext,
@@ -25,6 +26,7 @@ import type {
   MemoryTrace,
   UserPatternData,
 } from '../interfaces/memory-injection.interface';
+import type { AgentMemory } from '../interfaces/agent-memory.interface';
 import {
   BEHAVIOR_LEARNING_SERVICE,
   type BehaviorLearningReader,
@@ -47,6 +49,7 @@ export class MemoryInjectorService {
     private readonly graphRAG: GraphRAGService,
     private readonly userPreference: UserPreferenceService,
     private readonly agentPreferences: AgentPreferencesService,
+    private readonly agentMemory: AgentMemoryService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningReader,
     private readonly analytics: PosthogAnalyticsService,
@@ -73,7 +76,22 @@ export class MemoryInjectorService {
         orgContext: orgCtx,
       });
 
-      return await this.withAiBehaviorPreferences(result, request);
+      let memories: AgentMemory[] = [];
+      if (['chat', 'qa'].includes(intentType)) {
+        try {
+          memories = await this.agentMemory.getForUser(request.userId, organizationId);
+        } catch (error) {
+          this.logger.warn(
+            `Failed to load durable agent memories for user ${request.userId}`,
+            error,
+          );
+        }
+      }
+
+      return await this.withAiBehaviorPreferences(
+        { ...result, memories, userContext: null },
+        request,
+      );
     } catch (error) {
       this.logger.error(`Memory injection failed for intent=${intentType}`, error);
       return this.emptyResponse();
@@ -1131,6 +1149,8 @@ export class MemoryInjectorService {
       confidence: 0,
       sources: [],
       traces: [],
+      memories: [],
+      userContext: null,
     };
   }
 

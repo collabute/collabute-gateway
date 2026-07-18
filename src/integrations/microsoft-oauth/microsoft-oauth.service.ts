@@ -10,6 +10,8 @@ import {
   microsoftOAuthTokens,
   type MicrosoftOAuthToken,
 } from '@/database/schema';
+import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
+import { generateOAuthState, hashOAuthSecret } from '@/integrations/shared/oauth-state.util';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_COMPLETION_URI = 'collabute://integrations/outlook/complete';
@@ -42,7 +44,7 @@ interface MicrosoftUserInfo {
   displayName?: string | null;
 }
 
-type MicrosoftOAuthReturnTarget = 'desktop' | 'mobile';
+type MicrosoftOAuthReturnTarget = 'desktop' | 'mobile' | 'web';
 
 @Injectable()
 export class MicrosoftOAuthService {
@@ -51,17 +53,20 @@ export class MicrosoftOAuthService {
   private readonly clientSecret: string;
   private readonly tenantId: string;
   private readonly appUrl: string;
+  private readonly frontendUrl: string;
   private readonly scopes = ['offline_access', 'User.Read', 'Calendars.ReadWrite'] as const;
 
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
     private readonly tokenEncryption: TokenEncryptionService,
+    private readonly integrationNotifications: IntegrationNotificationService,
   ) {
     this.clientId = this.config.get('MICROSOFT_CLIENT_ID') ?? '';
     this.clientSecret = this.config.get('MICROSOFT_CLIENT_SECRET') ?? '';
     this.tenantId = this.config.get('MICROSOFT_TENANT_ID') ?? 'common';
     this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
+    this.frontendUrl = this.config.get('FRONTEND_URL') ?? 'http://localhost:3000';
   }
 
   getConfigurationError(): string | null {
@@ -107,6 +112,18 @@ export class MicrosoftOAuthService {
     });
   }
 
+  async getWebAuthUrl(
+    userId: string,
+    organizationId?: string | null,
+  ): Promise<{ url: string; state: string }> {
+    return this.createAuthUrl({
+      userId,
+      organizationId,
+      returnTo: 'web',
+      returnUri: `${this.trimTrailingSlash(this.frontendUrl)}/app/integrations`,
+    });
+  }
+
   async handleOAuthCallback(input: {
     code?: string;
     state?: string;
@@ -121,7 +138,7 @@ export class MicrosoftOAuthService {
       .from(microsoftOAuthStates)
       .where(
         and(
-          eq(microsoftOAuthStates.stateHash, this.hashSecret(input.state)),
+          eq(microsoftOAuthStates.stateHash, hashOAuthSecret(input.state)),
           isNull(microsoftOAuthStates.consumedAt),
           gt(microsoftOAuthStates.expiresAt, new Date()),
         ),
@@ -237,6 +254,8 @@ export class MicrosoftOAuthService {
       scopes: tokens.scope,
       email,
     });
+
+    this.integrationNotifications.notifyConnected(userId, 'microsoft');
   }
 
   async getAccessToken(userId: string): Promise<string | null> {
@@ -342,6 +361,7 @@ export class MicrosoftOAuthService {
       .where(eq(microsoftOAuthTokens.userId, userId));
 
     void this.cleanupMeetingServiceData(userId);
+    this.integrationNotifications.notifyDisconnected(userId, 'microsoft');
     this.logger.log(`Disconnected Microsoft account for user ${userId}`);
   }
 
@@ -372,6 +392,15 @@ export class MicrosoftOAuthService {
     } catch (error) {
       this.logger.warn(`Failed to activate Outlook calendar for user ${userId}:`, error);
     }
+  }
+
+  /** All userIds with a stored Microsoft connection, for the proactive health-check cron. */
+  async listConnectedUserIds(): Promise<string[]> {
+    const rows = await this.drizzle.db
+      .select({ userId: microsoftOAuthTokens.userId })
+      .from(microsoftOAuthTokens);
+
+    return rows.map((row) => row.userId);
   }
 
   async getTokenRecord(userId: string): Promise<MicrosoftOAuthToken | null> {
@@ -489,10 +518,10 @@ export class MicrosoftOAuthService {
   }): Promise<{ url: string; state: string }> {
     const redirectUri = `${this.trimTrailingSlash(this.appUrl)}/api/microsoft-oauth/oauth/callback`;
     const codeVerifier = randomBytes(48).toString('base64url');
-    const state = randomBytes(32).toString('base64url');
+    const state = generateOAuthState();
 
     await this.drizzle.db.insert(microsoftOAuthStates).values({
-      stateHash: this.hashSecret(state),
+      stateHash: hashOAuthSecret(state),
       userId: input.userId,
       organizationId: input.organizationId ?? null,
       codeVerifierEncrypted: this.tokenEncryption.encrypt(codeVerifier),
@@ -529,10 +558,6 @@ export class MicrosoftOAuthService {
 
   private base64UrlSha256(value: string): string {
     return createHash('sha256').update(value).digest('base64url');
-  }
-
-  private hashSecret(value: string): string {
-    return createHash('sha256').update(value).digest('hex');
   }
 
   private trimTrailingSlash(value: string): string {

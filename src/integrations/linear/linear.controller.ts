@@ -96,7 +96,7 @@ export class LinearController {
     }
 
     const url = this.oauthService.getUserInstallUrl(organizationId, user.id, {
-      returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+      returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
     });
     return { url };
   }
@@ -162,12 +162,16 @@ export class LinearController {
   ): Promise<void> {
     // Handle OAuth errors from Linear
     if (query.error) {
-      res.redirect(this.oauthService.resolveCallbackRedirect('linear', 'error', query.error, query.state));
+      res.redirect(
+        this.oauthService.resolveCallbackRedirect('linear', 'error', query.error, query.state),
+      );
       return;
     }
 
     if (!query.code || !query.state) {
-      res.redirect(this.oauthService.resolveCallbackRedirect('linear', 'error', 'missing_params', query.state));
+      res.redirect(
+        this.oauthService.resolveCallbackRedirect('linear', 'error', 'missing_params', query.state),
+      );
       return;
     }
 
@@ -176,10 +180,14 @@ export class LinearController {
 
       // Use different provider names for user vs agent flows
       const provider = result.type === 'agent' ? 'linear-agent' : 'linear';
-      res.redirect(this.oauthService.resolveCallbackRedirect(provider, 'success', undefined, query.state));
+      res.redirect(
+        this.oauthService.resolveCallbackRedirect(provider, 'success', undefined, query.state),
+      );
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      res.redirect(this.oauthService.resolveCallbackRedirect('linear', 'error', errorMessage, query.state));
+      res.redirect(
+        this.oauthService.resolveCallbackRedirect('linear', 'error', errorMessage, query.state),
+      );
     }
   }
 
@@ -242,10 +250,7 @@ export class LinearController {
 
   @Post('teams/default')
   @RequirePermissions(Permission.INTEGRATION_CONFIGURE)
-  async setDefaultTeam(
-    @CurrentUser() user: RequestUser,
-    @Body() body: { teamId?: string },
-  ) {
+  async setDefaultTeam(@CurrentUser() user: RequestUser, @Body() body: { teamId?: string }) {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) {
       throw new BadRequestException('User must be part of an organization');

@@ -1,5 +1,15 @@
-import { pgTable, text, timestamp, index, real, unique, jsonb } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import {
+  pgTable,
+  text,
+  timestamp,
+  index,
+  real,
+  unique,
+  uniqueIndex,
+  jsonb,
+  foreignKey,
+} from 'drizzle-orm/pg-core';
+import { relations, sql } from 'drizzle-orm';
 import { createId } from './utils';
 import {
   meetingSourceEnum,
@@ -8,6 +18,7 @@ import {
   meetingModeEnum,
 } from './enums';
 import { organizations, users } from './auth';
+import { meetingCaptureOccurrences } from './capture-mode';
 
 export interface QualitySignal {
   type: string;
@@ -44,6 +55,9 @@ export const meetings = pgTable(
     createdBy: text('created_by').references(() => users.id, {
       onDelete: 'set null',
     }),
+    // Additive/shadow-ready: legacy local meetings remain null until the
+    // ownership-enforcement rollout reaches their organization.
+    captureOccurrenceId: text('capture_occurrence_id'),
 
     // Meeting quality signals (populated by post-meeting analysis)
     qualityScore: meetingQualityScoreEnum('quality_score'),
@@ -57,6 +71,15 @@ export const meetings = pgTable(
     shareToken: text('share_token'),
   },
   (table) => ({
+    tenantIdentityUidx: uniqueIndex('meetings_id_org_uidx').on(table.id, table.organizationId),
+    captureOccurrenceTenantIdentityUnique: unique('meetings_id_org_capture_occurrence_unique').on(
+      table.id,
+      table.organizationId,
+      table.captureOccurrenceId,
+    ),
+    captureOccurrenceUidx: uniqueIndex('meetings_org_capture_occurrence_uidx')
+      .on(table.organizationId, table.captureOccurrenceId)
+      .where(sql`${table.captureOccurrenceId} is not null`),
     organizationIdIdx: index('meetings_organization_id_idx').on(table.organizationId),
     externalIdIdx: index('meetings_external_id_idx').on(table.externalId),
     statusIdx: index('meetings_status_idx').on(table.status),
@@ -64,6 +87,11 @@ export const meetings = pgTable(
       table.organizationId,
       table.externalId,
     ),
+    captureOccurrenceTenantFk: foreignKey({
+      columns: [table.captureOccurrenceId, table.organizationId],
+      foreignColumns: [meetingCaptureOccurrences.id, meetingCaptureOccurrences.organizationId],
+      name: 'meetings_capture_occurrence_tenant_fk',
+    }).onDelete('restrict'),
   }),
 );
 

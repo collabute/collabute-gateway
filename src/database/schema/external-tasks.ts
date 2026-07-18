@@ -41,6 +41,10 @@ export const externalTasks = pgTable(
 
     dueDate: timestamp('due_date', { withTimezone: true }),
 
+    // Reminder dedupe tracking
+    dueSoonReminderSentAt: timestamp('due_soon_reminder_sent_at', { withTimezone: true }),
+    overdueReminderSentAt: timestamp('overdue_reminder_sent_at', { withTimezone: true }),
+
     projectId: text('project_id'),
     projectName: text('project_name'),
 

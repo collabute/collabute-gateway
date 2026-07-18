@@ -15,6 +15,7 @@ describe('MicrosoftOAuthService', () => {
         if (key === 'MICROSOFT_CLIENT_SECRET') return 'client-secret';
         if (key === 'MICROSOFT_TENANT_ID') return 'common';
         if (key === 'APP_URL') return 'https://gateway.example';
+        if (key === 'FRONTEND_URL') return 'https://app.example/';
         return undefined;
       }),
     };
@@ -22,13 +23,15 @@ describe('MicrosoftOAuthService', () => {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
     };
+    const notifications = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
       drizzle as never,
       config as never,
       tokenEncryption as never,
+      notifications as never,
     );
 
-    return { service, db };
+    return { service, db, notifications };
   };
 
   afterEach(() => {
@@ -44,6 +47,27 @@ describe('MicrosoftOAuthService', () => {
     expect(
       service.hasRequiredScopes('Calendars.ReadWrite User.Read profile openid email', false),
     ).toBe(false);
+  });
+
+  it('stores a fixed hosted web return URI without changing the provider callback URI', async () => {
+    const { service, db } = buildService();
+    const values = jest.fn().mockResolvedValue(undefined);
+    db.insert.mockReturnValue({ values });
+
+    const { url } = await service.getWebAuthUrl('user-1', 'org-1');
+
+    expect(values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user-1',
+        organizationId: 'org-1',
+        returnTo: 'web',
+        returnUri: 'https://app.example/app/integrations',
+        redirectUri: 'https://gateway.example/api/microsoft-oauth/oauth/callback',
+      }),
+    );
+    expect(new URL(url).searchParams.get('redirect_uri')).toBe(
+      'https://gateway.example/api/microsoft-oauth/oauth/callback',
+    );
   });
 
   it('rejects OAuth callback accounts that cannot read calendars', async () => {
@@ -98,5 +122,131 @@ describe('MicrosoftOAuthService', () => {
       'collabute://integrations/outlook/complete?provider=microsoft&status=error&error=calendar_not_accessible',
     );
     expect(saveTokensSpy).not.toHaveBeenCalled();
+  });
+
+  it('fires a connected notification only when inserting a brand-new connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([]) })),
+          })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'offline_access User.Read Calendars.ReadWrite',
+    });
+
+    expect(notificationsMock.notifyConnected).toHaveBeenCalledWith('user_1', 'microsoft');
+  });
+
+  it('does not fire a connected notification when updating an existing connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([{ id: 'row_1' }]) })),
+          })),
+        })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+        })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'offline_access User.Read Calendars.ReadWrite',
+    });
+
+    expect(notificationsMock.notifyConnected).not.toHaveBeenCalled();
+  });
+
+  it('fires a disconnected notification on disconnect', async () => {
+    const drizzleMock = {
+      db: {
+        delete: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+    const serviceInternals = service as unknown as {
+      cleanupMeetingServiceData: () => Promise<void>;
+    };
+    jest.spyOn(serviceInternals, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
+
+    await service.disconnect('user_1');
+
+    expect(notificationsMock.notifyDisconnected).toHaveBeenCalledWith('user_1', 'microsoft');
+  });
+
+  it('lists all connected user ids', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn().mockResolvedValue([{ userId: 'user_1' }, { userId: 'user_2' }]),
+        })),
+      },
+    };
+    const configMock = { get: jest.fn(() => undefined) };
+    const tokenEncryptionMock = {
+      decrypt: jest.fn(() => 'code-verifier'),
+      encrypt: jest.fn((value: string) => value),
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new MicrosoftOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      tokenEncryptionMock as never,
+      notificationsMock as never,
+    );
+
+    const result = await service.listConnectedUserIds();
+
+    expect(result).toEqual(['user_1', 'user_2']);
   });
 });

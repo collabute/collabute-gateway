@@ -6,6 +6,8 @@ describe('GoogleOAuthService', () => {
     get: jest.fn((key: string) => {
       if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
       if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
+      if (key === 'GOOGLE_WEB_CLIENT_ID') return 'web-client-id';
+      if (key === 'GOOGLE_WEB_CLIENT_SECRET') return 'web-client-secret';
       if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
       if (key === 'APP_URL') return 'https://api.collabute.com';
       return undefined;
@@ -13,11 +15,16 @@ describe('GoogleOAuthService', () => {
   };
 
   it('generates auth URL with calendar, email, and read-only contacts scopes', () => {
-    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
 
     const { url } = service.getAuthUrl('user_123', 'http://127.0.0.1:3000/callback');
     const params = new URL(url).searchParams;
 
+    expect(params.get('client_id')).toBe('client-id');
     const scope = params.get('scope');
     expect(scope).toBe(
       [
@@ -33,11 +40,18 @@ describe('GoogleOAuthService', () => {
 
   it('generates mobile auth URL with hosted callback and signed state', async () => {
     const drizzleMock = { db: {} };
-    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
     const { url, state } = service.getMobileAuthUrl('user_123');
     const params = new URL(url).searchParams;
 
-    expect(params.get('redirect_uri')).toBe('https://api.collabute.com/api/google-oauth/oauth/callback');
+    expect(params.get('redirect_uri')).toBe(
+      'https://api.collabute.com/api/google-oauth/oauth/callback',
+    );
+    expect(params.get('client_id')).toBe('web-client-id');
     expect(params.get('state')).toBe(state);
 
     jest.spyOn(service, 'exchangeCode').mockResolvedValue({
@@ -52,6 +66,7 @@ describe('GoogleOAuthService', () => {
       verified_email: true,
     });
     jest.spyOn(service, 'saveTokens').mockResolvedValue(undefined);
+    jest.spyOn(service, 'activateMeetingServiceCalendar').mockResolvedValue(undefined);
 
     await expect(service.handleMobileCallback('auth-code', state)).resolves.toEqual({
       email: 'calendar@example.com',
@@ -59,12 +74,138 @@ describe('GoogleOAuthService', () => {
     expect(service.exchangeCode).toHaveBeenCalledWith(
       'auth-code',
       'https://api.collabute.com/api/google-oauth/oauth/callback',
+      'hosted',
     );
     expect(service.saveTokens).toHaveBeenCalledWith(
       'user_123',
       expect.objectContaining({ access_token: 'access-token' }),
       'calendar@example.com',
+      'hosted',
     );
+  });
+
+  it('binds the hosted web return target and organization into signed state', async () => {
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
+    const { url, state } = service.getHostedAuthUrl('user_123', 'web', 'org_123');
+
+    expect(new URL(url).searchParams.get('redirect_uri')).toBe(
+      'https://api.collabute.com/api/google-oauth/oauth/callback',
+    );
+    expect(new URL(url).searchParams.get('client_id')).toBe('web-client-id');
+    expect(service.getHostedReturnTarget(state)).toBe('web');
+
+    jest.spyOn(service, 'exchangeCode').mockResolvedValue({
+      access_token: 'access-token',
+      refresh_token: 'refresh-token',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+    jest.spyOn(service, 'getUserInfo').mockResolvedValue({
+      email: 'calendar@example.com',
+      verified_email: true,
+    });
+    jest.spyOn(service, 'saveTokens').mockResolvedValue(undefined);
+    const activate = jest.spyOn(service, 'activateMeetingServiceCalendar').mockResolvedValue();
+
+    await expect(service.handleHostedCallback('auth-code', state)).resolves.toEqual({
+      email: 'calendar@example.com',
+      returnTo: 'web',
+    });
+    expect(activate).toHaveBeenCalledWith('user_123', 'org_123');
+
+    const decoded = JSON.parse(Buffer.from(state, 'base64url').toString('utf8'));
+    decoded.organizationId = 'org_attacker';
+    expect(() =>
+      service.getHostedReturnTarget(Buffer.from(JSON.stringify(decoded)).toString('base64url')),
+    ).toThrow('Invalid Google OAuth state signature');
+  });
+
+  it('uses the web client credentials when exchanging a hosted authorization code', async () => {
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+        scope: 'scope',
+      }),
+    });
+    const originalFetch = global.fetch;
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      await service.exchangeCode(
+        'auth-code',
+        'https://api.collabute.com/api/google-oauth/oauth/callback',
+        'hosted',
+      );
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = new URLSearchParams(request.body as string);
+    expect(body.get('client_id')).toBe('web-client-id');
+    expect(body.get('client_secret')).toBe('web-client-secret');
+  });
+
+  it('uses the issuing web client credentials when refreshing a hosted token', async () => {
+    const updateWhereMock = jest.fn().mockResolvedValue(undefined);
+    const updateSetMock = jest.fn().mockReturnValue({ where: updateWhereMock });
+    const selectLimitMock = jest.fn().mockResolvedValue([
+      {
+        accessToken: 'expired-token',
+        refreshToken: 'refresh-token',
+        expiresAt: new Date(Date.now() - 60_000),
+        clientKind: 'hosted',
+      },
+    ]);
+    const service = new GoogleOAuthService(
+      {
+        db: {
+          select: jest.fn().mockReturnValue({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({ limit: selectLimitMock }),
+            }),
+          }),
+          update: jest.fn().mockReturnValue({ set: updateSetMock }),
+        },
+      } as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'fresh-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+        scope: 'scope',
+      }),
+    });
+    const originalFetch = global.fetch;
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      await expect(service.getAccessToken('user_123')).resolves.toBe('fresh-token');
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = new URLSearchParams(request.body as string);
+    expect(body.get('client_id')).toBe('web-client-id');
+    expect(body.get('client_secret')).toBe('web-client-secret');
   });
 
   it('recovers missing email from Google and persists it during status check', async () => {
@@ -91,7 +232,11 @@ describe('GoogleOAuthService', () => {
         update: updateMock,
       },
     };
-    const service = new GoogleOAuthService(drizzleMock as never, configMock as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
 
     jest.spyOn(service, 'getAccessToken').mockResolvedValue('access-token');
     jest.spyOn(service, 'getUserInfo').mockResolvedValue({
@@ -126,6 +271,7 @@ describe('GoogleOAuthService', () => {
     const service = new GoogleOAuthService(
       { db: { select: selectMock } } as never,
       configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
     );
 
     await expect(service.isConnected('user_123')).resolves.toEqual({
@@ -136,15 +282,19 @@ describe('GoogleOAuthService', () => {
   });
 
   it('activates meeting-service calendar after Google connect', async () => {
-    const service = new GoogleOAuthService(drizzleMock as never, {
-      get: jest.fn((key: string) => {
-        if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
-        if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
-        if (key === 'MEETING_SERVICE_URL') return 'http://meeting-service';
-        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-key';
-        return undefined;
-      }),
-    } as never);
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'GOOGLE_CLIENT_ID') return 'client-id';
+          if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
+          if (key === 'MEETING_SERVICE_URL') return 'http://meeting-service';
+          if (key === 'INTERNAL_SERVICE_KEY') return 'internal-key';
+          return undefined;
+        }),
+      } as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+    );
 
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -154,7 +304,10 @@ describe('GoogleOAuthService', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      await (service as any).activateMeetingServiceCalendar('user-1', 'org-1');
+      const serviceInternals = service as unknown as {
+        activateMeetingServiceCalendar: (userId: string, organizationId: string) => Promise<void>;
+      };
+      await serviceInternals.activateMeetingServiceCalendar('user-1', 'org-1');
     } finally {
       global.fetch = originalFetch;
     }
@@ -170,6 +323,7 @@ describe('GoogleOAuthService', () => {
         body: JSON.stringify({
           userId: 'user-1',
           organizationId: 'org-1',
+          provider: 'google',
         }),
       }),
     );
@@ -194,6 +348,7 @@ describe('GoogleOAuthService', () => {
           return undefined;
         }),
       } as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
     );
 
     const fetchMock = jest.fn().mockResolvedValue({
@@ -221,5 +376,111 @@ describe('GoogleOAuthService', () => {
         }),
       }),
     );
+  });
+
+  it('fires a connected notification only when inserting a brand-new connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([]) })),
+          })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+        })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      notificationsMock as never,
+    );
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+
+    expect(notificationsMock.notifyConnected).toHaveBeenCalledWith('user_1', 'google');
+  });
+
+  it('does not fire a connected notification when updating an existing connection', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({ limit: jest.fn().mockResolvedValue([{ id: 'row_1' }]) })),
+          })),
+        })),
+        insert: jest.fn(() => ({ values: jest.fn().mockResolvedValue(undefined) })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+        })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      notificationsMock as never,
+    );
+
+    await service.saveTokens('user_1', {
+      access_token: 'at',
+      refresh_token: 'rt',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+
+    expect(notificationsMock.notifyConnected).not.toHaveBeenCalled();
+  });
+
+  it('fires a disconnected notification on disconnect', async () => {
+    const drizzleMock = {
+      db: {
+        delete: jest.fn(() => ({ where: jest.fn().mockResolvedValue(undefined) })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      notificationsMock as never,
+    );
+    const serviceInternals = service as unknown as {
+      cleanupMeetingServiceData: () => Promise<void>;
+    };
+    jest.spyOn(serviceInternals, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
+
+    await service.disconnect('user_1');
+
+    expect(notificationsMock.notifyDisconnected).toHaveBeenCalledWith('user_1', 'google');
+  });
+
+  it('lists all connected user ids', async () => {
+    const drizzleMock = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn().mockResolvedValue([{ userId: 'user_1' }, { userId: 'user_2' }]),
+        })),
+      },
+    };
+    const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
+    const service = new GoogleOAuthService(
+      drizzleMock as never,
+      configMock as never,
+      notificationsMock as never,
+    );
+
+    const result = await service.listConnectedUserIds();
+
+    expect(result).toEqual(['user_1', 'user_2']);
   });
 });

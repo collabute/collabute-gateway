@@ -48,6 +48,24 @@ Internet
   - PostgreSQL database
 - WorkOS account with API keys configured
 
+## Production Promotion Order
+
+When promoting `develop` to production, **the gateway must deploy first**:
+
+1. **collabute-gateway** — carries the notification-type enum migrations (`0063`/`0064`:
+   `MEETING_STARTING_SOON`, `ACTION_ITEM_DETECTED`, `TASK_COMMENTED`, `TASK_DUE_SOON`,
+   `TASK_OVERDUE`), the schema-derived inbox validator, and the restored
+   `/api/inngest` proxy to meeting-service.
+2. **collabute-meeting-service**, **collabute-task-service**, **collabute-communication-service**
+   — in any order, once the gateway is live. These services already send the new
+   notification types; against an older gateway every such notification is
+   silently rejected with a 400 (the inbox client swallows failures with a warn log).
+3. **collabute-desktop** — independent; ship whenever.
+
+The gateway's own Inngest app serves at `/api/inngest-gateway` (NOT `/api/inngest`,
+which is the proxy to meeting-service's registered Inngest Cloud serve URL). When
+registering the gateway app in Inngest Cloud, use the `/api/inngest-gateway` path.
+
 ## Deployment Steps
 
 ### 1. Deploy the Gateway
@@ -131,7 +149,7 @@ LOG_LEVEL=info
 Memgraph does **not** run on Railway. Graph storage is on **AWS EC2**; gateway connects over the public internet using Railway static outbound IPs (allowlisted on the AWS security group).
 
 1. Provision AWS Memgraph: `infra/aws/memgraph/deploy.sh`
-2. Enable **Static Outbound IPs** on `collabute-gateway` (DEV + PROD)
+2. Enable **Static Outbound IPs** on `collabute-gateway` and `collabute-cron` (DEV + PROD)
 3. Run `infra/aws/memgraph/harden-security-group.sh`
 4. Set on **collabute-gateway** per environment:
 

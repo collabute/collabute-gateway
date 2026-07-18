@@ -4,6 +4,7 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { notificationDigestQueue, type NotificationDigestQueueItem } from '@/database/schema';
 import { InboxService } from './inbox.service';
+import { EmailService } from '@/core/email/email.service';
 
 const DIGEST_RETRY_ATTEMPTS = 3;
 const DIGEST_RETRY_BASE_DELAY_MS = 2_000;
@@ -23,6 +24,7 @@ export class NotificationDigestService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly inboxService: InboxService,
+    private readonly emailService: EmailService,
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR)
@@ -104,6 +106,16 @@ export class NotificationDigestService {
     });
 
     if (!notification) return;
+
+    await this.emailService.sendDigestEmail({
+      userId: first.userId,
+      organizationId: first.organizationId,
+      category: first.category,
+      title,
+      items: items.map((item) => ({ title: item.title, description: item.description })),
+    }).catch((err) => {
+      this.logger.error(`Digest email failed for user ${first.userId}: ${(err as Error).message}`);
+    });
 
     await this.drizzle.db
       .update(notificationDigestQueue)

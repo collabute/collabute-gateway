@@ -16,6 +16,8 @@ import { getTaskProviderSyncMeta } from '@/core/common/utils/task-provider-sync-
 import { WebhookRegistrationService } from '@/core/common/services/webhook-registration.service';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { InngestService } from '@/jobs/inngest/inngest.service';
+import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
+import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
@@ -70,7 +72,7 @@ export class LinearOAuthService {
   getUserInstallUrl(
     organizationId: string,
     userId: string,
-    options: { returnTo?: 'mobile' } = {},
+    options: { returnTo?: OAuthReturnTarget } = {},
   ): string {
     const scopes = ['read', 'write'].join(',');
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
@@ -120,7 +122,7 @@ export class LinearOAuthService {
     type: 'user' | 'agent';
     organizationId: string;
     success: boolean;
-    returnTo?: 'mobile';
+    returnTo?: OAuthReturnTarget;
   }> {
     const state = this.parseOAuthState(stateParam);
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
@@ -158,6 +160,11 @@ export class LinearOAuthService {
 
     if (returnTo === 'mobile') {
       return `collabute-mobile://integrations/oauth-complete?${params.toString()}`;
+    }
+
+    if (returnTo === 'web') {
+      if (error) params.set('error', safeOAuthErrorCode(error));
+      return `${this.frontendUrl}/app/integrations?${params.toString()}`;
     }
 
     return `${this.appUrl}/auth/oauth/complete?${params.toString()}`;
@@ -364,11 +371,7 @@ export class LinearOAuthService {
       return { isConnected: false };
     }
 
-    const syncMeta = await getTaskProviderSyncMeta(
-      this.drizzle,
-      organizationId,
-      'LINEAR',
-    );
+    const syncMeta = await getTaskProviderSyncMeta(this.drizzle, organizationId, 'LINEAR');
 
     return {
       isConnected: true,
@@ -529,7 +532,9 @@ export class LinearOAuthService {
       .limit(1);
 
     if (!connection?.accessToken) {
-      this.logger.warn(`No Linear connection found for org ${organizationId}, skipping webhook scope update`);
+      this.logger.warn(
+        `No Linear connection found for org ${organizationId}, skipping webhook scope update`,
+      );
       return;
     }
 
@@ -541,7 +546,9 @@ export class LinearOAuthService {
       try {
         await this.webhookRegistration.deleteLinearWebhook(decryptedToken, connection.webhookId);
       } catch (error) {
-        this.logger.warn(`Failed to delete old Linear webhook ${connection.webhookId}: ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.warn(
+          `Failed to delete old Linear webhook ${connection.webhookId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
 
@@ -560,7 +567,9 @@ export class LinearOAuthService {
 
       this.logger.log(`Linear webhook re-scoped to team ${teamId} for org ${organizationId}`);
     } catch (error) {
-      this.logger.error(`Failed to register scoped Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Failed to register scoped Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -588,9 +597,14 @@ export class LinearOAuthService {
 
       if (existingConnection?.webhookId) {
         try {
-          await this.webhookRegistration.deleteLinearWebhook(rawAccessToken, existingConnection.webhookId);
+          await this.webhookRegistration.deleteLinearWebhook(
+            rawAccessToken,
+            existingConnection.webhookId,
+          );
         } catch (error) {
-          this.logger.warn(`Failed to delete old Linear webhook on reconnect: ${error instanceof Error ? error.message : String(error)}`);
+          this.logger.warn(
+            `Failed to delete old Linear webhook on reconnect: ${error instanceof Error ? error.message : String(error)}`,
+          );
         }
       }
 
@@ -607,7 +621,9 @@ export class LinearOAuthService {
 
       this.logger.log(`Linear webhook registered for org ${organizationId}: ${result.webhookId}`);
     } catch (error) {
-      this.logger.error(`Failed to register Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `Failed to register Linear webhook for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       await this.inngestService.emitWebhookRegistrationRetry({
         organizationId,
         providerType: 'LINEAR',
@@ -638,9 +654,13 @@ export class LinearOAuthService {
     try {
       const decryptedToken = this.tokenEncryption.decrypt(connection.accessToken);
       await this.webhookRegistration.deleteLinearWebhook(decryptedToken, connection.webhookId);
-      this.logger.log(`Linear webhook ${connection.webhookId} deleted on disconnect for org ${organizationId}`);
+      this.logger.log(
+        `Linear webhook ${connection.webhookId} deleted on disconnect for org ${organizationId}`,
+      );
     } catch (error) {
-      this.logger.warn(`Failed to delete Linear webhook on disconnect for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.warn(
+        `Failed to delete Linear webhook on disconnect for org ${organizationId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -648,7 +668,7 @@ export class LinearOAuthService {
     type: 'user' | 'agent',
     organizationId: string,
     userId: string,
-    returnTo?: 'mobile',
+    returnTo?: OAuthReturnTarget,
   ): OAuthState {
     const nonce = randomBytes(16).toString('hex');
     const payload = `${type}:${organizationId}:${userId}:${nonce}:${returnTo ?? ''}`;
@@ -681,12 +701,17 @@ export class LinearOAuthService {
       const previousPayload = `${type}:${organizationId}:${userId || ''}:${nonce}`;
 
       const newExpected = createHmac('sha256', this.hmacSecret).update(newPayload).digest('hex');
-      const previousExpected = createHmac('sha256', this.hmacSecret).update(previousPayload).digest('hex');
+      const previousExpected = createHmac('sha256', this.hmacSecret)
+        .update(previousPayload)
+        .digest('hex');
       const legacyExpected = createHmac('sha256', this.hmacSecret)
         .update(legacyPayload)
         .digest('hex');
 
-      if (signature !== newExpected && signature !== previousExpected && signature !== legacyExpected) {
+      const matchesCurrent = signature === newExpected;
+      const matchesLegacy =
+        !returnTo && (signature === previousExpected || signature === legacyExpected);
+      if (!matchesCurrent && !matchesLegacy) {
         throw new BadRequestException('Invalid OAuth state signature');
       }
 
@@ -696,7 +721,7 @@ export class LinearOAuthService {
         userId: userId || '',
         nonce,
         signature,
-        returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+        returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
       };
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
@@ -704,7 +729,7 @@ export class LinearOAuthService {
     }
   }
 
-  private tryParseReturnTo(stateParam: string): 'mobile' | undefined {
+  private tryParseReturnTo(stateParam: string): OAuthReturnTarget | undefined {
     try {
       return this.parseOAuthState(stateParam).returnTo;
     } catch {
@@ -712,15 +737,16 @@ export class LinearOAuthService {
     }
   }
 
-  private peekReturnTo(stateParam: string): 'mobile' | undefined {
-    try {
-      const decoded = JSON.parse(Buffer.from(stateParam, 'base64url').toString('utf8')) as {
-        returnTo?: unknown;
-      };
-      return decoded.returnTo === 'mobile' ? 'mobile' : undefined;
-    } catch {
-      return this.tryParseReturnTo(stateParam);
-    }
+  private peekReturnTo(stateParam: string): OAuthReturnTarget | undefined {
+    return this.tryParseReturnTo(stateParam);
+  }
+
+  private get frontendUrl(): string {
+    return (
+      this.configService.get('FRONTEND_URL') ??
+      this.configService.get('LANDING_URL') ??
+      'http://localhost:3000'
+    ).replace(/\/+$/, '');
   }
 
   private async exchangeCodeForToken(

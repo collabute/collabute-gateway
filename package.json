@@ -37,10 +37,10 @@
     "backfill:resend-users": "tsx scripts/backfill-resend-users.ts",
     "lint": "oxlint src test",
     "lint:fix": "oxlint --fix src test",
-    "test": "jest",
-    "test:watch": "jest --watch",
-    "test:cov": "jest --coverage",
-    "test:debug": "node --inspect-brk node_modules/.bin/jest --runInBand",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
+    "test:cov": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
+    "test:debug": "NODE_OPTIONS=--experimental-vm-modules node --inspect-brk node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "db:generate": "drizzle-kit generate && tsx ./scripts/make-migrations-idempotent.ts",
     "db:migrate": "drizzle-kit migrate",
@@ -53,8 +53,8 @@
     "db:preflight": "pnpm run db:doctor && tsx scripts/check-migrations-against-db.ts --mode=pre",
     "db:postflight": "tsx scripts/check-migrations-against-db.ts --mode=post",
     "local:images": "tsx scripts/cache-local-docker-images.ts",
-    "local": "pnpm run local:images && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
-    "local:clean": "pnpm run local:images && docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication inngest",
+    "local": "pnpm run local:images && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
+    "local:clean": "pnpm run local:images && docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
     "typecheck": "tsc --noEmit --incremental false -p tsconfig.json",
     "db:check": "bash scripts/check-migration-drift.sh"
   },
@@ -69,6 +69,9 @@
     "@nestjs/throttler": "^5.2.0",
     "@paralleldrive/cuid2": "^3.3.0",
     "@posthog/ai": "^7.16.13",
+    "@react-email/components": "^1.0.12",
+    "@react-email/render": "^2.0.10",
+    "@tryfabric/martian": "^1.2.4",
     "@workos-inc/node": "^7.82.0",
     "ai": "^6.0.169",
     "cookie-parser": "^1.4.7",
@@ -87,6 +90,8 @@
     "pino-pretty": "^11.3.0",
     "postgres": "^3.4.9",
     "posthog-node": "^5.30.6",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "reflect-metadata": "^0.2.2",
     "resend": "^6.12.2",
     "rxjs": "^7.8.2",
@@ -104,6 +109,8 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^22.19.17",
     "@types/pg": "^8.20.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@types/uuid": "^9.0.8",
     "@types/ws": "^8.18.1",
     "drizzle-kit": "^0.31.10",
@@ -138,7 +145,8 @@
     "moduleFileExtensions": [
       "js",
       "json",
-      "ts"
+      "ts",
+      "tsx"
     ],
     "moduleNameMapper": {
       "^@/(.*)$": "<rootDir>/$1",
@@ -148,7 +156,14 @@
     "testEnvironment": "node",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.(t|j)sx?$": [
+        "ts-jest",
+        {
+          "tsconfig": {
+            "jsx": "react-jsx"
+          }
+        }
+      ]
     }
   }
 }

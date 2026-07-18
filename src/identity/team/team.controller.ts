@@ -48,6 +48,13 @@ export class TeamController {
       throw new BadRequestException(parsed.error.errors);
     }
 
+    const changesPolicy =
+      parsed.data.allowMemberInvites !== undefined ||
+      parsed.data.requireAdminApproval !== undefined;
+    if (changesPolicy && !user.permissions.includes(Permission.POLICY_UPDATE)) {
+      throw new ForbiddenException('Policy update permission is required');
+    }
+
     const organizationId = this.requireOrganization(user);
     return this.teamService.updateOrgSettings(user.id, organizationId, parsed.data);
   }

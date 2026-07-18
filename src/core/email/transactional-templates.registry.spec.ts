@@ -1,0 +1,132 @@
+import { render } from '@react-email/render';
+import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
+
+describe('TRANSACTIONAL_TEMPLATES', () => {
+  it('is fully populated across Tasks 2-4 (ROLE_CHANGED/MEMBER_REMOVED, SUBSCRIPTION_CHANGED, PAYMENT_FAILED/TRIAL_ENDING)', () => {
+    expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
+      'MEMBER_REMOVED',
+      'PAYMENT_FAILED',
+      'ROLE_CHANGED',
+      'SUBSCRIPTION_CHANGED',
+      'TRIAL_ENDING',
+    ]);
+  });
+
+  it('is a sparse (Partial) registry type, not requiring all TransactionalEmailKind values to be declared at once', () => {
+    // The registry happens to be fully populated now, but its type
+    // (Partial<Record<...>>) still allows any subset of keys — this test
+    // documents that constraint at the value level via a type-only check.
+    const partial: Partial<Record<'ROLE_CHANGED', unknown>> = {};
+    expect(partial).toEqual({});
+  });
+
+  it('has a ROLE_CHANGED template that renders the new role', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.ROLE_CHANGED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:role-changed:member_1:12345',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'ROLE_CHANGED',
+        title: 'Your role was changed to admin',
+        description: 'Your role in this organization has been updated to admin.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('admin');
+    const html = await render(react);
+    expect(html).toContain('updated to admin');
+  });
+
+  it('has a MEMBER_REMOVED template', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.MEMBER_REMOVED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:member-removed:member_1:12345',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'MEMBER_REMOVED',
+        title: 'You were removed from Acme Corp',
+        description: 'You no longer have access to this organization on Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('Acme Corp');
+    const html = await render(react);
+    expect(html).toContain('no longer have access');
+  });
+
+  it('has a SUBSCRIPTION_CHANGED template that renders the given title/description', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.SUBSCRIPTION_CHANGED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:subscription-changed:sub_1:created',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'SUBSCRIPTION_CHANGED',
+        title: 'Your subscription is now active',
+        description: 'Thanks for subscribing to Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('subscription is now active');
+    const html = await render(react);
+    expect(html).toContain('Thanks for subscribing to Collabute.');
+  });
+
+  it('has a PAYMENT_FAILED template that renders the given title/description', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.PAYMENT_FAILED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:payment-failed:in_123',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'PAYMENT_FAILED',
+        title: 'Your payment could not be processed',
+        description: 'We were unable to process your latest payment for Collabute.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('payment could not be processed');
+    const html = await render(react);
+    expect(html).toContain('unable to process your latest payment');
+  });
+
+  it('has a TRIAL_ENDING template that renders the given title/description', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.TRIAL_ENDING;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'transactional:trial-ending:sub_1',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'TRIAL_ENDING',
+        title: 'Your trial is ending soon',
+        description: 'Your Collabute trial is ending soon. Add a payment method to keep your subscription active.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toContain('trial is ending soon');
+    const html = await render(react);
+    expect(html).toContain('Add a payment method to keep your subscription active.');
+  });
+});

@@ -344,6 +344,16 @@ describe('WorkOSSessionValidatorService', () => {
     expect(mockLimit).not.toHaveBeenCalled();
   });
 
+  it('rejects a validly signed WorkOS bearer JWT issued for another client', async () => {
+    const { publicKey, privateKey } = await generateKeyPair('RS256');
+    setJwks(service, publicKey);
+    const token = await signWorkOSToken(privateKey, {
+      sub: 'user-123',
+      client_id: 'client-attacker',
+    });
+    await expect(service.validateSession(token)).resolves.toBeNull();
+  });
+
   it('should throw error if cookie password is too short', async () => {
     const mockConfigServiceShortPassword = {
       get: jest.fn(() => 'short'),
@@ -400,7 +410,7 @@ async function signWorkOSToken(
   expirationTime: string | number = '5m',
   issuer = 'https://api.workos.com/',
 ): Promise<string> {
-  return new SignJWT(payload)
+  return new SignJWT({ client_id: 'client-test', ...payload })
     .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
     .setIssuer(issuer)
     .setIssuedAt()

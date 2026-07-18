@@ -6,7 +6,7 @@ import { users } from '@/database/schema';
 import { eq } from 'drizzle-orm';
 import { createDecipheriv } from 'crypto';
 import type { ISessionValidator } from '../interfaces/session-validator.interface';
-import type { SealedSession, SessionUser } from '../types';
+import type { SealedSession, SessionUser, VerifiedSessionMetadata } from '../types';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
@@ -30,6 +30,7 @@ interface WorkOSOrganizationMembership {
 
 interface WorkOSAccessTokenPayload extends JWTPayload {
   sub: string;
+  client_id: string;
   sid?: string;
   org_id?: string;
   role?: string;
@@ -78,12 +79,30 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
   }
 
   async getVerifiedSessionId(token: string | undefined): Promise<string | null> {
-    if (!token) {
+    return (await this.getVerifiedSessionMetadata(token))?.sid ?? null;
+  }
+
+  async getVerifiedSessionMetadata(
+    token: string | undefined,
+  ): Promise<VerifiedSessionMetadata | null> {
+    if (!token) return null;
+    const payload = await this.verifyBearerPayload(token);
+    if (
+      !payload ||
+      typeof payload.sid !== 'string' ||
+      payload.sid.length === 0 ||
+      typeof payload.iat !== 'number' ||
+      typeof payload.exp !== 'number'
+    ) {
       return null;
     }
-
-    const payload = await this.verifyBearerPayload(token);
-    return typeof payload?.sid === 'string' && payload.sid.length > 0 ? payload.sid : null;
+    return {
+      sid: payload.sid,
+      userId: payload.sub,
+      organizationId: payload.org_id,
+      issuedAt: new Date(payload.iat * 1000),
+      expiresAt: new Date(payload.exp * 1000),
+    };
   }
 
   /**
@@ -116,7 +135,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
 
   private async verifyBearerPayload(token: string): Promise<WorkOSAccessTokenPayload | null> {
     try {
-      this.logger.debug(`Validating bearer token (first 30 chars): ${token.substring(0, 30)}...`);
+      this.logger.debug('Validating bearer token');
 
       const { payload } = await jwtVerify(token, this.jwks, {
         algorithms: ['RS256'],
@@ -127,7 +146,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
         return null;
       }
 
-      if (!this.isWorkOSAccessTokenPayload(payload)) {
+      if (!this.isWorkOSAccessTokenPayload(payload) || payload.client_id !== this.workosClientId) {
         this.logger.debug('Bearer token missing required WorkOS claims');
         return null;
       }
@@ -146,9 +165,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       'https://api.workos.com',
       `https://api.workos.com/user_management/${this.workosClientId}`,
       configuredIssuer,
-    ].filter(
-      (issuer): issuer is string => typeof issuer === 'string' && issuer.length > 0,
-    );
+    ].filter((issuer): issuer is string => typeof issuer === 'string' && issuer.length > 0);
 
     return new Set(issuers.map((issuer) => this.normalizeIssuer(issuer)));
   }
@@ -159,29 +176,12 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
 
   private isTrustedIssuer(issuer: unknown): issuer is string {
     if (typeof issuer !== 'string' || issuer.length === 0) return false;
-
-    const normalizedIssuer = this.normalizeIssuer(issuer);
-    if (this.workosIssuers.has(normalizedIssuer)) return true;
-
-    try {
-      const parsed = new URL(issuer);
-      if (parsed.protocol !== 'https:') return false;
-
-      if (parsed.hostname.endsWith('.authkit.app')) {
-        return true;
-      }
-
-      // WorkOS documents custom AuthKit domains as valid token issuers. In local
-      // development, trust any HTTPS issuer only after the token signature has
-      // already verified against the WorkOS JWKS for this client.
-      return this.configService.isDevelopment;
-    } catch {
-      return false;
-    }
+    return this.workosIssuers.has(this.normalizeIssuer(issuer));
   }
 
   private isWorkOSAccessTokenPayload(payload: JWTPayload): payload is WorkOSAccessTokenPayload {
     if (typeof payload.sub !== 'string' || payload.sub.length === 0) return false;
+    if (typeof payload.client_id !== 'string' || payload.client_id.length === 0) return false;
     if (payload.sid !== undefined && typeof payload.sid !== 'string') return false;
     if (payload.org_id !== undefined && typeof payload.org_id !== 'string') return false;
     if (payload.role !== undefined && typeof payload.role !== 'string') return false;
@@ -198,6 +198,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
   private async buildSessionUserFromVerifiedPayload(
     payload: WorkOSAccessTokenPayload,
   ): Promise<SessionUser | null> {
+    const verifiedSession = this.metadataFromPayload(payload);
     const [dbUser] = await this.drizzle.db
       .select()
       .from(users)
@@ -216,6 +217,7 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
         name: dbUser.name,
         image: dbUser.image,
         organizationId,
+        ...(verifiedSession ? { verifiedSession } : {}),
       };
     }
 
@@ -229,6 +231,25 @@ export class WorkOSSessionValidatorService implements ISessionValidator {
       name: [userData.first_name, userData.last_name].filter(Boolean).join(' ') || null,
       image: userData.profile_picture_url,
       organizationId,
+      ...(verifiedSession ? { verifiedSession } : {}),
+    };
+  }
+
+  private metadataFromPayload(payload: WorkOSAccessTokenPayload): VerifiedSessionMetadata | null {
+    if (
+      typeof payload.sid !== 'string' ||
+      !payload.sid ||
+      typeof payload.iat !== 'number' ||
+      typeof payload.exp !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      sid: payload.sid,
+      userId: payload.sub,
+      organizationId: payload.org_id,
+      issuedAt: new Date(payload.iat * 1000),
+      expiresAt: new Date(payload.exp * 1000),
     };
   }
 

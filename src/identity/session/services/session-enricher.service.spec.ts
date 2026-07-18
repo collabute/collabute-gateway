@@ -35,21 +35,23 @@ describe('SessionEnricherService', () => {
     };
     const mockJitProvisioningService = {
       resolveUserId: jest.fn().mockResolvedValue(null),
-      provisionUser: jest.fn().mockImplementation(
-        (
-          id: string,
-          email: string,
-          name: string | null,
-          _image: string | null,
-          organizationId?: string,
-        ) => ({
-          id,
-          email,
-          name,
-          organizationId: organizationId ?? null,
-          membership: null,
-        }),
-      ),
+      provisionUser: jest
+        .fn()
+        .mockImplementation(
+          (
+            id: string,
+            email: string,
+            name: string | null,
+            _image: string | null,
+            organizationId?: string,
+          ) => ({
+            id,
+            email,
+            name,
+            organizationId: organizationId ?? null,
+            membership: null,
+          }),
+        ),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -132,7 +134,8 @@ describe('SessionEnricherService', () => {
 
     mockLimit
       .mockResolvedValueOnce([{ user: mockUser, slackIdentity: mockSlackIdentity }])
-      .mockResolvedValueOnce([mockMembership]);
+      .mockResolvedValueOnce([mockMembership])
+      .mockResolvedValueOnce([]);
 
     const result = await service.enrichUser(sessionUser);
 
@@ -142,6 +145,56 @@ describe('SessionEnricherService', () => {
     expect(result?.activeOrganizationId).toBe(mockMembership.organizationId);
     expect(result?.membership).toEqual(mockMembership);
     expect(result?.slackIdentity).toEqual(mockSlackIdentity);
+  });
+
+  it('does not let an ambient token org displace the subscribed workspace', async () => {
+    const sessionUser: SessionUser = {
+      id: 'user-123',
+      workosId: 'workos-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: null,
+      organizationId: 'org-free',
+    };
+
+    const mockUser = {
+      id: 'user-123',
+      email: 'test@example.com',
+      name: 'Test User',
+      image: null,
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const freeMembership = {
+      id: 'member-free',
+      organizationId: 'org-free',
+      userId: 'user-123',
+      role: 'member',
+      createdAt: new Date('2026-06-01T00:00:00Z'),
+      billingStatus: null,
+      billingTier: null,
+    };
+    const paidMembership = {
+      id: 'member-paid',
+      organizationId: 'org-paid',
+      userId: 'user-123',
+      role: 'owner',
+      createdAt: new Date('2026-01-01T00:00:00Z'),
+      billingStatus: 'active',
+      billingTier: 'small_teams',
+    };
+
+    mockLimit
+      .mockResolvedValueOnce([{ user: mockUser, slackIdentity: null }])
+      .mockResolvedValueOnce([freeMembership, paidMembership])
+      .mockResolvedValueOnce([{ name: 'Paid workspace' }]);
+
+    const result = await service.enrichUser(sessionUser);
+
+    expect(result?.activeOrganizationId).toBe('org-paid');
+    expect(result?.membership?.id).toBe('member-paid');
+    expect(result?.organizationName).toBe('Paid workspace');
   });
 
   it('should enrich user without membership', async () => {
@@ -176,7 +229,9 @@ describe('SessionEnricherService', () => {
   });
 
   describe('pickPreferredMembership', () => {
-    const row = (over: Partial<MembershipBillingRow> & { id?: string }): MembershipBillingRow & { id: string } => ({
+    const row = (
+      over: Partial<MembershipBillingRow> & { id?: string },
+    ): MembershipBillingRow & { id: string } => ({
       id: over.id ?? 'm',
       role: over.role ?? 'member',
       createdAt: over.createdAt ?? new Date('2026-01-01T00:00:00Z'),
@@ -198,18 +253,52 @@ describe('SessionEnricherService', () => {
     });
 
     it('does not let a higher role on an unsubscribed org win over a subscribed org', () => {
-      const ownerFree = row({ id: 'ownerFree', role: 'owner', billingStatus: 'canceled', billingTier: 'free' });
-      const memberPaid = row({ id: 'memberPaid', role: 'member', billingStatus: 'active', billingTier: 'small_teams' });
+      const ownerFree = row({
+        id: 'ownerFree',
+        role: 'owner',
+        billingStatus: 'canceled',
+        billingTier: 'free',
+      });
+      const memberPaid = row({
+        id: 'memberPaid',
+        role: 'member',
+        billingStatus: 'active',
+        billingTier: 'small_teams',
+      });
       expect(pickPreferredMembership([ownerFree, memberPaid])!.id).toBe('memberPaid');
     });
 
     it('breaks ties between subscribed orgs by role then oldest membership', () => {
-      const adminNew = row({ id: 'adminNew', role: 'admin', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-05-01T00:00:00Z') });
-      const ownerOld = row({ id: 'ownerOld', role: 'owner', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-02-01T00:00:00Z') });
+      const adminNew = row({
+        id: 'adminNew',
+        role: 'admin',
+        billingStatus: 'active',
+        billingTier: 'small_teams',
+        createdAt: new Date('2026-05-01T00:00:00Z'),
+      });
+      const ownerOld = row({
+        id: 'ownerOld',
+        role: 'owner',
+        billingStatus: 'active',
+        billingTier: 'small_teams',
+        createdAt: new Date('2026-02-01T00:00:00Z'),
+      });
       expect(pickPreferredMembership([adminNew, ownerOld])!.id).toBe('ownerOld');
 
-      const ownerA = row({ id: 'older', role: 'owner', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-02-01T00:00:00Z') });
-      const ownerB = row({ id: 'newer', role: 'owner', billingStatus: 'active', billingTier: 'small_teams', createdAt: new Date('2026-03-01T00:00:00Z') });
+      const ownerA = row({
+        id: 'older',
+        role: 'owner',
+        billingStatus: 'active',
+        billingTier: 'small_teams',
+        createdAt: new Date('2026-02-01T00:00:00Z'),
+      });
+      const ownerB = row({
+        id: 'newer',
+        role: 'owner',
+        billingStatus: 'active',
+        billingTier: 'small_teams',
+        createdAt: new Date('2026-03-01T00:00:00Z'),
+      });
       expect(pickPreferredMembership([ownerB, ownerA])!.id).toBe('older');
     });
 

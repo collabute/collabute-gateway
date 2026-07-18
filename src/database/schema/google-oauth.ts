@@ -25,6 +25,10 @@ export const googleOAuthTokens = pgTable(
     // Granted scopes (comma-separated)
     scopes: text('scopes').notNull(),
 
+    // OAuth client that issued the refresh token. Existing desktop tokens use
+    // the default, while hosted browser and mobile callbacks use the web client.
+    clientKind: text('client_kind').notNull().default('desktop'),
+
     // Google account email (for display purposes)
     email: text('email'),
 

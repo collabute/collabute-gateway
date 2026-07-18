@@ -34,6 +34,11 @@ export const Permission = {
   MEETING_EXPORT: 'meeting:export',
   MEETING_SHARE: 'meeting:share',
 
+  // Visible meeting-bot capture and workspace auto-join policy controls.
+  MEETING_CAPTURE_VIEW: 'meeting_capture:view',
+  MEETING_CAPTURE_USE: 'meeting_capture:use',
+  MEETING_CAPTURE_MANAGE: 'meeting_capture:manage',
+
   // Task management
   TASK_VIEW: 'task:view',
   TASK_CREATE: 'task:create',
@@ -78,6 +83,8 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.INTEGRATION_VIEW,
     Permission.MEETING_VIEW,
     Permission.MEETING_CREATE,
+    Permission.MEETING_CAPTURE_VIEW,
+    Permission.MEETING_CAPTURE_USE,
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
     Permission.TASK_SYNC,
@@ -90,6 +97,8 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.MEETING_CREATE,
     Permission.MEETING_EXPORT,
     Permission.MEETING_SHARE,
+    Permission.MEETING_CAPTURE_VIEW,
+    Permission.MEETING_CAPTURE_USE,
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
     Permission.TASK_SYNC,
@@ -116,6 +125,9 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.MEETING_DELETE,
     Permission.MEETING_EXPORT,
     Permission.MEETING_SHARE,
+    Permission.MEETING_CAPTURE_VIEW,
+    Permission.MEETING_CAPTURE_USE,
+    Permission.MEETING_CAPTURE_MANAGE,
     Permission.TASK_DELETE,
     Permission.ACTIVITY_VIEW,
     Permission.POLICY_VIEW,
@@ -137,6 +149,9 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.MEETING_DELETE,
     Permission.MEETING_EXPORT,
     Permission.MEETING_SHARE,
+    Permission.MEETING_CAPTURE_VIEW,
+    Permission.MEETING_CAPTURE_USE,
+    Permission.MEETING_CAPTURE_MANAGE,
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
     Permission.TASK_DELETE,
@@ -158,12 +173,14 @@ export const IntegrationType = {
   JIRA: 'jira',
   SLACK: 'slack',
   MICROSOFT_TEAMS: 'microsoft_teams',
+  IMESSAGE: 'imessage',
   GOOGLE_CALENDAR: 'google_calendar',
   OUTLOOK_CALENDAR: 'outlook_calendar',
   GMAIL: 'gmail',
   VERCEL: 'vercel',
   GITHUB: 'github',
   POSTHOG: 'posthog',
+  NOTION: 'notion',
 } as const;
 
 export type IntegrationTypeKey = keyof typeof IntegrationType;
@@ -179,12 +196,14 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.JIRA]: 'org',
   [IntegrationType.SLACK]: 'org',
   [IntegrationType.MICROSOFT_TEAMS]: 'org',
+  [IntegrationType.IMESSAGE]: 'user',
   [IntegrationType.GOOGLE_CALENDAR]: 'user',
   [IntegrationType.OUTLOOK_CALENDAR]: 'user',
   [IntegrationType.GMAIL]: 'user',
   [IntegrationType.VERCEL]: 'org',
   [IntegrationType.GITHUB]: 'org',
   [IntegrationType.POSTHOG]: 'org',
+  [IntegrationType.NOTION]: 'user',
 } as const;
 
 /**

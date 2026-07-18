@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { ProactiveDeckService } from './proactive-deck.service';
-import type { DailyBriefingResponse, ProactiveDeckResponse } from '../insight-engine.types';
+import type { DailyBriefingResponse } from '../insight-engine.types';
 
 function createInsertReturningMock<T>(row: T) {
   const returning = jest.fn().mockResolvedValue([row]);
@@ -150,20 +150,6 @@ describe('ProactiveDeckService', () => {
         { rows: [] },
       ],
     });
-
-    const generatedDeck: ProactiveDeckResponse = {
-      id: 'deck_new',
-      profile: 'pm',
-      profileLabel: 'Product Manager',
-      localDate: '2026-05-29',
-      timezone: 'UTC',
-      slot: 'morning',
-      generatedAt: new Date().toISOString(),
-      freshness: 'generated',
-      featuredCard: null,
-      cards: [],
-      projectTaskCards: [],
-    };
 
     const insert = createInsertReturningMock({
       id: 'deck_new',
