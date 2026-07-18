@@ -1,12 +1,6 @@
 import { createEmailSendWorkflow } from './email-send.workflow';
 
 describe('createEmailSendWorkflow', () => {
-  function makeStep(claimResult: { claimed: boolean; logId?: string }) {
-    return {
-      run: jest.fn(async (_name: string, fn: () => Promise<unknown>) => fn()),
-    };
-  }
-
   it('skips sending when the dedupe slot was not claimed', async () => {
     const sender = {
       isSenderConfigured: jest.fn().mockReturnValue(true),

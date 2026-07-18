@@ -214,7 +214,10 @@ describe('MicrosoftOAuthService', () => {
       tokenEncryptionMock as never,
       notificationsMock as never,
     );
-    jest.spyOn(service as any, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
+    const serviceInternals = service as unknown as {
+      cleanupMeetingServiceData: () => Promise<void>;
+    };
+    jest.spyOn(serviceInternals, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
 
     await service.disconnect('user_1');
 

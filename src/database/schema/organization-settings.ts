@@ -30,7 +30,6 @@ export const organizationSettings = pgTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => ({}),
 );
 
 /**

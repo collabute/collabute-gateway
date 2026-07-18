@@ -29,7 +29,10 @@ describe('ContextGraphConsumerService', () => {
   it('persists speakerId and creates a SPOKE edge for attributed transcript segments', async () => {
     const { service, graphDb, orgContext } = createService();
 
-    await (service as any).handleMeetingCompleted({
+    const serviceInternals = service as unknown as {
+      handleMeetingCompleted: (event: unknown) => Promise<void>;
+    };
+    await serviceInternals.handleMeetingCompleted({
       type: 'meeting.completed',
       timestamp: new Date().toISOString(),
       data: {
@@ -71,7 +74,10 @@ describe('ContextGraphConsumerService', () => {
   it('keeps transcript segments backward compatible when speakerId is absent', async () => {
     const { service, graphDb } = createService();
 
-    await (service as any).handleMeetingCompleted({
+    const serviceInternals = service as unknown as {
+      handleMeetingCompleted: (event: unknown) => Promise<void>;
+    };
+    await serviceInternals.handleMeetingCompleted({
       type: 'meeting.completed',
       timestamp: new Date().toISOString(),
       data: {
@@ -109,7 +115,10 @@ describe('ContextGraphConsumerService', () => {
   it('creates action without null literal properties when targetType and targetId are omitted', async () => {
     const { service, graphDb } = createService();
 
-    await (service as any).handleUserAction({
+    const serviceInternals = service as unknown as {
+      handleUserAction: (event: unknown) => Promise<void>;
+    };
+    await serviceInternals.handleUserAction({
       type: 'user.action',
       timestamp: new Date().toISOString(),
       data: {

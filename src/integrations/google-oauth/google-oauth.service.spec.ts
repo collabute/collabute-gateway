@@ -304,7 +304,10 @@ describe('GoogleOAuthService', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     try {
-      await (service as any).activateMeetingServiceCalendar('user-1', 'org-1');
+      const serviceInternals = service as unknown as {
+        activateMeetingServiceCalendar: (userId: string, organizationId: string) => Promise<void>;
+      };
+      await serviceInternals.activateMeetingServiceCalendar('user-1', 'org-1');
     } finally {
       global.fetch = originalFetch;
     }
@@ -451,7 +454,10 @@ describe('GoogleOAuthService', () => {
       configMock as never,
       notificationsMock as never,
     );
-    jest.spyOn(service as any, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
+    const serviceInternals = service as unknown as {
+      cleanupMeetingServiceData: () => Promise<void>;
+    };
+    jest.spyOn(serviceInternals, 'cleanupMeetingServiceData').mockResolvedValue(undefined);
 
     await service.disconnect('user_1');
 
