@@ -36,7 +36,7 @@ export class McpTransportGuard implements CanActivate {
 
     if (request.method === 'POST' && !this.acceptsMcpResponse(request.headers.accept)) {
       throw new NotAcceptableException(
-        'MCP clients must accept application/json or text/event-stream responses',
+        'MCP clients must accept both application/json and text/event-stream responses',
       );
     }
 
@@ -53,11 +53,11 @@ export class McpTransportGuard implements CanActivate {
 
   private acceptsMcpResponse(accept: string | undefined): boolean {
     if (!accept) return false;
-    return accept
-      .split(',')
-      .map((entry) => entry.split(';')[0]?.trim().toLowerCase())
-      .some(
-        (contentType) => contentType === 'application/json' || contentType === 'text/event-stream',
-      );
+    const contentTypes = new Set(
+      accept
+        .split(',')
+        .map((entry) => entry.split(';')[0]?.trim().toLowerCase()),
+    );
+    return contentTypes.has('application/json') && contentTypes.has('text/event-stream');
   }
 }

@@ -37,11 +37,18 @@ describe('McpTransportGuard', () => {
       guard.canActivate(
         contextFor({
           origin: 'https://app.collabute.ai',
-          accept: 'text/event-stream',
+          accept: 'application/json, text/event-stream',
         }),
       ),
     ).toBe(true);
   });
+
+  it.each(['application/json', 'text/event-stream'])(
+    'rejects a POST that omits one required MCP response type (%s)',
+    (accept) => {
+      expect(() => guard.canActivate(contextFor({ accept }))).toThrow(NotAcceptableException);
+    },
+  );
 
   it('requires a Streamable HTTP-compatible Accept header for POST requests', () => {
     expect(() => guard.canActivate(contextFor({ accept: 'text/html' }))).toThrow(
