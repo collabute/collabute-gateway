@@ -119,9 +119,11 @@ export class PermissionsService {
       )
       .limit(1);
 
-    // Integration disabled: deny all except view
+    // A disabled integration must remain reconnectable by users who have the
+    // integration:connect permission. Otherwise disconnecting (or a failed
+    // setup that leaves a disabled row behind) permanently locks out admins.
     if (integrationSettings && !integrationSettings.enabled) {
-      return action === 'view';
+      return action === 'view' || action === 'connect';
     }
 
     // Check allowedRoles for manage actions: user's role must be in the list
