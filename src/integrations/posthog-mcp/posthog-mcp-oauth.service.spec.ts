@@ -162,6 +162,50 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
     expect(updateWhere).toHaveBeenCalled();
   });
 
+  it('never sends production OAuth completions to a loopback frontend', () => {
+    const productionConfig = {
+      get: jest.fn((key: string) => {
+        switch (key) {
+          case 'NODE_ENV':
+            return 'production';
+          case 'FRONTEND_URL':
+            return 'http://localhost:3000';
+          case 'LANDING_URL':
+            return 'https://collabute.ai/';
+          case 'POSTHOG_OAUTH_ISSUER':
+            return 'https://oauth.posthog.example';
+          case 'POSTHOG_MCP_URL':
+            return 'https://mcp.posthog.example';
+          case 'POSTHOG_OAUTH_SCOPES':
+            return '';
+          case 'POSTHOG_MCP_HTTP_TIMEOUT_MS':
+            return 5_000;
+          case 'POSTHOG_MCP_RESULT_MAX_BYTES':
+            return 100_000;
+          case 'APP_URL':
+            return 'https://api.collabute.ai';
+          default:
+            return undefined;
+        }
+      }),
+    } as unknown as ConfigService;
+    const productionService = new PosthogMcpOAuthService(
+      productionConfig,
+      drizzle,
+      encryption,
+    );
+
+    const redirect = (
+      productionService as unknown as {
+        completeRedirect(status: 'success' | 'error'): string;
+      }
+    ).completeRedirect('success');
+
+    expect(redirect).toBe(
+      'https://collabute.ai/app/integrations?provider=posthog&status=success',
+    );
+  });
+
   it('persists the selected PostHog project before returning status', async () => {
     const configRow = {
       posthogAccessToken: 'enc:token',
