@@ -953,12 +953,28 @@ export class PosthogMcpOAuthService {
     if (returnTo === 'mobile') {
       return mobileOAuthCompletionUri('posthog', status, error);
     }
-    const base = this.trimTrailingSlash(
-      this.configService.get('FRONTEND_URL') ?? 'http://localhost:3000',
-    );
+    const base = this.getCompletionFrontendUrl();
     const params = new URLSearchParams({ provider: 'posthog', status });
     if (status === 'error') params.set('error', safeOAuthErrorCode(error));
     return `${base}/app/integrations?${params.toString()}`;
+  }
+
+  private getCompletionFrontendUrl(): string {
+    const configured = this.configService.get('FRONTEND_URL');
+    const isProduction = this.configService.get('NODE_ENV') === 'production';
+
+    if (!isProduction || (configured && !this.isLoopbackUrl(configured))) {
+      return this.trimTrailingSlash(configured ?? 'http://localhost:3000');
+    }
+
+    return this.trimTrailingSlash(
+      this.configService.get('LANDING_URL') ?? 'https://collabute.ai',
+    );
+  }
+
+  private isLoopbackUrl(value: string): boolean {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
   }
 
   private parseScopes(scopeString: string): string[] {
