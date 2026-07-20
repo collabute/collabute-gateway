@@ -40,7 +40,10 @@ export class PosthogMcpController {
     try {
       return {
         url: await this.posthog.getOAuthUrl(organizationId, user.id, {
-          returnTo: returnTo === 'mobile' ? 'mobile' : undefined,
+          returnTo:
+            returnTo === 'mobile' || returnTo === 'web' || returnTo === 'desktop'
+              ? returnTo
+              : 'desktop',
         }),
       };
     } catch (error) {

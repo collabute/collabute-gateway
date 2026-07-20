@@ -18,6 +18,8 @@ import {
 import type { PosthogMcpConfig, PosthogMcpStatus, PosthogProjectOption } from './posthog-mcp.types';
 
 const INTEGRATION_TYPE = 'posthog';
+const DESKTOP_RETURN_MARKER = '.desktop';
+type PosthogOAuthReturnTarget = OAuthReturnTarget | 'desktop';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const MCP_PROTOCOL_VERSION = '2025-06-18';
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|cookie|api[_-]?key|refresh)/i;
@@ -116,7 +118,7 @@ export class PosthogMcpOAuthService {
   async getOAuthUrl(
     organizationId: string,
     userId: string,
-    options: { returnTo?: OAuthReturnTarget } = {},
+    options: { returnTo?: PosthogOAuthReturnTarget } = {},
   ): Promise<string> {
     const metadata = await this.getOAuthMetadata();
     if (!metadata.registration_endpoint) {
@@ -126,7 +128,10 @@ export class PosthogMcpOAuthService {
     const client = await this.registerClient(metadata);
     const codeVerifier = randomBytes(48).toString('base64url');
     const codeChallenge = this.base64UrlSha256(codeVerifier);
-    const rawState = generateBoundOAuthState(options.returnTo);
+    const rawState =
+      options.returnTo === 'desktop'
+        ? `${generateBoundOAuthState()}${DESKTOP_RETURN_MARKER}`
+        : generateBoundOAuthState(options.returnTo);
 
     await this.drizzle.db.insert(posthogMcpOAuthStates).values({
       stateHash: hashOAuthSecret(rawState),
@@ -179,7 +184,11 @@ export class PosthogMcpOAuthService {
 
     // Only the complete state value that matched the stored hash can select
     // the fixed native return target.
-    const returnTo = returnTargetFromValidatedOAuthState(input.state);
+    const returnTo: PosthogOAuthReturnTarget | undefined = input.state.endsWith(
+      DESKTOP_RETURN_MARKER,
+    )
+      ? 'desktop'
+      : returnTargetFromValidatedOAuthState(input.state);
 
     await this.drizzle.db
       .update(posthogMcpOAuthStates)
@@ -948,8 +957,13 @@ export class PosthogMcpOAuthService {
   private completeRedirect(
     status: 'success' | 'error',
     error?: string,
-    returnTo?: OAuthReturnTarget,
+    returnTo?: PosthogOAuthReturnTarget,
   ): string {
+    if (returnTo === 'desktop') {
+      const params = new URLSearchParams({ integration: 'posthog', status });
+      if (status === 'error') params.set('error', safeOAuthErrorCode(error));
+      return `collabute://open?${params.toString()}`;
+    }
     if (returnTo === 'mobile') {
       return mobileOAuthCompletionUri('posthog', status, error);
     }
