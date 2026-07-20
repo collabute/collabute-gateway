@@ -4,7 +4,7 @@ import type { PermissionsService } from '@/identity/permissions/permissions.serv
 import { PosthogMcpController } from './posthog-mcp.controller';
 import type { PosthogMcpOAuthService } from './posthog-mcp-oauth.service';
 
-describe('PosthogMcpController mobile OAuth', () => {
+describe('PosthogMcpController OAuth return targets', () => {
   const permissions = {
     canManageIntegration: jest.fn(async () => true),
   } as unknown as PermissionsService;
@@ -24,6 +24,32 @@ describe('PosthogMcpController mobile OAuth', () => {
 
     expect(posthog.getOAuthUrl).toHaveBeenCalledWith('org-1', 'user-1', {
       returnTo: 'mobile',
+    });
+  });
+
+  it('defaults callers without a return target to the desktop app', async () => {
+    const posthog = {
+      getOAuthUrl: jest.fn(async () => 'https://posthog.example/authorize'),
+    } as unknown as PosthogMcpOAuthService;
+    const controller = new PosthogMcpController(permissions, posthog);
+
+    await controller.oauthUrl(user);
+
+    expect(posthog.getOAuthUrl).toHaveBeenCalledWith('org-1', 'user-1', {
+      returnTo: 'desktop',
+    });
+  });
+
+  it('preserves the explicit web return target', async () => {
+    const posthog = {
+      getOAuthUrl: jest.fn(async () => 'https://posthog.example/authorize'),
+    } as unknown as PosthogMcpOAuthService;
+    const controller = new PosthogMcpController(permissions, posthog);
+
+    await controller.oauthUrl(user, 'web');
+
+    expect(posthog.getOAuthUrl).toHaveBeenCalledWith('org-1', 'user-1', {
+      returnTo: 'web',
     });
   });
 

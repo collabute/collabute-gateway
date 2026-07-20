@@ -79,6 +79,43 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
     );
   });
 
+  it('binds desktop into the exact pending state hash', async () => {
+    jest.spyOn(service as never, 'getOAuthMetadata').mockResolvedValue({
+      authorization_endpoint: 'https://oauth.posthog.example/authorize',
+      token_endpoint: 'https://oauth.posthog.example/token',
+      registration_endpoint: 'https://oauth.posthog.example/register',
+    } as never);
+    jest
+      .spyOn(service as never, 'registerClient')
+      .mockResolvedValue({ client_id: 'client-1', client_secret: 'client-secret' } as never);
+
+    const url = await service.getOAuthUrl('org-1', 'user-1', { returnTo: 'desktop' });
+    const state = new URL(url).searchParams.get('state');
+
+    expect(state).toMatch(/\.desktop$/);
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stateHash: createHash('sha256').update(state!).digest('hex'),
+        organizationId: 'org-1',
+        userId: 'user-1',
+      }),
+    );
+  });
+
+  it('returns desktop callbacks directly to the Collabute app', async () => {
+    selectLimit.mockResolvedValueOnce([{ id: 'state-1' }]);
+
+    const redirect = await service.handleCallback({
+      state: 'opaque.desktop',
+      error: 'access_denied',
+    });
+
+    expect(redirect).toBe(
+      'collabute://open?integration=posthog&status=error&error=access_denied',
+    );
+    expect(updateWhere).toHaveBeenCalled();
+  });
+
   it('returns provider errors to mobile only after state validation', async () => {
     selectLimit.mockResolvedValueOnce([{ id: 'state-1' }]);
 
