@@ -220,6 +220,7 @@ export class PosthogMcpOAuthService {
         this.logger.warn(`PostHog project discovery failed: ${String(error)}`);
         return [];
       });
+      const defaultProject = projects.length === 1 ? projects[0] : null;
 
       await this.upsertConfig(
         stateRow.organizationId,
@@ -239,6 +240,10 @@ export class PosthogMcpOAuthService {
             : undefined,
           posthogMcpResource: this.mcpResourceUrl,
           posthogConnectedUser: connectedUser,
+          posthogOrganizationId: defaultProject?.organizationId ?? undefined,
+          posthogOrganizationName: defaultProject?.organizationName ?? undefined,
+          posthogProjectId: defaultProject?.id,
+          posthogProjectName: defaultProject?.name,
           posthogAvailableProjects: projects,
           posthogLastValidationError: null,
         },
@@ -424,20 +429,38 @@ export class PosthogMcpOAuthService {
     config: PosthogMcpConfig,
     projectId: string | null | undefined,
   ): Promise<PosthogProjectOption> {
-    const requestedProjectId = this.safeString(projectId);
-    if (!requestedProjectId) {
-      throw new BadRequestException('Select a PostHog project for this query');
-    }
-
     const projects =
       Array.isArray(config.posthogAvailableProjects) && config.posthogAvailableProjects.length > 0
         ? config.posthogAvailableProjects
         : await this.getProjects(organizationId);
-    const project = projects.find((candidate) => candidate.id === requestedProjectId);
-    if (!project) {
+    const explicitProjectId = this.safeString(projectId);
+    const configuredProjectId = this.safeString(config.posthogProjectId);
+    const requestedProjectId = explicitProjectId ?? configuredProjectId;
+    const requestedProject = requestedProjectId
+      ? projects.find((candidate) => candidate.id === requestedProjectId)
+      : undefined;
+    if (requestedProject) {
+      return requestedProject;
+    }
+    if (explicitProjectId) {
       throw new BadRequestException('Select a project from your connected PostHog account');
     }
-    return project;
+
+    if (projects.length === 1) {
+      const onlyProject = projects[0];
+      await this.upsertConfig(organizationId, {
+        ...config,
+        posthogProjectId: onlyProject.id,
+        posthogProjectName: onlyProject.name,
+        posthogOrganizationId: onlyProject.organizationId ?? config.posthogOrganizationId,
+        posthogOrganizationName: onlyProject.organizationName ?? config.posthogOrganizationName,
+        posthogAvailableProjects: projects,
+        posthogLastValidationError: null,
+      });
+      return onlyProject;
+    }
+
+    throw new BadRequestException('Select a PostHog project for this query');
   }
 
   private async discoverProjects(token: string): Promise<PosthogProjectOption[]> {
@@ -788,7 +811,7 @@ export class PosthogMcpOAuthService {
       organizationId,
       integrationType: INTEGRATION_TYPE,
       enabled: true,
-      allowedRoles: ['admin', 'owner'],
+      allowedRoles: ['member', 'pm', 'admin', 'owner'],
       config: this.stripUndefined(config),
       installedBy: installedBy ?? null,
       installedAt: installedBy ? new Date() : null,

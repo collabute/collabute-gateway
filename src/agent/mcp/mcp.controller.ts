@@ -120,8 +120,8 @@ export class McpController {
       } else if (error instanceof McpIntegrationAccessError) {
         const integrationName = this.integrationName(error.provider);
         response = this.error(id, MCP_ERROR_CODES.FORBIDDEN_SCOPE, error.message, {
-          type: 'connect_prompt',
-          notConnected: true,
+          type: 'access_prompt',
+          notConnected: false,
           integrationType: error.provider,
           integrationName,
           reason: 'permission_denied',

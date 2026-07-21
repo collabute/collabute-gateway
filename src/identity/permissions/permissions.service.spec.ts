@@ -3,6 +3,39 @@ import { IntegrationType, Role } from './permissions.constants';
 import { PermissionsService } from './permissions.service';
 
 describe('PermissionsService integration management', () => {
+  it('allows a member to use PostHog when Member is enabled', async () => {
+    const query = {
+      from: jest.fn(),
+      where: jest.fn(),
+      limit: jest.fn(async () => [
+        {
+          enabled: true,
+          allowedRoles: ['member', 'pm', 'admin', 'owner'],
+        },
+      ]),
+    };
+    query.from.mockReturnValue(query);
+    query.where.mockReturnValue(query);
+
+    const drizzle = {
+      db: {
+        select: jest.fn(() => query),
+      },
+    } as unknown as DrizzleService;
+    const permissions = new PermissionsService(drizzle);
+
+    await expect(
+      permissions.canUseIntegration(
+        {
+          userId: 'member-1',
+          organizationId: 'org-1',
+          role: Role.MEMBER,
+        },
+        IntegrationType.POSTHOG,
+      ),
+    ).resolves.toBe(true);
+  });
+
   it('allows an admin to reconnect a disabled PostHog integration', async () => {
     const query = {
       from: jest.fn(),
