@@ -159,6 +159,20 @@ describe('EntitlementService', () => {
     expect(result.gates.reason).toBe('PAST_DUE');
   });
 
+  it('does not fabricate a free entitlement when billing status is unavailable', async () => {
+    billingServiceMock.getStatus.mockRejectedValue(new Error('billing query timed out'));
+    billingServiceMock.getReservedTeamCounts.mockResolvedValue({
+      acceptedMemberCount: 2,
+      pendingInviteCount: 0,
+      billingTeamSize: 2,
+    });
+    mockUsageCounter();
+
+    await expect(service.getEntitlement('org-billing-unavailable')).rejects.toThrow(
+      'billing query timed out',
+    );
+  });
+
   it('exposes meeting capture gating and usage through the existing entitlement model', async () => {
     billingServiceMock.getStatus.mockResolvedValue({
       subscribed: true,

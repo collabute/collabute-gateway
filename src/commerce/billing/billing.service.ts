@@ -274,10 +274,21 @@ export class BillingService {
       };
     }
 
-    await this.syncPendingTierChangeFromTeamSize(organizationId, billing);
-    // Plain re-read: the sync only mutates pending fields, no need to
-    // re-trigger reconcile scheduling.
-    billing = await this.getBillingRow(organizationId);
+    try {
+      await this.syncPendingTierChangeFromTeamSize(organizationId, billing);
+      // Plain re-read: the sync only mutates pending fields, no need to
+      // re-trigger reconcile scheduling.
+      billing = await this.getBillingRow(organizationId);
+    } catch (error) {
+      // Team counts only drive a future downgrade. Losing that auxiliary
+      // calculation must not erase the authoritative paid billing row and
+      // make an active customer appear to be on Free.
+      this.logger.warn(
+        `Failed to sync pending tier change for org ${organizationId}; using stored billing status: ${String(
+          error,
+        )}`,
+      );
+    }
 
     if (!billing?.stripeSubscriptionId || !billing.status) {
       return {
