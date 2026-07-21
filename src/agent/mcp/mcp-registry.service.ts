@@ -165,41 +165,41 @@ const githubSearchIssuesArgsSchema = z.object({
 
 const posthogEmptyArgsSchema = z.object({});
 const posthogProjectArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
 });
 const posthogListArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(100).default(20),
 });
 const posthogGetDashboardArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   dashboardId: z.union([z.string().trim().min(1), z.number().int().positive()]),
 });
 const posthogGetInsightArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   insightId: z.union([z.string().trim().min(1), z.number().int().positive()]),
 });
 const posthogAskAnalyticsArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   question: z.string().trim().min(1),
 });
 const posthogValidateQueryArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   query: z.string().trim().min(1),
 });
 const posthogRunQueryArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   query: z.union([z.string().trim().min(1), z.record(z.string(), z.unknown())]),
 });
 const posthogErrorArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   issueId: z.union([z.string().trim().min(1), z.number().int().positive()]),
 });
 const posthogWebAnalyticsDigestArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
 });
 const posthogLlmCostArgsSchema = z.object({
-  projectId: z.string().trim().min(1),
+  projectId: z.string().trim().min(1).optional(),
   days: z.number().int().min(1).max(90).default(7),
 });
 const posthogDocsSearchArgsSchema = z.object({
@@ -957,7 +957,6 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' } },
-          required: ['projectId'],
           additionalProperties: false,
         },
         annotations: {
@@ -973,7 +972,6 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' }, limit: { type: 'number' } },
-          required: ['projectId'],
           additionalProperties: false,
         },
         annotations: {
@@ -992,7 +990,7 @@ export class McpRegistryService {
             projectId: { type: 'string' },
             dashboardId: { oneOf: [{ type: 'string' }, { type: 'number' }] },
           },
-          required: ['projectId', 'dashboardId'],
+          required: ['dashboardId'],
           additionalProperties: false,
         },
         annotations: {
@@ -1008,7 +1006,6 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' }, limit: { type: 'number' } },
-          required: ['projectId'],
           additionalProperties: false,
         },
         annotations: {
@@ -1027,7 +1024,7 @@ export class McpRegistryService {
             projectId: { type: 'string' },
             insightId: { oneOf: [{ type: 'string' }, { type: 'number' }] },
           },
-          required: ['projectId', 'insightId'],
+          required: ['insightId'],
           additionalProperties: false,
         },
         annotations: {
@@ -1043,7 +1040,7 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' }, question: { type: 'string' } },
-          required: ['projectId', 'question'],
+          required: ['question'],
           additionalProperties: false,
         },
         annotations: {
@@ -1059,7 +1056,7 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' }, query: { type: 'string' } },
-          required: ['projectId', 'query'],
+          required: ['query'],
           additionalProperties: false,
         },
         annotations: {
@@ -1079,7 +1076,7 @@ export class McpRegistryService {
             projectId: { type: 'string' },
             query: { oneOf: [{ type: 'string' }, { type: 'object' }] },
           },
-          required: ['projectId', 'query'],
+          required: ['query'],
           additionalProperties: false,
         },
         annotations: {
@@ -1095,7 +1092,6 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' }, limit: { type: 'number' } },
-          required: ['projectId'],
           additionalProperties: false,
         },
         annotations: {
@@ -1114,7 +1110,7 @@ export class McpRegistryService {
             projectId: { type: 'string' },
             issueId: { oneOf: [{ type: 'string' }, { type: 'number' }] },
           },
-          required: ['projectId', 'issueId'],
+          required: ['issueId'],
           additionalProperties: false,
         },
         annotations: {
@@ -1130,7 +1126,6 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' } },
-          required: ['projectId'],
           additionalProperties: false,
         },
         annotations: {
@@ -1146,7 +1141,6 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: { projectId: { type: 'string' }, days: { type: 'number' } },
-          required: ['projectId'],
           additionalProperties: false,
         },
         annotations: {

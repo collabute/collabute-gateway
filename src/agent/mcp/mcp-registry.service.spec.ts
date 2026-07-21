@@ -213,6 +213,16 @@ describe('McpRegistryService meeting tools', () => {
 });
 
 describe('McpRegistryService PostHog tools', () => {
+  it('allows project-scoped tools to use the configured default project', () => {
+    const service = createService();
+    const tool = service
+      .listTools(['posthog:read'])
+      .tools.find((candidate) => candidate.name === 'posthog.run_query');
+    const inputSchema = tool?.inputSchema as { required?: string[] } | undefined;
+
+    expect(inputSchema?.required).toEqual(['query']);
+  });
+
   it('hides PostHog tools when the user cannot use the integration', async () => {
     const service = createService({
       permissions: {

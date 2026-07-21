@@ -110,9 +110,7 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
       error: 'access_denied',
     });
 
-    expect(redirect).toBe(
-      'collabute://open?integration=posthog&status=error&error=access_denied',
-    );
+    expect(redirect).toBe('collabute://open?integration=posthog&status=error&error=access_denied');
     expect(updateWhere).toHaveBeenCalled();
   });
 
@@ -226,11 +224,7 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
         }
       }),
     } as unknown as ConfigService;
-    const productionService = new PosthogMcpOAuthService(
-      productionConfig,
-      drizzle,
-      encryption,
-    );
+    const productionService = new PosthogMcpOAuthService(productionConfig, drizzle, encryption);
 
     const redirect = (
       productionService as unknown as {
@@ -238,9 +232,7 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
       }
     ).completeRedirect('success');
 
-    expect(redirect).toBe(
-      'https://collabute.ai/app/integrations?provider=posthog&status=success',
-    );
+    expect(redirect).toBe('https://collabute.ai/app/integrations?provider=posthog&status=success');
   });
 
   it('persists the selected PostHog project before returning status', async () => {
@@ -271,6 +263,91 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
         posthogOrganizationId: 'posthog-org-1',
         posthogOrganizationName: 'Acme',
         posthogLastValidationError: null,
+      }),
+    );
+  });
+
+  it('uses the configured default project when a tool omits projectId', async () => {
+    jest.spyOn(service as never, 'getConfigOrThrow').mockResolvedValue({
+      posthogAccessToken: 'enc:token',
+      posthogProjectId: 'project-2',
+      posthogProjectName: 'Production',
+      posthogOrganizationId: 'posthog-org-1',
+      posthogOrganizationName: 'Acme',
+      posthogAvailableProjects: [
+        {
+          id: 'project-2',
+          name: 'Production',
+          organizationId: 'posthog-org-1',
+          organizationName: 'Acme',
+        },
+      ],
+    } as never);
+    jest.spyOn(service, 'getAccessToken').mockResolvedValue('access-token');
+    const callMcpTool = jest
+      .spyOn(service as never, 'callMcpTool')
+      .mockResolvedValue({ results: [] } as never);
+
+    await service.callAllowedTool('org-1', 'query-run', { query: 'select 1' });
+
+    expect(callMcpTool).toHaveBeenCalledWith(
+      'query-run',
+      { query: 'select 1' },
+      expect.objectContaining({
+        projectId: 'project-2',
+        organizationId: 'posthog-org-1',
+      }),
+    );
+  });
+
+  it('auto-selects the only available project for project-scoped tools', async () => {
+    const configRow = {
+      posthogAccessToken: 'enc:token',
+      posthogAvailableProjects: [
+        {
+          id: 'project-1',
+          name: 'Collabute',
+          organizationId: 'posthog-org-1',
+          organizationName: 'Collabute',
+        },
+      ],
+    };
+    jest.spyOn(service as never, 'getConfigOrThrow').mockResolvedValue(configRow as never);
+    jest.spyOn(service, 'getAccessToken').mockResolvedValue('access-token');
+    const upsert = jest
+      .spyOn(service as never, 'upsertConfig')
+      .mockResolvedValue(undefined as never);
+    jest.spyOn(service as never, 'callMcpTool').mockResolvedValue({ results: [] } as never);
+
+    await service.callAllowedTool('org-1', 'query-run', { query: 'select 1' });
+
+    expect(upsert).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({
+        posthogProjectId: 'project-1',
+        posthogProjectName: 'Collabute',
+        posthogOrganizationId: 'posthog-org-1',
+        posthogOrganizationName: 'Collabute',
+      }),
+    );
+  });
+
+  it('grants all organization roles access on new PostHog connections', async () => {
+    jest.spyOn(service as never, 'getSettingsRow').mockResolvedValue(undefined as never);
+
+    await (
+      service as unknown as {
+        upsertConfig: (
+          organizationId: string,
+          config: { posthogAccessToken: string },
+          installedBy: string,
+        ) => Promise<void>;
+      }
+    ).upsertConfig('org-1', { posthogAccessToken: 'enc:token' }, 'user-1');
+
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowedRoles: ['member', 'pm', 'admin', 'owner'],
       }),
     );
   });
