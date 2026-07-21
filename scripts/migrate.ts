@@ -1,8 +1,8 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { waitForMigrationLock } from '../src/database/migration-lock';
 import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
+import { waitForMigrationLock } from './migration-lock';
 
 const MIGRATION_LOCK_ID = 123456789;
 const MIGRATION_LOCK_TIMEOUT_MS = 120_000;

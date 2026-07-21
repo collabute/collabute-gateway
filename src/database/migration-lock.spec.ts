@@ -1,4 +1,4 @@
-import { waitForMigrationLock } from './migration-lock';
+import { waitForMigrationLock } from '../../scripts/migration-lock';
 
 describe('waitForMigrationLock', () => {
   it('polls without leaving a blocking lock query behind', async () => {
