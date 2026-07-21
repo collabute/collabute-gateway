@@ -41,14 +41,16 @@ export class EntitlementService {
       this.getUsageCounter(organizationId),
     ]);
 
-    const billing =
-      billingResult.status === 'fulfilled'
-        ? billingResult.value
-        : {
-            subscribed: false,
-            currentTier: 'free' as const,
-            pendingTierChange: null,
-          };
+    if (billingResult.status === 'rejected') {
+      this.logger.error(
+        `Billing status unavailable for org ${organizationId}; refusing to fabricate a free entitlement: ${String(
+          billingResult.reason,
+        )}`,
+      );
+      throw billingResult.reason;
+    }
+
+    const billing = billingResult.value;
     const counts =
       countsResult.status === 'fulfilled'
         ? countsResult.value
@@ -71,13 +73,6 @@ export class EntitlementService {
             captureMinutesUsed: 0,
           };
 
-    if (billingResult.status === 'rejected') {
-      this.logger.warn(
-        `Billing status unavailable for org ${organizationId}; using free fallback: ${String(
-          billingResult.reason,
-        )}`,
-      );
-    }
     if (countsResult.status === 'rejected') {
       this.logger.warn(
         `Billing team counts unavailable for org ${organizationId}; using zero fallback: ${String(
