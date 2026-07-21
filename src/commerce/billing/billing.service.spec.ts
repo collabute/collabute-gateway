@@ -142,6 +142,21 @@ describe('BillingService — Stripe off the request path', () => {
     expect(subscriptionsRetrieve).not.toHaveBeenCalled();
   });
 
+  it('returns an active billing row when the auxiliary team-count lookup fails', async () => {
+    selectResult.rows = [
+      { ...paidButFreeRow, organizationId: 'org-paid', currentTier: 'small_teams' },
+    ];
+    jest
+      .spyOn(service, 'getReservedTeamCounts')
+      .mockRejectedValue(new Error('invitation count query timed out'));
+
+    await expect(service.getStatus('org-paid')).resolves.toMatchObject({
+      subscribed: true,
+      status: 'active',
+      currentTier: 'small_teams',
+    });
+  });
+
   it('reconcileAllStaleRows schedules reconciles only for inconsistent rows', async () => {
     subscriptionsRetrieve.mockReturnValue(new Promise(() => {}));
     selectResult.rows = [
