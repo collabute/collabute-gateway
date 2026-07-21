@@ -1425,6 +1425,12 @@ export class AuthController {
                 currentVerifiedSid: currentSession.sid,
                 nextVerifiedSid: currentSession.sid,
                 nextExpiresAt: nextSession.expiresAt,
+                // The old access token was verified at request entry and the
+                // refreshed token preserves its exact SID and identity. WorkOS
+                // and membership lookups can cross the provenance expiry while
+                // this request is in flight, so allow that narrow stable-SID
+                // race to renew instead of permanently losing capture trust.
+                allowExpiredStableSidRefresh: true,
               });
               if (!extended) throw new Error('Trusted capture provenance disappeared');
               captureTrusted = true;
