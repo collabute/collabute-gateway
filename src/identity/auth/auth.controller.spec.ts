@@ -927,7 +927,7 @@ describe('AuthController (desktop org assignment)', () => {
     });
   });
 
-  it('extends trusted capture only when refresh preserves the exact verified SID', async () => {
+  it('extends trusted capture across a refresh race only for the exact verified SID', async () => {
     const oldSession = {
       sid: 'session-stable',
       userId: 'user-1',
@@ -969,12 +969,12 @@ describe('AuthController (desktop org assignment)', () => {
     await controller.refreshToken({ refreshToken: 'refresh-token' }, response, {
       headers: { authorization: 'Bearer current-access-token' },
     } as unknown as Request);
-    expect(rotateVerifiedSid).toHaveBeenCalledWith(
-      expect.objectContaining({
-        currentVerifiedSid: 'session-stable',
-        nextVerifiedSid: 'session-stable',
-      }),
-    );
+    expect(rotateVerifiedSid).toHaveBeenCalledWith({
+      currentVerifiedSid: 'session-stable',
+      nextVerifiedSid: 'session-stable',
+      nextExpiresAt: nextSession.expiresAt,
+      allowExpiredStableSidRefresh: true,
+    });
     expect(response.json).toHaveBeenCalledWith(
       expect.objectContaining({
         captureTrusted: true,
