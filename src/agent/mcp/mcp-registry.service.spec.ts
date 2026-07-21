@@ -14,6 +14,7 @@ function createService(overrides?: {
   drizzle?: { db: { select: (...args: unknown[]) => unknown } };
   permissions?: {
     hasPermission: (...args: unknown[]) => boolean;
+    getEffectivePermissions?: (...args: unknown[]) => readonly string[];
     canUseIntegration?: (...args: unknown[]) => boolean | Promise<boolean>;
   };
   posthog?: {
@@ -25,6 +26,7 @@ function createService(overrides?: {
     getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
     getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
   };
+  config?: { get: (key: string) => string | undefined };
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -43,6 +45,7 @@ function createService(overrides?: {
     overrides?.permissions ??
     ({
       hasPermission: () => false,
+      getEffectivePermissions: () => [],
       canUseIntegration: () => true,
     } as const);
   const posthog =
@@ -58,6 +61,7 @@ function createService(overrides?: {
       getStatus: async () => ({ isConnected: false }),
       getAccessToken: async () => null,
     } as const);
+  const config = overrides?.config ?? ({ get: () => undefined } as const);
 
   return new McpRegistryService(
     {} as never,
@@ -70,6 +74,7 @@ function createService(overrides?: {
     {} as never,
     {} as never,
     {} as never,
+    config as never,
   );
 }
 
@@ -90,6 +95,23 @@ describe('McpRegistryService meeting tools', () => {
     expect(tools).toContain('meeting.list_recent');
     expect(tools).toContain('meeting.get');
     expect(tools).toContain('meeting.get_transcript');
+    expect(tools).not.toContain('meeting.delete');
+  });
+
+  it('exposes meeting deletion only with write scope and marks it destructive', () => {
+    const service = createService();
+    const tool = service
+      .listTools(['meeting:write'])
+      .tools.find((candidate) => candidate.name === 'meeting.delete');
+
+    expect(tool).toBeDefined();
+    expect(tool?.annotations).toEqual(
+      expect.objectContaining({
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+      }),
+    );
   });
 
   it('accepts transcript-ready meetings in the recent meeting status filter', () => {
@@ -138,6 +160,82 @@ describe('McpRegistryService meeting tools', () => {
         auth: auth(['meeting:read']),
       }),
     ).rejects.toBeInstanceOf(McpScopeError);
+  });
+
+  it('rejects meeting deletion when meeting:write scope is missing', async () => {
+    const service = createService();
+
+    await expect(
+      service.callTool({
+        name: 'meeting.delete',
+        args: { meetingId: 'mtg_1' },
+        auth: auth(['meeting:read']),
+      }),
+    ).rejects.toBeInstanceOf(McpScopeError);
+  });
+
+  it('deletes an exact meeting through the permission-checked meeting service route', async () => {
+    const queryResponses: unknown[][] = [
+      [
+        {
+          id: 'mem_1',
+          userId: 'usr_1',
+          organizationId: 'org_1',
+          role: 'admin',
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      ],
+      [{ id: 'mtg_1', title: 'Weekly sync' }],
+    ];
+    const queryBuilder = {
+      from: () => queryBuilder,
+      where: () => queryBuilder,
+      limit: async () => queryResponses.shift() ?? [],
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn().mockResolvedValue(new Response(null, { status: 200 }));
+
+    try {
+      const service = createService({
+        drizzle: { db: { select: () => queryBuilder } },
+        permissions: {
+          hasPermission: () => true,
+          getEffectivePermissions: () => ['meeting:delete'],
+        },
+        config: {
+          get: (key) =>
+            key === 'INTERNAL_SERVICE_KEY'
+              ? 'a'.repeat(32)
+              : key === 'MEETING_SERVICE_URL'
+                ? 'http://meeting-service'
+                : undefined,
+        },
+      });
+
+      const result = await service.callTool({
+        name: 'meeting.delete',
+        args: { meetingId: 'mtg_1' },
+        auth: auth(['meeting:write']),
+      });
+
+      expect(result.isError).toBe(false);
+      expect(result.data).toEqual({
+        deleted: true,
+        meetingId: 'mtg_1',
+        title: 'Weekly sync',
+      });
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        'http://meeting-service/meetings/mtg_1',
+        expect.objectContaining({
+          method: 'DELETE',
+          headers: expect.objectContaining({
+            'x-collabute-internal-context': expect.any(String),
+          }),
+        }),
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it('validates meeting transcript pagination bounds', async () => {

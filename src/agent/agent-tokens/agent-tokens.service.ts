@@ -17,6 +17,7 @@ const MAX_EXPIRY_DAYS = 365;
 export const AGENT_TOKEN_SCOPES = [
   'memory:read',
   'meeting:read',
+  'meeting:write',
   'linear:read',
   'jira:read',
   'slack:read',
