@@ -2,6 +2,11 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
+import { waitForMigrationLock } from './migration-lock';
+
+const MIGRATION_LOCK_ID = 123456789;
+const MIGRATION_LOCK_TIMEOUT_MS = 120_000;
+const MIGRATION_LOCK_POLL_INTERVAL_MS = 1_000;
 
 /**
  * Database migration script with locking to prevent race conditions
@@ -34,27 +39,22 @@ async function runMigrations() {
   const guardClient = auditGuardClient ?? migrationClient;
 
   try {
-    // PostgreSQL advisory lock to prevent concurrent migrations
-    // Lock ID: 123456789 (arbitrary unique number)
-    const lockResult = await migrationClient`SELECT pg_try_advisory_lock(123456789) as acquired`;
+    // PostgreSQL advisory lock to prevent concurrent migrations. Polling keeps
+    // the wait cancellable so a timeout cannot strand a blocking query/client.
+    const lockResult = await waitForMigrationLock({
+      tryAcquire: async () => {
+        const result =
+          await migrationClient`SELECT pg_try_advisory_lock(${MIGRATION_LOCK_ID}) as acquired`;
+        return result[0]?.acquired === true;
+      },
+      timeoutMs: MIGRATION_LOCK_TIMEOUT_MS,
+      pollIntervalMs: MIGRATION_LOCK_POLL_INTERVAL_MS,
+      onWait: () => console.log('⏳ Another instance is running migrations, waiting...'),
+    });
 
-    if (!lockResult[0]?.acquired) {
-      console.log('⏳ Another instance is running migrations, waiting...');
-      // Wait for lock with timeout (blocks until other instance releases or timeout)
-      // Use a promise race to add a timeout
-      const lockPromise = migrationClient`SELECT pg_advisory_lock(123456789)`;
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Migration lock timeout after 30s')), 30000),
-      );
-
-      await Promise.race([lockPromise, timeoutPromise]);
-      await migrationClient`SELECT pg_advisory_unlock(123456789)`;
-      console.log('✅ Migrations completed by another instance');
-      await migrationClient.end();
-      return;
-    }
-
-    console.log('🔒 Acquired migration lock');
+    console.log(
+      lockResult.waited ? '🔒 Acquired migration lock after waiting' : '🔒 Acquired migration lock',
+    );
     console.log('🧪 Running migration preflight guard');
     await runMigrationGuard(guardClient, {
       mode: 'pre',
@@ -102,14 +102,16 @@ async function runMigrations() {
     });
 
     // Release the lock
-    await migrationClient`SELECT pg_advisory_unlock(123456789)`;
+    await migrationClient`SELECT pg_advisory_unlock(${MIGRATION_LOCK_ID})`;
     console.log('🔓 Released migration lock');
   } catch (error) {
     console.error('❌ Migration failed:', error);
     // Release lock on error
     try {
-      await migrationClient`SELECT pg_advisory_unlock(123456789)`;
-    } catch {}
+      await migrationClient`SELECT pg_advisory_unlock(${MIGRATION_LOCK_ID})`;
+    } catch {
+      // Best effort: the client may not own the lock or the connection may already be unavailable.
+    }
     throw error;
   } finally {
     await auditGuardClient?.end();
