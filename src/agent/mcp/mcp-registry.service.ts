@@ -23,7 +23,14 @@ import {
 } from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
 import { Permission } from '@/identity/permissions/permissions.constants';
+import type { RoleValue } from '@/identity/permissions/permissions.constants';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
+import { ConfigService } from '@/core/config/config.service';
+import {
+  INTERNAL_CONTEXT_HEADER,
+  INTERNAL_CONTEXT_TTL_MS,
+  signInternalContext,
+} from '@/edge/proxy/internal-context';
 import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
@@ -129,11 +136,11 @@ const calendarUpdateEventArgsSchema = calendarCreateEventArgsSchema
     (value) =>
       Boolean(
         value.title ||
-          value.startTime ||
-          value.endTime ||
-          value.attendees ||
-          value.description ||
-          value.location,
+        value.startTime ||
+        value.endTime ||
+        value.attendees ||
+        value.description ||
+        value.location,
       ),
     { message: 'At least one calendar field must be provided' },
   );
@@ -306,6 +313,10 @@ const meetingGetTranscriptArgsSchema = z.object({
   limit: z.number().int().min(1).max(200).default(200),
 });
 
+const meetingDeleteArgsSchema = z.object({
+  meetingId: z.string().trim().min(1),
+});
+
 const meetingProposeTaskArgsSchema = z.object({
   meetingId: z.string().trim().min(1),
   title: z.string().trim().min(1),
@@ -327,6 +338,7 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'meeting.list_recent': 'meeting:read',
   'meeting.get': 'meeting:read',
   'meeting.get_transcript': 'meeting:read',
+  'meeting.delete': 'meeting:write',
   'linear.search_tasks': 'linear:read',
   'linear.get_task': 'linear:read',
   'jira.search_tasks': 'jira:read',
@@ -533,6 +545,7 @@ export class McpRegistryService {
     private readonly microsoftOAuth: MicrosoftOAuthService,
     private readonly notionOauth: NotionOauthService,
     private readonly notionApi: NotionApiService,
+    private readonly config: ConfigService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -666,6 +679,25 @@ export class McpRegistryService {
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
+        },
+      },
+      {
+        name: 'meeting.delete',
+        description:
+          'Permanently delete one meeting and its stored content. Only call after the user explicitly asks to delete that specific meeting.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            meetingId: { type: 'string' },
+          },
+          required: ['meetingId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Delete Meeting',
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
         },
       },
       {
@@ -903,8 +935,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.list_repositories',
-        description:
-          'List repositories available to the connected GitHub integration token.',
+        description: 'List repositories available to the connected GitHub integration token.',
         inputSchema: {
           type: 'object',
           properties: { limit: { type: 'number' } },
@@ -1471,6 +1502,10 @@ export class McpRegistryService {
             input.auth,
           ),
         );
+      case 'meeting.delete':
+        return this.ok(
+          await this.meetingDelete(meetingDeleteArgsSchema.parse(input.args), input.auth),
+        );
       case 'linear.search_tasks':
         return this.ok(
           await this.linearSearchTasks(linearSearchArgsSchema.parse(input.args), input.auth),
@@ -1484,9 +1519,7 @@ export class McpRegistryService {
           await this.jiraSearchTasks(jiraSearchArgsSchema.parse(input.args), input.auth),
         );
       case 'jira.get_task':
-        return this.ok(
-          await this.jiraGetTask(jiraGetTaskArgsSchema.parse(input.args), input.auth),
-        );
+        return this.ok(await this.jiraGetTask(jiraGetTaskArgsSchema.parse(input.args), input.auth));
       case 'slack.search_threads':
         return this.ok(
           await this.slackSearchThreads(slackSearchThreadsArgsSchema.parse(input.args), input.auth),
@@ -1980,6 +2013,14 @@ export class McpRegistryService {
         avoidWhen: 'Avoid as default context source due payload size and privacy minimization.',
         exampleArgs: { meetingId: 'mtg_x', offset: 0, limit: 200 },
       },
+      'meeting.delete': {
+        scope: 'meeting:write',
+        whenToUse:
+          'Only after the user explicitly requests permanent deletion of a specific meeting.',
+        avoidWhen:
+          'Do not infer consent from general cleanup language; resolve an exact meeting first.',
+        exampleArgs: { meetingId: 'mtg_x' },
+      },
       'meeting.propose_task_from_meeting': {
         scope: 'write:propose',
         whenToUse:
@@ -2415,6 +2456,88 @@ export class McpRegistryService {
         snippetCount: rows.length,
         transcriptPagingUsed: true,
       },
+    };
+  }
+
+  private async meetingDelete(
+    args: z.infer<typeof meetingDeleteArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const requestUser = await this.buildRequestUser(auth);
+    const role = requestUser.membership?.role as RoleValue | undefined;
+    if (
+      !role ||
+      !this.permissions.hasPermission(
+        { userId: auth.userId, organizationId: auth.organizationId, role },
+        Permission.MEETING_DELETE,
+      )
+    ) {
+      throw new ForbiddenException('You do not have permission to delete meetings');
+    }
+
+    const [meeting] = await this.drizzle.db
+      .select({ id: meetings.id, title: meetings.title })
+      .from(meetings)
+      .where(and(eq(meetings.id, args.meetingId), this.buildMeetingAccessCondition(auth)))
+      .limit(1);
+
+    if (!meeting) {
+      return this.fail('MCP_NOT_FOUND', `Meeting ${args.meetingId} not found.`);
+    }
+
+    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
+    if (!internalKey) {
+      throw new BadRequestException('Meeting deletion is not configured');
+    }
+
+    const path = `/meetings/${encodeURIComponent(meeting.id)}`;
+    const now = Date.now();
+    const permissions = this.permissions.getEffectivePermissions({
+      userId: auth.userId,
+      organizationId: auth.organizationId,
+      role,
+    });
+    const internalContext = signInternalContext(
+      {
+        audience: 'meeting',
+        method: 'DELETE',
+        path,
+        userId: auth.userId,
+        organizationId: auth.organizationId,
+        userRole: role,
+        userPermissions: permissions.join(','),
+        requestId: `mcp_meeting_delete_${auth.tokenId}_${now}`,
+        iat: now,
+        exp: now + INTERNAL_CONTEXT_TTL_MS,
+      },
+      internalKey,
+    );
+    const serviceUrl = this.config.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
+    const response = await fetch(`${serviceUrl.replace(/\/+$/, '')}${path}`, {
+      method: 'DELETE',
+      headers: {
+        [INTERNAL_CONTEXT_HEADER]: internalContext,
+      },
+    });
+
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as {
+        message?: string | string[];
+      } | null;
+      const message = Array.isArray(payload?.message)
+        ? payload.message.join(' ')
+        : payload?.message;
+      return this.fail(
+        response.status === 404 ? 'MCP_NOT_FOUND' : 'MCP_DELETE_FAILED',
+        message || `Meeting deletion failed (${response.status}).`,
+        { meetingId: meeting.id, status: response.status },
+      );
+    }
+
+    return {
+      deleted: true,
+      meetingId: meeting.id,
+      title: meeting.title,
     };
   }
 
@@ -3061,7 +3184,10 @@ export class McpRegistryService {
     if (scope.repository) searchParts.push(`repo:${scope.repository}`);
     if (scope.owner) searchParts.push(`org:${scope.owner}`);
 
-    const data = await this.githubFetchJson<{ total_count?: number; items?: Record<string, unknown>[] }>(
+    const data = await this.githubFetchJson<{
+      total_count?: number;
+      items?: Record<string, unknown>[];
+    }>(
       integration.accessToken,
       config.host,
       `/search/issues?q=${encodeURIComponent(searchParts.join(' '))}&per_page=${args.limit}`,
@@ -3097,7 +3223,9 @@ export class McpRegistryService {
 
     const allowedRepositories = new Map(
       config.repositories
-        .map((repository) => [this.normalizeGitHubRepository(repository), repository.trim()] as const)
+        .map(
+          (repository) => [this.normalizeGitHubRepository(repository), repository.trim()] as const,
+        )
         .filter((entry): entry is readonly [string, string] => Boolean(entry[0])),
     );
     if (allowedRepositories.size > 0) {
@@ -3259,7 +3387,8 @@ export class McpRegistryService {
     owners: string[];
   } {
     const config = (integration.config ?? {}) as Record<string, unknown>;
-    const host = typeof config.host === 'string' && config.host ? config.host : 'https://api.github.com';
+    const host =
+      typeof config.host === 'string' && config.host ? config.host : 'https://api.github.com';
     return {
       host,
       repositories: Array.isArray(config.repositories)
@@ -3284,11 +3413,7 @@ export class McpRegistryService {
     return trimmed ? trimmed.toLowerCase() : undefined;
   }
 
-  private async githubFetchJson<T>(
-    accessToken: string,
-    host: string,
-    path: string,
-  ): Promise<T> {
+  private async githubFetchJson<T>(accessToken: string, host: string, path: string): Promise<T> {
     const base = host.replace(/\/+$/, '') || 'https://api.github.com';
     const response = await fetch(`${base}${path}`, {
       headers: {
@@ -3310,6 +3435,8 @@ export class McpRegistryService {
       .from(members)
       .where(and(eq(members.userId, auth.userId), eq(members.organizationId, auth.organizationId)))
       .limit(1);
+
+    const role = (membership?.role ?? 'member') as RoleValue;
 
     return {
       id: auth.userId,
@@ -3340,7 +3467,13 @@ export class McpRegistryService {
             createdAt: membership.createdAt,
           }
         : null,
-      permissions: [],
+      permissions: membership
+        ? this.permissions.getEffectivePermissions({
+            userId: auth.userId,
+            organizationId: auth.organizationId,
+            role,
+          })
+        : [],
       slackIdentity: null,
     };
   }
