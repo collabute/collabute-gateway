@@ -23,15 +23,15 @@ export class TopicIntelligenceService {
         days: daysBack.toString(),
       };
 
-      // Build user filter clause if scoped to a user
-      const userFilter = options?.userId ? 'AND (user:User {id: $userId})-[:ATTENDED]->(m)' : '';
+      const meetingMatch = options?.userId
+        ? 'MATCH (user:User {id: $userId})-[:ATTENDED]->(m:Meeting {organizationId: $orgId})-[:DISCUSSED]->(t:Topic)'
+        : 'MATCH (m:Meeting {organizationId: $orgId})-[:DISCUSSED]->(t:Topic)';
       if (options?.userId) params.userId = options.userId;
 
       const result = await this.graphDb.runQuery(
         `
-        MATCH (m:Meeting {organizationId: $orgId})-[:DISCUSSED]->(t:Topic)
+        ${meetingMatch}
         WHERE m.startTime > datetime() - duration('P' + $days + 'D')
-        ${userFilter}
 
         WITH t, collect(DISTINCT {id: m.id, title: m.title, date: m.startTime}) AS meetings,
           count(DISTINCT m) AS meetingCount
