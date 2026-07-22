@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
+import { GraphDbService, graphInt } from '@/intelligence/context-graph/graph-db.service';
 import type {
   DecisionLifecycle,
   DecisionLifecycleStatus,
@@ -52,7 +52,7 @@ export class DecisionTrackerService {
         ORDER BY d.madeAt DESC
         LIMIT $limit
         `,
-        { orgId: organizationId, limit: options?.limit ?? 50 },
+        { orgId: organizationId, limit: graphInt(options?.limit ?? 50) },
       );
 
       const decisions = result.records.map((r) => {

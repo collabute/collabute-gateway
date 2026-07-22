@@ -1,0 +1,1 @@
+ALTER TABLE "morning_briefings" ADD COLUMN IF NOT EXISTS "source_hash" text DEFAULT '' NOT NULL;
