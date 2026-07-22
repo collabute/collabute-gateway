@@ -150,6 +150,7 @@ export interface MorningBriefingAction {
     | 'review_blocker'
     | 'respond_decision'
     | 'prioritize_task'
+    | 'triage_backlog'
     | 'follow_up'
     | 'schedule_discussion';
   cta: {
@@ -222,6 +223,10 @@ export interface ProactiveProjectTaskContent {
   };
   overdueCount: number;
   openTaskCount: number;
+  noDueCount: number;
+  unassignedCount: number;
+  unattendedCount: number;
+  staleUnattendedCount: number;
 }
 
 export type BlockerEscalationIntegrationStatus = 'connected' | 'missing';

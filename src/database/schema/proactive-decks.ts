@@ -27,6 +27,10 @@ export interface ProactiveProjectTaskContent {
   topBlocker?: { id: string; title: string; description?: string };
   overdueCount: number;
   openTaskCount: number;
+  noDueCount: number;
+  unassignedCount: number;
+  unattendedCount: number;
+  staleUnattendedCount: number;
 }
 
 export interface ProactiveCardRichContent {

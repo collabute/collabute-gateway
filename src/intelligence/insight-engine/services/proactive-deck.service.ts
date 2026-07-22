@@ -28,9 +28,7 @@ import {
   signInternalContext,
 } from '@/edge/proxy/internal-context';
 import { MorningBriefingService } from './morning-briefing.service';
-import {
-  buildCalendarProactiveCandidate,
-} from '../utils/calendar-briefing.util';
+import { buildCalendarProactiveCandidate } from '../utils/calendar-briefing.util';
 import type {
   DailyBriefingResponse,
   MorningBriefingAction,
@@ -45,6 +43,7 @@ import type {
 const MAX_VISIBLE_CARDS = 4;
 const MAX_PROJECT_TASK_CARDS = 3;
 const SCHEDULER_LOCK_KEY = 'collabute:proactive-deck-scheduler';
+const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v1';
 
 const SLOT_WINDOWS: Record<ProactiveDeckSlot, { start: number; end: number }> = {
   morning: { start: 7 * 60, end: 9 * 60 + 30 },
@@ -117,6 +116,10 @@ interface ProjectTaskAggregateRow extends Record<string, unknown> {
   overdue_count: number;
   high_priority_count: number;
   blocked_state_count: number;
+  no_due_count: number;
+  unassigned_count: number;
+  unassigned_no_due_count: number;
+  stale_unattended_count: number;
 }
 
 interface BlockerRecord {
@@ -134,7 +137,7 @@ interface BlockerRecord {
 interface ProjectSprintSummary {
   sprintStatus: string;
   sprintDetail: string;
-  daysRemaining: number;
+  daysRemaining: number | null;
   openIssueCount: number;
   inProgressCount: number;
 }
@@ -198,20 +201,13 @@ export class ProactiveDeckService {
         timezone,
         uiLayout: input.uiLayout,
       });
-      const candidates = await this.buildCandidates({
-        userId: input.userId,
-        organizationId: input.organizationId,
-        profile: input.profile,
-        timezone,
-        dailyBriefing,
-      });
-      const [ranked, projectTaskCards] = await Promise.all([
-        this.rankCards({
+      const [candidates, projectTaskCandidates] = await Promise.all([
+        this.buildCandidates({
           userId: input.userId,
           organizationId: input.organizationId,
           profile: input.profile,
-          candidates,
-          uiLayout: input.uiLayout,
+          timezone,
+          dailyBriefing,
         }),
         this.buildProjectTaskCards({
           userId: input.userId,
@@ -219,6 +215,24 @@ export class ProactiveDeckService {
           profile: input.profile,
         }),
       ]);
+      const coveredProjectIds = new Set(
+        candidates
+          .map((candidate) => /^briefing:backlog-risk:[^:]+:(.+)$/.exec(candidate.id)?.[1])
+          .filter((projectId): projectId is string => Boolean(projectId)),
+      );
+      const ranked = await this.rankCards({
+        userId: input.userId,
+        organizationId: input.organizationId,
+        profile: input.profile,
+        candidates: [
+          ...candidates,
+          ...projectTaskCandidates.filter(
+            (candidate) =>
+              !coveredProjectIds.has(candidate.richContent?.projectTask?.projectId ?? ''),
+          ),
+        ],
+        uiLayout: input.uiLayout,
+      });
 
       return this.persistAndReturn({
         organizationId: input.organizationId,
@@ -229,7 +243,7 @@ export class ProactiveDeckService {
         slot,
         sourceHash,
         cards: ranked,
-        projectTaskCards,
+        projectTaskCards: [],
       });
     } catch (error) {
       this.logger.error('Failed to generate proactive deck', error);
@@ -370,12 +384,9 @@ export class ProactiveDeckService {
       this.buildMcpCandidates(input),
     ]);
 
-    const daily = input.dailyBriefing.actions
-      .map((action) => this.fromBriefingAction(action, input.dailyBriefing))
-      .filter((card) => {
-        const sourceType = card.sourceTypes[0];
-        return sourceType !== 'linear' && sourceType !== 'jira';
-      });
+    const daily = input.dailyBriefing.actions.map((action) =>
+      this.fromBriefingAction(action, input.dailyBriefing),
+    );
 
     return [...daily, ...calendar, ...slack, ...integration, ...mcp].filter(
       (card) => card.sources.length > 0 && card.confidence >= 0.55,
@@ -429,7 +440,7 @@ export class ProactiveDeckService {
     userId: string;
     organizationId: string;
     profile: BriefingProfile;
-  }): Promise<ProactiveCard[]> {
+  }): Promise<ProactiveCardCandidate[]> {
     const projectRows = await this.drizzle.db.execute<ProjectTaskAggregateRow>(sql`
       SELECT
         project_id,
@@ -438,6 +449,16 @@ export class ProactiveDeckService {
         count(*)::int AS open_count,
         count(*) FILTER (WHERE due_date IS NOT NULL AND due_date < now())::int AS overdue_count,
         count(*) FILTER (WHERE priority IN ('HIGH', 'URGENT'))::int AS high_priority_count,
+        count(*) FILTER (WHERE due_date IS NULL)::int AS no_due_count,
+        count(*) FILTER (WHERE assignee_external_id IS NULL)::int AS unassigned_count,
+        count(*) FILTER (
+          WHERE assignee_external_id IS NULL AND due_date IS NULL
+        )::int AS unassigned_no_due_count,
+        count(*) FILTER (
+          WHERE assignee_external_id IS NULL
+            AND due_date IS NULL
+            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+        )::int AS stale_unattended_count,
         count(*) FILTER (
           WHERE lower(coalesce(provider_metadata->>'stateName', '')) LIKE '%block%'
         )::int AS blocked_state_count
@@ -445,9 +466,13 @@ export class ProactiveDeckService {
       WHERE organization_id = ${input.organizationId}
         AND project_id IS NOT NULL
         AND status NOT IN ('DONE', 'CANCELLED')
-        AND (assignee_user_id = ${input.userId} OR assignee_user_id IS NULL)
       GROUP BY project_id
       ORDER BY
+        count(*) FILTER (
+          WHERE assignee_external_id IS NULL
+            AND due_date IS NULL
+            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+        ) DESC,
         count(*) FILTER (WHERE due_date IS NOT NULL AND due_date < now()) DESC,
         count(*) FILTER (WHERE priority IN ('HIGH', 'URGENT')) DESC,
         max(external_updated_at) DESC NULLS LAST
@@ -456,10 +481,7 @@ export class ProactiveDeckService {
     if (projectRows.rows.length === 0) return [];
 
     const [blockers, projectTasks] = await Promise.all([
-      this.morningBriefing.getActiveBlockersForOrganization(
-        input.organizationId,
-        input.profile,
-      ),
+      this.morningBriefing.getActiveBlockersForOrganization(input.organizationId, input.profile),
       this.drizzle.db
         .select({
           id: externalTasks.id,
@@ -504,10 +526,7 @@ export class ProactiveDeckService {
         });
 
         const sourceMeeting = topBlocker
-          ? await this.morningBriefing.resolveBlockerSourceMeeting(
-              input.organizationId,
-              topBlocker,
-            )
+          ? await this.morningBriefing.resolveBlockerSourceMeeting(input.organizationId, topBlocker)
           : null;
 
         const sprint = await this.fetchProjectSprintSummary({
@@ -521,18 +540,39 @@ export class ProactiveDeckService {
           overdueCount: row.overdue_count,
           highPriorityCount: row.high_priority_count,
           blockedStateCount: row.blocked_state_count,
+          unattendedCount: row.unassigned_no_due_count,
+          staleUnattendedCount: row.stale_unattended_count,
           topBlocker,
           daysRemaining: sprint.daysRemaining,
           openIssueCount: row.open_count,
         });
 
-        const blockerSnippet = topBlocker ? ` · ${topBlocker.title}` : '';
-        const body = `${sprint.sprintStatus}${blockerSnippet}`.slice(0, 200);
+        const title = topBlocker
+          ? `${projectName}: unblock ${topBlocker.title}`
+          : row.stale_unattended_count > 0
+            ? `${projectName}: ${row.stale_unattended_count} unattended tasks need triage`
+            : row.unassigned_no_due_count > 0
+              ? `${projectName}: ${row.unassigned_no_due_count} ownerless tasks need triage`
+              : row.overdue_count > 0
+                ? `${projectName}: ${row.overdue_count} overdue tasks need attention`
+                : row.high_priority_count > 0
+                  ? `${projectName}: ${row.high_priority_count} high-priority tasks need review`
+                  : `${projectName}: review ${row.open_count} open tasks`;
+        const facts = [
+          row.stale_unattended_count > 0
+            ? `${row.stale_unattended_count} ownerless and undated for 30+ days`
+            : row.unassigned_no_due_count > 0
+              ? `${row.unassigned_no_due_count} ownerless and undated`
+              : null,
+          row.overdue_count > 0 ? `${row.overdue_count} overdue` : null,
+          sprint.sprintStatus,
+        ].filter((fact): fact is string => Boolean(fact));
+        const body = facts.join(' · ').slice(0, 200);
 
-        const card: ProactiveCard = {
+        const card: ProactiveCardCandidate = {
           id: `project-task:${projectId}`,
           kind: 'project_task',
-          title: projectName,
+          title: title.slice(0, 120),
           body,
           priority: this.healthToPriority(health),
           confidence: health === 'blocked' ? 0.9 : health === 'at_risk' ? 0.82 : 0.7,
@@ -572,8 +612,13 @@ export class ProactiveDeckService {
                 : undefined,
               overdueCount: row.overdue_count,
               openTaskCount: row.open_count,
+              noDueCount: row.no_due_count,
+              unassignedCount: row.unassigned_count,
+              unattendedCount: row.unassigned_no_due_count,
+              staleUnattendedCount: row.stale_unattended_count,
             },
           },
+          score: health === 'blocked' ? 98 : health === 'at_risk' ? 88 : 36,
         };
 
         return { card, health, overdueCount: row.overdue_count };
@@ -587,6 +632,7 @@ export class ProactiveDeckService {
     };
 
     return cards
+      .filter((entry) => entry.health !== 'on_track')
       .sort((a, b) => {
         const healthDiff = healthOrder[a.health] - healthOrder[b.health];
         if (healthDiff !== 0) return healthDiff;
@@ -642,23 +688,25 @@ export class ProactiveDeckService {
     overdueCount: number;
     highPriorityCount: number;
     blockedStateCount: number;
+    unattendedCount: number;
+    staleUnattendedCount: number;
     topBlocker: BlockerRecord | null;
-    daysRemaining: number;
+    daysRemaining: number | null;
     openIssueCount: number;
   }): ProjectHealthSignal {
     const blockerSeverity = input.topBlocker?.severity?.toLowerCase() ?? '';
     const severeBlocker =
       input.topBlocker &&
-      (blockerSeverity === 'urgent' ||
-        blockerSeverity === 'high' ||
-        input.blockedStateCount > 0);
+      (blockerSeverity === 'urgent' || blockerSeverity === 'high' || input.blockedStateCount > 0);
 
     if (severeBlocker) return 'blocked';
 
     if (
       input.overdueCount > 0 ||
       input.highPriorityCount >= 3 ||
-      (input.daysRemaining <= 2 && input.openIssueCount > 0)
+      input.staleUnattendedCount > 0 ||
+      input.unattendedCount >= 5 ||
+      (input.daysRemaining !== null && input.daysRemaining <= 2 && input.openIssueCount > 0)
     ) {
       return 'at_risk';
     }
@@ -704,8 +752,7 @@ export class ProactiveDeckService {
     projectId: string;
     providerType: string;
   }): Promise<ProjectSprintSummary> {
-    const taskServiceUrl =
-      this.config.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
+    const taskServiceUrl = this.config.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
     const headers = this.buildTaskServiceInternalHeaders({
       organizationId: input.organizationId,
       userId: input.userId,
@@ -714,7 +761,7 @@ export class ProactiveDeckService {
       return {
         sprintStatus: 'Sprint status unavailable',
         sprintDetail: 'Task service is not configured',
-        daysRemaining: 0,
+        daysRemaining: null,
         openIssueCount: 0,
         inProgressCount: 0,
       };
@@ -762,7 +809,7 @@ export class ProactiveDeckService {
           input.providerType === 'JIRA'
             ? 'Sprint details unavailable for Jira'
             : 'Could not load sprint data from Linear',
-        daysRemaining: 0,
+        daysRemaining: null,
         openIssueCount: 0,
         inProgressCount: 0,
       };
@@ -925,7 +972,7 @@ export class ProactiveDeckService {
     briefing: DailyBriefingResponse,
   ): ProactiveCardCandidate {
     const priority = this.mapBriefingPriority(action.priority);
-    const sourceTypes = this.mapSourceTypes(action.sources.map((source) => source.type));
+    const sourceTypes = this.mapSourceTypes(action.sources);
     return {
       id: `briefing:${action.id}`,
       kind: action.actionType === 'respond_decision' ? 'decision' : 'action',
@@ -1036,14 +1083,13 @@ export class ProactiveDeckService {
         .filter((card): card is ProactiveCardCandidate => Boolean(card))
         .slice(0, MAX_VISIBLE_CARDS);
       const generatedIds = new Set(generated.map((card) => card.id));
-      return [
-        ...generated,
-        ...deterministic.filter((card) => !generatedIds.has(card.id)),
-      ]
+      return [...generated, ...deterministic.filter((card) => !generatedIds.has(card.id))]
         .slice(0, MAX_VISIBLE_CARDS)
         .map((card) => this.stripScore(card));
     } catch (error) {
-      this.logger.warn(`AI proactive deck ranking failed, using deterministic order: ${String(error)}`);
+      this.logger.warn(
+        `AI proactive deck ranking failed, using deterministic order: ${String(error)}`,
+      );
       return deterministic.map((card) => this.stripScore(card));
     }
   }
@@ -1172,7 +1218,9 @@ export class ProactiveDeckService {
         (SELECT count(*)::int FROM task_provider_connections WHERE organization_id = ${organizationId}) AS integration_count
     `);
     const row = result.rows[0];
-    return createHash('sha256').update(JSON.stringify(row ?? {})).digest('hex');
+    return createHash('sha256')
+      .update(JSON.stringify({ version: PROACTIVE_DECK_SIGNAL_VERSION, signals: row ?? {} }))
+      .digest('hex');
   }
 
   private async resolveTimezone(
@@ -1187,10 +1235,7 @@ export class ProactiveDeckService {
         orgTimezone: organizationSettings.timezone,
       })
       .from(users)
-      .leftJoin(
-        organizationSettings,
-        eq(organizationSettings.organizationId, organizationId),
-      )
+      .leftJoin(organizationSettings, eq(organizationSettings.organizationId, organizationId))
       .where(eq(users.id, userId))
       .limit(1);
     return this.normalizeTimezone(row?.userTimezone || row?.orgTimezone || 'UTC');
@@ -1205,7 +1250,10 @@ export class ProactiveDeckService {
     }
   }
 
-  private getLocalDateTime(timezone: string, date = new Date()): {
+  private getLocalDateTime(
+    timezone: string,
+    date = new Date(),
+  ): {
     localDate: string;
     localMinuteOfDay: number;
   } {
@@ -1232,8 +1280,11 @@ export class ProactiveDeckService {
   }
 
   private dueSlotForMinute(minute: number): ProactiveDeckSlot | null {
-    return (Object.entries(SLOT_WINDOWS) as Array<[ProactiveDeckSlot, { start: number; end: number }]>)
-      .find(([, window]) => minute >= window.start && minute <= window.end)?.[0] ?? null;
+    return (
+      (
+        Object.entries(SLOT_WINDOWS) as Array<[ProactiveDeckSlot, { start: number; end: number }]>
+      ).find(([, window]) => minute >= window.start && minute <= window.end)?.[0] ?? null
+    );
   }
 
   private mapBriefingPriority(priority: MorningBriefingAction['priority']): ProactiveCardPriority {
@@ -1248,14 +1299,13 @@ export class ProactiveDeckService {
     return targetType === 'decision' ? 'chat' : targetType;
   }
 
-  private mapSourceTypes(types: string[]): ProactiveCardSourceType[] {
-    const mapped = types.map((type): ProactiveCardSourceType => {
+  private mapSourceTypes(sources: MorningBriefingAction['sources']): ProactiveCardSourceType[] {
+    const mapped = sources.map((source): ProactiveCardSourceType => {
+      const type = source.type;
       if (type === 'meeting') return 'meeting';
-      if (type === 'calendar') return 'calendar';
-      if (type === 'task') return 'linear';
-      if (type === 'slack') return 'slack';
-      if (type === 'integration') return 'integration';
-      if (type === 'mcp') return 'mcp';
+      if (type === 'task') {
+        return source.url && /(?:atlassian\.net|\/jira\/)/i.test(source.url) ? 'jira' : 'linear';
+      }
       if (type === 'blocker') return 'mcp';
       if (type === 'decision') return 'memory';
       if (type === 'topic') return 'memory';
@@ -1272,8 +1322,6 @@ export class ProactiveDeckService {
   }
 
   private async releaseSchedulerLock(): Promise<void> {
-    await this.drizzle.db.execute(
-      sql`SELECT pg_advisory_unlock(hashtext(${SCHEDULER_LOCK_KEY}))`,
-    );
+    await this.drizzle.db.execute(sql`SELECT pg_advisory_unlock(hashtext(${SCHEDULER_LOCK_KEY}))`);
   }
 }

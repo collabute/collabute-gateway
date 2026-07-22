@@ -62,6 +62,7 @@ describe('MorningBriefingService', () => {
       activeBlockerCount: 0,
       pendingDecision: null,
       profile: 'pm',
+      sourceHash: 'hash_123',
     };
     const cacheSelect = createSelectLimitMock([cached]);
     const drizzle = { db: { select: cacheSelect.select } };
@@ -72,6 +73,9 @@ describe('MorningBriefingService', () => {
       topics as never,
       ai as never,
     );
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+      .mockResolvedValue('hash_123');
 
     const result = await service.getDailyBriefing({
       userId: 'user_1',
@@ -85,15 +89,60 @@ describe('MorningBriefingService', () => {
     expect(graphDb.runQuery).not.toHaveBeenCalled();
   });
 
-  it('generates deterministic actions from graph blockers when AI is unavailable', async () => {
-    const limit = jest
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+  it('regenerates a valid cached briefing when task evidence changes', async () => {
+    graphDb.runQuery.mockResolvedValue({ records: [] });
+    const cached = {
+      id: 'brief_old',
+      localDate: '2026-05-29',
+      timezone: 'UTC',
+      generatedAt: new Date('2026-05-29T08:00:00.000Z'),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      sourceHash: 'old_hash',
+      actions: [],
+      activeBlockerCount: 0,
+      pendingDecision: null,
+      profile: 'pm',
+    };
+    const limit = jest.fn().mockResolvedValueOnce([cached]).mockResolvedValue([]);
     const orderBy = jest.fn().mockReturnValue({ limit });
     const where = jest.fn().mockReturnValue({ orderBy, limit });
     const from = jest.fn().mockReturnValue({ where });
-    const select = jest.fn().mockReturnValue({ from     });
+    const select = jest.fn().mockReturnValue({ from });
+    const insert = jest.fn().mockReturnValue({
+      values: jest.fn().mockImplementation((values: Record<string, unknown>) => ({
+        onConflictDoUpdate: jest.fn().mockReturnValue({
+          returning: jest.fn().mockResolvedValue([{ id: 'brief_new', ...values }]),
+        }),
+      })),
+    });
+    const service = new MorningBriefingService(
+      { db: { select, execute: jest.fn().mockResolvedValue({ rows: [] }), insert } } as never,
+      graphDb as never,
+      decisions as never,
+      topics as never,
+      ai as never,
+    );
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+      .mockResolvedValue('new_hash');
+
+    const result = await service.getDailyBriefing({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      profile: 'pm',
+      timezone: 'UTC',
+    });
+
+    expect(result.freshness).toBe('generated');
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('generates deterministic actions from graph blockers when AI is unavailable', async () => {
+    const limit = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    const orderBy = jest.fn().mockReturnValue({ limit });
+    const where = jest.fn().mockReturnValue({ orderBy, limit });
+    const from = jest.fn().mockReturnValue({ where });
+    const select = jest.fn().mockReturnValue({ from });
 
     const insert = createInsertReturningMock({
       id: 'brief_new',
@@ -165,6 +214,7 @@ describe('MorningBriefingService', () => {
     const drizzle = {
       db: {
         select,
+        execute: jest.fn().mockResolvedValue({ rows: [] }),
         insert: insert.insert,
       },
     };
@@ -191,6 +241,79 @@ describe('MorningBriefingService', () => {
     expect(ai.generateStructuredOutput).not.toHaveBeenCalled();
   });
 
+  it('raises an evidence-backed action for an unattended Linear backlog', async () => {
+    graphDb.runQuery.mockResolvedValue({ records: [] });
+
+    const limit = jest.fn().mockResolvedValue([]);
+    const orderBy = jest.fn().mockReturnValue({ limit });
+    const where = jest.fn().mockReturnValue({ orderBy, limit });
+    const from = jest.fn().mockReturnValue({ where });
+    const select = jest.fn().mockReturnValue({ from });
+    const execute = jest.fn().mockResolvedValue({
+      rows: [
+        {
+          provider_type: 'LINEAR',
+          project_id: 'project_1',
+          project_name: 'Collabute',
+          open_count: 533,
+          no_due_count: 416,
+          unassigned_count: 87,
+          unassigned_no_due_count: 81,
+          stale_unattended_count: 79,
+          representative_tasks: [
+            {
+              id: 'task_1',
+              externalKey: 'COL-1',
+              title: 'Define release owner',
+              url: 'https://linear.app/collabute/issue/COL-1',
+            },
+          ],
+        },
+      ],
+    });
+    const insert = jest.fn().mockReturnValue({
+      values: jest.fn().mockImplementation((values: Record<string, unknown>) => ({
+        onConflictDoUpdate: jest.fn().mockReturnValue({
+          returning: jest.fn().mockResolvedValue([{ id: 'brief_backlog', ...values }]),
+        }),
+      })),
+    });
+
+    const service = new MorningBriefingService(
+      { db: { select, execute, insert } } as never,
+      graphDb as never,
+      decisions as never,
+      topics as never,
+      ai as never,
+    );
+
+    const result = await service.getDailyBriefing({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      profile: 'pm',
+      timezone: 'UTC',
+    });
+
+    expect(result.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'backlog-risk:LINEAR:project_1',
+          actionType: 'triage_backlog',
+          title: 'Triage 81 ownerless tasks in Collabute',
+          reason: '81 tasks have no assignee or due date; 79 have not moved in 30+ days.',
+          cta: expect.objectContaining({ targetType: 'chat' }),
+          sources: [
+            expect.objectContaining({
+              type: 'task',
+              id: 'task_1',
+              title: 'COL-1: Define release owner',
+            }),
+          ],
+        }),
+      ]),
+    );
+  });
+
   it('returns empty briefing when graph is unavailable and there is no cache', async () => {
     graphDb.isAvailable.mockReturnValue(false);
     const limit = jest.fn().mockResolvedValueOnce([]);
@@ -211,6 +334,7 @@ describe('MorningBriefingService', () => {
     const drizzle = {
       db: {
         select,
+        execute: jest.fn().mockResolvedValue({ rows: [] }),
         insert: insert.insert,
       },
     };

@@ -57,7 +57,13 @@ describe('briefing pipeline', () => {
     });
 
     const morningBriefing = new MorningBriefingService(
-      { db: { select, insert: briefingInsert } } as never,
+      {
+        db: {
+          select,
+          execute: jest.fn().mockResolvedValue({ rows: [] }),
+          insert: briefingInsert,
+        },
+      } as never,
       graphDb as never,
       decisions as never,
       topics as never,
@@ -78,9 +84,7 @@ describe('briefing pipeline', () => {
         startTime: new Date(Date.now() + 3600000),
         endTime: new Date(Date.now() + 7200000),
         attendees: ['dev@acme.com'],
-        attendeeProfiles: [
-          { email: 'dev@acme.com', displayName: 'Dev Lead', avatarUrl: null },
-        ],
+        attendeeProfiles: [{ email: 'dev@acme.com', displayName: 'Dev Lead', avatarUrl: null }],
       },
       { timezone: 'UTC', index: 0 },
     );
@@ -97,56 +101,27 @@ describe('briefing pipeline', () => {
       getActiveBlockersForOrganization: jest.fn().mockResolvedValue([]),
     };
 
-    const deckLimit = jest
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+    const deckLimit = jest.fn().mockResolvedValue([]);
     const deckOrderBy = jest.fn().mockReturnValue({ limit: deckLimit });
-    const deckWhere = jest
-      .fn()
-      .mockReturnValueOnce({ orderBy: deckOrderBy, limit: deckLimit })
-      .mockImplementation(() => Promise.resolve([]));
+    const emptyWhereResult = Object.assign(Promise.resolve([]), {
+      orderBy: deckOrderBy,
+      limit: deckLimit,
+    });
+    const deckWhere = jest.fn().mockReturnValue(emptyWhereResult);
     const deckFrom = jest.fn().mockReturnValue({ where: deckWhere });
     const deckSelect = jest.fn().mockReturnValue({ from: deckFrom });
-    const deckExecute = jest.fn().mockResolvedValue({
-      rows: [{ calendar_count: 0, task_count: 1, slack_count: 0, integration_count: 0 }],
-    });
+    const deckExecute = jest.fn().mockResolvedValue({ rows: [] });
     const deckInsert = jest.fn().mockReturnValue({
-      values: jest.fn().mockReturnValue({
+      values: jest.fn().mockImplementation((values: Record<string, unknown>) => ({
         onConflictDoUpdate: jest.fn().mockReturnValue({
           returning: jest.fn().mockResolvedValue([
             {
               id: 'deck_1',
-              profile: 'pm',
-              localDate: '2026-05-29',
-              timezone: 'UTC',
-              slot: 'morning',
-              generatedAt: new Date(),
-              featuredCard: {
-                id: `briefing:${briefingAction.id}`,
-                kind: 'action',
-                title: briefingAction.title,
-                body: briefingAction.reason,
-                priority: 'high',
-                confidence: briefingAction.confidence,
-                sourceTypes: ['linear'],
-                sources: briefingAction.sources,
-                clickTarget: {
-                  targetType: 'task',
-                  targetId: 'task_1',
-                },
-              },
-              cards: [calendarCandidate],
-              projectTaskCards: [],
+              ...values,
             },
           ]),
         }),
-      }),
+      })),
     });
 
     const proactiveDeck = new ProactiveDeckService(
@@ -157,7 +132,10 @@ describe('briefing pipeline', () => {
     );
 
     jest
-      .spyOn(proactiveDeck as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+      .spyOn(
+        proactiveDeck as unknown as { buildSourceHash: () => Promise<string> },
+        'buildSourceHash',
+      )
       .mockResolvedValue('pipeline_hash');
 
     const deck = await proactiveDeck.getProactiveDeck({
@@ -168,7 +146,8 @@ describe('briefing pipeline', () => {
     });
 
     expect(deckMorningBriefing.getDailyBriefing).toHaveBeenCalled();
-    expect(deck.featuredCard?.id).toBe('briefing:task:task_1');
-    expect(deck.cards[0]?.richContent?.calendar?.attendees[0]?.displayName).toBe('Dev Lead');
+    expect([deck.featuredCard, ...deck.cards].map((card) => card?.id)).toContain(
+      'briefing:task:task_1',
+    );
   });
 });

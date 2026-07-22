@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -32,6 +33,9 @@ const DEGRADED_BRIEFING_TTL_MS = 5 * 60 * 1000;
 const SCHEDULER_LOCK_KEY = 'collabute:morning-briefing-scheduler';
 const DEFAULT_MORNING_WINDOW_START_MINUTE = 7 * 60;
 const DEFAULT_MORNING_WINDOW_END_MINUTE = 9 * 60 + 30;
+const BACKLOG_STALE_AFTER_DAYS = 30;
+const MAX_BACKLOG_RISK_ACTIONS = 2;
+const BRIEFING_SIGNAL_VERSION = 'backlog-risk-v1';
 
 const BRIEFING_ACTION_SCHEMA = z.object({
   id: z.string(),
@@ -113,6 +117,25 @@ interface DecisionRequestRecord {
   requestedAt: string | null;
 }
 
+interface BacklogRiskTaskEvidence {
+  id: string;
+  externalKey: string;
+  title: string;
+  url: string;
+}
+
+interface BacklogRiskRow extends Record<string, unknown> {
+  provider_type: string;
+  project_id: string;
+  project_name: string;
+  open_count: number;
+  no_due_count: number;
+  unassigned_count: number;
+  unassigned_no_due_count: number;
+  stale_unattended_count: number;
+  representative_tasks: BacklogRiskTaskEvidence[];
+}
+
 export interface MorningBriefingSchedulerResult {
   scanned: number;
   due: number;
@@ -157,6 +180,7 @@ export class MorningBriefingService {
     const timezone = await this.resolveTimezone(input.organizationId, input.userId, input.timezone);
     const { localDate } = this.getLocalDateTime(timezone);
     const now = new Date();
+    const sourceHash = await this.buildSourceHash(input.organizationId, localDate);
 
     const existing = await this.getCached(
       input.organizationId,
@@ -164,7 +188,7 @@ export class MorningBriefingService {
       localDate,
       input.profile,
     );
-    if (existing && existing.expiresAt > now) {
+    if (existing && existing.expiresAt > now && existing.sourceHash === sourceHash) {
       return {
         id: existing.id,
         profile: input.profile,
@@ -190,6 +214,7 @@ export class MorningBriefingService {
         profile: input.profile,
         localDate,
         timezone,
+        sourceHash,
         actions: [],
         activeBlockerCount: 0,
         pendingDecision: null,
@@ -229,7 +254,13 @@ export class MorningBriefingService {
 
       // If every sub-fetch failed and we already have a cached briefing, prefer
       // serving the stale copy over persisting an empty one.
-      if (degraded && existing && blockers.length === 0 && !pendingDecision && candidates.length === 0) {
+      if (
+        degraded &&
+        existing &&
+        blockers.length === 0 &&
+        !pendingDecision &&
+        candidates.length === 0
+      ) {
         return this.toResponse(existing, 'stale');
       }
 
@@ -239,11 +270,13 @@ export class MorningBriefingService {
       const decisionCandidate = pendingDecision
         ? [this.applyProfileScore(this.pendingDecisionToAction(pendingDecision), input.profile)]
         : [];
-      const ranked = await this.rankActions(input.organizationId, input.userId, input.profile, [
-        ...blockerCandidates,
-        ...decisionCandidate,
-        ...candidates,
-      ], input.uiLayout);
+      const ranked = await this.rankActions(
+        input.organizationId,
+        input.userId,
+        input.profile,
+        [...blockerCandidates, ...decisionCandidate, ...candidates],
+        input.uiLayout,
+      );
 
       return this.persistAndReturn({
         organizationId: input.organizationId,
@@ -251,6 +284,7 @@ export class MorningBriefingService {
         profile: input.profile,
         localDate,
         timezone,
+        sourceHash,
         actions: ranked,
         activeBlockerCount: blockers.length,
         pendingDecision: pendingDecision ? this.toPendingDecision(pendingDecision) : null,
@@ -267,6 +301,7 @@ export class MorningBriefingService {
         profile: input.profile,
         localDate,
         timezone,
+        sourceHash,
         actions: [],
         activeBlockerCount: 0,
         pendingDecision: null,
@@ -429,10 +464,7 @@ export class MorningBriefingService {
         orgTimezone: organizationSettings.timezone,
       })
       .from(users)
-      .leftJoin(
-        organizationSettings,
-        eq(organizationSettings.organizationId, organizationId),
-      )
+      .leftJoin(organizationSettings, eq(organizationSettings.organizationId, organizationId))
       .where(eq(users.id, userId))
       .limit(1);
     return this.normalizeTimezone(row?.userTimezone || row?.orgTimezone || 'UTC');
@@ -447,7 +479,10 @@ export class MorningBriefingService {
     }
   }
 
-  private getLocalDateTime(timezone: string, date = new Date()): {
+  private getLocalDateTime(
+    timezone: string,
+    date = new Date(),
+  ): {
     localDate: string;
     localMinuteOfDay: number;
   } {
@@ -475,9 +510,7 @@ export class MorningBriefingService {
   }
 
   private async releaseSchedulerLock(): Promise<void> {
-    await this.drizzle.db.execute(
-      sql`SELECT pg_advisory_unlock(hashtext(${SCHEDULER_LOCK_KEY}))`,
-    );
+    await this.drizzle.db.execute(sql`SELECT pg_advisory_unlock(hashtext(${SCHEDULER_LOCK_KEY}))`);
   }
 
   private async getCached(
@@ -528,6 +561,7 @@ export class MorningBriefingService {
     profile: BriefingProfile;
     localDate: string;
     timezone: string;
+    sourceHash: string;
     actions: MorningBriefingAction[];
     activeBlockerCount: number;
     pendingDecision: MorningBriefingPendingDecision | null;
@@ -547,6 +581,7 @@ export class MorningBriefingService {
         profile: input.profile,
         localDate: input.localDate,
         timezone: input.timezone,
+        sourceHash: input.sourceHash,
         actions: input.actions,
         activeBlockerCount: input.activeBlockerCount,
         pendingDecision: input.pendingDecision,
@@ -562,6 +597,7 @@ export class MorningBriefingService {
         ],
         set: {
           timezone: input.timezone,
+          sourceHash: input.sourceHash,
           actions: input.actions,
           activeBlockerCount: input.activeBlockerCount,
           pendingDecision: input.pendingDecision,
@@ -797,10 +833,11 @@ export class MorningBriefingService {
       { orgId: organizationId },
     );
     const decisions = result.records.map(
-      (record) => record.toObject() as unknown as DecisionRequestRecord & {
-        requestedForUserId?: string | null;
-        requestedForProfile?: string | null;
-      },
+      (record) =>
+        record.toObject() as unknown as DecisionRequestRecord & {
+          requestedForUserId?: string | null;
+          requestedForProfile?: string | null;
+        },
     );
     if (decisions.length === 0) return null;
 
@@ -836,94 +873,252 @@ export class MorningBriefingService {
     userId: string,
     profile: BriefingProfile,
   ): Promise<ActionCandidate[]> {
-    const [orphanedDecisions, topicClusters, tasks] = await Promise.all([
+    const [orphanedDecisions, topicClusters, tasks, backlogRisks] = await Promise.all([
       this.decisions.listDecisions(organizationId, { status: 'orphaned', limit: 10 }),
       this.topics.getTopicClusters(organizationId, { userId, daysBack: 30 }),
       this.getPriorityTasks(organizationId, userId),
+      this.getBacklogRisks(organizationId),
     ]);
 
-    const decisionActions = orphanedDecisions.slice(0, 5).map((decision): ActionCandidate => ({
-      id: `decision:${decision.id}`,
-      title: `Create follow-up for ${decision.title}`,
-      reason: 'This decision has no linked follow-up task in the knowledge graph.',
-      priority: 'high',
-      actionType: 'follow_up',
-      cta: {
-        label: 'Create follow-up',
-        targetType: 'chat',
-        prompt: `Create a follow-up task for the decision "${decision.title}" and include the meeting context.`,
-      },
-      sources: [
-        {
-          type: 'decision',
-          id: decision.id,
-          title: decision.title,
-        },
-      ],
-      confidence: 0.84,
-      score: 82,
-    })).map((candidate) => this.applyProfileScore(candidate, profile));
+    const decisionActions = orphanedDecisions
+      .slice(0, 5)
+      .map(
+        (decision): ActionCandidate => ({
+          id: `decision:${decision.id}`,
+          title: `Create follow-up for ${decision.title}`,
+          reason: 'This decision has no linked follow-up task in the knowledge graph.',
+          priority: 'high',
+          actionType: 'follow_up',
+          cta: {
+            label: 'Create follow-up',
+            targetType: 'chat',
+            prompt: `Create a follow-up task for the decision "${decision.title}" and include the meeting context.`,
+          },
+          sources: [
+            {
+              type: 'decision',
+              id: decision.id,
+              title: decision.title,
+            },
+          ],
+          confidence: 0.84,
+          score: 82,
+        }),
+      )
+      .map((candidate) => this.applyProfileScore(candidate, profile));
 
     const stalledTopicActions = topicClusters
       .filter((topic) => topic.status === 'stalled')
       .slice(0, 3)
-      .map((topic): ActionCandidate => ({
-        id: `topic:${topic.name}`,
-        title: `Resolve stalled topic: ${topic.name}`,
-        reason: 'This topic is recurring and still has unresolved decisions.',
-        priority: 'medium',
-        actionType: 'schedule_discussion',
-        cta: {
-          label: 'Plan discussion',
-          targetType: 'chat',
-          prompt: `Plan the next discussion for the stalled topic "${topic.name}" using recent meetings and decisions.`,
-        },
-        sources: [
-          {
-            type: 'topic',
-            id: topic.name,
-            title: topic.name,
+      .map(
+        (topic): ActionCandidate => ({
+          id: `topic:${topic.name}`,
+          title: `Resolve stalled topic: ${topic.name}`,
+          reason: 'This topic is recurring and still has unresolved decisions.',
+          priority: 'medium',
+          actionType: 'schedule_discussion',
+          cta: {
+            label: 'Plan discussion',
+            targetType: 'chat',
+            prompt: `Plan the next discussion for the stalled topic "${topic.name}" using recent meetings and decisions.`,
           },
-          ...topic.decisions.slice(0, 1).map((decision) => ({
-            type: 'decision' as const,
-            id: decision.id,
-            title: decision.title,
-          })),
-        ],
-        confidence: 0.72,
-        score: 55 + topic.meetingCount,
-      }))
+          sources: [
+            {
+              type: 'topic',
+              id: topic.name,
+              title: topic.name,
+            },
+            ...topic.decisions.slice(0, 1).map((decision) => ({
+              type: 'decision' as const,
+              id: decision.id,
+              title: decision.title,
+            })),
+          ],
+          confidence: 0.72,
+          score: 55 + topic.meetingCount,
+        }),
+      )
       .map((candidate) => this.applyProfileScore(candidate, profile));
 
-    const taskActions = tasks.map((task): ActionCandidate => ({
-      id: `task:${task.id}`,
-      title: `Review ${task.externalKey}: ${task.title}`,
-      reason:
-        task.dueDate && task.dueDate < new Date()
-          ? 'This high-priority task is overdue.'
-          : 'This task is marked urgent or high priority and still active.',
-      priority: task.priority === 'URGENT' ? 'urgent' : 'high',
-      actionType: 'prioritize_task',
-      cta: {
-        label: 'Open task',
-        targetType: 'task',
-        targetId: task.id,
-      },
-      sources: [
-        {
-          type: 'task',
-          id: task.id,
-          title: `${task.externalKey}: ${task.title}`,
-          url: task.externalUrl,
-        },
-      ],
-      confidence: 0.78,
-      score: task.priority === 'URGENT' ? 78 : 68,
-    })).map((candidate) => this.applyProfileScore(candidate, profile));
+    const taskActions = tasks
+      .map(
+        (task): ActionCandidate => ({
+          id: `task:${task.id}`,
+          title: `Review ${task.externalKey}: ${task.title}`,
+          reason:
+            task.dueDate && task.dueDate < new Date()
+              ? 'This high-priority task is overdue.'
+              : 'This task is marked urgent or high priority and still active.',
+          priority: task.priority === 'URGENT' ? 'urgent' : 'high',
+          actionType: 'prioritize_task',
+          cta: {
+            label: 'Open task',
+            targetType: 'task',
+            targetId: task.id,
+          },
+          sources: [
+            {
+              type: 'task',
+              id: task.id,
+              title: `${task.externalKey}: ${task.title}`,
+              url: task.externalUrl,
+            },
+          ],
+          confidence: 0.78,
+          score: task.priority === 'URGENT' ? 78 : 68,
+        }),
+      )
+      .map((candidate) => this.applyProfileScore(candidate, profile));
 
-    return [...decisionActions, ...stalledTopicActions, ...taskActions].filter(
+    const backlogActions = backlogRisks
+      .slice(0, MAX_BACKLOG_RISK_ACTIONS)
+      .map((risk): ActionCandidate => {
+        const projectName = risk.project_name || `${risk.provider_type} backlog`;
+        const unattendedCount = Number(risk.unassigned_no_due_count);
+        const staleCount = Number(risk.stale_unattended_count);
+        const isSevere = staleCount >= 10 || unattendedCount >= 20;
+        return {
+          id: `backlog-risk:${risk.provider_type}:${risk.project_id}`,
+          title: `Triage ${unattendedCount} ownerless tasks in ${projectName}`.slice(0, 120),
+          reason:
+            staleCount > 0
+              ? `${unattendedCount} tasks have no assignee or due date; ${staleCount} have not moved in ${BACKLOG_STALE_AFTER_DAYS}+ days.`
+              : `${unattendedCount} tasks have no assignee or due date and need triage.`,
+          priority: isSevere ? 'urgent' : 'high',
+          actionType: 'triage_backlog',
+          cta: {
+            label: 'Triage backlog',
+            targetType: 'chat',
+            prompt: `Help me triage the ${projectName} backlog. Start with the ${unattendedCount} tasks that have no assignee or due date${staleCount > 0 ? `, prioritizing the ${staleCount} untouched for ${BACKLOG_STALE_AFTER_DAYS}+ days` : ''}. Use the linked task evidence and propose owners, priorities, and due dates without changing anything until I confirm.`,
+          },
+          sources: risk.representative_tasks.map((task) => ({
+            type: 'task' as const,
+            id: task.id,
+            title: `${task.externalKey}: ${task.title}`,
+            url: task.url,
+          })),
+          confidence: isSevere ? 0.94 : 0.86,
+          score: isSevere ? 94 : 84,
+        };
+      })
+      .filter((candidate) => candidate.sources.length > 0)
+      .map((candidate) => this.applyProfileScore(candidate, profile));
+
+    return [...decisionActions, ...stalledTopicActions, ...taskActions, ...backlogActions].filter(
       (candidate) => candidate.sources.length > 0,
     );
+  }
+
+  private async getBacklogRisks(organizationId: string): Promise<BacklogRiskRow[]> {
+    const result = await this.drizzle.db.execute<BacklogRiskRow>(sql`
+      WITH open_tasks AS (
+        SELECT
+          id,
+          external_key,
+          title,
+          external_url,
+          provider_type::text AS provider_type,
+          coalesce(project_id, 'workspace:' || connection_id) AS project_id,
+          coalesce(nullif(project_name, ''), initcap(lower(provider_type::text)) || ' backlog') AS project_name,
+          due_date,
+          assignee_external_id,
+          coalesce(external_updated_at, external_created_at, created_at) AS activity_at
+        FROM external_tasks
+        WHERE organization_id = ${organizationId}
+          AND status NOT IN ('DONE', 'CANCELLED')
+      ),
+      risk_groups AS (
+        SELECT
+          provider_type,
+          project_id,
+          max(project_name) AS project_name,
+          count(*)::int AS open_count,
+          count(*) FILTER (WHERE due_date IS NULL)::int AS no_due_count,
+          count(*) FILTER (WHERE assignee_external_id IS NULL)::int AS unassigned_count,
+          count(*) FILTER (
+            WHERE assignee_external_id IS NULL AND due_date IS NULL
+          )::int AS unassigned_no_due_count,
+          count(*) FILTER (
+            WHERE assignee_external_id IS NULL
+              AND due_date IS NULL
+              AND activity_at < now() - interval '${sql.raw(String(BACKLOG_STALE_AFTER_DAYS))} days'
+          )::int AS stale_unattended_count
+        FROM open_tasks
+        GROUP BY provider_type, project_id
+        HAVING count(*) FILTER (
+          WHERE assignee_external_id IS NULL AND due_date IS NULL
+        ) >= 3
+        OR count(*) FILTER (
+          WHERE assignee_external_id IS NULL
+            AND due_date IS NULL
+            AND activity_at < now() - interval '${sql.raw(String(BACKLOG_STALE_AFTER_DAYS))} days'
+        ) > 0
+      )
+      SELECT
+        risk_groups.*,
+        coalesce(
+          (
+            SELECT jsonb_agg(
+              jsonb_build_object(
+                'id', evidence.id,
+                'externalKey', evidence.external_key,
+                'title', evidence.title,
+                'url', evidence.external_url
+              )
+              ORDER BY evidence.activity_at ASC
+            )
+            FROM (
+              SELECT candidate.id, candidate.external_key, candidate.title,
+                candidate.external_url, candidate.activity_at
+              FROM open_tasks candidate
+              WHERE candidate.provider_type = risk_groups.provider_type
+                AND candidate.project_id = risk_groups.project_id
+                AND candidate.assignee_external_id IS NULL
+                AND candidate.due_date IS NULL
+              ORDER BY candidate.activity_at ASC
+              LIMIT 3
+            ) evidence
+          ),
+          '[]'::jsonb
+        ) AS representative_tasks
+      FROM risk_groups
+      ORDER BY stale_unattended_count DESC, unassigned_no_due_count DESC, no_due_count DESC
+      LIMIT 5
+    `);
+    return result.rows;
+  }
+
+  private async buildSourceHash(organizationId: string, localDate: string): Promise<string> {
+    const result = await this.drizzle.db.execute<Record<string, unknown>>(sql`
+      SELECT
+        max(external_updated_at) AS task_max,
+        count(*) FILTER (WHERE status NOT IN ('DONE', 'CANCELLED'))::int AS open_count,
+        count(*) FILTER (
+          WHERE status NOT IN ('DONE', 'CANCELLED') AND due_date IS NULL
+        )::int AS no_due_count,
+        count(*) FILTER (
+          WHERE status NOT IN ('DONE', 'CANCELLED')
+            AND assignee_external_id IS NULL
+            AND due_date IS NULL
+        )::int AS unattended_count,
+        count(*) FILTER (
+          WHERE status NOT IN ('DONE', 'CANCELLED')
+            AND assignee_external_id IS NULL
+            AND due_date IS NULL
+            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+        )::int AS stale_unattended_count
+      FROM external_tasks
+      WHERE organization_id = ${organizationId}
+    `);
+    return createHash('sha256')
+      .update(
+        JSON.stringify({
+          version: BRIEFING_SIGNAL_VERSION,
+          localDate,
+          taskSignals: result.rows[0] ?? {},
+        }),
+      )
+      .digest('hex');
   }
 
   private async getPriorityTasks(organizationId: string, userId: string) {
@@ -950,15 +1145,16 @@ export class MorningBriefingService {
       reason: blocker.description || 'The knowledge graph marked this as an active blocker.',
       priority: blocker.severity === 'high' || blocker.severity === 'urgent' ? 'urgent' : 'high',
       actionType: 'review_blocker',
-      cta: source?.type === 'meeting'
-        ? { label: 'Open meeting', targetType: 'meeting', targetId: source.id }
-        : source?.type === 'task'
-          ? { label: 'Open task', targetType: 'task', targetId: source.id }
-          : {
-              label: 'Investigate',
-              targetType: 'chat',
-              prompt: `Investigate this active blocker: ${blocker.title}`,
-            },
+      cta:
+        source?.type === 'meeting'
+          ? { label: 'Open meeting', targetType: 'meeting', targetId: source.id }
+          : source?.type === 'task'
+            ? { label: 'Open task', targetType: 'task', targetId: source.id }
+            : {
+                label: 'Investigate',
+                targetType: 'chat',
+                prompt: `Investigate this active blocker: ${blocker.title}`,
+              },
       sources: [
         {
           type: 'blocker',
@@ -1045,10 +1241,7 @@ export class MorningBriefingService {
     };
   }
 
-  private applyProfileScore(
-    candidate: ActionCandidate,
-    profile: BriefingProfile,
-  ): ActionCandidate {
+  private applyProfileScore(candidate: ActionCandidate, profile: BriefingProfile): ActionCandidate {
     const keywordHits = this.profileKeywordHits(profile, [
       candidate.title,
       candidate.reason,
@@ -1066,7 +1259,10 @@ export class MorningBriefingService {
     };
   }
 
-  private profileKeywordHits(profile: BriefingProfile, values: Array<string | null | undefined>): number {
+  private profileKeywordHits(
+    profile: BriefingProfile,
+    values: Array<string | null | undefined>,
+  ): number {
     const haystack = values.filter(Boolean).join(' ').toLowerCase();
     if (!haystack) return 0;
     return getBriefingProfileConfig(profile).keywords.filter((keyword) =>
@@ -1156,7 +1352,9 @@ export class MorningBriefingService {
       ].slice(0, MAX_ACTIONS);
       return merged.map((item) => this.stripScore(item));
     } catch (error) {
-      this.logger.warn(`AI daily briefing generation failed, using deterministic evidence order: ${String(error)}`);
+      this.logger.warn(
+        `AI daily briefing generation failed, using deterministic evidence order: ${String(error)}`,
+      );
       return deterministic.map((item) => this.stripScore(item));
     }
   }
