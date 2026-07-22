@@ -91,7 +91,8 @@ describe('ProactiveDeckService', () => {
       config as never,
     );
 
-    jest.spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
       .mockResolvedValue('hash_123');
 
     const result = await service.getProactiveDeck({
@@ -220,7 +221,8 @@ describe('ProactiveDeckService', () => {
       config as never,
     );
 
-    jest.spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
       .mockResolvedValue('hash_new');
 
     const result = await service.getProactiveDeck({
@@ -236,6 +238,152 @@ describe('ProactiveDeckService', () => {
     expect(result.featuredCard?.id).toBe('calendar:evt_cal_1');
     expect(result.featuredCard?.richContent?.calendar?.attendeeCount).toBe(3);
     expect(result.featuredCard?.richContent?.calendar?.attendees).toHaveLength(3);
+  });
+
+  it('turns project backlog risk into a specific user-facing card', async () => {
+    const limit = jest.fn().mockResolvedValue([]);
+    const orderBy = jest.fn().mockReturnValue({ limit });
+    const emptyWhereResult = Object.assign(Promise.resolve([]), { orderBy, limit });
+    const where = jest.fn().mockReturnValue(emptyWhereResult);
+    const from = jest.fn().mockReturnValue({ where });
+    const select = jest.fn().mockReturnValue({ from });
+    const execute = jest.fn().mockResolvedValue({
+      rows: [
+        {
+          project_id: 'project_1',
+          project_name: 'Collabute',
+          provider_type: 'LINEAR',
+          open_count: 533,
+          overdue_count: 117,
+          high_priority_count: 212,
+          blocked_state_count: 0,
+          no_due_count: 416,
+          unassigned_count: 87,
+          unassigned_no_due_count: 81,
+          stale_unattended_count: 79,
+        },
+      ],
+    });
+    const insert = jest.fn().mockReturnValue({
+      values: jest.fn().mockImplementation((values: Record<string, unknown>) => ({
+        onConflictDoUpdate: jest.fn().mockReturnValue({
+          returning: jest.fn().mockResolvedValue([{ id: 'deck_backlog', ...values }]),
+        }),
+      })),
+    });
+
+    const service = new ProactiveDeckService(
+      { db: { select, execute, insert } } as never,
+      morningBriefing as never,
+      ai as never,
+      config as never,
+    );
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+      .mockResolvedValue('hash_backlog');
+
+    const result = await service.getProactiveDeck({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      profile: 'pm',
+      timezone: 'UTC',
+    });
+
+    const visibleCards = [result.featuredCard, ...result.cards].filter(Boolean);
+    const projectCard = visibleCards.find((card) => card?.id === 'project-task:project_1');
+    expect(result.projectTaskCards).toEqual([]);
+    expect(projectCard).toMatchObject({
+      title: 'Collabute: 79 unattended tasks need triage',
+      priority: 'high',
+      richContent: {
+        projectTask: {
+          projectName: 'Collabute',
+          openTaskCount: 533,
+          overdueCount: 117,
+          noDueCount: 416,
+          unassignedCount: 87,
+          unattendedCount: 81,
+          staleUnattendedCount: 79,
+        },
+      },
+    });
+  });
+
+  it('does not duplicate a project card when a stronger backlog action covers it', async () => {
+    morningBriefing.getDailyBriefing.mockResolvedValueOnce({
+      id: 'brief_backlog',
+      profile: 'pm',
+      profileLabel: 'Product Manager',
+      title: 'Morning Briefing',
+      localDate: '2026-05-29',
+      timezone: 'UTC',
+      generatedAt: new Date().toISOString(),
+      freshness: 'generated',
+      actions: [
+        {
+          id: 'backlog-risk:LINEAR:project_1',
+          title: 'Triage 81 ownerless tasks in Collabute',
+          reason: '81 tasks have no assignee or due date; 79 have not moved in 30+ days.',
+          priority: 'urgent',
+          actionType: 'triage_backlog',
+          cta: { label: 'Triage backlog', targetType: 'chat', prompt: 'Triage it' },
+          sources: [{ type: 'task', id: 'task_1', title: 'COL-1' }],
+          confidence: 0.94,
+        },
+      ],
+      activeBlockerCount: 0,
+      pendingDecision: null,
+    } satisfies DailyBriefingResponse);
+
+    const limit = jest.fn().mockResolvedValue([]);
+    const orderBy = jest.fn().mockReturnValue({ limit });
+    const where = jest.fn().mockReturnValue(Object.assign(Promise.resolve([]), { orderBy, limit }));
+    const select = jest.fn().mockReturnValue({ from: jest.fn().mockReturnValue({ where }) });
+    const execute = jest.fn().mockResolvedValue({
+      rows: [
+        {
+          project_id: 'project_1',
+          project_name: 'Collabute',
+          provider_type: 'LINEAR',
+          open_count: 533,
+          overdue_count: 117,
+          high_priority_count: 212,
+          blocked_state_count: 0,
+          no_due_count: 416,
+          unassigned_count: 87,
+          unassigned_no_due_count: 81,
+          stale_unattended_count: 79,
+        },
+      ],
+    });
+    const insert = jest.fn().mockReturnValue({
+      values: jest.fn().mockImplementation((values: Record<string, unknown>) => ({
+        onConflictDoUpdate: jest.fn().mockReturnValue({
+          returning: jest.fn().mockResolvedValue([{ id: 'deck_deduped', ...values }]),
+        }),
+      })),
+    });
+    const service = new ProactiveDeckService(
+      { db: { select, execute, insert } } as never,
+      morningBriefing as never,
+      ai as never,
+      config as never,
+    );
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+      .mockResolvedValue('hash_deduped');
+
+    const result = await service.getProactiveDeck({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      profile: 'pm',
+      timezone: 'UTC',
+    });
+    const ids = [result.featuredCard, ...result.cards].map((card) => card?.id);
+
+    expect(ids).toContain('briefing:backlog-risk:LINEAR:project_1');
+    expect(ids).not.toContain('project-task:project_1');
+    expect(result.projectTaskCards).toEqual([]);
   });
 
   it('signs the internal context header when fetching the task service sprint summary', async () => {
@@ -300,9 +448,12 @@ describe('ProactiveDeckService', () => {
       .digest('base64url');
     expect(signature).toBe(expectedSignature);
 
-    const payload = JSON.parse(
-      Buffer.from(encodedPayload, 'base64url').toString('utf8'),
-    ) as { organizationId?: string; userId?: string; iat?: number; exp?: number };
+    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as {
+      organizationId?: string;
+      userId?: string;
+      iat?: number;
+      exp?: number;
+    };
     expect(payload.organizationId).toBe('org_1');
     expect(payload.userId).toBe('user_1');
     expect(typeof payload.iat).toBe('number');

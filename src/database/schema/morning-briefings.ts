@@ -22,6 +22,7 @@ export interface MorningBriefingAction {
     | 'review_blocker'
     | 'respond_decision'
     | 'prioritize_task'
+    | 'triage_backlog'
     | 'follow_up'
     | 'schedule_discussion';
   cta: {
@@ -56,6 +57,7 @@ export const morningBriefings = pgTable(
     profile: text('profile').notNull().default('pm'),
     localDate: text('local_date').notNull(),
     timezone: text('timezone').notNull(),
+    sourceHash: text('source_hash').notNull().default(''),
     actions: jsonb('actions').$type<MorningBriefingAction[]>().notNull().default([]),
     activeBlockerCount: integer('active_blocker_count').notNull().default(0),
     pendingDecision: jsonb('pending_decision').$type<MorningBriefingPendingDecision | null>(),
