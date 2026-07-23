@@ -166,82 +166,20 @@ export class AuthController {
     const token = authHeader.slice(7);
 
     try {
-      const parts = token.split('.');
-      if (parts.length !== 3) {
+      // Use the same verified, local-first session resolver as protected
+      // gateway requests. The former path decoded an unverified JWT and then
+      // synchronously called WorkOS for the user and every membership on each
+      // dashboard entry, making the first post-login page unnecessarily slow.
+      const user = await this.sessionResolver?.resolveUser(token);
+      if (!user) {
         return response.status(HttpStatus.UNAUTHORIZED).json({
           error: 'Unauthorized',
-          message: 'Invalid token format',
+          message: 'Token validation failed',
         });
       }
-
-      const payloadBase64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      const payload = JSON.parse(Buffer.from(payloadBase64, 'base64').toString('utf-8')) as {
-        sub: string;
-        exp?: number;
-        sid?: string;
-      };
-
-      if (payload.exp && payload.exp * 1000 < Date.now()) {
-        return response.status(HttpStatus.UNAUTHORIZED).json({
-          error: 'Unauthorized',
-          message: 'Token has expired',
-        });
-      }
-
-      const user = await this.workos.userManagement.getUser(payload.sub);
-      const userName = [user.firstName, user.lastName].filter(Boolean).join(' ') || null;
-      const userInfo = {
-        email: user.email,
-        name: userName,
-        image: (user as { profilePictureUrl?: string | null }).profilePictureUrl ?? null,
-      };
-
-      // Get organization info
-      let organizationId: string | null = null;
-      let organizationName: string | null = null;
-
-      try {
-        const memberships = await this.workos.userManagement.listOrganizationMemberships({
-          userId: user.id,
-          statuses: ['active'],
-        });
-        const allMemberships = await memberships.autoPagination();
-        const preferredOrganization = await this.resolvePreferredSessionOrganization(
-          user.id,
-          allMemberships,
-        );
-        if (preferredOrganization) {
-          organizationId = preferredOrganization.organizationId;
-          organizationName = preferredOrganization.organizationName;
-        } else {
-          // No memberships: try to auto-add user to org matching their email domain
-          const domainMatch = await this.onboardingService.tryAddUserToOrgByDomain(
-            user.id,
-            userInfo,
-          );
-          if (domainMatch) {
-            organizationId = domainMatch.organizationId;
-            organizationName = domainMatch.organizationName;
-            this.logger.log(`Auto-added user ${user.id} to org ${organizationId} (domain match)`);
-          }
-        }
-      } catch (membershipError) {
-        this.logger.warn('Could not fetch organization memberships:', membershipError);
-      }
-
-      const sessionUserInfo = await this.buildSessionUserInfo({
-        workosUserId: user.id,
-        email: user.email,
-        name: userName,
-        image: userInfo.image,
-        organizationId,
-        organizationName,
-        includePlan: true,
-        logContext: 'session check',
-      });
 
       return response.json({
-        user: sessionUserInfo,
+        user: await this.buildSessionUserInfoFromResolvedUser(user),
       });
     } catch (error) {
       this.logger.error('Session validation error:', error);
@@ -250,6 +188,51 @@ export class AuthController {
         message: 'Token validation failed',
       });
     }
+  }
+
+  private async buildSessionUserInfoFromResolvedUser(
+    user: RequestUser,
+  ): Promise<SessionUserInfoPayload> {
+    const organizationId = user.activeOrganizationId ?? user.membership?.organizationId ?? null;
+    const { needsOnboarding, needsPersonalOnboarding } = await this.checkOnboardingStatus(
+      user.id,
+      organizationId,
+      { email: user.email, name: user.name, image: user.image },
+    );
+
+    let plan: string | null = null;
+    if (organizationId) {
+      try {
+        const [billingRecord] = await this.drizzle.db
+          .select({ currentTier: organizationBilling.currentTier })
+          .from(organizationBilling)
+          .where(eq(organizationBilling.organizationId, organizationId))
+          .limit(1);
+        plan = billingRecord?.currentTier ?? null;
+      } catch {
+        // A session remains valid if the optional plan label cannot load.
+      }
+    }
+
+    const timezone = (user as RequestUser & { timezone?: unknown }).timezone;
+    const role = user.membership?.role ?? null;
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      organizationId,
+      organizationName: user.organizationName ?? null,
+      needsOnboarding,
+      needsPersonalOnboarding,
+      role,
+      jobTitle: user.jobTitle ?? null,
+      briefingProfile: resolveBriefingProfile({
+        jobTitle: user.jobTitle ?? null,
+        membershipRole: role,
+      }),
+      timezone: typeof timezone === 'string' ? timezone : null,
+      plan,
+    };
   }
 
   @Patch('timezone')

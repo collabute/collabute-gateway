@@ -171,38 +171,82 @@ describe('AuthController (desktop org assignment)', () => {
         },
       ]),
     );
-    const buildSessionUserInfo = jest
-      .spyOn(
-        controller as unknown as {
-          buildSessionUserInfo: (input: Record<string, unknown>) => Promise<unknown>;
-        },
-        'buildSessionUserInfo',
-      )
-      .mockResolvedValue({ id: 'local-user-1', organizationId: 'org-paid' });
+    const preferred = await (
+      controller as unknown as {
+        resolvePreferredSessionOrganization: (
+          userId: string,
+          memberships: Array<{ organizationId: string; organizationName?: string | null }>,
+        ) => Promise<{ organizationId: string; organizationName: string | null } | null>;
+      }
+    ).resolvePreferredSessionOrganization('workos-user-1', [
+      { organizationId: 'org-free', organizationName: 'Free workspace' },
+      { organizationId: 'org-paid', organizationName: 'Paid workspace from WorkOS' },
+    ]);
 
+    expect(preferred).toEqual({
+      organizationId: 'org-paid',
+      organizationName: 'Paid workspace',
+    });
+  });
+
+  it('builds the dashboard session from the verified local session context', async () => {
+    const resolveUser = jest.fn().mockResolvedValue({
+      id: 'local-user-1',
+      email: 'user@example.com',
+      name: 'Example User',
+      image: null,
+      jobTitle: 'Engineer',
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      session: {
+        id: 'session-1',
+        userId: 'local-user-1',
+        token: '',
+        expiresAt: new Date(Date.now() + 60_000),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ipAddress: null,
+        userAgent: null,
+        activeOrganizationId: 'org-paid',
+      },
+      activeOrganizationId: 'org-paid',
+      organizationName: 'Paid workspace',
+      membership: {
+        id: 'membership-paid',
+        organizationId: 'org-paid',
+        userId: 'local-user-1',
+        role: 'member',
+        createdAt: new Date(),
+      },
+      permissions: [],
+      slackIdentity: null,
+    });
+    (controller as unknown as { sessionResolver: unknown }).sessionResolver = { resolveUser };
     const response = {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
     } as unknown as Response;
+
     await controller.getSession(
       {
-        headers: {
-          authorization: `Bearer ${createJwt({ sub: 'workos-user-1', exp: 4_102_444_800 })}`,
-        },
+        headers: { authorization: 'Bearer verified-workos-token' },
       } as unknown as Request,
       response,
     );
 
-    expect(buildSessionUserInfo).toHaveBeenCalledWith(
+    expect(resolveUser).toHaveBeenCalledWith('verified-workos-token');
+    expect(response.json).toHaveBeenCalledWith(
       expect.objectContaining({
-        organizationId: 'org-paid',
-        organizationName: 'Paid workspace',
+        user: expect.objectContaining({
+          id: 'local-user-1',
+          organizationId: 'org-paid',
+          organizationName: 'Paid workspace',
+        }),
       }),
     );
-    expect(onboardingServiceMock.tryAddUserToOrgByDomain).not.toHaveBeenCalled();
-    expect(response.json).toHaveBeenCalledWith({
-      user: { id: 'local-user-1', organizationId: 'org-paid' },
-    });
+    const workos = (controller as unknown as { workos: { userManagement: { getUser: jest.Mock } } }).workos;
+    expect(workos.userManagement.getUser).not.toHaveBeenCalled();
   });
 
   it('re-authenticates with organization_id when domain auto-join adds org after token issuance', async () => {

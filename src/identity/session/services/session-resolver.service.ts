@@ -8,7 +8,7 @@ import {
   type ISessionValidator,
   type ISessionEnricher,
 } from '../interfaces/session-validator.interface';
-import type { RequestUser } from '../types';
+import type { RequestUser, VerifiedSessionMetadata } from '../types';
 import { CaptureSessionProvenanceService } from './capture-session-provenance.service';
 
 /**
@@ -27,7 +27,7 @@ import { CaptureSessionProvenanceService } from './capture-session-provenance.se
  */
 @Injectable()
 export class SessionResolverService {
-  private readonly cache: TtlCache<string, RequestUser>;
+  private readonly cache: TtlCache<string, CachedSessionContext>;
   private readonly inflight = new Map<string, Promise<RequestUser | null>>();
 
   constructor(
@@ -48,7 +48,7 @@ export class SessionResolverService {
     const key = createHash('sha256').update(token).digest('hex');
 
     const cached = this.cache.get(key);
-    if (cached) return cached;
+    if (cached) return this.attachFreshCaptureContext(cached);
 
     const pending = this.inflight.get(key);
     if (pending) return pending;
@@ -80,25 +80,40 @@ export class SessionResolverService {
     if (!enrichedUser) return null;
     enrichedUser.verifiedSessionExpiresAt = sessionUser.verifiedSession?.expiresAt;
 
-    if (this.captureProvenance) {
-      enrichedUser.captureSession = await this.captureProvenance.resolveForUser(
-        sessionUser.verifiedSession,
-        enrichedUser,
-      );
-    }
-
     // A degraded fallback user (enricher DB blip: no membership, no org)
     // should not be pinned for the TTL — let the next request retry.
-    // Trusted capture provenance must be re-resolved on every request so a
-    // logout/revoke/expiry cannot remain BOT-capable for the general session
-    // cache TTL. Legacy sessions retain the existing cache performance.
-    if (
-      (enrichedUser.membership !== null || enrichedUser.activeOrganizationId !== null) &&
-      (enrichedUser.captureSession?.surface ?? 'LEGACY') === 'LEGACY'
-    ) {
-      this.cache.set(key, enrichedUser);
+    // Cache only stable identity, membership, and permission context. Trusted
+    // capture provenance is resolved below for *every* request, so revocation,
+    // expiry, and binding changes cannot be hidden behind this cache.
+    const context: CachedSessionContext = {
+      user: enrichedUser,
+      verifiedSession: sessionUser.verifiedSession,
+    };
+    if (enrichedUser.membership !== null || enrichedUser.activeOrganizationId !== null) {
+      this.cache.set(key, context);
     }
 
-    return enrichedUser;
+    return this.attachFreshCaptureContext(context);
+  }
+
+  private async attachFreshCaptureContext(
+    context: CachedSessionContext,
+  ): Promise<RequestUser> {
+    if (!this.captureProvenance) return context.user;
+
+    // Never mutate the cached user object: the capture context is security
+    // sensitive and must be loaded from the authoritative record per request.
+    return {
+      ...context.user,
+      captureSession: await this.captureProvenance.resolveForUser(
+        context.verifiedSession,
+        context.user,
+      ),
+    };
   }
 }
+
+type CachedSessionContext = {
+  user: RequestUser;
+  verifiedSession: VerifiedSessionMetadata | undefined;
+};
