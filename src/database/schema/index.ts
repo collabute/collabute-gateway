@@ -20,6 +20,7 @@ export * from './meetings';
 export * from './notion';
 export * from './notifications';
 export * from './slack';
+export * from './teams';
 export * from './task-providers';
 export * from './tasks';
 export * from './transcriptions';
