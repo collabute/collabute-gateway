@@ -155,7 +155,7 @@ export class InsightEngineController {
     }
 
     if (timezone) {
-      await this.morningBriefing.updateUserTimezone({ userId: user.id, timezone });
+      this.persistUserTimezone(user.id, timezone);
     }
 
     const briefing = await this.morningBriefing.getMorningBriefing({
@@ -194,7 +194,7 @@ export class InsightEngineController {
     }
 
     if (timezone) {
-      await this.morningBriefing.updateUserTimezone({ userId: user.id, timezone });
+      this.persistUserTimezone(user.id, timezone);
     }
 
     const briefing = await this.morningBriefing.getDailyBriefing({
@@ -236,7 +236,7 @@ export class InsightEngineController {
     }
 
     if (timezone) {
-      await this.morningBriefing.updateUserTimezone({ userId: user.id, timezone });
+      this.persistUserTimezone(user.id, timezone);
     }
 
     const deck = await this.proactiveDeck.getProactiveDeck({
@@ -257,6 +257,18 @@ export class InsightEngineController {
     });
 
     return deck;
+  }
+
+  private persistUserTimezone(userId: string, timezone: string): void {
+    void Promise.resolve()
+      .then(() => this.morningBriefing.updateUserTimezone({ userId, timezone }))
+      .catch((error) => {
+        this.logger.warn(
+          `Failed to persist user timezone: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
   }
 
   @Post('blocker-escalation/prepare')

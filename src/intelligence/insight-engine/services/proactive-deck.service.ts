@@ -142,6 +142,18 @@ interface ProjectSprintSummary {
   inProgressCount: number;
 }
 
+interface ProactiveDeckGenerationInput {
+  userId: string;
+  organizationId: string;
+  profile: BriefingProfile;
+  timezone: string;
+  uiLayout?: string;
+  localDate: string;
+  slot: ProactiveDeckSlot;
+  sourceHash: string;
+  existing?: typeof proactiveDecks.$inferSelect;
+}
+
 export interface ProactiveDeckSchedulerResult {
   scanned: number;
   due: number;
@@ -155,6 +167,7 @@ export interface ProactiveDeckSchedulerResult {
 @Injectable()
 export class ProactiveDeckService {
   private readonly logger = new Logger(ProactiveDeckService.name);
+  private readonly backgroundRefreshes = new Map<string, Promise<void>>();
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -170,35 +183,84 @@ export class ProactiveDeckService {
     timezone?: string | null;
     uiLayout?: string;
     refreshReason?: 'calendar_check' | 'manual' | null;
+    waitForRefresh?: boolean;
   }): Promise<ProactiveDeckResponse> {
     const timezone = await this.resolveTimezone(input.organizationId, input.userId, input.timezone);
     const local = this.getLocalDateTime(timezone);
     const slot = this.slotForMinute(local.localMinuteOfDay);
     const now = new Date();
-    const sourceHash = await this.buildSourceHash(input.organizationId, input.userId);
-    const existing = await this.getCached({
-      organizationId: input.organizationId,
-      userId: input.userId,
-      profile: input.profile,
-      localDate: local.localDate,
-      slot,
-    });
+    const [sourceHash, existing] = await Promise.all([
+      this.buildSourceHash(input.organizationId, input.userId),
+      this.getCached({
+        organizationId: input.organizationId,
+        userId: input.userId,
+        profile: input.profile,
+        localDate: local.localDate,
+        slot,
+      }),
+    ]);
 
     if (
       existing &&
       existing.expiresAt > now &&
       existing.sourceHash === sourceHash &&
-      input.refreshReason !== 'calendar_check'
+      !input.refreshReason
     ) {
       return this.toResponse(existing, 'cached');
     }
 
+    const generationInput: ProactiveDeckGenerationInput = {
+      userId: input.userId,
+      organizationId: input.organizationId,
+      profile: input.profile,
+      timezone,
+      uiLayout: input.uiLayout,
+      localDate: local.localDate,
+      slot,
+      sourceHash,
+      existing,
+    };
+
+    if (existing && !input.refreshReason && !input.waitForRefresh) {
+      this.scheduleBackgroundRefresh(generationInput);
+      return this.toResponse(existing, 'stale');
+    }
+
+    return this.generateDeck(generationInput);
+  }
+
+  private scheduleBackgroundRefresh(input: ProactiveDeckGenerationInput): void {
+    const key = [
+      input.organizationId,
+      input.userId,
+      input.profile,
+      input.localDate,
+      input.slot,
+    ].join(':');
+    if (this.backgroundRefreshes.has(key)) return;
+
+    const refresh = this.generateDeck(input)
+      .then(() => undefined)
+      .catch((error) => {
+        this.logger.error(
+          `Failed to refresh proactive deck in the background: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      })
+      .finally(() => {
+        this.backgroundRefreshes.delete(key);
+      });
+    this.backgroundRefreshes.set(key, refresh);
+  }
+
+  private async generateDeck(input: ProactiveDeckGenerationInput): Promise<ProactiveDeckResponse> {
     try {
       const dailyBriefing = await this.morningBriefing.getDailyBriefing({
         userId: input.userId,
         organizationId: input.organizationId,
         profile: input.profile,
-        timezone,
+        timezone: input.timezone,
         uiLayout: input.uiLayout,
       });
       const [candidates, projectTaskCandidates] = await Promise.all([
@@ -206,7 +268,7 @@ export class ProactiveDeckService {
           userId: input.userId,
           organizationId: input.organizationId,
           profile: input.profile,
-          timezone,
+          timezone: input.timezone,
           dailyBriefing,
         }),
         this.buildProjectTaskCards({
@@ -238,24 +300,24 @@ export class ProactiveDeckService {
         organizationId: input.organizationId,
         userId: input.userId,
         profile: input.profile,
-        localDate: local.localDate,
-        timezone,
-        slot,
-        sourceHash,
+        localDate: input.localDate,
+        timezone: input.timezone,
+        slot: input.slot,
+        sourceHash: input.sourceHash,
         cards: ranked,
         projectTaskCards: [],
       });
     } catch (error) {
       this.logger.error('Failed to generate proactive deck', error);
-      if (existing) return this.toResponse(existing, 'stale');
+      if (input.existing) return this.toResponse(input.existing, 'stale');
       return this.persistAndReturn({
         organizationId: input.organizationId,
         userId: input.userId,
         profile: input.profile,
-        localDate: local.localDate,
-        timezone,
-        slot,
-        sourceHash,
+        localDate: input.localDate,
+        timezone: input.timezone,
+        slot: input.slot,
+        sourceHash: input.sourceHash,
         cards: [],
         projectTaskCards: [],
       });
@@ -332,6 +394,7 @@ export class ProactiveDeckService {
               userId: eligibleUser.userId,
               profile,
               timezone,
+              waitForRefresh: true,
             });
             result[deck.freshness]++;
           } catch (error) {

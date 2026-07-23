@@ -42,6 +42,7 @@ import { WebsiteSignupsModule } from './product/website-signups/website-signups.
 import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
 import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
+import { DashboardIntegrationStatusModule } from './integrations/dashboard-status/dashboard-integration-status.module';
 
 @Module({
   imports: [
@@ -87,6 +88,7 @@ import { BrowserCompanionModule } from './product/browser-companion/browser-comp
     InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway
     EmailModule, // Transactional email sending (Resend, via Inngest)
     BrowserCompanionModule, // Browser Meet detector pairing and device credentials
+    DashboardIntegrationStatusModule, // One dashboard request for all integration statuses
     GatewayModule, // Must stay last -- catch-all proxy
   ],
 })
