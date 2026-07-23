@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
 import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
+import { retryTransientConnection } from './connection-retry';
 import { waitForMigrationLock } from './migration-lock';
 
 const MIGRATION_LOCK_ID = 123456789;
@@ -43,8 +44,17 @@ async function runMigrations() {
     // the wait cancellable so a timeout cannot strand a blocking query/client.
     const lockResult = await waitForMigrationLock({
       tryAcquire: async () => {
-        const result =
-          await migrationClient`SELECT pg_try_advisory_lock(${MIGRATION_LOCK_ID}) as acquired`;
+        const result = await retryTransientConnection(
+          () => migrationClient`SELECT pg_try_advisory_lock(${MIGRATION_LOCK_ID}) as acquired`,
+          {
+            maxAttempts: 4,
+            initialDelayMs: 1_000,
+            onRetry: (_error, attempt, delayMs) =>
+              console.warn(
+                `⚠️ Database connection failed on attempt ${attempt}; retrying in ${delayMs}ms`,
+              ),
+          },
+        );
         return result[0]?.acquired === true;
       },
       timeoutMs: MIGRATION_LOCK_TIMEOUT_MS,
