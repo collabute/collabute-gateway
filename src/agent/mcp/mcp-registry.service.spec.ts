@@ -26,6 +26,12 @@ function createService(overrides?: {
     getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
     getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
   };
+  gmail?: {
+    getAgentStatus: (
+      ...args: unknown[]
+    ) => { connected: boolean } | Promise<{ connected: boolean }>;
+    getProfileForAgent?: (...args: unknown[]) => unknown | Promise<unknown>;
+  };
   config?: { get: (key: string) => string | undefined };
 }) {
   const drizzle =
@@ -62,6 +68,12 @@ function createService(overrides?: {
       getAccessToken: async () => null,
     } as const);
   const config = overrides?.config ?? ({ get: () => undefined } as const);
+  const gmail =
+    overrides?.gmail ??
+    ({
+      getAgentStatus: async () => ({ connected: false }),
+      getProfileForAgent: async () => ({}),
+    } as const);
 
   return new McpRegistryService(
     {} as never,
@@ -74,6 +86,7 @@ function createService(overrides?: {
     {} as never,
     {} as never,
     {} as never,
+    gmail as never,
     config as never,
   );
 }
@@ -448,6 +461,42 @@ describe('McpRegistryService GitHub tools', () => {
 });
 
 describe('McpRegistryService integration tool filtering', () => {
+  it('exposes Gmail tools only for a connected user with gmail:read', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      gmail: {
+        getAgentStatus: async () => ({ connected: true }),
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['gmail:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools).toEqual(expect.arrayContaining(['gmail.search_messages', 'gmail.get_thread']));
+  });
+
+  it('hides Gmail tools when the authenticated user has no Gmail connection', async () => {
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      gmail: {
+        getAgentStatus: async () => ({ connected: false }),
+      },
+    });
+
+    const tools = (await service.listToolsForAuth(auth(['gmail:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(tools.some((tool) => tool.startsWith('gmail.'))).toBe(false);
+  });
+
   it('hides Vercel tools when the provider is not connected', async () => {
     const service = createService({
       permissions: {

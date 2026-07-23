@@ -23,6 +23,7 @@ export const AGENT_TOKEN_SCOPES = [
   'slack:read',
   'calendar:read',
   'calendar:write',
+  'gmail:read',
   'vercel:read',
   'github:read',
   'posthog:read',
