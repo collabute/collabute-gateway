@@ -57,6 +57,14 @@ These have defaults or are only needed for specific features:
 #### Google OAuth (optional - only if using calendar integration)
 - `GOOGLE_CLIENT_ID` - Google OAuth client ID
 - `GOOGLE_CLIENT_SECRET` - Google OAuth client secret
+- `GOOGLE_WEB_CLIENT_ID` / `GOOGLE_WEB_CLIENT_SECRET` - legacy hosted OAuth
+  client credentials, retained to refresh tokens issued before Calendar moved
+  to a dedicated web client
+- `GOOGLE_CALENDAR_WEB_CLIENT_ID` / `GOOGLE_CALENDAR_WEB_CLIENT_SECRET` -
+  dedicated browser/mobile Calendar OAuth client used for new connections
+- `GOOGLE_GMAIL_WEB_CLIENT_ID` / `GOOGLE_GMAIL_WEB_CLIENT_SECRET` - reserved
+  for a future, separately-authorized Gmail integration; do not combine it
+  with Calendar tokens or scopes
 
 #### Microsoft OAuth (optional - only if using Outlook calendar integration)
 - `MICROSOFT_CLIENT_ID` - Microsoft Entra app client ID

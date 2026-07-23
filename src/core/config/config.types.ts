@@ -53,6 +53,14 @@ export const ConfigSchema = z
     // desktop app retains its loopback client credentials above.
     GOOGLE_WEB_CLIENT_ID: z.string().min(1).optional(),
     GOOGLE_WEB_CLIENT_SECRET: z.string().min(1).optional(),
+    // Dedicated Calendar credentials for new hosted browser/mobile grants.
+    // GOOGLE_WEB_* remains available to refresh previously-issued hosted tokens.
+    GOOGLE_CALENDAR_WEB_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_CALENDAR_WEB_CLIENT_SECRET: z.string().min(1).optional(),
+    // Reserved for the separately authorized Gmail flow. Do not add Gmail
+    // scopes to the Calendar grant or reuse its refresh token.
+    GOOGLE_GMAIL_WEB_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_GMAIL_WEB_CLIENT_SECRET: z.string().min(1).optional(),
 
     // Microsoft OAuth (for Outlook calendar integration)
     MICROSOFT_CLIENT_ID: z.string().min(1).optional(),

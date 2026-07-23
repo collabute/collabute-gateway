@@ -22,7 +22,7 @@ interface GoogleUserInfo {
 }
 
 type GoogleHostedOAuthReturnTarget = 'mobile' | 'web';
-type GoogleOAuthClientKind = 'desktop' | 'hosted';
+type GoogleOAuthClientKind = 'desktop' | 'hosted' | 'calendar';
 
 interface GoogleOAuthClientCredentials {
   clientId: string;
@@ -42,7 +42,10 @@ interface GoogleHostedOAuthState {
 export class GoogleOAuthService {
   private readonly logger = new Logger(GoogleOAuthService.name);
   private readonly desktopClient: GoogleOAuthClientCredentials;
+  // The legacy hosted client remains necessary to refresh tokens issued before
+  // Calendar moved to its own web OAuth client.
   private readonly hostedClient: GoogleOAuthClientCredentials;
+  private readonly calendarHostedClient: GoogleOAuthClientCredentials;
   private readonly hmacSecret: string;
   private readonly appUrl: string;
   private readonly scopes = [
@@ -87,6 +90,20 @@ export class GoogleOAuthService {
     this.hostedClient = hasCompleteWebCredentials
       ? { clientId: webClientId!, clientSecret: webClientSecret! }
       : this.desktopClient;
+
+    const calendarWebClientId = this.config.get('GOOGLE_CALENDAR_WEB_CLIENT_ID');
+    const calendarWebClientSecret = this.config.get('GOOGLE_CALENDAR_WEB_CLIENT_SECRET');
+    const hasCompleteCalendarCredentials = Boolean(calendarWebClientId && calendarWebClientSecret);
+    if ((calendarWebClientId || calendarWebClientSecret) && !hasCompleteCalendarCredentials) {
+      this.logger.warn(
+        'Ignoring incomplete Calendar Google OAuth credentials; both GOOGLE_CALENDAR_WEB_CLIENT_ID and GOOGLE_CALENDAR_WEB_CLIENT_SECRET are required.',
+      );
+    }
+    // New hosted Calendar grants use their dedicated client. Fall back to the
+    // legacy hosted client until both Calendar credentials are configured.
+    this.calendarHostedClient = hasCompleteCalendarCredentials
+      ? { clientId: calendarWebClientId!, clientSecret: calendarWebClientSecret! }
+      : this.hostedClient;
     this.hmacSecret = this.config.get('INTERNAL_SERVICE_KEY') ?? '';
     this.appUrl = this.config.get('APP_URL') ?? 'http://localhost:8080';
   }
@@ -130,7 +147,7 @@ export class GoogleOAuthService {
     const state = this.createHostedState(userId, returnTo, organizationId);
 
     const params = new URLSearchParams({
-      client_id: this.hostedClient.clientId,
+      client_id: this.calendarHostedClient.clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
       scope: this.scopes.join(' '),
@@ -157,7 +174,7 @@ export class GoogleOAuthService {
   ): Promise<{ email?: string; returnTo: GoogleHostedOAuthReturnTarget }> {
     const state = this.parseHostedState(stateParam);
     const redirectUri = `${this.appUrl}/api/google-oauth/oauth/callback`;
-    const tokens = await this.exchangeCode(code, redirectUri, 'hosted');
+    const tokens = await this.exchangeCode(code, redirectUri, 'calendar');
 
     let email: string | undefined;
     try {
@@ -169,7 +186,7 @@ export class GoogleOAuthService {
       );
     }
 
-    await this.saveTokens(state.userId, tokens, email, 'hosted');
+    await this.saveTokens(state.userId, tokens, email, 'calendar');
     void this.activateMeetingServiceCalendar(state.userId, state.organizationId);
     return { email, returnTo: state.returnTo };
   }
@@ -424,6 +441,7 @@ export class GoogleOAuthService {
   }
 
   private getOAuthClient(clientKind: string | null | undefined): GoogleOAuthClientCredentials {
+    if (clientKind === 'calendar') return this.calendarHostedClient;
     return clientKind === 'hosted' ? this.hostedClient : this.desktopClient;
   }
 
