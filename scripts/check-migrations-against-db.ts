@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
+import type { GuardSql } from './pg-sql-adapter';
 
 type GuardMode = 'pre' | 'post';
 
@@ -95,7 +96,7 @@ export function loadLocalMigrations(
   });
 }
 
-export async function fetchDbMigrations(sql: postgres.Sql): Promise<DbMigration[]> {
+export async function fetchDbMigrations(sql: GuardSql): Promise<DbMigration[]> {
   try {
     const rows = await sql<
       {
@@ -189,7 +190,7 @@ export function analyzeMigrationState(
   return { ok: errors.length === 0, errors, warnings };
 }
 
-export async function runMigrationGuard(sql: postgres.Sql, options: GuardOptions): Promise<void> {
+export async function runMigrationGuard(sql: GuardSql, options: GuardOptions): Promise<void> {
   if (options.requireReadOnlyAuditConnection) {
     await assertReadOnlyMigrationAuditConnection(sql, {
       auditDatabaseUrl: options.auditDatabaseUrl,
@@ -261,7 +262,7 @@ export function databaseUsername(databaseUrl: string): string | null {
 }
 
 async function assertReadOnlyMigrationAuditConnection(
-  sql: postgres.Sql,
+  sql: GuardSql,
   options: {
     auditDatabaseUrl?: string;
     writeDatabaseUrl?: string;
@@ -480,7 +481,7 @@ if (import.meta.main) {
   const sql = postgres(resolved.databaseUrl, { max: 1, connect_timeout: 10 });
   const mode = parseMode(process.argv.slice(2));
 
-  runMigrationGuard(sql, {
+  runMigrationGuard(sql as unknown as GuardSql, {
     mode,
     requireReadOnlyAuditConnection: resolved.source === 'audit',
     auditDatabaseUrl: resolved.source === 'audit' ? resolved.databaseUrl : undefined,

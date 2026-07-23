@@ -1,9 +1,10 @@
-import { drizzle } from 'drizzle-orm/postgres-js';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
-import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Pool, type PoolClient } from 'pg';
 import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
 import { retryTransientConnection } from './connection-retry';
 import { waitForMigrationLock } from './migration-lock';
+import { createPgSqlAdapter } from './pg-sql-adapter';
 
 const MIGRATION_LOCK_ID = 123456789;
 const MIGRATION_LOCK_TIMEOUT_MS = 120_000;
@@ -26,36 +27,54 @@ async function runMigrations() {
   console.log('🔄 Attempting to run database migrations...');
 
   const guardDatabase = resolveMigrationGuardDatabaseUrl();
-  const migrationClient = postgres(databaseUrl, {
+  const migrationPool = new Pool({
+    connectionString: databaseUrl,
     max: 1,
-    connect_timeout: 10, // 10 second connection timeout
+    connectionTimeoutMillis: 10_000,
   });
-  const auditGuardClient =
+  const auditGuardPool =
     guardDatabase.source === 'audit'
-      ? postgres(guardDatabase.databaseUrl, {
+      ? new Pool({
+          connectionString: guardDatabase.databaseUrl,
           max: 1,
-          connect_timeout: 10,
+          connectionTimeoutMillis: 10_000,
         })
       : null;
-  const guardClient = auditGuardClient ?? migrationClient;
+  let migrationClient: PoolClient | null = null;
+  let auditGuardClient: PoolClient | null = null;
 
   try {
+    migrationClient = await retryTransientConnection(() => migrationPool.connect(), {
+      maxAttempts: 4,
+      initialDelayMs: 1_000,
+      onRetry: (_error, attempt, delayMs) =>
+        console.warn(
+          `⚠️ Database connection failed on attempt ${attempt}; retrying in ${delayMs}ms`,
+        ),
+    });
+    auditGuardClient = auditGuardPool
+      ? await retryTransientConnection(() => auditGuardPool.connect(), {
+          maxAttempts: 4,
+          initialDelayMs: 1_000,
+          onRetry: (_error, attempt, delayMs) =>
+            console.warn(
+              `⚠️ Audit database connection failed on attempt ${attempt}; retrying in ${delayMs}ms`,
+            ),
+        })
+      : null;
+
+    const migrationSql = createPgSqlAdapter(migrationClient);
+    const guardSql = auditGuardClient ? createPgSqlAdapter(auditGuardClient) : migrationSql;
+
     // PostgreSQL advisory lock to prevent concurrent migrations. Polling keeps
     // the wait cancellable so a timeout cannot strand a blocking query/client.
     const lockResult = await waitForMigrationLock({
       tryAcquire: async () => {
-        const result = await retryTransientConnection(
-          () => migrationClient`SELECT pg_try_advisory_lock(${MIGRATION_LOCK_ID}) as acquired`,
-          {
-            maxAttempts: 4,
-            initialDelayMs: 1_000,
-            onRetry: (_error, attempt, delayMs) =>
-              console.warn(
-                `⚠️ Database connection failed on attempt ${attempt}; retrying in ${delayMs}ms`,
-              ),
-          },
+        const result = await migrationClient.query<{ acquired: boolean }>(
+          'SELECT pg_try_advisory_lock($1) as acquired',
+          [MIGRATION_LOCK_ID],
         );
-        return result[0]?.acquired === true;
+        return result.rows[0]?.acquired === true;
       },
       timeoutMs: MIGRATION_LOCK_TIMEOUT_MS,
       pollIntervalMs: MIGRATION_LOCK_POLL_INTERVAL_MS,
@@ -66,7 +85,7 @@ async function runMigrations() {
       lockResult.waited ? '🔒 Acquired migration lock after waiting' : '🔒 Acquired migration lock',
     );
     console.log('🧪 Running migration preflight guard');
-    await runMigrationGuard(guardClient, {
+    await runMigrationGuard(guardSql, {
       mode: 'pre',
       requireReadOnlyAuditConnection: guardDatabase.source === 'audit',
       auditDatabaseUrl: guardDatabase.source === 'audit' ? guardDatabase.databaseUrl : undefined,
@@ -84,7 +103,7 @@ async function runMigrations() {
     // PostgreSQL cannot safely use a newly-added enum value inside the same
     // transaction that adds it. Drizzle wraps pending migrations in one
     // transaction, so publish this consent surface only after that commit.
-    await migrationClient`
+    await migrationClient.query(`
       INSERT INTO "meeting_capture_disclosures" (
         "id", "surface", "version", "sha256", "document_url", "published_at", "expires_at", "revoked_at", "created_at", "updated_at"
       ) VALUES (
@@ -99,33 +118,35 @@ async function runMigrations() {
         NOW(),
         NOW()
       ) ON CONFLICT ("surface", "version") DO NOTHING
-    `;
+    `);
 
     console.log('✅ Migrations completed successfully');
 
     console.log('🧪 Running migration postflight guard');
     // Verify through the writer connection that just ran Drizzle; audit URLs can lag or point elsewhere.
-    await runMigrationGuard(migrationClient, {
+    await runMigrationGuard(migrationSql, {
       mode: 'post',
       requireReadOnlyAuditConnection: false,
       writeDatabaseUrl: databaseUrl,
     });
 
     // Release the lock
-    await migrationClient`SELECT pg_advisory_unlock(${MIGRATION_LOCK_ID})`;
+    await migrationClient.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]);
     console.log('🔓 Released migration lock');
   } catch (error) {
     console.error('❌ Migration failed:', error);
     // Release lock on error
     try {
-      await migrationClient`SELECT pg_advisory_unlock(${MIGRATION_LOCK_ID})`;
+      await migrationClient?.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]);
     } catch {
       // Best effort: the client may not own the lock or the connection may already be unavailable.
     }
     throw error;
   } finally {
-    await auditGuardClient?.end();
-    await migrationClient.end();
+    auditGuardClient?.release();
+    migrationClient?.release();
+    await auditGuardPool?.end();
+    await migrationPool.end();
   }
 }
 
