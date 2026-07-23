@@ -14,6 +14,7 @@ import { AuthModule } from './identity/auth/auth.module';
 import { WidgetsModule } from './product/widgets/widgets.module';
 import { FoldersModule } from './product/folders/folders.module';
 import { GoogleOAuthModule } from './integrations/google-oauth/google-oauth.module';
+import { GmailOAuthModule } from './integrations/gmail-oauth/gmail-oauth.module';
 import { MicrosoftOAuthModule } from './integrations/microsoft-oauth/microsoft-oauth.module';
 import { InboxModule } from './product/inbox/inbox.module';
 import { OnboardingModule } from './identity/onboarding/onboarding.module';
@@ -58,6 +59,7 @@ import { BrowserCompanionModule } from './product/browser-companion/browser-comp
     AuthModule, // Auth routes must be before GatewayModule (catch-all)
     WidgetsModule, // Widget token generation for Pipes
     GoogleOAuthModule, // Direct Google OAuth for calendar
+    GmailOAuthModule, // WorkOS-gated Gmail verification demo
     MicrosoftOAuthModule, // Direct Microsoft OAuth for Outlook calendar
     FoldersModule, // User folders/collections for organizing data
     InboxModule, // User inbox notifications

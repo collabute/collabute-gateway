@@ -61,6 +61,9 @@ export const ConfigSchema = z
     // scopes to the Calendar grant or reuse its refresh token.
     GOOGLE_GMAIL_WEB_CLIENT_ID: z.string().min(1).optional(),
     GOOGLE_GMAIL_WEB_CLIENT_SECRET: z.string().min(1).optional(),
+    // Comma-separated WorkOS identities that can use the private Gmail demo.
+    // Leave empty outside the tightly-controlled verification demo.
+    GMAIL_DEMO_ALLOWED_WORKOS_EMAILS: z.string().default(''),
 
     // Microsoft OAuth (for Outlook calendar integration)
     MICROSOFT_CLIENT_ID: z.string().min(1).optional(),

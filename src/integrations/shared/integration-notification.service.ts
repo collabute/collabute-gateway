@@ -3,10 +3,11 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { InboxService } from '@/product/inbox/inbox.service';
 import { resolveUserOrganizationId } from '@/identity/organization/resolve-user-organization';
 
-export type IntegrationName = 'google' | 'microsoft' | 'notion';
+export type IntegrationName = 'google' | 'gmail' | 'microsoft' | 'notion';
 
 const INTEGRATION_LABELS: Record<IntegrationName, string> = {
   google: 'Google Calendar',
+  gmail: 'Gmail',
   microsoft: 'Outlook Calendar',
   notion: 'Notion',
 };

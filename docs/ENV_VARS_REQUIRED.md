@@ -65,6 +65,8 @@ These have defaults or are only needed for specific features:
 - `GOOGLE_GMAIL_WEB_CLIENT_ID` / `GOOGLE_GMAIL_WEB_CLIENT_SECRET` - reserved
   for a future, separately-authorized Gmail integration; do not combine it
   with Calendar tokens or scopes
+- `GMAIL_DEMO_ALLOWED_WORKOS_EMAILS` - comma-separated WorkOS email allowlist
+  for the private Gmail verification demo; leave empty for everyone else
 
 #### Microsoft OAuth (optional - only if using Outlook calendar integration)
 - `MICROSOFT_CLIENT_ID` - Microsoft Entra app client ID
