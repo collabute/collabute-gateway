@@ -91,10 +91,15 @@ export class GatewayController {
 
     if (user && organizationId && !hasInternalAuth && !subscriptionEnforcementDisabled) {
       const isExempt = this.isSubscriptionExemptPath(path);
-      if (!isExempt) {
+      const isPremiumPath = this.isPremiumPath(path);
+      const isMeetingUsagePath = this.isMeetingUsagePath(method, path);
+      const isAiUsagePath = this.isAiUsagePath(method, path);
+      const requiresEntitlement = isPremiumPath || isMeetingUsagePath || isAiUsagePath;
+
+      if (!isExempt && requiresEntitlement) {
         entitlement = await this.entitlementService.getEntitlement(organizationId);
 
-        if (this.isPremiumPath(path) && !entitlement.gates.canUsePremiumIntegrations) {
+        if (isPremiumPath && !entitlement.gates.canUsePremiumIntegrations) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN',
             entitlement.gates.reason === 'PAST_DUE'
@@ -103,7 +108,7 @@ export class GatewayController {
           );
         }
 
-        if (this.isMeetingUsagePath(method, path) && !entitlement.gates.canRecord) {
+        if (isMeetingUsagePath && !entitlement.gates.canRecord) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
             entitlement.gates.reason === 'BUSINESSES_PLAN_REQUIRED'
@@ -116,7 +121,7 @@ export class GatewayController {
           );
         }
 
-        if (this.isAiUsagePath(method, path) && !entitlement.gates.canUseAI) {
+        if (isAiUsagePath && !entitlement.gates.canUseAI) {
           this.throwSubscriptionForbidden(
             entitlement.gates.reason ?? 'FREE_QUOTA_EXCEEDED',
             entitlement.gates.reason === 'BUSINESSES_PLAN_REQUIRED'
