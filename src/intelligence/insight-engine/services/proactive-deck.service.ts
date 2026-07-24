@@ -43,7 +43,7 @@ import type {
 const MAX_VISIBLE_CARDS = 4;
 const MAX_PROJECT_TASK_CARDS = 3;
 const SCHEDULER_LOCK_KEY = 'collabute:proactive-deck-scheduler';
-const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v2';
+const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v3';
 
 const SLOT_WINDOWS: Record<ProactiveDeckSlot, { start: number; end: number }> = {
   morning: { start: 7 * 60, end: 9 * 60 + 30 },

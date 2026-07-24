@@ -299,7 +299,7 @@ describe('MorningBriefingService', () => {
         expect.objectContaining({
           id: 'backlog-risk:LINEAR:project_1',
           actionType: 'triage_backlog',
-          title: 'Triage 81 ownerless tasks in Collabute',
+          title: 'Triage 81 ownerless tasks without due dates in Collabute',
           reason: '81 tasks have no assignee or due date; 79 have not moved in 30+ days.',
           cta: expect.objectContaining({ targetType: 'chat' }),
           sources: [

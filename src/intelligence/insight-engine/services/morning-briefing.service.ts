@@ -35,7 +35,7 @@ const DEFAULT_MORNING_WINDOW_START_MINUTE = 7 * 60;
 const DEFAULT_MORNING_WINDOW_END_MINUTE = 9 * 60 + 30;
 const BACKLOG_STALE_AFTER_DAYS = 30;
 const MAX_BACKLOG_RISK_ACTIONS = 2;
-const BRIEFING_SIGNAL_VERSION = 'backlog-risk-v2';
+const BRIEFING_SIGNAL_VERSION = 'backlog-risk-v3';
 
 const BRIEFING_ACTION_SCHEMA = z.object({
   id: z.string(),
@@ -979,7 +979,11 @@ export class MorningBriefingService {
         const isSevere = staleCount >= 10 || unattendedCount >= 20;
         return {
           id: `backlog-risk:${risk.provider_type}:${risk.project_id}`,
-          title: `Triage ${unattendedCount} ownerless tasks in ${projectName}`.slice(0, 120),
+          title:
+            `Triage ${unattendedCount} ownerless tasks without due dates in ${projectName}`.slice(
+              0,
+              120,
+            ),
           reason:
             staleCount > 0
               ? `${unattendedCount} tasks have no assignee or due date; ${staleCount} have not moved in ${BACKLOG_STALE_AFTER_DAYS}+ days.`
