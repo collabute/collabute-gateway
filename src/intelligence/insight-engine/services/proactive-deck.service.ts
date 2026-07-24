@@ -43,7 +43,7 @@ import type {
 const MAX_VISIBLE_CARDS = 4;
 const MAX_PROJECT_TASK_CARDS = 3;
 const SCHEDULER_LOCK_KEY = 'collabute:proactive-deck-scheduler';
-const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v1';
+const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v2';
 
 const SLOT_WINDOWS: Record<ProactiveDeckSlot, { start: number; end: number }> = {
   morning: { start: 7 * 60, end: 9 * 60 + 30 },
@@ -505,6 +505,28 @@ export class ProactiveDeckService {
     profile: BriefingProfile;
   }): Promise<ProactiveCardCandidate[]> {
     const projectRows = await this.drizzle.db.execute<ProjectTaskAggregateRow>(sql`
+      WITH open_tasks AS (
+        SELECT DISTINCT ON (provider_type, project_id, external_key)
+          id,
+          external_key,
+          project_id,
+          project_name,
+          provider_type,
+          due_date,
+          priority,
+          assignee_external_id,
+          provider_metadata,
+          coalesce(external_updated_at, external_created_at, created_at) AS activity_at
+        FROM external_tasks
+        WHERE organization_id = ${input.organizationId}
+          AND project_id IS NOT NULL
+          AND status NOT IN ('DONE', 'CANCELLED')
+        ORDER BY
+          provider_type,
+          project_id,
+          external_key,
+          coalesce(external_updated_at, external_created_at, created_at) DESC
+      )
       SELECT
         project_id,
         max(project_name) AS project_name,
@@ -520,25 +542,22 @@ export class ProactiveDeckService {
         count(*) FILTER (
           WHERE assignee_external_id IS NULL
             AND due_date IS NULL
-            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+            AND activity_at < now() - interval '30 days'
         )::int AS stale_unattended_count,
         count(*) FILTER (
           WHERE lower(coalesce(provider_metadata->>'stateName', '')) LIKE '%block%'
         )::int AS blocked_state_count
-      FROM external_tasks
-      WHERE organization_id = ${input.organizationId}
-        AND project_id IS NOT NULL
-        AND status NOT IN ('DONE', 'CANCELLED')
+      FROM open_tasks
       GROUP BY project_id
       ORDER BY
         count(*) FILTER (
           WHERE assignee_external_id IS NULL
             AND due_date IS NULL
-            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+            AND activity_at < now() - interval '30 days'
         ) DESC,
         count(*) FILTER (WHERE due_date IS NOT NULL AND due_date < now()) DESC,
         count(*) FILTER (WHERE priority IN ('HIGH', 'URGENT')) DESC,
-        max(external_updated_at) DESC NULLS LAST
+        max(activity_at) DESC NULLS LAST
     `);
 
     if (projectRows.rows.length === 0) return [];
@@ -655,7 +674,7 @@ export class ProactiveDeckService {
           clickTarget: {
             targetType: 'task',
             targetId: projectId,
-            prompt: `Show me open tasks and blockers for ${projectName}.`,
+            prompt: `Show me open tasks and blockers for ${projectName} in ${row.provider_type} project ID ${projectId}.`,
           },
           richContent: {
             projectTask: {
