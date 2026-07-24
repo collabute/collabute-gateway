@@ -55,4 +55,24 @@ describe('LinearOAuthService web return', () => {
       'https://api.example.com/auth/oauth/complete?provider=linear&status=error&error=access_denied',
     );
   });
+
+  it('returns a safe workspace-conflict result to the desktop app', () => {
+    const service = createService();
+    const installUrl = new URL(
+      service.getUserInstallUrl('org-1', 'user-1', { returnTo: 'desktop' }),
+    );
+    const state = installUrl.searchParams.get('state');
+
+    expect(state).toBeTruthy();
+    expect(
+      service.resolveCallbackRedirect(
+        'linear',
+        'error',
+        'workspace_already_connected',
+        state!,
+      ),
+    ).toBe(
+      'collabute://open?provider=linear&status=error&error=workspace_already_connected&integration=linear',
+    );
+  });
 });

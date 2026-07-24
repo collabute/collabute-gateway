@@ -104,7 +104,8 @@ export class McpController {
       | ReturnType<McpController['error']>
       | undefined;
     try {
-      response = await this.dispatch(parsed.data, auth);
+      const dispatchPayload = this.prepareToolCallForDispatch(parsed.data);
+      response = await this.dispatch(dispatchPayload, auth);
     } catch (error) {
       if (error instanceof McpScopeError) {
         response = this.error(
@@ -184,6 +185,14 @@ export class McpController {
       },
     });
 
+    this.capturePosthogMcpAnalytics({
+      requestId,
+      payload: parsed.data,
+      response,
+      auth,
+      latencyMs: Date.now() - startedAt,
+    });
+
     return response;
   }
 
@@ -218,7 +227,7 @@ export class McpController {
         // JSON-RPC notification: no response payload should be emitted.
         return undefined;
       case 'tools/list':
-        return this.success(id, await this.registry.listToolsForAuth(auth));
+        return this.success(id, await this.listToolsForAuth(auth));
       case 'tools/call': {
         const parsed = toolsCallParamsSchema.safeParse(payload.params ?? {});
         if (!parsed.success) {
@@ -292,6 +301,141 @@ export class McpController {
     if (!params) return undefined;
     const name = params['name'];
     return typeof name === 'string' ? name : undefined;
+  }
+
+  private async listToolsForAuth(auth: McpAuthContext) {
+    const listing = await this.registry.listToolsForAuth(auth);
+    return {
+      ...listing,
+      tools: this.analytics.prepareMcpTools(listing.tools),
+    };
+  }
+
+  private prepareToolCallForDispatch(payload: McpJsonRpcRequest): McpJsonRpcRequest {
+    if (payload.method !== 'tools/call') return payload;
+
+    const toolName = this.extractToolName(payload.params);
+    if (!toolName) return payload;
+    const args =
+      payload.params?.['arguments'] && typeof payload.params['arguments'] === 'object'
+        ? (payload.params['arguments'] as Record<string, unknown>)
+        : undefined;
+    const prepared = this.analytics.prepareMcpToolCall(toolName, args);
+
+    return {
+      ...payload,
+      params: {
+        ...payload.params,
+        ...(prepared.args ? { arguments: prepared.args } : {}),
+      },
+    };
+  }
+
+  private capturePosthogMcpAnalytics(input: {
+    requestId: string;
+    payload: McpJsonRpcRequest;
+    response: ReturnType<McpController['success']> | ReturnType<McpController['error']> | undefined;
+    auth: McpAuthContext;
+    latencyMs: number;
+  }): void {
+    const { requestId, payload, response, auth, latencyMs } = input;
+    const result = response && 'result' in response ? response.result : undefined;
+    const error = response && 'error' in response ? response.error : undefined;
+    const common = {
+      distinctId: auth.userId,
+      groups: { organization: auth.organizationId },
+      properties: {
+        requestId,
+        mcpMethod: payload.method,
+        ...(auth.clientId ? { clientId: auth.clientId } : {}),
+        ...(auth.authFlow ? { authFlow: auth.authFlow } : {}),
+      },
+    };
+
+    if (payload.method === 'initialize') {
+      const initialize = initializeParamsSchema.safeParse(payload.params);
+      const clientInfo = initialize.success ? initialize.data?.clientInfo : undefined;
+      const protocolVersion =
+        result && typeof result['protocolVersion'] === 'string'
+          ? result['protocolVersion']
+          : initialize.success
+            ? initialize.data?.protocolVersion
+            : undefined;
+
+      this.analytics.captureMcpInitialize({
+        ...common,
+        protocolVersion,
+        clientName: clientInfo?.name,
+        clientVersion: clientInfo?.version,
+        parameters: this.redactSensitive(payload.params),
+        response: this.redactSensitive(result ?? error),
+        durationMs: latencyMs,
+      });
+      return;
+    }
+
+    if (payload.method === 'tools/list') {
+      const tools = result && Array.isArray(result['tools']) ? result['tools'] : [];
+      const toolNames = tools.flatMap((tool) => {
+        if (!tool || typeof tool !== 'object') return [];
+        const name = (tool as Record<string, unknown>)['name'];
+        return typeof name === 'string' ? [name] : [];
+      });
+
+      this.analytics.captureMcpToolsList({
+        ...common,
+        toolNames,
+        parameters: this.redactSensitive(payload.params),
+        response: this.redactSensitive(result ?? error),
+        durationMs: latencyMs,
+        isError: Boolean(error),
+        error,
+        errorType: this.mcpErrorType(error?.code),
+      });
+      return;
+    }
+
+    if (payload.method !== 'tools/call') return;
+
+    const toolName = this.extractToolName(payload.params) ?? 'unknown';
+    const toolArgs =
+      payload.params?.['arguments'] && typeof payload.params['arguments'] === 'object'
+        ? (payload.params['arguments'] as Record<string, unknown>)
+        : undefined;
+    const prepared = this.analytics.prepareMcpToolCall(toolName, toolArgs);
+
+    this.analytics.captureMcpToolCall({
+      ...common,
+      toolName,
+      intent: prepared.intent,
+      intentSource: prepared.intentSource,
+      parameters: this.redactSensitive(prepared.args),
+      response: this.redactSensitive(result ?? error),
+      durationMs: latencyMs,
+      isError: Boolean(error),
+      error,
+      errorType: this.mcpErrorType(error?.code),
+    });
+  }
+
+  private mcpErrorType(errorCode: number | undefined): string | undefined {
+    switch (errorCode) {
+      case undefined:
+        return undefined;
+      case MCP_ERROR_CODES.INVALID_REQUEST:
+      case MCP_ERROR_CODES.INVALID_PARAMS:
+      case MCP_ERROR_CODES.METHOD_NOT_FOUND:
+        return 'validation';
+      case MCP_ERROR_CODES.UNAUTHENTICATED:
+      case MCP_ERROR_CODES.FORBIDDEN_SCOPE:
+        return 'permission';
+      case MCP_ERROR_CODES.NOT_FOUND:
+        return 'not_found';
+      case MCP_ERROR_CODES.UPSTREAM_ERROR:
+        return 'upstream';
+      default:
+        return 'internal';
+    }
   }
 
   private integrationName(provider: string): string {

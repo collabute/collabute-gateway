@@ -1,18 +1,21 @@
 import {
   BadGatewayException,
+  BadRequestException,
   ForbiddenException,
   HttpException,
   Injectable,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   browserCompanionInstallations,
   browserCompanionPairings,
+  meetingCaptureConsentReceipts,
+  meetingCaptureDisclosures,
   members,
 } from '@/database/schema';
 import { Permission, type RoleValue } from '@/identity/permissions/permissions.constants';
@@ -26,10 +29,24 @@ import {
 } from '@/edge/proxy/internal-context';
 import type {
   BrowserCompanionCaptureInput,
+  BrowserCompanionSpeakerObservationsInput,
   ExchangeBrowserCompanionPairingInput,
 } from './browser-companion.types';
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+const SPEAKER_OBSERVATIONS_MINIMUM_EXTENSION = [0, 3, 0] as const;
+
+function supportsSpeakerObservations(extensionVersion: string | null): boolean {
+  const match = extensionVersion?.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/u);
+  if (!match) return false;
+  const installed = match.slice(1, 4).map(Number);
+  for (let index = 0; index < SPEAKER_OBSERVATIONS_MINIMUM_EXTENSION.length; index += 1) {
+    const installedPart = installed[index] ?? 0;
+    const minimumPart = SPEAKER_OBSERVATIONS_MINIMUM_EXTENSION[index] ?? 0;
+    if (installedPart !== minimumPart) return installedPart > minimumPart;
+  }
+  return true;
+}
 
 type BrowserInstallation = typeof browserCompanionInstallations.$inferSelect;
 
@@ -64,14 +81,80 @@ export class BrowserCompanionService {
         desc(browserCompanionInstallations.createdAt),
       )
       .limit(1);
+    const connected = Boolean(installation?.credentialSha256 && installation?.pairedAt);
+    const speakerObservationsSupported =
+      connected && supportsSpeakerObservations(installation?.extensionVersion ?? null);
+    const speakerAttributionEnabled =
+      speakerObservationsSupported && installation
+        ? await this.hasCurrentSpeakerAttributionConsent(installation, new Date())
+        : false;
     return {
-      connected: Boolean(installation?.credentialSha256 && installation?.pairedAt),
+      connected,
       installationId: installation?.credentialSha256 ? installation.id : null,
       extensionVersion: installation?.credentialSha256 ? installation.extensionVersion : null,
-      lastSeenAt: installation?.credentialSha256 ? installation.lastSeenAt?.toISOString() ?? null : null,
+      lastSeenAt: installation?.credentialSha256
+        ? (installation.lastSeenAt?.toISOString() ?? null)
+        : null,
+      speakerAttributionEnabled,
+      requiresReconnect: connected && speakerObservationsSupported && !speakerAttributionEnabled,
+      requiresExtensionUpdate: connected && !speakerObservationsSupported,
       installUrl: marketplace?.installUrl ?? null,
       extensionId: marketplace?.extensionId ?? null,
     };
+  }
+
+  private async hasCurrentSpeakerAttributionConsent(
+    installation: BrowserInstallation,
+    now: Date,
+  ): Promise<boolean> {
+    const [disclosure] = await this.drizzle.db
+      .select({
+        id: meetingCaptureDisclosures.id,
+        version: meetingCaptureDisclosures.version,
+        sha256: meetingCaptureDisclosures.sha256,
+      })
+      .from(meetingCaptureDisclosures)
+      .where(
+        and(
+          eq(meetingCaptureDisclosures.surface, 'BROWSER_EXTENSION'),
+          lte(meetingCaptureDisclosures.publishedAt, now),
+          isNull(meetingCaptureDisclosures.revokedAt),
+          or(
+            isNull(meetingCaptureDisclosures.expiresAt),
+            gt(meetingCaptureDisclosures.expiresAt, now),
+          ),
+        ),
+      )
+      .orderBy(desc(meetingCaptureDisclosures.publishedAt))
+      .limit(1);
+    if (!disclosure) return false;
+
+    const [receipt] = await this.drizzle.db
+      .select({
+        disclosureVersion: meetingCaptureConsentReceipts.disclosureVersion,
+        disclosureSha256: meetingCaptureConsentReceipts.disclosureSha256,
+        acceptedAt: meetingCaptureConsentReceipts.acceptedAt,
+      })
+      .from(meetingCaptureConsentReceipts)
+      .where(
+        and(
+          eq(meetingCaptureConsentReceipts.organizationId, installation.organizationId),
+          eq(meetingCaptureConsentReceipts.userId, installation.userId),
+          eq(meetingCaptureConsentReceipts.surface, 'BROWSER_EXTENSION'),
+          eq(meetingCaptureConsentReceipts.acceptedClientSessionId, installation.id),
+          eq(meetingCaptureConsentReceipts.disclosureId, disclosure.id),
+          eq(meetingCaptureConsentReceipts.action, 'GRANTED'),
+          isNull(meetingCaptureConsentReceipts.revokedAt),
+          gt(meetingCaptureConsentReceipts.expiresAt, now),
+        ),
+      )
+      .orderBy(desc(meetingCaptureConsentReceipts.acceptedAt))
+      .limit(1);
+    return Boolean(
+      receipt?.acceptedAt &&
+      receipt.disclosureVersion === disclosure.version &&
+      receipt.disclosureSha256 === disclosure.sha256,
+    );
   }
 
   async createPairing(user: RequestUser) {
@@ -194,7 +277,8 @@ export class BrowserCompanionService {
           ),
         )
         .returning({ id: browserCompanionPairings.id });
-      if (!consumed) throw new UnauthorizedException('This browser companion code was already used.');
+      if (!consumed)
+        throw new UnauthorizedException('This browser companion code was already used.');
       const [installation] = await tx
         .update(browserCompanionInstallations)
         .set({
@@ -212,7 +296,8 @@ export class BrowserCompanionService {
           ),
         )
         .returning();
-      if (!installation) throw new UnauthorizedException('This browser companion is no longer available.');
+      if (!installation)
+        throw new UnauthorizedException('This browser companion is no longer available.');
       return installation;
     });
     return { credential, installationId: result.id };
@@ -232,6 +317,34 @@ export class BrowserCompanionService {
       // A page refresh or content-script retry must stay within the same
       // durable command. The meeting URL itself never enters this key.
       idempotencyKey: `browser:${installation.id}:${input.eventId}`,
+    });
+  }
+
+  async speakerObservations(credential: string, input: BrowserCompanionSpeakerObservationsInput) {
+    const now = Date.now();
+    const oldest = now - 8 * 60 * 60 * 1000;
+    const newest = now + 30_000;
+    if (input.events.some((event) => event.observedAt < oldest || event.observedAt > newest)) {
+      throw new BadRequestException('Speaker observations are outside the accepted time window.');
+    }
+
+    const installation = await this.requireInstallation(credential);
+    if (!supportsSpeakerObservations(installation.extensionVersion)) {
+      throw new ForbiddenException({
+        code: 'BROWSER_SPEAKER_EXTENSION_UPDATE_REQUIRED',
+        message: 'Update Browser Companion before enabling participant speaker labels.',
+      });
+    }
+    const user = await this.resolveCurrentActor(installation);
+    this.requireCapturePermission(user);
+    const liveInstallation = await this.touchLiveInstallation(installation, credential);
+    return this.forwardToMeeting({
+      installation: liveInstallation,
+      method: 'POST',
+      path: '/meeting-capture/browser/speaker-observations',
+      user,
+      body: input,
+      idempotencyKey: `browser-speakers:${installation.id}:${input.batchId}`,
     });
   }
 
@@ -307,7 +420,8 @@ export class BrowserCompanionService {
         ),
       )
       .limit(1);
-    if (!membership) throw new UnauthorizedException('Browser companion membership is no longer active.');
+    if (!membership)
+      throw new UnauthorizedException('Browser companion membership is no longer active.');
     const role = membership.role as RoleValue;
     return {
       id: installation.userId,
@@ -348,9 +462,12 @@ export class BrowserCompanionService {
   private async forwardToMeeting(input: {
     installation: BrowserInstallation;
     method: 'POST';
-    path: '/meeting-capture/consent/accept' | '/meeting-capture/browser';
+    path:
+      | '/meeting-capture/consent/accept'
+      | '/meeting-capture/browser'
+      | '/meeting-capture/browser/speaker-observations';
     user: RequestUser;
-    body: Record<string, never> | { meetingUrl: string };
+    body: Record<string, never> | { meetingUrl: string } | BrowserCompanionSpeakerObservationsInput;
     idempotencyKey: string;
   }): Promise<unknown> {
     const serviceKey = this.config.get('INTERNAL_SERVICE_KEY');
@@ -410,7 +527,9 @@ export class BrowserCompanionService {
     } catch {
       throw new BadGatewayException('Browser meeting capture could not reach the meeting service.');
     }
-    const data = await response.json().catch(() => ({ message: 'Meeting service returned an invalid response.' }));
+    const data = await response
+      .json()
+      .catch(() => ({ message: 'Meeting service returned an invalid response.' }));
     if (!response.ok) {
       // The meeting service emits deliberately bounded public CaptureApi errors.
       throw new HttpException(data, response.status);

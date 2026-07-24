@@ -17,7 +17,6 @@ import { WebhookRegistrationService } from '@/core/common/services/webhook-regis
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
-import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 import type {
   AgentInstallationStatus,
   LinearOAuthTokenResponse,
@@ -27,7 +26,9 @@ import type {
   LinearViewerResponse,
   LinearWorkspaceStatus,
   OAuthState,
+  LinearOAuthReturnTarget,
 } from './linear.types';
+import { LinearWorkspaceAlreadyConnectedException } from './linear-oauth.errors';
 
 const LINEAR_OAUTH_URL = 'https://linear.app/oauth/authorize';
 const LINEAR_TOKEN_URL = 'https://api.linear.app/oauth/token';
@@ -72,7 +73,7 @@ export class LinearOAuthService {
   getUserInstallUrl(
     organizationId: string,
     userId: string,
-    options: { returnTo?: OAuthReturnTarget } = {},
+    options: { returnTo?: LinearOAuthReturnTarget } = {},
   ): string {
     const scopes = ['read', 'write'].join(',');
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
@@ -122,7 +123,7 @@ export class LinearOAuthService {
     type: 'user' | 'agent';
     organizationId: string;
     success: boolean;
-    returnTo?: OAuthReturnTarget;
+    returnTo?: LinearOAuthReturnTarget;
   }> {
     const state = this.parseOAuthState(stateParam);
     const redirectUri = `${this.appUrl}/api/linear/oauth/callback`;
@@ -167,6 +168,12 @@ export class LinearOAuthService {
       return `${this.frontendUrl}/app/integrations?${params.toString()}`;
     }
 
+    if (returnTo === 'desktop') {
+      if (error) params.set('error', safeOAuthErrorCode(error));
+      params.set('integration', 'linear');
+      return `collabute://open?${params.toString()}`;
+    }
+
     return `${this.appUrl}/auth/oauth/complete?${params.toString()}`;
   }
 
@@ -207,9 +214,7 @@ export class LinearOAuthService {
           .limit(1);
 
         if (existingWorkspace && existingWorkspace.organizationId !== state.organizationId) {
-          throw new BadRequestException(
-            'Linear organization already connected to another organization',
-          );
+          throw new LinearWorkspaceAlreadyConnectedException();
         }
 
         if (existingWorkspace) {
@@ -668,7 +673,7 @@ export class LinearOAuthService {
     type: 'user' | 'agent',
     organizationId: string,
     userId: string,
-    returnTo?: OAuthReturnTarget,
+    returnTo?: LinearOAuthReturnTarget,
   ): OAuthState {
     const nonce = randomBytes(16).toString('hex');
     const payload = `${type}:${organizationId}:${userId}:${nonce}:${returnTo ?? ''}`;
@@ -721,7 +726,14 @@ export class LinearOAuthService {
         userId: userId || '',
         nonce,
         signature,
-        returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
+        returnTo:
+          returnTo === 'mobile'
+            ? 'mobile'
+            : returnTo === 'web'
+              ? 'web'
+              : returnTo === 'desktop'
+                ? 'desktop'
+                : undefined,
       };
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
@@ -729,7 +741,7 @@ export class LinearOAuthService {
     }
   }
 
-  private tryParseReturnTo(stateParam: string): OAuthReturnTarget | undefined {
+  private tryParseReturnTo(stateParam: string): LinearOAuthReturnTarget | undefined {
     try {
       return this.parseOAuthState(stateParam).returnTo;
     } catch {
@@ -737,7 +749,7 @@ export class LinearOAuthService {
     }
   }
 
-  private peekReturnTo(stateParam: string): OAuthReturnTarget | undefined {
+  private peekReturnTo(stateParam: string): LinearOAuthReturnTarget | undefined {
     return this.tryParseReturnTo(stateParam);
   }
 
