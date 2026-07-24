@@ -372,6 +372,8 @@ describe('meeting capture schema contracts', () => {
       expect.arrayContaining([
         'provider_segment_id',
         'provider_participant_id',
+        'provider_start_at',
+        'provider_end_at',
         'speaker_display_name',
         'sequence_number',
         'words',

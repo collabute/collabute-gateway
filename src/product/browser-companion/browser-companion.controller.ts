@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -10,12 +11,14 @@ import {
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { Public } from '@/core/common/decorators/public.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { BrowserCompanionService } from './browser-companion.service';
 import {
   browserCompanionCaptureSchema,
+  browserCompanionSpeakerObservationsSchema,
   exchangeBrowserCompanionPairingSchema,
   parseBrowserCompanionCredential,
 } from './browser-companion.types';
@@ -53,6 +56,25 @@ export class BrowserCompanionController {
       throw new UnauthorizedException('Browser companion capture request is invalid.');
     }
     return this.companion.capture(credential, parsed.data);
+  }
+
+  @Post('speaker-observations')
+  @Public()
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle({ short: { limit: 30, ttl: 60_000 } })
+  speakerObservations(
+    @Headers('authorization') authorization: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const credential = parseBrowserCompanionCredential(authorization);
+    if (!credential) {
+      throw new UnauthorizedException('Browser companion authentication is invalid.');
+    }
+    const parsed = browserCompanionSpeakerObservationsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('Browser companion speaker observations are invalid.');
+    }
+    return this.companion.speakerObservations(credential, parsed.data);
   }
 
   @Delete('installations/:installationId')

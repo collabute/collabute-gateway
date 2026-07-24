@@ -6,6 +6,7 @@ import { RoutingModule } from '@/edge/routing/routing.module';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { WebhookRegistrationService } from '@/core/common/services/webhook-registration.service';
 import { InngestModule } from '@/jobs/inngest/inngest.module';
+import { BillingModule } from '@/commerce/billing/billing.module';
 import { LinearController } from './linear.controller';
 import { InternalLinearController } from './internal-linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
@@ -24,7 +25,14 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
  * Replaces the previous LinearAgentModule and moves OAuth logic from task-service.
  */
 @Module({
-  imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule, InngestModule],
+  imports: [
+    ConfigModule,
+    DatabaseModule,
+    SessionModule,
+    RoutingModule,
+    InngestModule,
+    BillingModule,
+  ],
   controllers: [LinearController, InternalLinearController],
   providers: [
     TokenEncryptionService,

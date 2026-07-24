@@ -1,4 +1,8 @@
-import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { BrowserCompanionService } from './browser-companion.service';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
@@ -9,7 +13,7 @@ const installation = {
   userId: 'user-1',
   membershipId: 'member-1',
   credentialSha256: 'a'.repeat(64),
-  extensionVersion: '0.1.0',
+  extensionVersion: '0.3.0',
   pairedAt: new Date(),
   lastSeenAt: new Date(),
   revokedAt: null,
@@ -85,7 +89,9 @@ describe('BrowserCompanionService', () => {
     }));
     const service = new BrowserCompanionService(
       { db: { select, update } } as never,
-      { get: jest.fn((key: string) => (key === 'INTERNAL_SERVICE_KEY' ? 'service-key' : undefined)) } as never,
+      {
+        get: jest.fn((key: string) => (key === 'INTERNAL_SERVICE_KEY' ? 'service-key' : undefined)),
+      } as never,
       { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
     );
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ accepted: true }) });
@@ -99,6 +105,81 @@ describe('BrowserCompanionService', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(returning).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards bounded speaker observations with stable batch idempotency', async () => {
+    const select = selectResults([installation], [member]);
+    const update = jest.fn(() => ({
+      set: jest.fn(() => ({
+        where: jest.fn(() => ({ returning: jest.fn(async () => [installation]) })),
+      })),
+    }));
+    const service = new BrowserCompanionService(
+      { db: { select, update } } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'INTERNAL_SERVICE_KEY') return 'service-key';
+          if (key === 'MEETING_SERVICE_URL') return 'https://meeting.internal';
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ accepted: 1, replayed: 0 }) });
+
+    await service.speakerObservations(`cbc_${'a'.repeat(43)}`, {
+      meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      captureId: 'capture-1',
+      batchId: '5533f4a5-1a8f-4f4a-a4f1-b643ec701269',
+      events: [
+        {
+          eventId: '58f381b4-f0f3-4e14-aa1b-d00a7e2bba89',
+          sequence: 1,
+          type: 'ACTIVE_SPEAKER_CHANGED',
+          observedAt: Date.now(),
+          displayName: 'Alice',
+        },
+      ],
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      new URL('/meeting-capture/browser/speaker-observations', 'https://meeting.internal'),
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'idempotency-key': `browser-speakers:${installation.id}:5533f4a5-1a8f-4f4a-a4f1-b643ec701269`,
+        }),
+      }),
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+      meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      captureId: 'capture-1',
+    });
+  });
+
+  it('rejects speaker observations from a pre-attribution extension without disabling capture', async () => {
+    const select = selectResults([{ ...installation, extensionVersion: '0.2.9' }]);
+    const service = new BrowserCompanionService(
+      { db: { select } } as never,
+      { get: jest.fn() } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+
+    await expect(
+      service.speakerObservations(`cbc_${'a'.repeat(43)}`, {
+        meetingUrl: 'https://meet.google.com/abc-defg-hij',
+        batchId: '5533f4a5-1a8f-4f4a-a4f1-b643ec701269',
+        events: [
+          {
+            eventId: '58f381b4-f0f3-4e14-aa1b-d00a7e2bba89',
+            sequence: 1,
+            type: 'MEETING_ENDED',
+            observedAt: Date.now(),
+          },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('requires a trusted dashboard session before a replacement pairing can be created', async () => {
@@ -161,6 +242,110 @@ describe('BrowserCompanionService', () => {
     await expect(service.getStatus(requestUser() as never)).resolves.toMatchObject({
       installUrl: null,
       extensionId: null,
+    });
+  });
+
+  it('requires an existing companion to reconnect when its speaker-label disclosure is not current', async () => {
+    const disclosure = {
+      id: 'browser-speaker-disclosure',
+      version: 'privacy-2026-07-browser-speakers',
+      sha256: 'b'.repeat(64),
+    };
+    const select = selectResults([installation], [disclosure], []);
+    const service = new BrowserCompanionService(
+      { db: { select } } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'BROWSER_COMPANION_INSTALL_URL') {
+            return 'https://chromewebstore.google.com/detail/collabute-browser-companion/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+          }
+          if (key === 'BROWSER_COMPANION_EXTENSION_ID') return 'a'.repeat(32);
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+
+    await expect(service.getStatus(requestUser() as never)).resolves.toMatchObject({
+      connected: true,
+      speakerAttributionEnabled: false,
+      requiresReconnect: true,
+    });
+  });
+
+  it('requires an extension update even when an old companion accepted the current disclosure', async () => {
+    const disclosure = {
+      id: 'browser-speaker-disclosure',
+      version: 'privacy-2026-07-browser-speakers',
+      sha256: 'b'.repeat(64),
+    };
+    const receipt = {
+      disclosureVersion: disclosure.version,
+      disclosureSha256: disclosure.sha256,
+      acceptedAt: new Date(),
+    };
+    const select = selectResults(
+      [{ ...installation, extensionVersion: '0.1.0' }],
+      [disclosure],
+      [receipt],
+    );
+    const service = new BrowserCompanionService(
+      { db: { select } } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'BROWSER_COMPANION_INSTALL_URL') {
+            return 'https://chromewebstore.google.com/detail/collabute-browser-companion/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+          }
+          if (key === 'BROWSER_COMPANION_EXTENSION_ID') return 'a'.repeat(32);
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+
+    await expect(service.getStatus(requestUser() as never)).resolves.toMatchObject({
+      connected: true,
+      speakerAttributionEnabled: false,
+      requiresReconnect: false,
+      requiresExtensionUpdate: true,
+    });
+  });
+
+  it('reports speaker attribution ready for a capable extension with an exact receipt', async () => {
+    const disclosure = {
+      id: 'browser-speaker-disclosure',
+      version: 'privacy-2026-07-browser-speakers',
+      sha256: 'b'.repeat(64),
+    };
+    const receipt = {
+      disclosureVersion: disclosure.version,
+      disclosureSha256: disclosure.sha256,
+      acceptedAt: new Date(),
+    };
+    const select = selectResults(
+      [{ ...installation, extensionVersion: '0.3.0' }],
+      [disclosure],
+      [receipt],
+    );
+    const service = new BrowserCompanionService(
+      { db: { select } } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'BROWSER_COMPANION_INSTALL_URL') {
+            return 'https://chromewebstore.google.com/detail/collabute-browser-companion/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+          }
+          if (key === 'BROWSER_COMPANION_EXTENSION_ID') return 'a'.repeat(32);
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+
+    await expect(service.getStatus(requestUser() as never)).resolves.toMatchObject({
+      connected: true,
+      speakerAttributionEnabled: true,
+      requiresReconnect: false,
+      requiresExtensionUpdate: false,
     });
   });
 

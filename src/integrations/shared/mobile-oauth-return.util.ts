@@ -8,6 +8,7 @@ const SAFE_ERROR_CODES = new Set([
   'missing_params',
   'oauth_exchange_failed',
   'oauth_failed',
+  'workspace_already_connected',
 ]);
 
 /**

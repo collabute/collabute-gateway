@@ -19,10 +19,12 @@ import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import { ConfigService } from '@/core/config/config.service';
+import { EntitlementService } from '@/commerce/billing/entitlement.service';
 import { LinearOAuthService } from './linear-oauth.service';
 import { LinearAgentService } from './linear-agent.service';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { LinearOAuthCallbackInput } from './linear.types';
+import { getLinearOAuthErrorCode } from './linear-oauth.errors';
 import type { RequestUser } from '@/identity/session/types';
 
 interface RawBodyRequest extends Request {
@@ -50,6 +52,7 @@ export class LinearController {
     private readonly agentService: LinearAgentService,
     private readonly permissionsService: PermissionsService,
     private readonly configService: ConfigService,
+    private readonly entitlementService: EntitlementService,
   ) {}
 
   // ============================================================================
@@ -62,7 +65,10 @@ export class LinearController {
    */
   @Get('oauth/install')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
-  initiateUserOAuth(@CurrentUser() user: RequestUser, @Res() res: Response): void {
+  async initiateUserOAuth(
+    @CurrentUser() user: RequestUser,
+    @Res() res: Response,
+  ): Promise<void> {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear integration is not configured');
     }
@@ -72,6 +78,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
+    await this.assertPremiumIntegrationAccess(organizationId);
     const url = this.oauthService.getUserInstallUrl(organizationId, user.id);
     res.redirect(url);
   }
@@ -82,10 +89,10 @@ export class LinearController {
    */
   @Get('oauth/url')
   @RequirePermissions(Permission.INTEGRATION_CONNECT)
-  getUserOAuthUrl(
+  async getUserOAuthUrl(
     @CurrentUser() user: RequestUser,
     @Query('returnTo') returnTo?: string,
-  ): { url: string } {
+  ): Promise<{ url: string }> {
     if (!this.oauthService.isConfigured()) {
       throw new BadRequestException('Linear integration is not configured');
     }
@@ -95,10 +102,32 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
+    await this.assertPremiumIntegrationAccess(organizationId);
     const url = this.oauthService.getUserInstallUrl(organizationId, user.id, {
-      returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
+      returnTo:
+        returnTo === 'mobile'
+          ? 'mobile'
+          : returnTo === 'web'
+            ? 'web'
+            : returnTo === 'desktop'
+              ? 'desktop'
+              : undefined,
     });
     return { url };
+  }
+
+  private async assertPremiumIntegrationAccess(organizationId: string): Promise<void> {
+    const entitlement = await this.entitlementService.getEntitlement(organizationId);
+    if (entitlement.gates.canUsePremiumIntegrations) return;
+
+    const code = entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN';
+    throw new ForbiddenException({
+      code,
+      message:
+        code === 'PAST_DUE'
+          ? 'Your workspace billing is past due. Update payment to keep using premium integrations.'
+          : 'This feature requires a paid plan. Upgrade to Teams to continue.',
+    });
   }
 
   // ============================================================================
@@ -184,9 +213,13 @@ export class LinearController {
         this.oauthService.resolveCallbackRedirect(provider, 'success', undefined, query.state),
       );
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       res.redirect(
-        this.oauthService.resolveCallbackRedirect('linear', 'error', errorMessage, query.state),
+        this.oauthService.resolveCallbackRedirect(
+          'linear',
+          'error',
+          getLinearOAuthErrorCode(err),
+          query.state,
+        ),
       );
     }
   }

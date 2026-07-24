@@ -1,7 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
 import { createId } from '@paralleldrive/cuid2';
-import { PostHog } from 'posthog-node';
+import {
+  PostHogMCP,
+  type InitializeCaptureData,
+  type PreparedToolCall,
+  type ToolCallCaptureData,
+  type ToolsListCaptureData,
+} from '@posthog/mcp';
 
 type CaptureInput = {
   event: string;
@@ -14,7 +20,7 @@ type CaptureInput = {
 @Injectable()
 export class PosthogAnalyticsService implements OnModuleDestroy {
   private readonly logger = new Logger(PosthogAnalyticsService.name);
-  private readonly client: PostHog | null;
+  private readonly client: PostHogMCP | null;
 
   constructor(private readonly configService: ConfigService) {
     const apiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as string | undefined;
@@ -27,7 +33,10 @@ export class PosthogAnalyticsService implements OnModuleDestroy {
       return;
     }
 
-    this.client = new PostHog(apiKey, { host });
+    this.client = new PostHogMCP(apiKey, {
+      host,
+      enableExceptionAutocapture: true,
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -94,6 +103,32 @@ export class PosthogAnalyticsService implements OnModuleDestroy {
           }
         : mergedProperties,
     });
+  }
+
+  captureMcpInitialize(input: InitializeCaptureData): void {
+    this.client?.captureInitialize(input);
+  }
+
+  captureMcpToolsList(input: ToolsListCaptureData): void {
+    this.client?.captureToolsList(input);
+  }
+
+  captureMcpToolCall(input: ToolCallCaptureData): void {
+    this.client?.captureToolCall(input);
+  }
+
+  prepareMcpTools<T extends { name: string; inputSchema: Record<string, unknown> }>(
+    tools: T[],
+  ): T[] {
+    if (!this.client) return tools;
+    return this.client.prepareToolList(tools as never) as T[];
+  }
+
+  prepareMcpToolCall(name: string, args: Record<string, unknown> | undefined): PreparedToolCall {
+    if (!this.client) {
+      return { args, isMissingCapability: false };
+    }
+    return this.client.prepareToolCall(name, args);
   }
 
   async flush(): Promise<void> {
