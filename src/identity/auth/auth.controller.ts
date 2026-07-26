@@ -202,16 +202,27 @@ export class AuthController {
     );
 
     let plan: string | null = null;
+    let organizationLogoUrl: string | null = null;
     if (organizationId) {
       try {
-        const [billingRecord] = await this.drizzle.db
-          .select({ currentTier: organizationBilling.currentTier })
-          .from(organizationBilling)
-          .where(eq(organizationBilling.organizationId, organizationId))
-          .limit(1);
+        const [billingRecord, organizationRecord] = await Promise.all([
+          this.drizzle.db
+            .select({ currentTier: organizationBilling.currentTier })
+            .from(organizationBilling)
+            .where(eq(organizationBilling.organizationId, organizationId))
+            .limit(1)
+            .then(([record]) => record),
+          this.drizzle.db
+            .select({ logo: organization.logo })
+            .from(organization)
+            .where(eq(organization.id, organizationId))
+            .limit(1)
+            .then(([record]) => record),
+        ]);
         plan = billingRecord?.currentTier ?? null;
+        organizationLogoUrl = organizationRecord?.logo ?? null;
       } catch {
-        // A session remains valid if the optional plan label cannot load.
+        // A session remains valid if optional organization metadata cannot load.
       }
     }
 
@@ -223,6 +234,7 @@ export class AuthController {
       name: user.name,
       organizationId,
       organizationName: user.organizationName ?? null,
+      organizationLogoUrl,
       needsOnboarding,
       needsPersonalOnboarding,
       role,
