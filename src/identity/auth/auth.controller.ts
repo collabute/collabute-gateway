@@ -96,6 +96,7 @@ interface SessionUserInfoPayload {
   name: string | null;
   organizationId: string | null;
   organizationName: string | null;
+  organizationLogoUrl: string | null;
   needsOnboarding: boolean;
   needsPersonalOnboarding: boolean;
   role: string | null;
@@ -1080,12 +1081,19 @@ export class AuthController {
     let userRole: string | null = null;
     let userTimezone: string | null = null;
     let userJobTitle: string | null = null;
+    let organizationLogoUrl: string | null = null;
     if (input.organizationId) {
       try {
         const [memberRecord] = await this.drizzle.db
-          .select({ role: member.role, timezone: userTable.timezone, jobTitle: userTable.jobTitle })
+          .select({
+            role: member.role,
+            timezone: userTable.timezone,
+            jobTitle: userTable.jobTitle,
+            organizationLogoUrl: organization.logo,
+          })
           .from(member)
           .innerJoin(userTable, eq(userTable.id, member.userId))
+          .innerJoin(organization, eq(organization.id, member.organizationId))
           .where(
             and(eq(member.organizationId, input.organizationId), eq(member.userId, resolvedUserId)),
           )
@@ -1093,6 +1101,7 @@ export class AuthController {
         userRole = memberRecord?.role ?? null;
         userTimezone = memberRecord?.timezone ?? null;
         userJobTitle = memberRecord?.jobTitle ?? null;
+        organizationLogoUrl = memberRecord?.organizationLogoUrl ?? null;
       } catch {
         // Ignore role/profile fetch errors.
       }
@@ -1118,6 +1127,7 @@ export class AuthController {
       name: input.name,
       organizationId: input.organizationId,
       organizationName: input.organizationName,
+      organizationLogoUrl,
       needsOnboarding,
       needsPersonalOnboarding,
       role: userRole,
