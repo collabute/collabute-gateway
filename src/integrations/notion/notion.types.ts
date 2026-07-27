@@ -26,6 +26,19 @@ export class NotionNotConnectedError extends Error {
   }
 }
 
+/**
+ * Thrown by NotionApiService when Notion returns a 404 `object_not_found`,
+ * which almost always means the referenced page/database is not shared with
+ * the Collabute integration (rather than a bug). The MCP registry converts
+ * this into a graceful, actionable tool result instead of an exception.
+ */
+export class NotionObjectNotFoundError extends Error {
+  constructor(message = 'Notion object not found') {
+    super(message);
+    this.name = 'NotionObjectNotFoundError';
+  }
+}
+
 export interface NotionSearchResult {
   results: Array<{
     id: string;
