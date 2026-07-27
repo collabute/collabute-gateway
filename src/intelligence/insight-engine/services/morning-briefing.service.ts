@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { VercelAiService, BRIEFING_MODEL } from '@/intelligence/ai';
+import { OpenRouterService, BRIEFING_MODEL } from '@/intelligence/ai';
 import {
   getBriefingProfileConfig,
   resolveBriefingProfile,
@@ -157,7 +157,7 @@ export class MorningBriefingService {
     private readonly graphDb: GraphDbService,
     private readonly decisions: DecisionTrackerService,
     private readonly topics: TopicIntelligenceService,
-    private readonly ai: VercelAiService,
+    private readonly ai: OpenRouterService,
   ) {}
 
   async getMorningBriefing(input: {

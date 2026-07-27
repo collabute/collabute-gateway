@@ -6,6 +6,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { OrgContextService } from '@/intelligence/context-graph/services/org-context.service';
 import { RETRIEVAL_DEFAULTS, type QueryExpansionResult } from './retrieval.types';
 import { QUERY_EXPANSION_MODEL } from '@/intelligence/ai/model-constants';
+import { createOpenRouterClient } from '@/intelligence/ai/openrouter-provider';
 
 const EXPANSION_CACHE_TTL_SECONDS = 120;
 
@@ -19,8 +20,8 @@ export class QueryExpansionService {
     private readonly redis: RedisService,
     private readonly orgContext: OrgContextService,
   ) {
-    const apiKey = this.config.get('OPENAI_API_KEY');
-    this.client = apiKey ? new OpenAI({ apiKey }) : null;
+    const apiKey = this.config.get('OPENROUTER_API_KEY');
+    this.client = apiKey ? createOpenRouterClient(apiKey) : null;
   }
 
   async expand(options: {

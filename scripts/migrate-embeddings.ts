@@ -8,13 +8,14 @@ import neo4j from 'neo4j-driver';
  *
  * Usage: pnpm exec tsx scripts/migrate-embeddings.ts
  *
- * Required env vars: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI.
+ * Required env vars: DATABASE_URL, OPENROUTER_API_KEY, GRAPH_DB_URI.
  * GRAPH_DB_USERNAME/GRAPH_DB_PASSWORD are optional for unauthenticated local Memgraph.
  */
 
 const DEFAULT_LOCAL_URI = 'bolt://localhost:7687';
 
-const EMBEDDING_MODEL = 'text-embedding-3-large';
+const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+const EMBEDDING_MODEL = 'openai/text-embedding-3-large';
 const EMBEDDING_DIMENSIONS = 1536;
 const BATCH_SIZE = 10;
 
@@ -26,20 +27,27 @@ interface SummaryRow {
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
-  const openaiKey = process.env.OPENAI_API_KEY;
+  const openRouterKey = process.env.OPENROUTER_API_KEY;
   const graphUri =
     process.env.GRAPH_DB_URI ??
     (process.env.NODE_ENV === 'development' ? DEFAULT_LOCAL_URI : undefined);
   const graphUser = process.env.GRAPH_DB_USERNAME;
   const graphPass = process.env.GRAPH_DB_PASSWORD;
 
-  if (!databaseUrl || !openaiKey || !graphUri) {
-    console.error('Missing required env: DATABASE_URL, OPENAI_API_KEY, GRAPH_DB_URI');
+  if (!databaseUrl || !openRouterKey || !graphUri) {
+    console.error('Missing required env: DATABASE_URL, OPENROUTER_API_KEY, GRAPH_DB_URI');
     process.exit(1);
   }
 
   const sql = postgres(databaseUrl, { max: 1 });
-  const openai = new OpenAI({ apiKey: openaiKey });
+  const openai = new OpenAI({
+    apiKey: openRouterKey,
+    baseURL: OPENROUTER_BASE_URL,
+    defaultHeaders: {
+      'HTTP-Referer': 'https://collabute.ai',
+      'X-Title': 'Collabute',
+    },
+  });
   const driver = neo4j.driver(
     graphUri,
     graphUser || graphPass ? neo4j.auth.basic(graphUser ?? '', graphPass ?? '') : undefined,

@@ -83,15 +83,8 @@ export const ConfigSchema = z
     GRAPH_DB_USERNAME: z.string().optional(),
     GRAPH_DB_PASSWORD: z.string().optional(),
 
-    // OpenAI (for embeddings)
-    OPENAI_API_KEY: z.string().min(1).optional(),
-
-    // AI Gateway (for AI service calls)
-    AI_GATEWAY_API_KEY: z.string().optional(),
-
-    // AI model override — set DEFAULT_MODEL to switch all LLM calls at once
-    DEFAULT_MODEL: z.string().optional(),
-    AI_EMBEDDING_MODEL: z.string().optional(),
+    // OpenRouter (all text-generation and embedding model access)
+    OPENROUTER_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
     POSTHOG_MCP_URL: z.string().url().default('https://mcp.posthog.com/mcp'),

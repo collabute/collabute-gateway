@@ -1,5 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
-import { VercelAiService } from './vercel-ai.service';
+import { OpenRouterService } from './openrouter.service';
 import { FeedbackAiService } from './feedback-ai.service';
 import { RecommendationsAiService } from './recommendations-ai.service';
 import { PosthogAnalyticsService } from './posthog-analytics.service';
@@ -9,11 +9,11 @@ import { ConfigModule } from '@/core/config/config.module';
 @Module({
   imports: [ConfigModule, forwardRef(() => ContextGraphModule)],
   providers: [
-    VercelAiService,
+    OpenRouterService,
     FeedbackAiService,
     RecommendationsAiService,
     PosthogAnalyticsService,
   ],
-  exports: [VercelAiService, FeedbackAiService, RecommendationsAiService, PosthogAnalyticsService],
+  exports: [OpenRouterService, FeedbackAiService, RecommendationsAiService, PosthogAnalyticsService],
 })
 export class AiModule {}
