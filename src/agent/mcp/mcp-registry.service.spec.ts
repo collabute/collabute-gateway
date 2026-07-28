@@ -11,6 +11,9 @@ jest.mock('@/intelligence/context-graph/services/memory-injector.service', () =>
 }));
 
 function createService(overrides?: {
+  retrieval?: {
+    search: (...args: unknown[]) => unknown | Promise<unknown>;
+  };
   drizzle?: { db: { select: (...args: unknown[]) => unknown } };
   permissions?: {
     hasPermission: (...args: unknown[]) => boolean;
@@ -65,7 +68,7 @@ function createService(overrides?: {
 
   return new McpRegistryService(
     {} as never,
-    {} as never,
+    (overrides?.retrieval ?? {}) as never,
     drizzle as never,
     permissions as never,
     vercel as never,
@@ -280,6 +283,80 @@ describe('McpRegistryService meeting tools', () => {
     const data = result.data as { count: number; items: unknown[] };
     expect(data.count).toBe(0);
     expect(data.items).toEqual([]);
+  });
+
+  it('returns meeting detail when optional graph memory has not been indexed yet', async () => {
+    const queryResponses: unknown[][] = [
+      [{ role: 'member' }],
+      [
+        {
+          id: 'mtg_1',
+          title: 'Cold Email Campaign Launch',
+          status: 'FAILED',
+          scheduledStart: null,
+          scheduledEnd: null,
+          actualStart: new Date('2026-07-28T10:03:36.084Z'),
+          actualEnd: new Date('2026-07-28T11:10:08.137Z'),
+          qualityScore: null,
+        },
+      ],
+      [{ count: 1 }],
+      [{ id: 'tx_1', meetingId: 'mtg_1' }],
+      [{ summary: 'Launch plan summary', topics: [] }],
+      [
+        {
+          id: 'membership_1',
+          organizationId: 'org_1',
+          userId: 'usr_1',
+          role: 'member',
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      ],
+      [],
+    ];
+    const nextBuilder = () => {
+      const rows = queryResponses.shift() ?? [];
+      const builder = {
+        from: () => builder,
+        where: () => builder,
+        orderBy: () => builder,
+        limit: async () => rows,
+        then: (resolve: (value: unknown[]) => unknown, reject?: (reason: unknown) => unknown) =>
+          Promise.resolve(rows).then(resolve, reject),
+      };
+      return builder;
+    };
+    const service = createService({
+      retrieval: {
+        search: async () => {
+          throw new Error('Meeting not found in graph');
+        },
+      },
+      drizzle: { db: { select: nextBuilder } },
+      permissions: {
+        hasPermission: () => true,
+        getEffectivePermissions: () => ['meeting:view'],
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'meeting.get',
+      args: { meetingId: 'mtg_1', query: 'launch plan' },
+      auth: auth(['meeting:read']),
+    });
+
+    expect(result.isError).toBe(false);
+    expect(result.data).toMatchObject({
+      meeting: {
+        meetingId: 'mtg_1',
+        title: 'Cold Email Campaign Launch',
+        hasTranscript: true,
+        hasSummary: true,
+      },
+      summary: { text: 'Launch plan summary' },
+      evidence: { memoryItems: [] },
+      diagnostics: { memoryEvidenceAvailable: false },
+    });
   });
 
   it('lists guidance resources and templates', () => {
