@@ -1,0 +1,1 @@
+ALTER TABLE "home_chat_messages" ADD COLUMN IF NOT EXISTS "display_parts" jsonb;
