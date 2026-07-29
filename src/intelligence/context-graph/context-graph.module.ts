@@ -19,6 +19,7 @@ import { BehaviorEventsController } from './behavior-events.controller';
 import { BEHAVIOR_LEARNING_SERVICE } from './interfaces/behavior-learning.interface';
 import { AgentPreferencesModule } from '@/agent/agent-preferences/agent-preferences.module';
 import { AgentMemoryService } from './services/agent-memory.service';
+import { CompanyBrainService } from './services/company-brain.service';
 
 @Global()
 @Module({
@@ -37,6 +38,7 @@ import { AgentMemoryService } from './services/agent-memory.service';
     EmbeddingService,
     MemoryInjectorService,
     AgentMemoryService,
+    CompanyBrainService,
     UserPreferenceService,
     BehaviorLearningService,
     {
@@ -56,6 +58,7 @@ import { AgentMemoryService } from './services/agent-memory.service';
     EmbeddingService,
     MemoryInjectorService,
     AgentMemoryService,
+    CompanyBrainService,
     UserPreferenceService,
     BehaviorLearningService,
   ],
