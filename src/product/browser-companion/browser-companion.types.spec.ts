@@ -48,6 +48,8 @@ describe('browser companion request boundary', () => {
     const input = {
       meetingUrl: 'https://meet.google.com/abc-defg-hij',
       captureId: 'capture-1',
+      observationSessionId: '748c9a9e-b6c7-4e0c-b50d-a1565420f601',
+      detectorVersion: 'meet-v2',
       batchId: '5533f4a5-1a8f-4f4a-a4f1-b643ec701269',
       events: [
         {

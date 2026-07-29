@@ -1,5 +1,8 @@
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { browserSpeakerObservations } from './browser-speaker-observations';
+import {
+  browserSpeakerObservationSessions,
+  browserSpeakerObservations,
+} from './browser-speaker-observations';
 import { meetingParticipants } from './meetings';
 
 describe('browser speaker observation schema', () => {
@@ -36,5 +39,30 @@ describe('browser speaker observation schema', () => {
         'browser_observation_id',
       ]),
     );
+  });
+
+  it('scopes observations to a claimable browser meeting occurrence', () => {
+    const sessions = getTableConfig(browserSpeakerObservationSessions);
+    expect(sessions.columns.map((column) => column.name)).toEqual(
+      expect.arrayContaining([
+        'meeting_url',
+        'canonical_target_sha256',
+        'local_meeting_id',
+        'last_participant_count',
+        'last_active_speaker_at',
+        'ended_at',
+        'expires_at',
+      ]),
+    );
+    const localMeetingIndex = sessions.indexes.find(
+      (index) => index.config.name === 'browser_speaker_observation_sessions_local_meeting_idx',
+    );
+    expect(sessions.indexes.map((index) => index.config.name)).toContain(
+      'browser_speaker_observation_sessions_user_active_idx',
+    );
+    expect(localMeetingIndex?.config.unique).toBe(false);
+    expect(
+      getTableConfig(browserSpeakerObservations).columns.map((column) => column.name),
+    ).toContain('observation_session_id');
   });
 });

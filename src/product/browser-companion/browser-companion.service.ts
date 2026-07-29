@@ -34,7 +34,7 @@ import type {
 } from './browser-companion.types';
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
-const SPEAKER_OBSERVATIONS_MINIMUM_EXTENSION = [0, 3, 0] as const;
+const SPEAKER_OBSERVATIONS_MINIMUM_EXTENSION = [0, 4, 0] as const;
 
 function supportsSpeakerObservations(extensionVersion: string | null): boolean {
   const match = extensionVersion?.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/u);
