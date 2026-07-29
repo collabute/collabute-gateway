@@ -36,6 +36,50 @@ import {
   type TrustOutcomeInput,
 } from './interfaces/behavior-learning.interface';
 import { AgentMemoryService } from './services/agent-memory.service';
+import { CompanyBrainService, type CompanyBrainSourceType } from './services/company-brain.service';
+
+const companyBrainIngestSchema = z.object({
+  organizationId: z.string().trim().min(1),
+  createdBy: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(300),
+  content: z
+    .string()
+    .max(250_000)
+    .refine((content) => content.trim().length > 0, 'Source content cannot be blank'),
+  sourceType: z.enum(['meeting_transcript', 'document', 'notes', 'pasted_text']),
+  sourceRef: z.string().trim().min(1).max(1000).optional(),
+  meetingId: z.string().trim().min(1).optional(),
+  tags: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  idempotencyKey: z.string().trim().min(1).max(200).optional(),
+  sourceId: z.string().trim().min(1).optional(),
+});
+
+const companyBrainSearchSchema = z.object({
+  organizationId: z.string().trim().min(1),
+  query: z.string().trim().min(1).max(10_000),
+  embedding: z.array(z.number()).length(1536).optional(),
+  limit: z.number().int().min(1).max(20).optional(),
+});
+
+const companyBrainGetSchema = z.object({
+  organizationId: z.string().trim().min(1),
+  sourceId: z.string().trim().min(1),
+  offset: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(20).optional(),
+});
+
+const companyBrainListSchema = z.object({
+  organizationId: z.string().trim().min(1),
+  status: z.enum(['ready', 'removed']).optional(),
+  offset: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+});
+
+const companyBrainRemoveSchema = z.object({
+  organizationId: z.string().trim().min(1),
+  sourceId: z.string().trim().min(1),
+  removedBy: z.string().trim().min(1),
+});
 
 interface GetUserContextRequest {
   userId: string;
@@ -245,6 +289,7 @@ export class InternalContextController {
     private readonly embeddingService: EmbeddingService,
     private readonly memoryInjector: MemoryInjectorService,
     private readonly agentMemory: AgentMemoryService,
+    private readonly companyBrain: CompanyBrainService,
     private readonly contextPublisher: ContextPublisherService,
     private readonly participantContext: ParticipantContextService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
@@ -570,6 +615,93 @@ export class InternalContextController {
 
     const stored = await this.agentMemory.store(parsed.data);
     return { success: true, stored };
+  }
+
+  /** Store or replace one approved, organization-scoped company-brain source. */
+  @Post('company-brain/ingest')
+  @Public()
+  async ingestCompanyBrainSource(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+    const parsed = companyBrainIngestSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    return this.companyBrain.ingest({
+      ...parsed.data,
+      sourceType: parsed.data.sourceType as CompanyBrainSourceType,
+    });
+  }
+
+  /** Semantic/lexical search across approved company-brain sources. */
+  @Post('company-brain/search')
+  @Public()
+  async searchCompanyBrain(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+    const parsed = companyBrainSearchSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+    return {
+      results: await this.companyBrain.search(parsed.data),
+    };
+  }
+
+  /** Read source metadata and a bounded page of source chunks. */
+  @Post('company-brain/source')
+  @Public()
+  async getCompanyBrainSource(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+    const parsed = companyBrainGetSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+    const source = await this.companyBrain.getSource(parsed.data);
+    if (!source) {
+      throw new HttpException('Company brain source not found', HttpStatus.NOT_FOUND);
+    }
+    return source;
+  }
+
+  /** List source-level imports without returning transcript contents. */
+  @Post('company-brain/sources')
+  @Public()
+  async listCompanyBrainSources(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+    const parsed = companyBrainListSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+    return {
+      sources: await this.companyBrain.listSources(parsed.data),
+    };
+  }
+
+  /** Remove an approved source after the meeting service's confirmation gate. */
+  @Post('company-brain/remove')
+  @Public()
+  async removeCompanyBrainSource(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.validateInternalKey(internalKey);
+    const parsed = companyBrainRemoveSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+    return this.companyBrain.removeSource(parsed.data);
   }
 
   /**
