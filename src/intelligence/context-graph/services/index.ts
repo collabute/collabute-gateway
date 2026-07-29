@@ -10,3 +10,4 @@ export * from './embedding.service';
 export * from './memory-injector.service';
 export * from './user-preference.service';
 export * from './behavior-learning.service';
+export * from './company-brain.service';
