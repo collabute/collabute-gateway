@@ -376,6 +376,40 @@ describe('AuthController (desktop org assignment)', () => {
     );
   });
 
+  it('recovers a bare WorkOS-initiated desktop login through the web sign-in flow', async () => {
+    const request = { query: {} } as unknown as Request;
+    const response = {
+      redirect: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.desktopLogin(request, response);
+
+    expect(response.redirect).toHaveBeenCalledWith('https://collabute.ai/login');
+    expect(response.status).not.toHaveBeenCalled();
+  });
+
+  it('still rejects partial desktop PKCE input instead of treating it as a web login', async () => {
+    const request = {
+      query: { state: TEST_CLIENT_STATE },
+    } as unknown as Request;
+    const response = {
+      redirect: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.desktopLogin(request, response);
+
+    expect(response.redirect).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(response.json).toHaveBeenCalledWith({
+      error: 'Bad Request',
+      message: 'code_challenge (S256) and state are required for desktop login',
+    });
+  });
+
   it('establishes trusted WEB capture provenance from the dashboard callback bearer', async () => {
     const establishFromVerifiedCallback = jest.fn().mockResolvedValue(undefined);
     const invalidate = jest.fn();
