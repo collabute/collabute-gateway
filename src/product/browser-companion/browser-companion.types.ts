@@ -67,6 +67,8 @@ export const browserCompanionSpeakerObservationsSchema = z
       .max(2048)
       .refine((value) => /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/u.test(value)),
     captureId: z.string().trim().min(1).max(200).optional(),
+    observationSessionId: z.string().uuid(),
+    detectorVersion: z.string().trim().min(1).max(64),
     batchId: z.string().uuid(),
     events: z.array(browserSpeakerObservationSchema).min(1).max(20),
   })
