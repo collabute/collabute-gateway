@@ -446,11 +446,52 @@ export class TeamService {
     updates: UpdateOrgSettingsDto,
   ): Promise<OrgSettingsResponse> {
     // Ensure settings exist
-    await this.getOrgSettings(organizationId);
+    const current = await this.getOrgSettings(organizationId);
+
+    const meetingAutoShareMode =
+      updates.meetingAutoShareMode ?? current.meetingAutoShareMode;
+    const meetingAutoShareUserIds = Array.from(
+      new Set(updates.meetingAutoShareUserIds ?? current.meetingAutoShareUserIds),
+    );
+    const changesMeetingAutoSharePolicy =
+      updates.meetingAutoShareMode !== undefined ||
+      updates.meetingAutoShareUserIds !== undefined;
+
+    if (
+      changesMeetingAutoSharePolicy &&
+      meetingAutoShareMode === 'selected' &&
+      meetingAutoShareUserIds.length === 0
+    ) {
+      throw new BadRequestException('Select at least one teammate for meeting context access');
+    }
+
+    if (changesMeetingAutoSharePolicy && meetingAutoShareUserIds.length > 0) {
+      const eligibleMembers = await this.drizzle.db
+        .select({ userId: member.userId })
+        .from(member)
+        .where(
+          and(
+            eq(member.organizationId, organizationId),
+            inArray(member.userId, meetingAutoShareUserIds),
+          ),
+        );
+      const eligibleUserIds = new Set(eligibleMembers.map((item) => item.userId));
+      const invalidUserIds = meetingAutoShareUserIds.filter(
+        (userId) => !eligibleUserIds.has(userId),
+      );
+      if (invalidUserIds.length > 0) {
+        throw new BadRequestException('Meeting context recipients must be active team members');
+      }
+    }
 
     const [updated] = await this.drizzle.db
       .update(organizationSettings)
-      .set(updates)
+      .set({
+        ...updates,
+        ...(updates.meetingAutoShareUserIds !== undefined
+          ? { meetingAutoShareUserIds }
+          : {}),
+      })
       .where(eq(organizationSettings.organizationId, organizationId))
       .returning();
 

@@ -12,6 +12,10 @@ import { OrgContextService, type OrganizationContextData } from './org-context.s
 import { EmbeddingService } from './embedding.service';
 import { UserPreferenceService } from './user-preference.service';
 import { AgentMemoryService } from './agent-memory.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { meetings } from '@/database/schema/meetings';
+import { desc } from 'drizzle-orm';
+import { buildMeetingAccessCondition } from '@/intelligence/retrieval/meeting-access-condition';
 import {
   GraphRAGService,
   type DecisionContext,
@@ -50,6 +54,7 @@ export class MemoryInjectorService {
     private readonly userPreference: UserPreferenceService,
     private readonly agentPreferences: AgentPreferencesService,
     private readonly agentMemory: AgentMemoryService,
+    private readonly drizzle: DrizzleService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningReader,
     private readonly analytics: PosthogAnalyticsService,
@@ -70,10 +75,15 @@ export class MemoryInjectorService {
 
       // Dispatch to intent-specific handler
       const handler = this.getHandler(intentType);
+      const accessibleMeetingIds = await this.getAccessibleMeetingIds(
+        request.userId,
+        organizationId,
+      );
       const result = await handler({
         ...request,
         embedding,
         orgContext: orgCtx,
+        accessibleMeetingIds,
       });
 
       let memories: AgentMemory[] = [];
@@ -155,8 +165,14 @@ export class MemoryInjectorService {
     const [decisions, meetings, topics, tasks, userPatterns, behaviorProfile] = await Promise.all([
       this.getRecentDecisions(ctx.organizationId, 30, 5),
       ctx.embedding
-        ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 5, true)
-        : this.getRecentMeetings(ctx.organizationId, 5, true),
+        ? this.getSemanticMeetings(
+            ctx.organizationId,
+            ctx.embedding,
+            ctx.accessibleMeetingIds,
+            5,
+            true,
+          )
+        : this.getRecentMeetings(ctx.organizationId, ctx.accessibleMeetingIds, 5, true),
       this.getTopTopics(ctx.organizationId, 5, true),
       this.getUserTasks(ctx.userId, ctx.organizationId, 10),
       this.getUserPatterns(ctx.userId, ctx.organizationId),
@@ -209,7 +225,15 @@ export class MemoryInjectorService {
       ctx.embedding
         ? this.getSemanticDecisions(ctx.organizationId, ctx.embedding, 5)
         : this.getRecentDecisions(ctx.organizationId, 30, 5),
-      ctx.embedding ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 3, true) : [],
+      ctx.embedding
+        ? this.getSemanticMeetings(
+            ctx.organizationId,
+            ctx.embedding,
+            ctx.accessibleMeetingIds,
+            3,
+            true,
+          )
+        : [],
       this.getTopTopics(ctx.organizationId, 5, true),
       this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
     ]);
@@ -250,8 +274,14 @@ export class MemoryInjectorService {
   private async handleSummary(ctx: InternalContext): Promise<MemoryInjectionResponse> {
     const [meetings, topics] = await Promise.all([
       ctx.embedding
-        ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 3, true)
-        : this.getRecentMeetings(ctx.organizationId, 3, true),
+        ? this.getSemanticMeetings(
+            ctx.organizationId,
+            ctx.embedding,
+            ctx.accessibleMeetingIds,
+            3,
+            true,
+          )
+        : this.getRecentMeetings(ctx.organizationId, ctx.accessibleMeetingIds, 3, true),
       this.getTopTopics(ctx.organizationId, 10, true),
     ]);
 
@@ -285,7 +315,12 @@ export class MemoryInjectorService {
 
   /** Title: recent meeting titles for naming consistency + org terminology */
   private async handleTitle(ctx: InternalContext): Promise<MemoryInjectionResponse> {
-    const recentTitles = await this.getRecentMeetingTitles(ctx.organizationId, 10, true);
+    const recentTitles = await this.getRecentMeetingTitles(
+      ctx.organizationId,
+      ctx.accessibleMeetingIds,
+      10,
+      true,
+    );
 
     const sections: string[] = [];
     if (ctx.orgContext?.terminology.length) {
@@ -602,8 +637,14 @@ export class MemoryInjectorService {
         ? this.getSemanticDecisions(ctx.organizationId, ctx.embedding, 5)
         : this.getRecentDecisions(ctx.organizationId, 30, 5),
       ctx.embedding
-        ? this.getSemanticMeetings(ctx.organizationId, ctx.embedding, 5, true)
-        : this.getRecentMeetings(ctx.organizationId, 5, true),
+        ? this.getSemanticMeetings(
+            ctx.organizationId,
+            ctx.embedding,
+            ctx.accessibleMeetingIds,
+            5,
+            true,
+          )
+        : this.getRecentMeetings(ctx.organizationId, ctx.accessibleMeetingIds, 5, true),
       this.getTopTopics(ctx.organizationId, 10, true),
       this.getUserTasks(ctx.userId, ctx.organizationId, 10),
       this.behaviorLearning.getReadyAdaptationProfile(ctx.userId, ctx.organizationId),
@@ -649,6 +690,20 @@ export class MemoryInjectorService {
   }
 
   // ─── Data Fetchers ────────────────────────────────────────
+
+  private async getAccessibleMeetingIds(
+    userId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const rows = await this.drizzle.db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(buildMeetingAccessCondition({ userId, organizationId }))
+      .orderBy(desc(meetings.createdAt))
+      .limit(2000);
+
+    return rows.map((row) => row.id);
+  }
 
   private async getRecentDecisions(
     orgId: string,
@@ -730,22 +785,32 @@ export class MemoryInjectorService {
   private async getSemanticMeetings(
     orgId: string,
     embedding: number[],
+    accessibleMeetingIds: string[],
     limit: number,
     includeShortTerm = false,
   ): Promise<MeetingContext[]> {
-    if (!this.graphDb.isAvailable()) return [];
+    if (!this.graphDb.isAvailable() || accessibleMeetingIds.length === 0) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
       const result = await this.graphDb.runQuery(
         `
         ${this.graphDb.vectorSearchClause('meeting_embedding', 'm', 'score')}
-        WHERE m.organizationId = $orgId AND m.memoryTier IN $tiers
+        WHERE m.organizationId = $orgId
+          AND m.id IN $meetingIds
+          AND m.memoryTier IN $tiers
         RETURN m, score
         ORDER BY score DESC
         LIMIT $limit
         `,
-        { orgId, embedding, k: graphInt(limit * 2), limit: graphInt(limit), tiers },
+        {
+          orgId,
+          embedding,
+          meetingIds: accessibleMeetingIds,
+          k: graphInt(limit * 2),
+          limit: graphInt(limit),
+          tiers,
+        },
       );
 
       return result.records.map((r) => {
@@ -767,22 +832,23 @@ export class MemoryInjectorService {
 
   private async getRecentMeetings(
     orgId: string,
+    accessibleMeetingIds: string[],
     limit: number,
     includeShortTerm = false,
   ): Promise<MeetingContext[]> {
-    if (!this.graphDb.isAvailable()) return [];
+    if (!this.graphDb.isAvailable() || accessibleMeetingIds.length === 0) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
       const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {organizationId: $orgId})
-        WHERE m.memoryTier IN $tiers
+        WHERE m.id IN $meetingIds AND m.memoryTier IN $tiers
         RETURN m
         ORDER BY m.startTime DESC
         LIMIT $limit
         `,
-        { orgId, limit: graphInt(limit), tiers },
+        { orgId, meetingIds: accessibleMeetingIds, limit: graphInt(limit), tiers },
       );
 
       return result.records.map((r) => {
@@ -804,22 +870,23 @@ export class MemoryInjectorService {
 
   private async getRecentMeetingTitles(
     orgId: string,
+    accessibleMeetingIds: string[],
     limit: number,
     includeShortTerm = false,
   ): Promise<string[]> {
-    if (!this.graphDb.isAvailable()) return [];
+    if (!this.graphDb.isAvailable() || accessibleMeetingIds.length === 0) return [];
 
     try {
       const tiers = includeShortTerm ? ['long', 'short'] : ['long'];
       const result = await this.graphDb.runQuery(
         `
         MATCH (m:Meeting {organizationId: $orgId})
-        WHERE m.memoryTier IN $tiers AND m.title IS NOT NULL
+        WHERE m.id IN $meetingIds AND m.memoryTier IN $tiers AND m.title IS NOT NULL
         RETURN m.title AS title
         ORDER BY m.startTime DESC
         LIMIT $limit
         `,
-        { orgId, limit: graphInt(limit), tiers },
+        { orgId, meetingIds: accessibleMeetingIds, limit: graphInt(limit), tiers },
       );
 
       return result.records.map((r) => r.get('title') as string);
@@ -1184,4 +1251,5 @@ export class MemoryInjectorService {
 /** Internal context passed to intent handlers */
 interface InternalContext extends MemoryInjectionRequest {
   orgContext: OrganizationContextData | null;
+  accessibleMeetingIds: string[];
 }

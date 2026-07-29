@@ -694,6 +694,13 @@
       "when": 1785094832681,
       "tag": "0096_zippy_lyja",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1785330444213,
+      "tag": "0097_typical_pestilence",
+      "breakpoints": true
     }
   ]
 }

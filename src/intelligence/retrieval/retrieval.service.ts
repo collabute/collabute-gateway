@@ -72,6 +72,10 @@ export class RetrievalService {
     const topK = request.topK ?? RETRIEVAL_DEFAULTS.memoryTopK;
 
     const retrievalStart = Date.now();
+    const accessibleMeetingIds = await this.authScope.listAccessibleMeetingIds(
+      user,
+      organizationId,
+    );
     const candidates = await this.retriever.retrieveCandidates({
       organizationId,
       userId: user.id,
@@ -81,6 +85,7 @@ export class RetrievalService {
       topKRaw: RETRIEVAL_DEFAULTS.vectorTopKRaw,
       query: expanded.normalizedQuery,
       filters: request.filters,
+      accessibleMeetingIds,
     });
     stages.retrievalMs = Date.now() - retrievalStart;
 
@@ -129,6 +134,7 @@ export class RetrievalService {
         query: expanded.expansionTerms.join(' '),
         limit: RETRIEVAL_DEFAULTS.fallbackTopK,
         filters: request.filters,
+        accessibleMeetingIds,
       });
 
       fallbackItems = this.reranker

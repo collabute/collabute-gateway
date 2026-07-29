@@ -61,7 +61,12 @@ describe('TeamController organization settings authorization', () => {
     });
   });
 
-  it.each([{ allowMemberInvites: true }, { requireAdminApproval: false }])(
+  it.each([
+    { allowMemberInvites: true },
+    { requireAdminApproval: false },
+    { meetingAutoShareMode: 'organization' as const },
+    { meetingAutoShareUserIds: ['user-2'] },
+  ])(
     'rejects policy field changes without policy:update: %p',
     async (updates) => {
       const user = requestUser([Permission.ORG_UPDATE]);
@@ -79,11 +84,15 @@ describe('TeamController organization settings authorization', () => {
     await controller.updateOrgSettings(user, {
       allowMemberInvites: true,
       requireAdminApproval: false,
+      meetingAutoShareMode: 'selected',
+      meetingAutoShareUserIds: ['user-2'],
     });
 
     expect(updateOrgSettings).toHaveBeenCalledWith('user-1', 'org-1', {
       allowMemberInvites: true,
       requireAdminApproval: false,
+      meetingAutoShareMode: 'selected',
+      meetingAutoShareUserIds: ['user-2'],
     });
   });
 });

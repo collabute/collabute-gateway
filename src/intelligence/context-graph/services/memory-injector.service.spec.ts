@@ -20,6 +20,7 @@ describe('MemoryInjectorService durable memories', () => {
       agentMemory as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     const builtResponse: MemoryInjectionResponse = {
@@ -32,9 +33,11 @@ describe('MemoryInjectorService durable memories', () => {
 
     const internals = service as unknown as {
       getCachedOrgContext: jest.Mock;
+      getAccessibleMeetingIds: jest.Mock;
       getHandler: jest.Mock;
     };
     internals.getCachedOrgContext = jest.fn().mockResolvedValue(null);
+    internals.getAccessibleMeetingIds = jest.fn().mockResolvedValue([]);
     internals.getHandler = jest.fn(() => jest.fn().mockResolvedValue(builtResponse));
 
     await expect(
