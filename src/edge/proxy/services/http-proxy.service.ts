@@ -394,10 +394,23 @@ export class HttpProxyService implements IBackendProxy {
 
     this.logger.debug(`SSE proxy request to ${targetUrl}`);
 
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), SSE_TIMEOUT);
+    const controller = new AbortController();
+    let timedOut = false;
+    let clientDisconnected = false;
+    let sawTerminalEvent = false;
+    let sseLineBuffer = '';
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error('SSE stream timeout'));
+    }, SSE_TIMEOUT);
+    const handleClientDisconnect = () => {
+      if (response.writableEnded) return;
+      clientDisconnected = true;
+      controller.abort(new Error('SSE client disconnected'));
+    };
+    response.once('close', handleClientDisconnect);
 
+    try {
       // Retrieval preflight is intentionally disabled for chat SSE flows.
       // Let downstream services own routing/disambiguation without gateway interception.
       const preflight: Awaited<ReturnType<HttpProxyService['runChatQaRetrievalPreflight']>> = null;
@@ -412,8 +425,6 @@ export class HttpProxyService implements IBackendProxy {
         body: this.shouldIncludeBody(request.method) ? JSON.stringify(requestBody) : undefined,
         signal: controller.signal,
       });
-
-      clearTimeout(timeoutId);
 
       // Set SSE headers
       response.status(proxyResponse.status);
@@ -450,6 +461,10 @@ export class HttpProxyService implements IBackendProxy {
       // Check if response body exists and is streamable
       if (!proxyResponse.body) {
         this.logger.error('SSE response has no body');
+        this.writeSseTerminalError(
+          response,
+          'The AI response ended unexpectedly. Please try again.',
+        );
         response.end();
         return;
       }
@@ -458,22 +473,37 @@ export class HttpProxyService implements IBackendProxy {
       const reader = proxyResponse.body.getReader();
       const decoder = new TextDecoder();
 
-      // Handle client disconnect
-      request.on('close', () => {
-        this.logger.debug('SSE client disconnected');
-        reader.cancel();
-      });
-
       try {
         while (true) {
           const { done, value } = await reader.read();
 
           if (done) {
             this.logger.debug('SSE stream completed');
+            if (!sawTerminalEvent && !clientDisconnected) {
+              this.logger.error('SSE upstream ended without a terminal event');
+              this.writeSseTerminalError(
+                response,
+                'The AI response ended unexpectedly. Please try again.',
+              );
+            }
             break;
           }
 
           const chunk = decoder.decode(value, { stream: true });
+          sseLineBuffer += chunk;
+          const lines = sseLineBuffer.split(/\r?\n/);
+          sseLineBuffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            try {
+              const event = JSON.parse(line.slice(5).trim()) as { type?: unknown };
+              if (event.type === 'done' || event.type === 'error') {
+                sawTerminalEvent = true;
+              }
+            } catch {
+              // Preserve malformed upstream bytes; the desktop parser will report them.
+            }
+          }
           response.write(chunk);
 
           // Flush the response to ensure immediate delivery
@@ -483,24 +513,58 @@ export class HttpProxyService implements IBackendProxy {
           }
         }
       } catch (streamError) {
-        if (streamError instanceof Error && streamError.name !== 'AbortError') {
+        if (!clientDisconnected) {
+          if (timedOut) {
+            this.logger.error(`SSE stream timeout for ${request.url}`);
+          } else if (streamError instanceof Error && streamError.name !== 'AbortError') {
+            this.logger.error(`SSE stream error: ${streamError.message}`);
+          }
+          if (!sawTerminalEvent) {
+            this.writeSseTerminalError(
+              response,
+              timedOut
+                ? 'The AI response timed out. Please send your message again.'
+                : 'The AI response was interrupted. Please try again.',
+            );
+          }
+        } else {
+          this.logger.debug('SSE client disconnected');
+        }
+        if (
+          streamError instanceof Error &&
+          streamError.name !== 'AbortError' &&
+          clientDisconnected
+        ) {
           this.logger.error(`SSE stream error: ${streamError.message}`);
         }
       } finally {
+        clearTimeout(timeoutId);
+        response.off('close', handleClientDisconnect);
+        await reader.cancel().catch(() => undefined);
         response.end();
       }
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
+      if (clientDisconnected) {
+        this.logger.debug('SSE client disconnected before upstream headers');
+      } else if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
         this.logger.error(`SSE request timeout for ${request.url}`);
-        response.status(504).json({
-          success: false,
-          error: {
-            code: 'GATEWAY_TIMEOUT',
-            message: 'SSE stream timeout',
-          },
-          timestamp: new Date().toISOString(),
-          path: request.url,
-        });
+        if (response.headersSent) {
+          this.writeSseTerminalError(
+            response,
+            'The AI response timed out. Please send your message again.',
+          );
+          response.end();
+        } else {
+          response.status(504).json({
+            success: false,
+            error: {
+              code: 'GATEWAY_TIMEOUT',
+              message: 'SSE stream timeout',
+            },
+            timestamp: new Date().toISOString(),
+            path: request.url,
+          });
+        }
       } else {
         this.logger.error(`SSE proxy error for ${request.url}:`, error);
         response.status(502).json({
@@ -513,7 +577,17 @@ export class HttpProxyService implements IBackendProxy {
           path: request.url,
         });
       }
+    } finally {
+      clearTimeout(timeoutId);
+      response.off('close', handleClientDisconnect);
     }
+  }
+
+  private writeSseTerminalError(response: ProxyContext['response'], message: string): void {
+    if (response.writableEnded || response.destroyed) return;
+    response.write(`data: ${JSON.stringify({ type: 'error', error: message })}\n\n`);
+    const resWithFlush = response as typeof response & { flush?: () => void };
+    resWithFlush.flush?.();
   }
 
   private getForwardedHeaders(request: ProxyContext['request']): Record<string, string> {

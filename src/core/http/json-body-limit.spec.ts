@@ -28,8 +28,13 @@ describe('jsonBodyLimitFor', () => {
     expect(jsonBodyLimitFor('/api/chatty')).toBe('100kb');
     expect(jsonBodyLimitFor('/api/chat-anything?retry=1')).toBe('100kb');
     expect(jsonBodyLimitFor('/api/chat/confirm-action')).toBe('100kb');
-    expect(jsonBodyLimitFor('/api/chat/home/sessions/session-1/sync')).toBe('100kb');
     expect(jsonBodyLimitFor('/api/chat/stream/extra')).toBe('100kb');
     expect(jsonBodyLimitFor(undefined)).toBe('100kb');
+  });
+
+  it('allows bounded pasted-text display metadata only on home session sync', () => {
+    expect(jsonBodyLimitFor('/api/chat/home/sessions/session-1/sync')).toBe('1mb');
+    expect(jsonBodyLimitFor('/api/chat/home/sessions/session-1/sync?retry=1')).toBe('1mb');
+    expect(jsonBodyLimitFor('/api/chat/home/sessions/session-1/sync/extra')).toBe('100kb');
   });
 });
