@@ -443,6 +443,16 @@ export class AuthController {
       });
     }
     if ((client === 'desktop' || client === 'desktop-dev') && !desktopPkce) {
+      const hasDesktopPkceInput = [
+        request.query.state,
+        request.query.code_challenge,
+        request.query.code_challenge_method,
+      ].some((value) => value !== undefined);
+      if (client === 'desktop' && !hasDesktopPkceInput) {
+        this.logger.warn('Bare desktop login redirected to the web sign-in flow');
+        return response.redirect(this.defaultWebLoginUrl());
+      }
+
       this.logger.warn('Desktop login rejected: missing or invalid PKCE challenge');
       return response.status(HttpStatus.BAD_REQUEST).json({
         error: 'Bad Request',
@@ -1682,6 +1692,15 @@ export class AuthController {
       return new URL('/app', landingUrl).toString();
     } catch {
       return 'https://collabute.ai/app';
+    }
+  }
+
+  private defaultWebLoginUrl(): string {
+    const landingUrl = this.configService.get('LANDING_URL') ?? 'https://collabute.ai';
+    try {
+      return new URL('/login', landingUrl).toString();
+    } catch {
+      return 'https://collabute.ai/login';
     }
   }
 
