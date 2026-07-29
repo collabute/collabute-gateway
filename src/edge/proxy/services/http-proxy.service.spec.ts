@@ -6,6 +6,7 @@ import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
 import type { ProxyContext } from '../types';
 import type { Request, Response } from 'express';
 import { signInternalContext } from '../internal-context';
+import { EventEmitter } from 'node:events';
 
 describe('HttpProxyService', () => {
   let service: HttpProxyService;
@@ -67,6 +68,117 @@ describe('HttpProxyService', () => {
   it('should have route registry available', () => {
     expect(service).toBeDefined();
     expect(mockRouteRegistry.getRouteMatch).toBeDefined();
+  });
+
+  it('emits a terminal error when an SSE upstream closes without done or error', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: false,
+      handlerType: 'sse',
+      service: 'meeting',
+      backendUrl: 'http://localhost:3001',
+      timeout: 30000,
+    });
+    const encoder = new TextEncoder();
+    fetchMock.mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: 'chunk', content: 'Hello' })}\n\n`),
+          );
+          controller.close();
+        },
+      }),
+    });
+    const responseEmitter = new EventEmitter();
+    const writes: string[] = [];
+    const response = Object.assign(responseEmitter, {
+      writableEnded: false,
+      destroyed: false,
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn((value: string) => {
+        writes.push(value);
+        return true;
+      }),
+      end: jest.fn(function (this: { writableEnded: boolean }) {
+        this.writableEnded = true;
+      }),
+      socket: { setNoDelay: jest.fn() },
+    }) as unknown as Response;
+    const request = {
+      method: 'POST',
+      path: '/api/chat/stream',
+      url: '/api/chat/stream',
+      headers: {},
+      body: { message: 'Hello' },
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('api.collabute.test'),
+    } as unknown as Request;
+
+    await service.proxyRequest({ request, response, requestId: 'req-sse-1' });
+
+    expect(writes.join('')).toContain('"type":"chunk"');
+    expect(writes.join('')).toContain('"type":"error"');
+    expect(response.end).toHaveBeenCalled();
+  });
+
+  it('does not append an error after an explicit terminal SSE event', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: false,
+      handlerType: 'sse',
+      service: 'meeting',
+      backendUrl: 'http://localhost:3001',
+      timeout: 30000,
+    });
+    const encoder = new TextEncoder();
+    fetchMock.mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done' })}\n\n`));
+          controller.close();
+        },
+      }),
+    });
+    const responseEmitter = new EventEmitter();
+    const writes: string[] = [];
+    const response = Object.assign(responseEmitter, {
+      writableEnded: false,
+      destroyed: false,
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn((value: string) => {
+        writes.push(value);
+        return true;
+      }),
+      end: jest.fn(function (this: { writableEnded: boolean }) {
+        this.writableEnded = true;
+      }),
+      socket: { setNoDelay: jest.fn() },
+    }) as unknown as Response;
+    const request = {
+      method: 'POST',
+      path: '/api/chat/stream',
+      url: '/api/chat/stream',
+      headers: {},
+      body: { message: 'Hello' },
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('api.collabute.test'),
+    } as unknown as Request;
+
+    await service.proxyRequest({ request, response, requestId: 'req-sse-2' });
+
+    expect(writes.join('')).toContain('"type":"done"');
+    expect(writes.join('')).not.toContain('"type":"error"');
   });
 
   it.each([
