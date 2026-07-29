@@ -142,6 +142,25 @@ describe('McpRegistryService meeting tools', () => {
     expect(statusesProperty?.items?.enum).toContain('TRANSCRIPT_READY');
   });
 
+  it('advertises the enforced numeric bounds on meeting.get limit params', () => {
+    const service = createService();
+    const tool = service
+      .listTools(['meeting:read'])
+      .tools.find((candidate) => candidate.name === 'meeting.get');
+    const properties = (
+      tool?.inputSchema as {
+        properties?: Record<string, { minimum?: number; maximum?: number; default?: number }>;
+      }
+    )?.properties;
+
+    expect(properties?.transcriptSnippetLimit).toMatchObject({
+      minimum: 1,
+      maximum: 20,
+      default: 8,
+    });
+    expect(properties?.evidenceLimit).toMatchObject({ minimum: 1, maximum: 30, default: 12 });
+  });
+
   it('hides meeting tools in tools/list when meeting:read is missing', () => {
     const service = createService();
     const tools = service.listTools(['memory:read']).tools.map((tool) => tool.name);
