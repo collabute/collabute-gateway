@@ -65,6 +65,8 @@ const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
   { name: 'person_key', label: 'Person', property: 'key' },
   { name: 'calendar_event_id', label: 'CalendarEvent', property: 'id' },
   { name: 'agent_memory_id', label: 'AgentMemory', property: 'id' },
+  { name: 'company_brain_source_id', label: 'CompanyBrainSource', property: 'id' },
+  { name: 'company_brain_chunk_id', label: 'CompanyBrainChunk', property: 'id' },
 ];
 
 const PROPERTY_INDEXES: IndexSpec[] = [
@@ -98,6 +100,10 @@ const PROPERTY_INDEXES: IndexSpec[] = [
   { label: 'AgentMemory', property: 'organizationId' },
   { label: 'AgentMemory', property: 'userId' },
   { label: 'AgentMemory', property: 'expiresAt' },
+  { label: 'CompanyBrainSource', property: 'organizationId' },
+  { label: 'CompanyBrainSource', property: 'status' },
+  { label: 'CompanyBrainChunk', property: 'organizationId' },
+  { label: 'CompanyBrainChunk', property: 'sourceId' },
   ...UNIQUE_CONSTRAINTS.map(({ label, property }) => ({ label, property })),
 ];
 
@@ -137,6 +143,11 @@ const TEXT_INDEXES: TextIndexSpec[] = [
     label: 'TranscriptSegment',
     properties: ['title', 'summary', 'description', 'name', 'text'],
   },
+  {
+    name: 'memory_company_brain_chunk_text',
+    label: 'CompanyBrainChunk',
+    properties: ['content'],
+  },
 ];
 
 const VECTOR_INDEXES: VectorIndexSpec[] = [
@@ -145,6 +156,11 @@ const VECTOR_INDEXES: VectorIndexSpec[] = [
   { name: 'topic_embedding', label: 'Topic', property: 'embedding' },
   { name: 'message_embedding', label: 'Message', property: 'embedding' },
   { name: 'feedback_embedding', label: 'Feedback', property: 'embedding' },
+  {
+    name: 'company_brain_chunk_embedding',
+    label: 'CompanyBrainChunk',
+    property: 'embedding',
+  },
 ];
 
 const MEMGRAPH_VECTOR_CAPACITY = 100_000;

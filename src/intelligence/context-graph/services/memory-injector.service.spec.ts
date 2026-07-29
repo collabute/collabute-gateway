@@ -18,6 +18,7 @@ describe('MemoryInjectorService durable memories', () => {
       {} as never,
       agentPreferences as never,
       agentMemory as never,
+      { search: jest.fn().mockResolvedValue([]) } as never,
       {} as never,
       {} as never,
       {} as never,
