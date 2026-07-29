@@ -17,6 +17,8 @@ export const updateOrgSettingsSchema = z.object({
   timezone: z.string().optional(),
   allowMemberInvites: z.boolean().optional(),
   requireAdminApproval: z.boolean().optional(),
+  meetingAutoShareMode: z.enum(['off', 'organization', 'selected']).optional(),
+  meetingAutoShareUserIds: z.array(z.string().min(1)).max(250).optional(),
 });
 
 export type UpdateOrgSettingsDto = z.infer<typeof updateOrgSettingsSchema>;
@@ -64,6 +66,8 @@ export interface OrgSettingsResponse {
   timezone: string | null;
   allowMemberInvites: boolean;
   requireAdminApproval: boolean;
+  meetingAutoShareMode: 'off' | 'organization' | 'selected';
+  meetingAutoShareUserIds: string[];
   createdAt: Date;
   updatedAt: Date;
 }

@@ -4,13 +4,14 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { Request } from 'express';
 import type { RequestUser } from '@/identity/session/types';
 import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { meetings } from '@/database/schema/meetings';
 import { RETRIEVAL_ERROR_CODES } from './retrieval.types';
+import { buildMeetingAccessCondition } from './meeting-access-condition';
 
 export interface MeetingConnectionsBasics {
   id: string;
@@ -64,15 +65,14 @@ export class AuthScopeService {
       });
     }
 
-    if (!this.graphDb.isAvailable()) {
-      await this.assertMeetingScopeViaPostgres({
-        meetingId,
-        organizationId,
-        user,
-        requestId,
-      });
-      return;
-    }
+    await this.assertMeetingScopeViaPostgres({
+      meetingId,
+      organizationId,
+      user,
+      requestId,
+    });
+
+    if (!this.graphDb.isAvailable()) return;
 
     const result = await this.graphDb.runQuery(
       `
@@ -99,20 +99,8 @@ export class AuthScopeService {
       });
     }
 
-    const attendeeIds = (result.records[0].get('attendeeIds') as string[] | null) ?? [];
-    const membershipRole = user.membership?.role?.toLowerCase();
-    const isAdminLike = membershipRole === 'owner' || membershipRole === 'admin';
-
-    if (!isAdminLike && attendeeIds.length > 0 && !attendeeIds.includes(user.id)) {
-      throw new ForbiddenException({
-        message: 'You do not have access to this meeting context',
-        details: {
-          code: RETRIEVAL_ERROR_CODES.RETRIEVAL_SCOPE_FORBIDDEN,
-          requestId,
-          meetingId,
-        },
-      });
-    }
+    // Relational access above is authoritative. Graph attendance can lag and
+    // must never broaden or revoke access independently.
   }
 
   async getMeetingBasicsForConnections(
@@ -140,35 +128,25 @@ export class AuthScopeService {
     };
   }
 
+  async listAccessibleMeetingIds(
+    user: RequestUser,
+    organizationId: string,
+    limit = 2000,
+  ): Promise<string[]> {
+    const rows = await this.drizzle.db
+      .select({ id: meetings.id })
+      .from(meetings)
+      .where(buildMeetingAccessCondition({ userId: user.id, organizationId }))
+      .limit(limit);
+
+    return rows.map((row) => row.id);
+  }
+
   private buildPostgresMeetingAccessCondition(user: RequestUser, organizationId: string) {
-    return sql<boolean>`
-      ${meetings.organizationId} = ${organizationId}
-      and (
-        ${meetings.createdBy} = ${user.id}
-        or exists (
-          select 1
-          from meeting_participants mp
-          where mp.meeting_id = ${meetings.id}
-            and (
-              mp.matched_user_id = ${user.id}
-              or lower(mp.email) = (
-                select lower("email")
-                from "user"
-                where "id" = ${user.id}
-                limit 1
-              )
-            )
-        )
-        or exists (
-          select 1
-          from meeting_internal_shares mis
-          where mis.meeting_id = ${meetings.id}
-            and mis.organization_id = ${organizationId}
-            and mis.recipient_user_id = ${user.id}
-            and mis.revoked_at is null
-        )
-      )
-    `;
+    return buildMeetingAccessCondition({
+      userId: user.id,
+      organizationId,
+    });
   }
 
   private async assertMeetingScopeViaPostgres(options: {

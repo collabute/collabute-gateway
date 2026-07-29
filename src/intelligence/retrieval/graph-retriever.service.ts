@@ -25,6 +25,7 @@ export class GraphRetrieverService {
     embedding?: number[];
     topKRaw: number;
     query: string;
+    accessibleMeetingIds: string[];
     filters?: {
       types?: RetrievalItemType[];
       since?: string;
@@ -42,6 +43,7 @@ export class GraphRetrieverService {
           userId: input.userId,
           embedding: input.embedding,
           topKRaw: input.topKRaw,
+          accessibleMeetingIds: input.accessibleMeetingIds,
         })
       : [];
 
@@ -64,6 +66,7 @@ export class GraphRetrieverService {
     userId: string;
     query: string;
     limit: number;
+    accessibleMeetingIds: string[];
     filters?: {
       types?: RetrievalItemType[];
       since?: string;
@@ -214,6 +217,7 @@ export class GraphRetrieverService {
     contextScope: RetrievalContextScope;
     embedding: number[];
     topKRaw: number;
+    accessibleMeetingIds: string[];
   }): Promise<CandidateNode[]> {
     try {
       const result = await this.graphDb.runQuery(
@@ -222,6 +226,7 @@ export class GraphRetrieverService {
           ${this.graphDb.vectorSearchClause('meeting_embedding')}
           WHERE node.organizationId = $orgId
             AND (${this.authScope.buildVisibilityPredicate('node')})
+            AND node.id IN $meetingIds
             AND ($scope <> 'home' OR COALESCE(node.memoryTier, 'short') = 'long')
           RETURN node, score, 'meeting' AS type, 'graph_memory' AS source
 
@@ -267,6 +272,7 @@ export class GraphRetrieverService {
           limit: graphInt(input.topKRaw),
           scope: input.contextScope,
           userId: input.userId,
+          meetingIds: input.accessibleMeetingIds,
         },
       );
 
@@ -355,6 +361,7 @@ export class GraphRetrieverService {
     userId: string;
     query: string;
     limit: number;
+    accessibleMeetingIds: string[];
   }): Promise<CandidateNode[]> {
     try {
       return await this.memgraphFullTextCandidates(input);
@@ -364,6 +371,7 @@ export class GraphRetrieverService {
         MATCH (n)
         WHERE n.organizationId = $orgId
           AND (${this.authScope.buildVisibilityPredicate('n')})
+          AND (NOT ('Meeting' IN labels(n)) OR n.id IN $meetingIds)
           AND ANY(label IN labels(n) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
           AND (
             toLower(COALESCE(n.title, '')) CONTAINS toLower($query)
@@ -384,6 +392,7 @@ export class GraphRetrieverService {
           userId: input.userId,
           query: input.query,
           limit: graphInt(input.limit),
+          meetingIds: input.accessibleMeetingIds,
         },
       );
 
@@ -410,6 +419,7 @@ export class GraphRetrieverService {
     userId: string;
     query: string;
     limit: number;
+    accessibleMeetingIds: string[];
   }): Promise<CandidateNode[]> {
     const branches = this.graphDb
       .getTextIndexes()
@@ -432,6 +442,7 @@ export class GraphRetrieverService {
       }
       WHERE node.organizationId = $orgId
         AND (${this.authScope.buildVisibilityPredicate('node')})
+        AND (NOT ('Meeting' IN labels(node)) OR node.id IN $meetingIds)
         AND ANY(label IN labels(node) WHERE label IN ['Meeting','Decision','Topic','Task','Outcome','Feedback'])
       RETURN
         node.id AS id,
@@ -448,6 +459,7 @@ export class GraphRetrieverService {
         userId: input.userId,
         query: input.query,
         limit: graphInt(input.limit),
+        meetingIds: input.accessibleMeetingIds,
       },
     );
 
