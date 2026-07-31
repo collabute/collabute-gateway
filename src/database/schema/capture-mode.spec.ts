@@ -1,5 +1,5 @@
 import { getTableName } from 'drizzle-orm';
-import { getTableConfig } from 'drizzle-orm/pg-core';
+import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import {
   CAPTURE_HEARTBEAT_INTERVAL_MS,
   CAPTURE_OCCURRENCE_BUCKET_MS,
@@ -171,6 +171,13 @@ describe('capture mode schema', () => {
         'capture_ownerships_state_timestamp_check',
         'capture_ownerships_timestamp_order_check',
       ]),
+    );
+    const surfaceModeCheck = ownership.checks.find(
+      (check) => check.name === 'capture_ownerships_surface_mode_check',
+    );
+    expect(surfaceModeCheck).toBeDefined();
+    expect(new PgDialect().sqlToQuery(surfaceModeCheck!.value).sql).toContain(
+      "'BROWSER_EXTENSION'",
     );
     expect(ownership.indexes.map((index) => index.config.name)).toEqual(
       expect.arrayContaining([
