@@ -73,9 +73,29 @@ export class WorkosWebhookService {
       case 'organization_membership.updated':
         await this.handleMembershipEvent(event.data);
         return;
+      case 'user.created':
+      case 'user.updated':
+        await this.handleUserProfileEvent(event.data);
+        return;
       default:
         this.logger.debug(`Ignoring WorkOS event: ${event.event}`);
     }
+  }
+
+  private async handleUserProfileEvent(data: Record<string, unknown>): Promise<void> {
+    const userId = this.getString(data, ['id', 'user_id', 'userId']);
+    if (!userId) {
+      this.logger.warn('WorkOS user event missing user id');
+      return;
+    }
+
+    const workosUser = (await this.workos.userManagement.getUser(userId)) as WorkosUser;
+    await this.jitProvisioning.provisionUser(
+      workosUser.id,
+      workosUser.email,
+      this.formatName(workosUser.firstName, workosUser.lastName),
+      workosUser.profilePictureUrl ?? null,
+    );
   }
 
   private async handleInvitationAccepted(data: Record<string, unknown>): Promise<void> {

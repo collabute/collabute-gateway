@@ -119,21 +119,25 @@ export class JITProvisioningService {
     image: string | null,
   ): Promise<string> {
     const [existingById] = await this.drizzle.db
-      .select({ id: user.id })
+      .select({ id: user.id, image: user.image })
       .from(user)
       .where(eq(user.id, userId))
       .limit(1);
 
-    if (existingById) return existingById.id;
+    if (existingById) {
+      await this.syncExistingUserImage(existingById.id, existingById.image, image);
+      return existingById.id;
+    }
 
     const [existingByEmail] = await this.drizzle.db
-      .select({ id: user.id })
+      .select({ id: user.id, image: user.image })
       .from(user)
       .where(eq(user.email, email))
       .limit(1);
 
     if (existingByEmail) {
       this.logger.log(`JIT: User exists by email (${email}), linking WorkOS id ${userId}`);
+      await this.syncExistingUserImage(existingByEmail.id, existingByEmail.image, image);
       await this.linkWorkosAccount(userId, existingByEmail.id);
       return existingByEmail.id;
     }
@@ -154,18 +158,29 @@ export class JITProvisioningService {
       // We only provide email; referral_code uses default. So 23505 => duplicate email.
       if (isUniqueViolation(error)) {
         const [existing] = await this.drizzle.db
-          .select({ id: user.id })
+          .select({ id: user.id, image: user.image })
           .from(user)
           .where(eq(user.email, email))
           .limit(1);
         if (existing) {
           this.logger.log(`JIT: Duplicate email on insert, linking WorkOS id ${userId}`);
+          await this.syncExistingUserImage(existing.id, existing.image, image);
           await this.linkWorkosAccount(userId, existing.id);
           return existing.id;
         }
       }
       throw error;
     }
+  }
+
+  private async syncExistingUserImage(
+    userId: string,
+    currentImage: string | null,
+    workosImage: string | null,
+  ): Promise<void> {
+    if (currentImage === workosImage) return;
+
+    await this.drizzle.db.update(user).set({ image: workosImage }).where(eq(user.id, userId));
   }
 
   private async syncResendUser(
