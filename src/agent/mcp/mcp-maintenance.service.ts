@@ -22,7 +22,7 @@ export class McpMaintenanceService {
         this.logger.log(`Purged ${deleted} MCP audit log rows older than ${retentionDays} day(s)`);
       }
     } catch (error) {
-      this.logger.warn(`Failed to purge MCP audit logs: ${String(error)}`);
+      this.logger.error('SECURITY_AUDIT_RETENTION_PURGE_FAILED', error);
     }
   }
 }

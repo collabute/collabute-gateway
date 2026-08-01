@@ -6,6 +6,7 @@ import { CorsInterceptor } from './interceptors/cors.interceptor';
 import { LoggingInterceptor } from './interceptors/logging.interceptor';
 import { SessionModule } from '@/identity/session/session.module';
 import { RoutingModule } from '@/edge/routing/routing.module';
+import { ThrottlerGuard } from '@nestjs/throttler';
 
 @Global()
 @Module({
@@ -15,6 +16,10 @@ import { RoutingModule } from '@/edge/routing/routing.module';
     {
       provide: APP_GUARD,
       useExisting: AuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
     },
     {
       provide: APP_FILTER,

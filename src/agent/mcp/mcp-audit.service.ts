@@ -45,12 +45,12 @@ export class McpAuditService {
         userId: input.userId,
       });
     } catch (error) {
-      this.logger.warn(`Failed to write MCP audit log: ${String(error)}`);
+      this.logger.error('SECURITY_AUDIT_WRITE_FAILED', error);
     }
   }
 
   async purgeOlderThan(days: number): Promise<number> {
-    const safeDays = Number.isFinite(days) ? Math.max(1, Math.floor(days)) : 30;
+    const safeDays = Number.isFinite(days) ? Math.max(90, Math.floor(days)) : 365;
     const cutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
 
     const deleted = await this.drizzle.db
