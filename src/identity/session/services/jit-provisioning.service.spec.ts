@@ -48,4 +48,29 @@ describe('JITProvisioningService profile synchronization', () => {
     });
     expect(updateWhere).toHaveBeenCalledTimes(1);
   });
+
+  it('preserves an existing image when a partial session has no image claim', async () => {
+    const drizzle = {
+      db: {
+        select: jest.fn().mockReturnValue(
+          selectLimit([
+            {
+              id: 'user-1',
+              image: 'https://workoscdn.com/images/v1/current',
+            },
+          ]),
+        ),
+        update: jest.fn(),
+      },
+    };
+    const service = new JITProvisioningService(
+      { get: jest.fn().mockReturnValue('workos-api-key') } as never,
+      drizzle as never,
+      { syncUser: jest.fn() } as never,
+    );
+
+    await service.provisionUser('user-1', 'behrooz@collabute.com', 'Behrooz Evans', null);
+
+    expect(drizzle.db.update).not.toHaveBeenCalled();
+  });
 });
