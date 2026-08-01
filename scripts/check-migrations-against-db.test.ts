@@ -111,19 +111,27 @@ describe('analyzeMigrationState', () => {
 });
 
 describe('migration guard database URL resolution', () => {
+  const testDatabaseUrl = (username: string, password = 'test-password') => {
+    const url = new URL('postgres://db/app');
+    url.username = username;
+    url.password = password;
+    return url.toString();
+  };
+
   it('prefers a dedicated migration writer over the runtime database credential', () => {
+    const runtimeUrl = testDatabaseUrl('runtime');
+    const migrationUrl = testDatabaseUrl('migrator');
     expect(
       resolveMigrationDatabaseUrl({
-        DATABASE_URL: 'postgres://runtime:secret@db/app',
-        MIGRATION_DATABASE_URL: 'postgres://migrator:secret@db/app',
+        DATABASE_URL: runtimeUrl,
+        MIGRATION_DATABASE_URL: migrationUrl,
       }),
-    ).toBe('postgres://migrator:secret@db/app');
+    ).toBe(migrationUrl);
   });
 
   it('keeps DATABASE_URL as a backwards-compatible local migration fallback', () => {
-    expect(resolveMigrationDatabaseUrl({ DATABASE_URL: 'postgres://local:secret@db/app' })).toBe(
-      'postgres://local:secret@db/app',
-    );
+    const localUrl = testDatabaseUrl('local');
+    expect(resolveMigrationDatabaseUrl({ DATABASE_URL: localUrl })).toBe(localUrl);
   });
 
   it('fails closed when neither migration connection is configured', () => {
@@ -133,8 +141,8 @@ describe('migration guard database URL resolution', () => {
   it('uses DATABASE_AUDIT_URL when present', () => {
     expect(
       resolveMigrationGuardDatabaseUrl({
-        DATABASE_URL: 'postgres://writer:secret@db/app',
-        DATABASE_AUDIT_URL: 'postgres://audit:secret@db/app',
+        DATABASE_URL: testDatabaseUrl('writer'),
+        DATABASE_AUDIT_URL: testDatabaseUrl('audit'),
       }).source,
     ).toBe('audit');
   });
@@ -142,32 +150,34 @@ describe('migration guard database URL resolution', () => {
   it('requires an audit URL for production migration environments', () => {
     expect(() =>
       resolveMigrationGuardDatabaseUrl({
-        DATABASE_URL: 'postgres://writer:secret@db/app',
+        DATABASE_URL: testDatabaseUrl('writer'),
         MIGRATION_ENVIRONMENT: 'production',
       }),
     ).toThrow('DATABASE_AUDIT_URL');
   });
 
   it('allows write URL fallback outside production', () => {
+    const writerUrl = testDatabaseUrl('writer');
     expect(
       resolveMigrationGuardDatabaseUrl({
-        DATABASE_URL: 'postgres://writer:secret@db/app',
+        DATABASE_URL: writerUrl,
       }),
     ).toEqual({
-      databaseUrl: 'postgres://writer:secret@db/app',
+      databaseUrl: writerUrl,
       source: 'write',
       requireAuditUrl: false,
     });
   });
 
   it('uses the dedicated migration writer for non-production guard fallback', () => {
+    const migrationUrl = testDatabaseUrl('migrator');
     expect(
       resolveMigrationGuardDatabaseUrl({
-        DATABASE_URL: 'postgres://runtime:secret@db/app',
-        MIGRATION_DATABASE_URL: 'postgres://migrator:secret@db/app',
+        DATABASE_URL: testDatabaseUrl('runtime'),
+        MIGRATION_DATABASE_URL: migrationUrl,
       }),
     ).toEqual({
-      databaseUrl: 'postgres://migrator:secret@db/app',
+      databaseUrl: migrationUrl,
       source: 'write',
       requireAuditUrl: false,
     });
@@ -180,7 +190,7 @@ describe('migration guard database URL resolution', () => {
   });
 
   it('extracts database usernames for write/audit separation checks', () => {
-    expect(databaseUsername('postgres://audit_user:p%40ss@example.com/db')).toBe('audit_user');
+    expect(databaseUsername(testDatabaseUrl('audit_user', 'p@ss'))).toBe('audit_user');
     expect(databaseUsername('not-a-url')).toBeNull();
   });
 });
