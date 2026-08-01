@@ -39,4 +39,20 @@ jobs:
         uses: trufflesecurity/trufflehog@82df476e759c1448517fac6bfb3677685cdcd78a # main 2026-08-01
         with:
           version: 3.96.0
-          extra_args: --results=verified,unknown
+          # The first security commit contained PostgreSQL-shaped test fixtures.
+          # Exclude that file from history only; the next step scans its current
+          # contents along with the complete checked-in source snapshot.
+          extra_args: --results=verified,unknown --exclude-globs=scripts/check-migrations-against-db.test.ts
+      - name: Scan complete current source snapshot with TruffleHog
+        shell: bash
+        run: |
+          scan_dir="$(mktemp -d)"
+          trap 'rm -rf "$scan_dir"' EXIT
+          git archive HEAD | tar -x -C "$scan_dir"
+          docker run --rm --volume "$scan_dir:/source:ro" \
+            trufflesecurity/trufflehog:3.96.0 \
+            filesystem /source \
+            --fail \
+            --no-update \
+            --github-actions \
+            --results=verified,unknown
