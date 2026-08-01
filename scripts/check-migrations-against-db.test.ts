@@ -2,6 +2,7 @@ import type { DbMigration, LocalMigration } from './check-migrations-against-db'
 import {
   analyzeMigrationState,
   databaseUsername,
+  resolveMigrationDatabaseUrl,
   resolveMigrationGuardDatabaseUrl,
   shouldRequireAuditDatabaseUrl,
 } from './check-migrations-against-db';
@@ -110,6 +111,25 @@ describe('analyzeMigrationState', () => {
 });
 
 describe('migration guard database URL resolution', () => {
+  it('prefers a dedicated migration writer over the runtime database credential', () => {
+    expect(
+      resolveMigrationDatabaseUrl({
+        DATABASE_URL: 'postgres://runtime:secret@db/app',
+        MIGRATION_DATABASE_URL: 'postgres://migrator:secret@db/app',
+      }),
+    ).toBe('postgres://migrator:secret@db/app');
+  });
+
+  it('keeps DATABASE_URL as a backwards-compatible local migration fallback', () => {
+    expect(resolveMigrationDatabaseUrl({ DATABASE_URL: 'postgres://local:secret@db/app' })).toBe(
+      'postgres://local:secret@db/app',
+    );
+  });
+
+  it('fails closed when neither migration connection is configured', () => {
+    expect(() => resolveMigrationDatabaseUrl({})).toThrow('MIGRATION_DATABASE_URL');
+  });
+
   it('uses DATABASE_AUDIT_URL when present', () => {
     expect(
       resolveMigrationGuardDatabaseUrl({
@@ -135,6 +155,19 @@ describe('migration guard database URL resolution', () => {
       }),
     ).toEqual({
       databaseUrl: 'postgres://writer:secret@db/app',
+      source: 'write',
+      requireAuditUrl: false,
+    });
+  });
+
+  it('uses the dedicated migration writer for non-production guard fallback', () => {
+    expect(
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_URL: 'postgres://runtime:secret@db/app',
+        MIGRATION_DATABASE_URL: 'postgres://migrator:secret@db/app',
+      }),
+    ).toEqual({
+      databaseUrl: 'postgres://migrator:secret@db/app',
       source: 'write',
       requireAuditUrl: false,
     });

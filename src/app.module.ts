@@ -43,9 +43,17 @@ import { WebsiteSignupsModule } from './product/website-signups/website-signups.
 import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
 import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
+import { ThrottlerModule } from '@nestjs/throttler';
 
 @Module({
   imports: [
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60_000,
+        limit: 600,
+      },
+    ]),
     ConfigModule,
     DatabaseModule,
     RedisModule,
