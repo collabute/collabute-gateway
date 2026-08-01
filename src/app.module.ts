@@ -43,9 +43,17 @@ import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
 import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
 import { DashboardIntegrationStatusModule } from './integrations/dashboard-status/dashboard-integration-status.module';
+import { ThrottlerModule } from '@nestjs/throttler';
 
 @Module({
   imports: [
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60_000,
+        limit: 600,
+      },
+    ]),
     ConfigModule,
     DatabaseModule,
     RedisModule,

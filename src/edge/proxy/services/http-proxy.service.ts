@@ -21,6 +21,7 @@ import {
   buildCaptureContextBinding,
   signInternalContext,
 } from '../internal-context';
+import { safeRequestPath } from '@/core/common/utils/safe-request-path';
 
 // SSE streaming timeout (5 minutes for long-running AI responses)
 const SSE_TIMEOUT = 5 * 60 * 1000;
@@ -104,6 +105,7 @@ export class HttpProxyService implements IBackendProxy {
     } = context;
 
     const routeMatch = this.routeRegistry.getRouteMatch(request.path);
+    const safePath = safeRequestPath(request.url);
     // Strip /api prefix - backend services don't use it
     const backendPath = request.url.replace(/^\/api/, '');
     const targetUrl = `${routeMatch.backendUrl}${backendPath}`;
@@ -155,13 +157,7 @@ export class HttpProxyService implements IBackendProxy {
     }
 
     this.logger.debug(
-      `Proxying ${request.method} ${request.url} to ${routeMatch.service} service at ${targetUrl}`,
-    );
-    this.logger.debug(
-      `User context - userId: ${userId}, organizationId: ${organizationId}, role: ${userRole}`,
-    );
-    this.logger.debug(
-      `Headers being sent: X-User-ID=${headers['X-User-ID']}, X-Organization-ID=${headers['X-Organization-ID']}, X-User-Role=${headers['X-User-Role']}`,
+      `Proxying ${request.method} ${safePath} to ${routeMatch.service}; authenticated=${Boolean(userId && organizationId)}`,
     );
 
     // Use SSE streaming for SSE handler type
@@ -195,7 +191,7 @@ export class HttpProxyService implements IBackendProxy {
       response.send(responseBody);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
-        this.logger.error(`Request timeout for ${request.url}`);
+        this.logger.error(`Request timeout for ${safePath}`);
         response.setHeader('x-request-id', requestId);
         response.status(504).json({
           success: false,
@@ -205,10 +201,10 @@ export class HttpProxyService implements IBackendProxy {
           },
           requestId,
           timestamp: new Date().toISOString(),
-          path: request.url,
+          path: safePath,
         });
       } else {
-        this.logger.error(`Proxy error for ${request.url}:`, error);
+        this.logger.error(`Proxy error for ${safePath}`, error);
         response.setHeader('x-request-id', requestId);
         response.status(502).json({
           success: false,
@@ -218,7 +214,7 @@ export class HttpProxyService implements IBackendProxy {
           },
           requestId,
           timestamp: new Date().toISOString(),
-          path: request.url,
+          path: safePath,
         });
       }
     }
@@ -391,8 +387,9 @@ export class HttpProxyService implements IBackendProxy {
     headers: Record<string, string>,
   ): Promise<void> {
     const { request, response } = context;
+    const safePath = safeRequestPath(request.url);
 
-    this.logger.debug(`SSE proxy request to ${targetUrl}`);
+    this.logger.debug(`SSE proxy request for ${safePath}`);
 
     const controller = new AbortController();
     let timedOut = false;
@@ -515,7 +512,7 @@ export class HttpProxyService implements IBackendProxy {
       } catch (streamError) {
         if (!clientDisconnected) {
           if (timedOut) {
-            this.logger.error(`SSE stream timeout for ${request.url}`);
+            this.logger.error(`SSE stream timeout for ${safePath}`);
           } else if (streamError instanceof Error && streamError.name !== 'AbortError') {
             this.logger.error(`SSE stream error: ${streamError.message}`);
           }
@@ -547,7 +544,7 @@ export class HttpProxyService implements IBackendProxy {
       if (clientDisconnected) {
         this.logger.debug('SSE client disconnected before upstream headers');
       } else if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
-        this.logger.error(`SSE request timeout for ${request.url}`);
+        this.logger.error(`SSE request timeout for ${safePath}`);
         if (response.headersSent) {
           this.writeSseTerminalError(
             response,
@@ -562,11 +559,11 @@ export class HttpProxyService implements IBackendProxy {
               message: 'SSE stream timeout',
             },
             timestamp: new Date().toISOString(),
-            path: request.url,
+            path: safePath,
           });
         }
       } else {
-        this.logger.error(`SSE proxy error for ${request.url}:`, error);
+        this.logger.error(`SSE proxy error for ${safePath}`, error);
         response.status(502).json({
           success: false,
           error: {
@@ -574,7 +571,7 @@ export class HttpProxyService implements IBackendProxy {
             message: 'Failed to connect to backend SSE endpoint',
           },
           timestamp: new Date().toISOString(),
-          path: request.url,
+          path: safePath,
         });
       }
     } finally {
@@ -966,17 +963,19 @@ export class HttpProxyService implements IBackendProxy {
 
     const meetingServiceUrl =
       this.configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
-    const response = await fetch(
-      `${meetingServiceUrl}/meetings/${input.meetingId}/qa/retrieval-evidence`,
-      {
+    const path = `/meetings/${input.meetingId}/qa/retrieval-evidence`;
+    const response = await fetch(`${meetingServiceUrl}${path}`, {
+      method: 'POST',
+      headers: this.buildInternalHeaders(input.context, {
+        audience: 'meeting',
         method: 'POST',
-        headers: this.buildInternalHeaders(input.context),
-        body: JSON.stringify({
-          query: input.query,
-          topK: input.topK,
-        }),
-      },
-    );
+        path,
+      }),
+      body: JSON.stringify({
+        query: input.query,
+        topK: input.topK,
+      }),
+    });
 
     if (!response.ok) {
       return null;
@@ -991,9 +990,15 @@ export class HttpProxyService implements IBackendProxy {
     context: ProxyContext;
   }): Promise<TaskEvidenceResponse | null> {
     const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const response = await fetch(`${taskServiceUrl}/internal/recommendations/evidence`, {
+    const path = '/internal/recommendations/evidence';
+    const response = await fetch(`${taskServiceUrl}${path}`, {
       method: 'POST',
-      headers: this.buildInternalHeaders(input.context, true),
+      headers: this.buildInternalHeaders(input.context, {
+        audience: 'task',
+        includeServiceKey: true,
+        method: 'POST',
+        path,
+      }),
       body: JSON.stringify({
         query: input.query,
         topK: input.topK,
@@ -1009,7 +1014,12 @@ export class HttpProxyService implements IBackendProxy {
 
   private buildInternalHeaders(
     context: ProxyContext,
-    includeServiceKey = false,
+    options: {
+      audience?: 'meeting' | 'task' | 'communication' | 'gateway-internal';
+      includeServiceKey?: boolean;
+      method?: string;
+      path?: string;
+    } = {},
   ): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -1037,11 +1047,15 @@ export class HttpProxyService implements IBackendProxy {
     if (context.userPermissions) {
       headers['x-user-permissions'] = context.userPermissions;
     }
-    const internalContextHeader = this.buildSignedInternalContextHeader(context);
+    const internalContextHeader = this.buildSignedInternalContextHeader(
+      context,
+      options.audience,
+      options.method && options.path ? { method: options.method, path: options.path } : undefined,
+    );
     if (internalContextHeader) {
       headers[INTERNAL_CONTEXT_HEADER] = internalContextHeader;
     }
-    if (includeServiceKey) {
+    if (options.includeServiceKey) {
       const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
       if (internalKey) {
         headers['x-internal-service-key'] = internalKey;
@@ -1054,6 +1068,7 @@ export class HttpProxyService implements IBackendProxy {
   private buildSignedInternalContextHeader(
     context: ProxyContext,
     audience = 'gateway-internal',
+    requestBinding?: { method: string; path: string },
   ): string | null {
     const secret = this.configService.get('INTERNAL_SERVICE_KEY');
     if (!secret || !context.userId || !context.organizationId) {
@@ -1067,10 +1082,9 @@ export class HttpProxyService implements IBackendProxy {
       context.captureProvenanceExpiresAt,
     ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
     const expiresAt = Math.min(...expiryCandidates);
-    const normalizedPath = (context.request.path.replace(/^\/api/, '') || '/').replace(
-      /\/{2,}/g,
-      '/',
-    );
+    const normalizedPath = (
+      (requestBinding?.path ?? context.request.path).replace(/^\/api/, '') || '/'
+    ).replace(/\/{2,}/g, '/');
     const captureBinding =
       context.captureClientSessionId &&
       context.captureMembershipId &&
@@ -1087,7 +1101,7 @@ export class HttpProxyService implements IBackendProxy {
       {
         version: 2,
         audience,
-        method: context.request.method.toUpperCase(),
+        method: (requestBinding?.method ?? context.request.method).toUpperCase(),
         path: normalizedPath,
         jti: randomUUID(),
         userId: context.userId,

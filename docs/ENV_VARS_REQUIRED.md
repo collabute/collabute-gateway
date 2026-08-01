@@ -16,7 +16,7 @@ These must be set for the application to start successfully:
 
 1. **`DATABASE_URL`** (required)
    - PostgreSQL connection string
-   - Example: `postgresql://user:password@host:5432/database`
+   - Example: `postgresql://user:password@host:5432/database` <!-- trufflehog:ignore -->
 
 2. **`WORKOS_API_KEY`** (required)
    - WorkOS API key for authentication

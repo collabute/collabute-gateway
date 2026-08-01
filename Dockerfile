@@ -20,18 +20,20 @@ RUN corepack enable
 
 WORKDIR /app
 
-COPY package.json pnpm-lock.yaml ./
+COPY --chown=node:node package.json pnpm-lock.yaml ./
 
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/drizzle ./drizzle
-COPY --from=builder /app/scripts ./scripts
+COPY --chown=node:node --from=builder /app/node_modules ./node_modules
+COPY --chown=node:node --from=builder /app/dist ./dist
+COPY --chown=node:node --from=builder /app/drizzle ./drizzle
+COPY --chown=node:node --from=builder /app/scripts ./scripts
 RUN chmod +x /app/scripts/start.sh
-COPY --from=builder /app/drizzle.config.ts ./drizzle.config.ts
+COPY --chown=node:node --from=builder /app/drizzle.config.ts ./drizzle.config.ts
 
 ENV PORT=8080
 ENV NODE_ENV=production
 
 EXPOSE 8080
+
+USER node
 
 CMD ["pnpm", "run", "start:prod"]
