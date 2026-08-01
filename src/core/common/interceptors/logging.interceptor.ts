@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import type { Request, Response } from 'express';
+import { safeRequestPath } from '../utils/safe-request-path';
 
 // Completed requests at or above this duration log at warn so slow endpoints
 // stand out in Railway logs without enabling debug logging.
@@ -20,19 +21,20 @@ export class LoggingInterceptor implements NestInterceptor {
     const requestId = (request.headers['x-request-id'] as string) || randomUUID();
     request.headers['x-request-id'] = requestId;
 
-    const { method, url, ip } = request;
+    const { method, ip } = request;
+    const path = safeRequestPath(request.url);
     const userAgent = request.get('user-agent') || '';
 
     const startTime = Date.now();
 
-    this.logger.debug(`→ ${method} ${url} [${requestId}] ${ip} ${userAgent}`);
+    this.logger.debug(`→ ${method} ${path} [${requestId}] ${ip} ${userAgent}`);
 
     return next.handle().pipe(
       tap({
         next: () => {
           const { statusCode } = response;
           const duration = Date.now() - startTime;
-          const message = `← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms`;
+          const message = `← ${method} ${path} [${requestId}] ${statusCode} ${duration}ms`;
           if (duration >= SLOW_REQUEST_MS) {
             this.logger.warn(message);
           } else {
@@ -43,7 +45,8 @@ export class LoggingInterceptor implements NestInterceptor {
           const duration = Date.now() - startTime;
           const statusCode = error.status || 500;
           this.logger.error(
-            `← ${method} ${url} [${requestId}] ${statusCode} ${duration}ms - ${error.message}`,
+            `← ${method} ${path} [${requestId}] ${statusCode} ${duration}ms`,
+            error instanceof Error ? error.stack : undefined,
           );
         },
       }),

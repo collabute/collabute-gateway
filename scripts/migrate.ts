@@ -1,7 +1,11 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import postgres from 'postgres';
-import { resolveMigrationGuardDatabaseUrl, runMigrationGuard } from './check-migrations-against-db';
+import {
+  resolveMigrationDatabaseUrl,
+  resolveMigrationGuardDatabaseUrl,
+  runMigrationGuard,
+} from './check-migrations-against-db';
 import { waitForMigrationLock } from './migration-lock';
 
 const MIGRATION_LOCK_ID = 123456789;
@@ -15,12 +19,7 @@ const MIGRATION_LOCK_POLL_INTERVAL_MS = 1_000;
  * instance runs migrations at a time.
  */
 async function runMigrations() {
-  const databaseUrl = process.env.DATABASE_URL;
-
-  if (!databaseUrl) {
-    console.error('❌ DATABASE_URL environment variable is required');
-    process.exit(1);
-  }
+  const databaseUrl = resolveMigrationDatabaseUrl();
 
   console.log('🔄 Attempting to run database migrations...');
 

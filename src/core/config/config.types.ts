@@ -32,7 +32,10 @@ export const ConfigSchema = z
     APP_URL: z.string().url().optional(),
     LANDING_URL: z.string().url().default('https://collabute.ai'),
     BROWSER_COMPANION_INSTALL_URL: z.string().url().optional(),
-    BROWSER_COMPANION_EXTENSION_ID: z.string().regex(/^[a-p]{32}$/).optional(),
+    BROWSER_COMPANION_EXTENSION_ID: z
+      .string()
+      .regex(/^[a-p]{32}$/)
+      .optional(),
 
     // Resend Contacts / Segments
     RESEND_API_KEY: z.string().min(1).optional(),
@@ -114,12 +117,7 @@ export const ConfigSchema = z
       .min(10_000)
       .max(2_000_000)
       .default(500_000),
-    POSTHOG_MCP_HTTP_TIMEOUT_MS: z.coerce
-      .number()
-      .int()
-      .min(1_000)
-      .max(60_000)
-      .default(45_000),
+    POSTHOG_MCP_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(45_000),
 
     // S3 Storage (for file uploads)
     S3_ENDPOINT: z.string().url().optional(),
@@ -139,7 +137,7 @@ export const ConfigSchema = z
     MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
     MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     MCP_OAUTH_DEVICE_CODE_TTL_SECONDS: z.coerce.number().int().min(120).max(1800).default(600),
-    MCP_AUDIT_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    MCP_AUDIT_RETENTION_DAYS: z.coerce.number().int().min(90).max(730).default(365),
 
     // Token encryption (shared with task-service — must use same key)
     ENCRYPTION_KEY: z.string().min(32),

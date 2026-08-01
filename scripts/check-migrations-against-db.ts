@@ -62,6 +62,17 @@ const MIGRATION_HASH_STRICT_AFTER = Number(
   process.env.MIGRATION_HASH_STRICT_AFTER ?? AMENDED_MIGRATION_BASELINE_CREATED_AT,
 );
 const AUDIT_SECRET_NAMES = 'DATABASE_AUDIT_URL or PROD_DATABASE_AUDIT_URL';
+const MIGRATION_SECRET_NAME = 'MIGRATION_DATABASE_URL';
+
+export function resolveMigrationDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const migrationDatabaseUrl = env.MIGRATION_DATABASE_URL ?? env.DATABASE_URL;
+
+  if (!migrationDatabaseUrl) {
+    throw new Error(`${MIGRATION_SECRET_NAME} or DATABASE_URL environment variable is required`);
+  }
+
+  return migrationDatabaseUrl;
+}
 
 export function loadLocalMigrations(
   migrationsFolder = DEFAULT_MIGRATIONS_FOLDER,
@@ -222,7 +233,7 @@ export function resolveMigrationGuardDatabaseUrl(
   env: NodeJS.ProcessEnv = process.env,
 ): GuardDatabaseUrlResolution {
   const auditDatabaseUrl = env.DATABASE_AUDIT_URL ?? env.PROD_DATABASE_AUDIT_URL;
-  const writeDatabaseUrl = env.DATABASE_URL;
+  const writeDatabaseUrl = resolveMigrationDatabaseUrl(env);
   const requireAuditUrl = shouldRequireAuditDatabaseUrl(env);
 
   if (auditDatabaseUrl) {
@@ -233,10 +244,6 @@ export function resolveMigrationGuardDatabaseUrl(
     throw new Error(
       `${AUDIT_SECRET_NAMES} is required for production migration preflight. Set DATABASE_AUDIT_URL on the Railway collabute-gateway service in PROD, or PROD_DATABASE_AUDIT_URL in the protected GitHub production environment.`,
     );
-  }
-
-  if (!writeDatabaseUrl) {
-    throw new Error(`DATABASE_URL or ${AUDIT_SECRET_NAMES} environment variable is required`);
   }
 
   return { databaseUrl: writeDatabaseUrl, source: 'write', requireAuditUrl };
@@ -473,7 +480,7 @@ if (import.meta.main) {
 
   if (resolved.source === 'write') {
     console.warn(
-      `[migration-guard] warning: ${AUDIT_SECRET_NAMES} is not set; using DATABASE_URL for migration guard. Do not use this fallback in production.`,
+      `[migration-guard] warning: ${AUDIT_SECRET_NAMES} is not set; using the migration writer connection for the guard. Do not use this fallback in production.`,
     );
   }
 
@@ -484,7 +491,7 @@ if (import.meta.main) {
     mode,
     requireReadOnlyAuditConnection: resolved.source === 'audit',
     auditDatabaseUrl: resolved.source === 'audit' ? resolved.databaseUrl : undefined,
-    writeDatabaseUrl: process.env.DATABASE_URL,
+    writeDatabaseUrl: resolveMigrationDatabaseUrl(),
   })
     .then(async () => {
       console.log(`Migration ${mode} guard passed.`);
