@@ -178,7 +178,11 @@ export class JITProvisioningService {
     currentImage: string | null,
     workosImage: string | null,
   ): Promise<void> {
-    if (currentImage === workosImage) return;
+    // Some valid WorkOS session paths do not carry a profile-picture claim.
+    // Treat that as incomplete session data, not as an instruction to erase a
+    // previously synchronized image. Authoritative non-null WorkOS images can
+    // still refresh a stale local URL.
+    if (!workosImage || currentImage === workosImage) return;
 
     await this.drizzle.db.update(user).set({ image: workosImage }).where(eq(user.id, userId));
   }
