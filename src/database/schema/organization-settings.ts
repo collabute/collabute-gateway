@@ -23,6 +23,15 @@ export const organizationSettings = pgTable(
     // Feature flags
     allowMemberInvites: boolean('allow_member_invites').default(false).notNull(),
     requireAdminApproval: boolean('require_admin_approval').default(true).notNull(),
+    // Meeting context access
+    meetingAutoShareMode: text('meeting_auto_share_mode')
+      .$type<'off' | 'organization' | 'selected'>()
+      .default('off')
+      .notNull(),
+    meetingAutoShareUserIds: jsonb('meeting_auto_share_user_ids')
+      .$type<string[]>()
+      .default([])
+      .notNull(),
     // Metadata
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')

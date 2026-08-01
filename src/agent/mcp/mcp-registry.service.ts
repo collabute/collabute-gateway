@@ -32,6 +32,7 @@ import {
   signInternalContext,
 } from '@/edge/proxy/internal-context';
 import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
+import { buildMeetingAccessCondition } from '@/intelligence/retrieval/meeting-access-condition';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
@@ -3655,34 +3656,7 @@ export class McpRegistryService {
   }
 
   private buildMeetingAccessCondition(auth: McpAuthContext) {
-    return sql<boolean>`
-      ${meetings.organizationId} = ${auth.organizationId}
-      and (
-        ${meetings.createdBy} = ${auth.userId}
-        or exists (
-          select 1
-          from meeting_participants mp
-          where mp.meeting_id = ${meetings.id}
-            and (
-              mp.matched_user_id = ${auth.userId}
-              or lower(mp.email) = (
-                select lower("email")
-                from "user"
-                where "id" = ${auth.userId}
-                limit 1
-              )
-            )
-        )
-        or exists (
-          select 1
-          from meeting_internal_shares mis
-          where mis.meeting_id = ${meetings.id}
-            and mis.organization_id = ${auth.organizationId}
-            and mis.recipient_user_id = ${auth.userId}
-            and mis.revoked_at is null
-        )
-      )
-    `;
+    return buildMeetingAccessCondition(auth);
   }
 
   private tokenizeQuery(query: string): string[] {

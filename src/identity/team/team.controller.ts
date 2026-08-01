@@ -50,7 +50,9 @@ export class TeamController {
 
     const changesPolicy =
       parsed.data.allowMemberInvites !== undefined ||
-      parsed.data.requireAdminApproval !== undefined;
+      parsed.data.requireAdminApproval !== undefined ||
+      parsed.data.meetingAutoShareMode !== undefined ||
+      parsed.data.meetingAutoShareUserIds !== undefined;
     if (changesPolicy && !user.permissions.includes(Permission.POLICY_UPDATE)) {
       throw new ForbiddenException('Policy update permission is required');
     }

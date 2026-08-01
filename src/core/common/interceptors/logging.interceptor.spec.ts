@@ -3,12 +3,12 @@ import { of } from 'rxjs';
 import { LoggingInterceptor } from './logging.interceptor';
 
 describe('LoggingInterceptor', () => {
-  const makeContext = () => ({
+  const makeContext = (url = '/api/meetings') => ({
     switchToHttp: () => ({
       getRequest: () => ({
         headers: {},
         method: 'GET',
-        url: '/api/meetings',
+        url,
         ip: '127.0.0.1',
         get: jest.fn(() => 'test-agent'),
       }),
@@ -16,10 +16,10 @@ describe('LoggingInterceptor', () => {
     }),
   });
 
-  const runIntercept = async (interceptor: LoggingInterceptor) => {
+  const runIntercept = async (interceptor: LoggingInterceptor, url?: string) => {
     await new Promise<void>((resolve, reject) => {
       interceptor
-        .intercept(makeContext() as never, { handle: () => of(null) } as never)
+        .intercept(makeContext(url) as never, { handle: () => of(null) } as never)
         .subscribe({ complete: resolve, error: reject });
     });
   };
@@ -54,5 +54,18 @@ describe('LoggingInterceptor', () => {
       expect.stringMatching(/← GET \/api\/meetings \[.+\] 200 1500ms/),
     );
     expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('←'));
+  });
+
+  it('never logs request query values', async () => {
+    const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation();
+
+    await runIntercept(
+      new LoggingInterceptor(),
+      '/api/oauth/callback?code=oauth-secret&state=sensitive-state',
+    );
+
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('/api/oauth/callback'));
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('oauth-secret'));
+    expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining('sensitive-state'));
   });
 });

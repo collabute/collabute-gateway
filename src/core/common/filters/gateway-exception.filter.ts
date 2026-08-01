@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { safeRequestPath } from '../utils/safe-request-path';
 
 interface ErrorResponse {
   success: false;
@@ -29,6 +30,7 @@ export class GatewayExceptionFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
     const requestId = this.getRequestId(request);
+    const path = safeRequestPath(request.url);
 
     response.setHeader('x-request-id', requestId);
 
@@ -44,11 +46,11 @@ export class GatewayExceptionFilter implements ExceptionFilter {
       ) {
         if (status >= 500) {
           this.logger.error(
-            `${request.method} ${request.url} [${requestId}] - ${status}`,
+            `${request.method} ${path} [${requestId}] - ${status}`,
             exception instanceof Error ? exception.stack : exception,
           );
         } else {
-          this.logger.warn(`${request.method} ${request.url} [${requestId}] - ${status}`);
+          this.logger.warn(`${request.method} ${path} [${requestId}] - ${status}`);
         }
 
         response.status(status).json(exceptionResponse);
@@ -61,16 +63,16 @@ export class GatewayExceptionFilter implements ExceptionFilter {
       error: this.getErrorObject(exception, status),
       requestId,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path,
     };
 
     if (status >= 500) {
       this.logger.error(
-        `${request.method} ${request.url} [${requestId}] - ${status}`,
+        `${request.method} ${path} [${requestId}] - ${status}`,
         exception instanceof Error ? exception.stack : exception,
       );
     } else {
-      this.logger.warn(`${request.method} ${request.url} [${requestId}] - ${status}`);
+      this.logger.warn(`${request.method} ${path} [${requestId}] - ${status}`);
     }
 
     response.status(status).json(errorResponse);
@@ -105,8 +107,8 @@ export class GatewayExceptionFilter implements ExceptionFilter {
           details:
             status >= HttpStatus.INTERNAL_SERVER_ERROR
               ? undefined
-              : response.details ??
-                (nestedError && 'details' in nestedError ? nestedError.details : undefined),
+              : (response.details ??
+                (nestedError && 'details' in nestedError ? nestedError.details : undefined)),
         };
       }
 

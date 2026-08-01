@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { json, Request, Response, NextFunction, urlencoded } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
@@ -11,6 +12,7 @@ import { isRecallCaptureWebhookUrl, jsonBodyLimitFor } from './core/http/json-bo
 import { ConfigService } from './core/config/config.service';
 import { WebSocketProxyService } from './edge/proxy/services/websocket-proxy.service';
 import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './core/common/cors';
+import { safeRequestPath } from './core/common/utils/safe-request-path';
 
 loadEnv();
 
@@ -31,10 +33,13 @@ async function bootstrap() {
     logger: [...nestLoggerLevels],
     rawBody: true, // Enable raw body access
   });
+  app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
   const configService = app.get(ConfigService);
   const wsProxyService = app.get(WebSocketProxyService);
   const allowedCorsOrigins = buildAllowedCorsOrigins(configService);
+
+  app.use(helmet());
 
   app.enableCors({
     origin(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) {
@@ -107,7 +112,7 @@ async function bootstrap() {
   // Handle WebSocket upgrades
   server.on('upgrade', async (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (LOG_LEVEL === 'debug' || LOG_LEVEL === 'trace') {
-      logger.debug(`WebSocket upgrade request received: ${request.url}`);
+      logger.debug(`WebSocket upgrade request received: ${safeRequestPath(request.url)}`);
     }
 
     try {
