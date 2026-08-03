@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import Stripe from 'stripe';
 import { WorkOS } from '@workos-inc/node';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
@@ -38,6 +38,43 @@ import {
 } from './billing.types';
 
 const PENDING_INVITATION_STATUSES = ['pending', 'pending_approval'] as const;
+
+type ReservedMemberIdentity = {
+  userId: string;
+  email: string;
+};
+
+type PendingInvitationIdentity = {
+  email: string;
+};
+
+function normalizeSeatEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function calculateReservedTeamCounts(
+  members: ReservedMemberIdentity[],
+  pendingInvitations: PendingInvitationIdentity[],
+): BillingTeamCounts {
+  const acceptedUserIds = new Set(members.map((memberIdentity) => memberIdentity.userId));
+  const acceptedEmails = new Set(
+    members.map((memberIdentity) => normalizeSeatEmail(memberIdentity.email)),
+  );
+  const pendingInviteEmails = new Set(
+    pendingInvitations
+      .map((pendingInvitation) => normalizeSeatEmail(pendingInvitation.email))
+      .filter((email) => !acceptedEmails.has(email)),
+  );
+
+  const acceptedMemberCount = acceptedUserIds.size;
+  const pendingInviteCount = pendingInviteEmails.size;
+
+  return {
+    acceptedMemberCount,
+    pendingInviteCount,
+    billingTeamSize: acceptedMemberCount + pendingInviteCount,
+  };
+}
 
 @Injectable()
 export class BillingService {
@@ -89,30 +126,26 @@ export class BillingService {
   }
 
   async getReservedTeamCounts(organizationId: string): Promise<BillingTeamCounts> {
-    const [memberRow, inviteRow] = await Promise.all([
+    const now = new Date();
+    const [memberRows, inviteRows] = await Promise.all([
       this.drizzle.db
-        .select({ count: sql<number>`count(*)::int` })
+        .select({ userId: member.userId, email: user.email })
         .from(member)
+        .innerJoin(user, eq(user.id, member.userId))
         .where(eq(member.organizationId, organizationId)),
       this.drizzle.db
-        .select({ count: sql<number>`count(*)::int` })
+        .select({ email: invitation.email })
         .from(invitation)
         .where(
           and(
             eq(invitation.organizationId, organizationId),
             inArray(invitation.status, [...PENDING_INVITATION_STATUSES]),
+            gt(invitation.expiresAt, now),
           ),
         ),
     ]);
 
-    const acceptedMemberCount = memberRow[0]?.count ?? 0;
-    const pendingInviteCount = inviteRow[0]?.count ?? 0;
-
-    return {
-      acceptedMemberCount,
-      pendingInviteCount,
-      billingTeamSize: acceptedMemberCount + pendingInviteCount,
-    };
+    return calculateReservedTeamCounts(memberRows, inviteRows);
   }
 
   async assertPlanAllowsReservedTeamSize(
