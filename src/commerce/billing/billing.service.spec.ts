@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import type Stripe from 'stripe';
-import { BillingService } from './billing.service';
+import { BillingService, calculateReservedTeamCounts } from './billing.service';
 import { EntitlementCacheService } from './entitlement-cache.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
@@ -16,6 +16,34 @@ jest.mock('stripe', () =>
     subscriptions: { retrieve: subscriptionsRetrieve },
   })),
 );
+
+describe('calculateReservedTeamCounts', () => {
+  it('does not reserve seats twice for accepted members with stale pending invites', () => {
+    const counts = calculateReservedTeamCounts(
+      [
+        { userId: 'user_1', email: 'one@openforest.co' },
+        { userId: 'user_2', email: 'two@openforest.co' },
+        { userId: 'user_3', email: 'three@openforest.co' },
+        // Defensive duplicate membership data must still represent one seat.
+        { userId: 'user_3', email: 'three@openforest.co' },
+      ],
+      [
+        // These stale rows represent people who are already members.
+        { email: 'ONE@OPENFOREST.CO' },
+        { email: 'two@openforest.co' },
+        // Duplicate pending rows for one genuinely invited person reserve one seat.
+        { email: 'future@openforest.co' },
+        { email: 'FUTURE@OPENFOREST.CO' },
+      ],
+    );
+
+    expect(counts).toEqual({
+      acceptedMemberCount: 3,
+      pendingInviteCount: 1,
+      billingTeamSize: 4,
+    });
+  });
+});
 
 /** Resolves once all currently-queued microtasks have run. */
 const flushMicrotasks = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -189,6 +217,7 @@ describe('BillingService — subscription lifecycle emails', () => {
   function selectWithoutLimit(rows: unknown[]) {
     const builder: Record<string, jest.Mock> = {};
     builder.from = jest.fn(() => builder);
+    builder.innerJoin = jest.fn(() => builder);
     builder.where = jest.fn(() => Promise.resolve(rows));
     return builder;
   }
@@ -294,8 +323,8 @@ describe('BillingService — subscription lifecycle emails', () => {
   function queueSyncBillingSelects() {
     selectMock
       .mockReturnValueOnce(selectWithLimit([]))
-      .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
-      .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+      .mockReturnValueOnce(selectWithoutLimit([]))
+      .mockReturnValueOnce(selectWithoutLimit([]))
       .mockReturnValueOnce(selectWithLimit([]))
       .mockReturnValueOnce(selectWithLimit([ownerRow]));
   }
@@ -367,8 +396,8 @@ describe('BillingService — subscription lifecycle emails', () => {
       subscriptionsRetrieve.mockResolvedValueOnce(subscription);
       selectMock
         .mockReturnValueOnce(selectWithLimit([]))
-        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
-        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+        .mockReturnValueOnce(selectWithoutLimit([]))
+        .mockReturnValueOnce(selectWithoutLimit([]))
         .mockReturnValueOnce(selectWithLimit([]))
         .mockReturnValueOnce(selectWithLimit([])); // no owner row
 
@@ -479,8 +508,8 @@ describe('BillingService — subscription lifecycle emails', () => {
       const subscription = buildSubscription({ id: 'sub_owner_lookup_fails' });
       selectMock
         .mockReturnValueOnce(selectWithLimit([]))
-        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
-        .mockReturnValueOnce(selectWithoutLimit([{ count: 0 }]))
+        .mockReturnValueOnce(selectWithoutLimit([]))
+        .mockReturnValueOnce(selectWithoutLimit([]))
         .mockReturnValueOnce(selectWithLimit([]))
         .mockReturnValueOnce(selectWithLimitRejecting(new Error('db unavailable'))); // findOrganizationOwner
 
