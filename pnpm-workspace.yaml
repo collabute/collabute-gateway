@@ -12,7 +12,8 @@ overrides:
   '@opentelemetry/propagator-jaeger': 2.10.0
   body-parser: 2.3.0
   brace-expansion: 5.0.8
-  fast-uri: 3.1.4
+  fast-uri: 3.1.5
+  hono: 4.12.34
   katex: 0.18.1
   lodash: 4.18.1
   path-to-regexp: 8.4.2
@@ -23,5 +24,6 @@ overrides:
   esbuild: '>=0.28.1'
   js-yaml: ^4.2.0
   http-proxy-middleware: ^2.0.10
+  ip-address: 10.4.0
   qs: ^6.15.2
   cookie: ^0.7.0
