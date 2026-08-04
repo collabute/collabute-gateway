@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-describe('0094 browser speaker disclosure publication', () => {
+describe('0093 browser speaker disclosure publication', () => {
   const migration = readFileSync(
-    resolve(process.cwd(), 'drizzle/0094_unknown_slyde.sql'),
+    resolve(process.cwd(), 'drizzle/0093_messy_dark_phoenix.sql'),
     'utf8',
   );
   const privacyPolicySha256 = 'e20239d29839f82eba6313807941fc7c89525e456acd8937d71166d008b922a1';

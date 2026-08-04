@@ -1,0 +1,2 @@
+ALTER TABLE "organization_settings" ADD COLUMN IF NOT EXISTS "meeting_auto_share_mode" text DEFAULT 'off' NOT NULL;--> statement-breakpoint
+ALTER TABLE "organization_settings" ADD COLUMN IF NOT EXISTS "meeting_auto_share_user_ids" jsonb DEFAULT '[]'::jsonb NOT NULL;

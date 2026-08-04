@@ -1,6 +1,6 @@
 {
-  "id": "121bf01a-f373-4bc4-8ba5-33e986070103",
-  "prevId": "49af6158-d469-47e0-b98c-24503744f01c",
+  "id": "2cfe2e6b-9328-4f2e-b918-f9125346f1f0",
+  "prevId": "746b4b1c-782b-4521-9908-56cbb27ab6e8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3240,99 +3240,6 @@
       "uniqueConstraints": {
         "google_oauth_tokens_user_id_unique": {
           "name": "google_oauth_tokens_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.gmail_oauth_tokens": {
-      "name": "gmail_oauth_tokens",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "access_token_encrypted": {
-          "name": "access_token_encrypted",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refresh_token_encrypted": {
-          "name": "refresh_token_encrypted",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "gmail_oauth_tokens_user_id_idx": {
-          "name": "gmail_oauth_tokens_user_id_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "gmail_oauth_tokens_user_id_unique": {
-          "name": "gmail_oauth_tokens_user_id_unique",
           "nullsNotDistinct": false,
           "columns": [
             "user_id"

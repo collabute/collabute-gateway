@@ -1,5 +1,5 @@
 {
-  "id": "f8328b42-2efa-461a-be13-3a822b621a49",
+  "id": "b65067e6-960e-4ce6-9179-5f5c44816839",
   "prevId": "96aea942-58b3-4798-922e-0e21ec9cb28c",
   "version": "7",
   "dialect": "postgresql",
@@ -3230,99 +3230,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.gmail_oauth_tokens": {
-      "name": "gmail_oauth_tokens",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "access_token_encrypted": {
-          "name": "access_token_encrypted",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refresh_token_encrypted": {
-          "name": "refresh_token_encrypted",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "gmail_oauth_tokens_user_id_idx": {
-          "name": "gmail_oauth_tokens_user_id_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "gmail_oauth_tokens_user_id_unique": {
-          "name": "gmail_oauth_tokens_user_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.microsoft_oauth_states": {
       "name": "microsoft_oauth_states",
       "schema": "",
@@ -5224,6 +5131,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "browser_observed_at": {
+          "name": "browser_observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "browser_normalized_name_sha256": {
+          "name": "browser_normalized_name_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "browser_observation_id": {
+          "name": "browser_observation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "meeting_id": {
           "name": "meeting_id",
           "type": "text",
@@ -5243,6 +5168,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "meeting_participants_browser_name_uidx": {
+          "name": "meeting_participants_browser_name_uidx",
+          "columns": [
+            {
+              "expression": "meeting_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "browser_normalized_name_sha256",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"meeting_participants\".\"browser_normalized_name_sha256\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -17652,6 +17599,343 @@
         "capture_preferences_version_check": {
           "name": "capture_preferences_version_check",
           "value": "\"meeting_capture_preferences\".\"version\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.browser_speaker_observations": {
+      "name": "browser_speaker_observations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "installation_id": {
+          "name": "installation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "capture_session_id": {
+          "name": "capture_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "meeting_id": {
+          "name": "meeting_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "canonical_target_sha256": {
+          "name": "canonical_target_sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "batch_id": {
+          "name": "batch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "speaker_display_name": {
+          "name": "speaker_display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "participant_names": {
+          "name": "participant_names",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "participant_count": {
+          "name": "participant_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bound_at": {
+          "name": "bound_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "browser_speaker_observations_installation_event_uidx": {
+          "name": "browser_speaker_observations_installation_event_uidx",
+          "columns": [
+            {
+              "expression": "installation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "browser_speaker_observations_org_user_target_time_idx": {
+          "name": "browser_speaker_observations_org_user_target_time_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "canonical_target_sha256",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "browser_speaker_observations_meeting_time_idx": {
+          "name": "browser_speaker_observations_meeting_time_idx",
+          "columns": [
+            {
+              "expression": "meeting_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "browser_speaker_observations_capture_time_idx": {
+          "name": "browser_speaker_observations_capture_time_idx",
+          "columns": [
+            {
+              "expression": "capture_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "browser_speaker_observations_expiry_idx": {
+          "name": "browser_speaker_observations_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "meeting_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "browser_speaker_observations_organization_id_organization_id_fk": {
+          "name": "browser_speaker_observations_organization_id_organization_id_fk",
+          "tableFrom": "browser_speaker_observations",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "browser_speaker_observations_user_id_user_id_fk": {
+          "name": "browser_speaker_observations_user_id_user_id_fk",
+          "tableFrom": "browser_speaker_observations",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "browser_speaker_observations_installation_tenant_fk": {
+          "name": "browser_speaker_observations_installation_tenant_fk",
+          "tableFrom": "browser_speaker_observations",
+          "tableTo": "browser_companion_installations",
+          "columnsFrom": [
+            "installation_id",
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id",
+            "organization_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "browser_speaker_observations_capture_tenant_fk": {
+          "name": "browser_speaker_observations_capture_tenant_fk",
+          "tableFrom": "browser_speaker_observations",
+          "tableTo": "meeting_capture_sessions",
+          "columnsFrom": [
+            "capture_session_id",
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id",
+            "organization_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "browser_speaker_observations_meeting_tenant_fk": {
+          "name": "browser_speaker_observations_meeting_tenant_fk",
+          "tableFrom": "browser_speaker_observations",
+          "tableTo": "meetings",
+          "columnsFrom": [
+            "meeting_id",
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id",
+            "organization_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "browser_speaker_observations_target_hash_check": {
+          "name": "browser_speaker_observations_target_hash_check",
+          "value": "\"browser_speaker_observations\".\"canonical_target_sha256\" ~ '^[0-9a-f]{64}$'"
+        },
+        "browser_speaker_observations_event_id_check": {
+          "name": "browser_speaker_observations_event_id_check",
+          "value": "\"browser_speaker_observations\".\"event_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "browser_speaker_observations_batch_id_check": {
+          "name": "browser_speaker_observations_batch_id_check",
+          "value": "\"browser_speaker_observations\".\"batch_id\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        },
+        "browser_speaker_observations_sequence_check": {
+          "name": "browser_speaker_observations_sequence_check",
+          "value": "\"browser_speaker_observations\".\"sequence\" > 0"
+        },
+        "browser_speaker_observations_event_shape_check": {
+          "name": "browser_speaker_observations_event_shape_check",
+          "value": "(\n        \"browser_speaker_observations\".\"event_type\" = 'ACTIVE_SPEAKER_CHANGED'\n        and \"browser_speaker_observations\".\"participant_names\" is null\n        and \"browser_speaker_observations\".\"participant_count\" is null\n      ) or (\n        \"browser_speaker_observations\".\"event_type\" = 'PARTICIPANTS_SEEN'\n        and \"browser_speaker_observations\".\"speaker_display_name\" is null\n        and \"browser_speaker_observations\".\"participant_names\" is not null\n        and \"browser_speaker_observations\".\"participant_count\" between 0 and 500\n      ) or (\n        \"browser_speaker_observations\".\"event_type\" = 'MEETING_ENDED'\n        and \"browser_speaker_observations\".\"speaker_display_name\" is null\n        and \"browser_speaker_observations\".\"participant_names\" is null\n        and \"browser_speaker_observations\".\"participant_count\" is null\n      )"
+        },
+        "browser_speaker_observations_expiry_check": {
+          "name": "browser_speaker_observations_expiry_check",
+          "value": "\"browser_speaker_observations\".\"expires_at\" > \"browser_speaker_observations\".\"created_at\""
         }
       },
       "isRLSEnabled": false

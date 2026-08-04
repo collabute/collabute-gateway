@@ -1,0 +1,2 @@
+ALTER TABLE "transcription_segments" ADD COLUMN IF NOT EXISTS "provider_start_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "transcription_segments" ADD COLUMN IF NOT EXISTS "provider_end_at" timestamp with time zone;

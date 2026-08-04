@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
@@ -568,6 +568,8 @@ export class McpIntegrationAccessError extends Error {
 
 @Injectable()
 export class McpRegistryService {
+  private readonly logger = new Logger(McpRegistryService.name);
+
   constructor(
     private readonly memoryInjector: MemoryInjectorService,
     private readonly retrievalService: RetrievalService,
@@ -2445,18 +2447,24 @@ export class McpRegistryService {
 
     const requestUser = await this.buildRequestUser(auth);
     const retrievalQuery = args.query ?? meeting.title ?? 'meeting context';
-    const memory = await this.retrievalService.search({
-      requestId: `mcp_${Date.now()}`,
-      user: requestUser,
-      organizationId: auth.organizationId,
-      request: {
-        query: retrievalQuery,
-        contextScope: 'meeting',
-        meetingId: meeting.id,
-        topK: args.evidenceLimit,
-        includeGraph: true,
-      },
-    });
+    let memory: Awaited<ReturnType<RetrievalService['search']>> | null = null;
+    try {
+      memory = await this.retrievalService.search({
+        requestId: `mcp_${Date.now()}`,
+        user: requestUser,
+        organizationId: auth.organizationId,
+        request: {
+          query: retrievalQuery,
+          contextScope: 'meeting',
+          meetingId: meeting.id,
+          topK: args.evidenceLimit,
+          includeGraph: true,
+        },
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown retrieval error';
+      this.logger.warn(`MCP meeting.get memory retrieval unavailable for ${meeting.id}: ${reason}`);
+    }
 
     const queryTerms = this.tokenizeQuery(args.query ?? '');
     const snippetCandidates = transcription
@@ -2538,13 +2546,14 @@ export class McpRegistryService {
         topics,
       },
       evidence: {
-        memoryItems: memory.memory.items.slice(0, args.evidenceLimit).map((item) => ({
-          id: item.id,
-          type: item.type,
-          text: item.textSnippet ?? item.title,
-          score: item.score,
-          source: item.source,
-        })),
+        memoryItems:
+          memory?.memory.items.slice(0, args.evidenceLimit).map((item) => ({
+            id: item.id,
+            type: item.type,
+            text: item.textSnippet ?? item.title,
+            score: item.score,
+            source: item.source,
+          })) ?? [],
         transcriptSnippets: rankedSnippets.map((segment) => ({
           segmentId: segment.id,
           speaker: segment.speakerLabel ?? 'Unknown speaker',
@@ -2556,7 +2565,8 @@ export class McpRegistryService {
       },
       diagnostics: {
         meetingId: meeting.id,
-        memoryLatencyMs: memory.diagnostics.latencyMs,
+        memoryLatencyMs: memory?.diagnostics.latencyMs ?? null,
+        memoryEvidenceAvailable: Boolean(memory),
         snippetCount: rankedSnippets.length,
         transcriptPagingUsed: false,
       },

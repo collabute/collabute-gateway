@@ -43,7 +43,7 @@ import type {
 const MAX_VISIBLE_CARDS = 4;
 const MAX_PROJECT_TASK_CARDS = 3;
 const SCHEDULER_LOCK_KEY = 'collabute:proactive-deck-scheduler';
-const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v1';
+const PROACTIVE_DECK_SIGNAL_VERSION = 'backlog-risk-v3';
 
 const SLOT_WINDOWS: Record<ProactiveDeckSlot, { start: number; end: number }> = {
   morning: { start: 7 * 60, end: 9 * 60 + 30 },
@@ -142,6 +142,18 @@ interface ProjectSprintSummary {
   inProgressCount: number;
 }
 
+interface ProactiveDeckGenerationInput {
+  userId: string;
+  organizationId: string;
+  profile: BriefingProfile;
+  timezone: string;
+  uiLayout?: string;
+  localDate: string;
+  slot: ProactiveDeckSlot;
+  sourceHash: string;
+  existing?: typeof proactiveDecks.$inferSelect;
+}
+
 export interface ProactiveDeckSchedulerResult {
   scanned: number;
   due: number;
@@ -155,6 +167,7 @@ export interface ProactiveDeckSchedulerResult {
 @Injectable()
 export class ProactiveDeckService {
   private readonly logger = new Logger(ProactiveDeckService.name);
+  private readonly backgroundRefreshes = new Map<string, Promise<void>>();
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -170,35 +183,84 @@ export class ProactiveDeckService {
     timezone?: string | null;
     uiLayout?: string;
     refreshReason?: 'calendar_check' | 'manual' | null;
+    waitForRefresh?: boolean;
   }): Promise<ProactiveDeckResponse> {
     const timezone = await this.resolveTimezone(input.organizationId, input.userId, input.timezone);
     const local = this.getLocalDateTime(timezone);
     const slot = this.slotForMinute(local.localMinuteOfDay);
     const now = new Date();
-    const sourceHash = await this.buildSourceHash(input.organizationId, input.userId);
-    const existing = await this.getCached({
-      organizationId: input.organizationId,
-      userId: input.userId,
-      profile: input.profile,
-      localDate: local.localDate,
-      slot,
-    });
+    const [sourceHash, existing] = await Promise.all([
+      this.buildSourceHash(input.organizationId, input.userId),
+      this.getCached({
+        organizationId: input.organizationId,
+        userId: input.userId,
+        profile: input.profile,
+        localDate: local.localDate,
+        slot,
+      }),
+    ]);
 
     if (
       existing &&
       existing.expiresAt > now &&
       existing.sourceHash === sourceHash &&
-      input.refreshReason !== 'calendar_check'
+      !input.refreshReason
     ) {
       return this.toResponse(existing, 'cached');
     }
 
+    const generationInput: ProactiveDeckGenerationInput = {
+      userId: input.userId,
+      organizationId: input.organizationId,
+      profile: input.profile,
+      timezone,
+      uiLayout: input.uiLayout,
+      localDate: local.localDate,
+      slot,
+      sourceHash,
+      existing,
+    };
+
+    if (existing && !input.refreshReason && !input.waitForRefresh) {
+      this.scheduleBackgroundRefresh(generationInput);
+      return this.toResponse(existing, 'stale');
+    }
+
+    return this.generateDeck(generationInput);
+  }
+
+  private scheduleBackgroundRefresh(input: ProactiveDeckGenerationInput): void {
+    const key = [
+      input.organizationId,
+      input.userId,
+      input.profile,
+      input.localDate,
+      input.slot,
+    ].join(':');
+    if (this.backgroundRefreshes.has(key)) return;
+
+    const refresh = this.generateDeck(input)
+      .then(() => undefined)
+      .catch((error) => {
+        this.logger.error(
+          `Failed to refresh proactive deck in the background: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      })
+      .finally(() => {
+        this.backgroundRefreshes.delete(key);
+      });
+    this.backgroundRefreshes.set(key, refresh);
+  }
+
+  private async generateDeck(input: ProactiveDeckGenerationInput): Promise<ProactiveDeckResponse> {
     try {
       const dailyBriefing = await this.morningBriefing.getDailyBriefing({
         userId: input.userId,
         organizationId: input.organizationId,
         profile: input.profile,
-        timezone,
+        timezone: input.timezone,
         uiLayout: input.uiLayout,
       });
       const [candidates, projectTaskCandidates] = await Promise.all([
@@ -206,7 +268,7 @@ export class ProactiveDeckService {
           userId: input.userId,
           organizationId: input.organizationId,
           profile: input.profile,
-          timezone,
+          timezone: input.timezone,
           dailyBriefing,
         }),
         this.buildProjectTaskCards({
@@ -238,24 +300,24 @@ export class ProactiveDeckService {
         organizationId: input.organizationId,
         userId: input.userId,
         profile: input.profile,
-        localDate: local.localDate,
-        timezone,
-        slot,
-        sourceHash,
+        localDate: input.localDate,
+        timezone: input.timezone,
+        slot: input.slot,
+        sourceHash: input.sourceHash,
         cards: ranked,
         projectTaskCards: [],
       });
     } catch (error) {
       this.logger.error('Failed to generate proactive deck', error);
-      if (existing) return this.toResponse(existing, 'stale');
+      if (input.existing) return this.toResponse(input.existing, 'stale');
       return this.persistAndReturn({
         organizationId: input.organizationId,
         userId: input.userId,
         profile: input.profile,
-        localDate: local.localDate,
-        timezone,
-        slot,
-        sourceHash,
+        localDate: input.localDate,
+        timezone: input.timezone,
+        slot: input.slot,
+        sourceHash: input.sourceHash,
         cards: [],
         projectTaskCards: [],
       });
@@ -332,6 +394,7 @@ export class ProactiveDeckService {
               userId: eligibleUser.userId,
               profile,
               timezone,
+              waitForRefresh: true,
             });
             result[deck.freshness]++;
           } catch (error) {
@@ -442,6 +505,28 @@ export class ProactiveDeckService {
     profile: BriefingProfile;
   }): Promise<ProactiveCardCandidate[]> {
     const projectRows = await this.drizzle.db.execute<ProjectTaskAggregateRow>(sql`
+      WITH open_tasks AS (
+        SELECT DISTINCT ON (provider_type, project_id, external_key)
+          id,
+          external_key,
+          project_id,
+          project_name,
+          provider_type,
+          due_date,
+          priority,
+          assignee_external_id,
+          provider_metadata,
+          coalesce(external_updated_at, external_created_at, created_at) AS activity_at
+        FROM external_tasks
+        WHERE organization_id = ${input.organizationId}
+          AND project_id IS NOT NULL
+          AND status NOT IN ('DONE', 'CANCELLED')
+        ORDER BY
+          provider_type,
+          project_id,
+          external_key,
+          coalesce(external_updated_at, external_created_at, created_at) DESC
+      )
       SELECT
         project_id,
         max(project_name) AS project_name,
@@ -457,25 +542,22 @@ export class ProactiveDeckService {
         count(*) FILTER (
           WHERE assignee_external_id IS NULL
             AND due_date IS NULL
-            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+            AND activity_at < now() - interval '30 days'
         )::int AS stale_unattended_count,
         count(*) FILTER (
           WHERE lower(coalesce(provider_metadata->>'stateName', '')) LIKE '%block%'
         )::int AS blocked_state_count
-      FROM external_tasks
-      WHERE organization_id = ${input.organizationId}
-        AND project_id IS NOT NULL
-        AND status NOT IN ('DONE', 'CANCELLED')
+      FROM open_tasks
       GROUP BY project_id
       ORDER BY
         count(*) FILTER (
           WHERE assignee_external_id IS NULL
             AND due_date IS NULL
-            AND coalesce(external_updated_at, external_created_at, created_at) < now() - interval '30 days'
+            AND activity_at < now() - interval '30 days'
         ) DESC,
         count(*) FILTER (WHERE due_date IS NOT NULL AND due_date < now()) DESC,
         count(*) FILTER (WHERE priority IN ('HIGH', 'URGENT')) DESC,
-        max(external_updated_at) DESC NULLS LAST
+        max(activity_at) DESC NULLS LAST
     `);
 
     if (projectRows.rows.length === 0) return [];
@@ -592,7 +674,7 @@ export class ProactiveDeckService {
           clickTarget: {
             targetType: 'task',
             targetId: projectId,
-            prompt: `Show me open tasks and blockers for ${projectName}.`,
+            prompt: `Show me open tasks and blockers for ${projectName} in ${row.provider_type} project ID ${projectId}.`,
           },
           richContent: {
             projectTask: {

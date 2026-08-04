@@ -35,7 +35,7 @@ const DEFAULT_MORNING_WINDOW_START_MINUTE = 7 * 60;
 const DEFAULT_MORNING_WINDOW_END_MINUTE = 9 * 60 + 30;
 const BACKLOG_STALE_AFTER_DAYS = 30;
 const MAX_BACKLOG_RISK_ACTIONS = 2;
-const BRIEFING_SIGNAL_VERSION = 'backlog-risk-v1';
+const BRIEFING_SIGNAL_VERSION = 'backlog-risk-v3';
 
 const BRIEFING_ACTION_SCHEMA = z.object({
   id: z.string(),
@@ -979,7 +979,11 @@ export class MorningBriefingService {
         const isSevere = staleCount >= 10 || unattendedCount >= 20;
         return {
           id: `backlog-risk:${risk.provider_type}:${risk.project_id}`,
-          title: `Triage ${unattendedCount} ownerless tasks in ${projectName}`.slice(0, 120),
+          title:
+            `Triage ${unattendedCount} ownerless tasks without due dates in ${projectName}`.slice(
+              0,
+              120,
+            ),
           reason:
             staleCount > 0
               ? `${unattendedCount} tasks have no assignee or due date; ${staleCount} have not moved in ${BACKLOG_STALE_AFTER_DAYS}+ days.`
@@ -989,7 +993,7 @@ export class MorningBriefingService {
           cta: {
             label: 'Triage backlog',
             targetType: 'chat',
-            prompt: `Help me triage the ${projectName} backlog. Start with the ${unattendedCount} tasks that have no assignee or due date${staleCount > 0 ? `, prioritizing the ${staleCount} untouched for ${BACKLOG_STALE_AFTER_DAYS}+ days` : ''}. Use the linked task evidence and propose owners, priorities, and due dates without changing anything until I confirm.`,
+            prompt: `Help me triage the ${projectName} backlog in ${risk.provider_type} project ID ${risk.project_id}. Start with the ${unattendedCount} tasks that have no assignee or due date${staleCount > 0 ? `, prioritizing the ${staleCount} untouched for ${BACKLOG_STALE_AFTER_DAYS}+ days` : ''}. Use the exact backlog-risk task list and propose owners, priorities, and due dates without changing anything until I confirm.`,
           },
           sources: risk.representative_tasks.map((task) => ({
             type: 'task' as const,
@@ -1012,7 +1016,11 @@ export class MorningBriefingService {
   private async getBacklogRisks(organizationId: string): Promise<BacklogRiskRow[]> {
     const result = await this.drizzle.db.execute<BacklogRiskRow>(sql`
       WITH open_tasks AS (
-        SELECT
+        SELECT DISTINCT ON (
+          provider_type,
+          coalesce(project_id, 'workspace:' || connection_id),
+          external_key
+        )
           id,
           external_key,
           title,
@@ -1026,6 +1034,11 @@ export class MorningBriefingService {
         FROM external_tasks
         WHERE organization_id = ${organizationId}
           AND status NOT IN ('DONE', 'CANCELLED')
+        ORDER BY
+          provider_type,
+          coalesce(project_id, 'workspace:' || connection_id),
+          external_key,
+          coalesce(external_updated_at, external_created_at, created_at) DESC
       ),
       risk_groups AS (
         SELECT

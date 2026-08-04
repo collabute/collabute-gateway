@@ -171,38 +171,127 @@ describe('AuthController (desktop org assignment)', () => {
         },
       ]),
     );
-    const buildSessionUserInfo = jest
-      .spyOn(
-        controller as unknown as {
-          buildSessionUserInfo: (input: Record<string, unknown>) => Promise<unknown>;
-        },
-        'buildSessionUserInfo',
-      )
-      .mockResolvedValue({ id: 'local-user-1', organizationId: 'org-paid' });
+    const preferred = await (
+      controller as unknown as {
+        resolvePreferredSessionOrganization: (
+          userId: string,
+          memberships: Array<{ organizationId: string; organizationName?: string | null }>,
+        ) => Promise<{ organizationId: string; organizationName: string | null } | null>;
+      }
+    ).resolvePreferredSessionOrganization('workos-user-1', [
+      { organizationId: 'org-free', organizationName: 'Free workspace' },
+      { organizationId: 'org-paid', organizationName: 'Paid workspace from WorkOS' },
+    ]);
 
+    expect(preferred).toEqual({
+      organizationId: 'org-paid',
+      organizationName: 'Paid workspace',
+    });
+  });
+
+  it('builds the dashboard session from the verified local session context', async () => {
+    const resolveUser = jest.fn().mockResolvedValue({
+      id: 'local-user-1',
+      email: 'user@example.com',
+      name: 'Example User',
+      image: null,
+      jobTitle: 'Engineer',
+      emailVerified: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      session: {
+        id: 'session-1',
+        userId: 'local-user-1',
+        token: '',
+        expiresAt: new Date(Date.now() + 60_000),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ipAddress: null,
+        userAgent: null,
+        activeOrganizationId: 'org-paid',
+      },
+      activeOrganizationId: 'org-paid',
+      organizationName: 'Paid workspace',
+      membership: {
+        id: 'membership-paid',
+        organizationId: 'org-paid',
+        userId: 'local-user-1',
+        role: 'member',
+        createdAt: new Date(),
+      },
+      permissions: [],
+      slackIdentity: null,
+    });
+    (controller as unknown as { sessionResolver: unknown }).sessionResolver = { resolveUser };
     const response = {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
     } as unknown as Response;
+
     await controller.getSession(
       {
-        headers: {
-          authorization: `Bearer ${createJwt({ sub: 'workos-user-1', exp: 4_102_444_800 })}`,
-        },
+        headers: { authorization: 'Bearer verified-workos-token' },
       } as unknown as Request,
       response,
     );
 
-    expect(buildSessionUserInfo).toHaveBeenCalledWith(
+    expect(resolveUser).toHaveBeenCalledWith('verified-workos-token');
+    expect(response.json).toHaveBeenCalledWith(
       expect.objectContaining({
-        organizationId: 'org-paid',
-        organizationName: 'Paid workspace',
+        user: expect.objectContaining({
+          id: 'local-user-1',
+          organizationId: 'org-paid',
+          organizationName: 'Paid workspace',
+        }),
       }),
     );
-    expect(onboardingServiceMock.tryAddUserToOrgByDomain).not.toHaveBeenCalled();
-    expect(response.json).toHaveBeenCalledWith({
-      user: { id: 'local-user-1', organizationId: 'org-paid' },
+    const workos = (controller as unknown as { workos: { userManagement: { getUser: jest.Mock } } }).workos;
+    expect(workos.userManagement.getUser).not.toHaveBeenCalled();
+  });
+
+  it('returns the active organization logo in session user info', async () => {
+    jest
+      .spyOn(
+        controller as unknown as {
+          checkOnboardingStatus: () => Promise<{
+            needsOnboarding: boolean;
+            needsPersonalOnboarding: boolean;
+          }>;
+        },
+        'checkOnboardingStatus',
+      )
+      .mockResolvedValue({
+        needsOnboarding: false,
+        needsPersonalOnboarding: false,
+      });
+    dbMock.select.mockReturnValue(
+      createSelectChain([
+        {
+          role: 'owner',
+          timezone: 'UTC',
+          jobTitle: 'Founder',
+          organizationLogoUrl: 'https://assets.example.com/acme.png',
+        },
+      ]),
+    );
+
+    const result = await (
+      controller as unknown as {
+        buildSessionUserInfo: (input: Record<string, unknown>) => Promise<{
+          organizationLogoUrl: string | null;
+        }>;
+      }
+    ).buildSessionUserInfo({
+      workosUserId: 'workos-user-1',
+      email: 'owner@example.com',
+      name: 'Owner',
+      image: null,
+      organizationId: 'org-acme',
+      organizationName: 'Acme',
+      logContext: 'test',
     });
+
+    expect(result.organizationLogoUrl).toBe('https://assets.example.com/acme.png');
   });
 
   it('returns the active organization logo in session user info', async () => {
@@ -330,6 +419,40 @@ describe('AuthController (desktop org assignment)', () => {
     expect(redirectMock).toHaveBeenCalledWith(
       '/api/auth/web/login?return_to=https%3A%2F%2Fcollabute.ai%2Fshare%2Fabc123',
     );
+  });
+
+  it('recovers a bare WorkOS-initiated desktop login through the web sign-in flow', async () => {
+    const request = { query: {} } as unknown as Request;
+    const response = {
+      redirect: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.desktopLogin(request, response);
+
+    expect(response.redirect).toHaveBeenCalledWith('https://collabute.ai/login');
+    expect(response.status).not.toHaveBeenCalled();
+  });
+
+  it('still rejects partial desktop PKCE input instead of treating it as a web login', async () => {
+    const request = {
+      query: { state: TEST_CLIENT_STATE },
+    } as unknown as Request;
+    const response = {
+      redirect: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.desktopLogin(request, response);
+
+    expect(response.redirect).not.toHaveBeenCalled();
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(response.json).toHaveBeenCalledWith({
+      error: 'Bad Request',
+      message: 'code_challenge (S256) and state are required for desktop login',
+    });
   });
 
   it('establishes trusted WEB capture provenance from the dashboard callback bearer', async () => {

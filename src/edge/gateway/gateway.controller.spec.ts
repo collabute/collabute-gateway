@@ -145,6 +145,17 @@ describe('GatewayController subscription enforcement', () => {
   });
 
   it.each([
+    ['GET', '/api/meetings'],
+    ['GET', '/api/meetings/meeting_1/dashboard'],
+    ['GET', '/api/inbox'],
+  ])('does not resolve entitlement for ungated read %s %s', async (method, path) => {
+    await controller.handleRequest(request(method, path), response());
+
+    expect(entitlementService.getEntitlement).not.toHaveBeenCalled();
+    expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ['POST', '/api/suggestions/generate'],
     ['PATCH', '/api/suggestions/sug_1/modify'],
     ['PATCH', '/api/suggestions/sug_1'],

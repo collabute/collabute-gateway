@@ -107,6 +107,56 @@ describe('ProactiveDeckService', () => {
     expect(morningBriefing.getDailyBriefing).not.toHaveBeenCalled();
   });
 
+  it('serves an existing deck without waiting for slow source regeneration', async () => {
+    const cachedDeck = {
+      id: 'deck_stale',
+      organizationId: 'org_1',
+      userId: 'user_1',
+      profile: 'pm',
+      localDate: '2026-05-29',
+      timezone: 'UTC',
+      slot: 'morning',
+      sourceHash: 'hash_old',
+      featuredCard: null,
+      cards: [],
+      projectTaskCards: [],
+      generatedAt: new Date('2026-05-29T08:00:00.000Z'),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    };
+    const limit = jest.fn().mockResolvedValue([cachedDeck]);
+    const where = jest.fn().mockReturnValue({ limit });
+    const from = jest.fn().mockReturnValue({ where });
+    const select = jest.fn().mockReturnValue({ from });
+    const service = new ProactiveDeckService(
+      { db: { select } } as never,
+      morningBriefing as never,
+      ai as never,
+      config as never,
+    );
+    jest
+      .spyOn(service as unknown as { buildSourceHash: () => Promise<string> }, 'buildSourceHash')
+      .mockResolvedValue('hash_new');
+
+    morningBriefing.getDailyBriefing.mockReturnValueOnce(
+      new Promise<DailyBriefingResponse>(() => undefined),
+    );
+
+    const outcome = await Promise.race([
+      service
+        .getProactiveDeck({
+          userId: 'user_1',
+          organizationId: 'org_1',
+          profile: 'pm',
+          timezone: 'UTC',
+        })
+        .then((deck) => deck.freshness),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 50)),
+    ]);
+
+    expect(outcome).toBe('stale');
+    expect(morningBriefing.getDailyBriefing).toHaveBeenCalledTimes(1);
+  });
+
   it('generates deck with calendar attendee rich content in the pipeline', async () => {
     const calendarEvent = {
       id: 'evt_cal_1',

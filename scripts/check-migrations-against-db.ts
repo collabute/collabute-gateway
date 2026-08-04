@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
+import type { GuardSql } from './pg-sql-adapter';
 
 type GuardMode = 'pre' | 'post';
 
@@ -61,6 +62,22 @@ const AMENDED_MIGRATION_BASELINE_CREATED_AT = 1780679582871;
 const MIGRATION_HASH_STRICT_AFTER = Number(
   process.env.MIGRATION_HASH_STRICT_AFTER ?? AMENDED_MIGRATION_BASELINE_CREATED_AT,
 );
+
+// DEV originally published browser-speaker schema and provider timestamps together in
+// 0094, while PROD published the same changes as 0093 + 0094. Both histories are
+// immutable and already applied. The production journal is canonical after the branch
+// reconciliation, and this equivalence lets DEV recognize the two split migrations as
+// satisfied by its combined migration without weakening checks for any other hash.
+const MIGRATION_HASH_EQUIVALENCES = new Map<string, string[]>([
+  [
+    '7ce12e91c51aa45cf6e433da9d6071e27941675ff15e66004621bf9820488b5d',
+    ['560dfe126f15066be45d2b3c01178d27eb17cb892653f8c1cad5556f79b7fdb0'],
+  ],
+  [
+    '2a8f1e925f5817064ed47322c23ee366b6bdfebf15217b5c925a4c0672c86411',
+    ['560dfe126f15066be45d2b3c01178d27eb17cb892653f8c1cad5556f79b7fdb0'],
+  ],
+]);
 const AUDIT_SECRET_NAMES = 'DATABASE_AUDIT_URL or PROD_DATABASE_AUDIT_URL';
 const MIGRATION_SECRET_NAME = 'MIGRATION_DATABASE_URL';
 
@@ -106,7 +123,7 @@ export function loadLocalMigrations(
   });
 }
 
-export async function fetchDbMigrations(sql: postgres.Sql): Promise<DbMigration[]> {
+export async function fetchDbMigrations(sql: GuardSql): Promise<DbMigration[]> {
   try {
     const rows = await sql<
       {
@@ -185,6 +202,17 @@ export function analyzeMigrationState(
       continue;
     }
 
+    const equivalentDatabaseHashes = recorded
+      ? undefined
+      : MIGRATION_HASH_EQUIVALENCES.get(local.hash);
+    const equivalentDatabaseHash = equivalentDatabaseHashes?.find((hash) => dbByHash.has(hash));
+    if (equivalentDatabaseHash) {
+      warnings.push(
+        `${local.tag} has split migration hash ${local.hash}, satisfied by recorded combined migration hash ${equivalentDatabaseHash}.`,
+      );
+      continue;
+    }
+
     if (!recorded && mode === 'post') {
       errors.push(`${local.tag} was not recorded after migration completed.`);
       continue;
@@ -200,7 +228,7 @@ export function analyzeMigrationState(
   return { ok: errors.length === 0, errors, warnings };
 }
 
-export async function runMigrationGuard(sql: postgres.Sql, options: GuardOptions): Promise<void> {
+export async function runMigrationGuard(sql: GuardSql, options: GuardOptions): Promise<void> {
   if (options.requireReadOnlyAuditConnection) {
     await assertReadOnlyMigrationAuditConnection(sql, {
       auditDatabaseUrl: options.auditDatabaseUrl,
@@ -268,7 +296,7 @@ export function databaseUsername(databaseUrl: string): string | null {
 }
 
 async function assertReadOnlyMigrationAuditConnection(
-  sql: postgres.Sql,
+  sql: GuardSql,
   options: {
     auditDatabaseUrl?: string;
     writeDatabaseUrl?: string;
@@ -487,7 +515,7 @@ if (import.meta.main) {
   const sql = postgres(resolved.databaseUrl, { max: 1, connect_timeout: 10 });
   const mode = parseMode(process.argv.slice(2));
 
-  runMigrationGuard(sql, {
+  runMigrationGuard(sql as unknown as GuardSql, {
     mode,
     requireReadOnlyAuditConnection: resolved.source === 'audit',
     auditDatabaseUrl: resolved.source === 'audit' ? resolved.databaseUrl : undefined,

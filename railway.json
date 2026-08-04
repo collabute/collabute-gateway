@@ -5,7 +5,6 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "node --import tsx scripts/migrate.ts",
     "startCommand": "sh scripts/start.sh",
     "healthcheckPath": "/healthz",
     "healthcheckTimeout": 120,

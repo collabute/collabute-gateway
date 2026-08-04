@@ -136,6 +136,42 @@ describe('SessionResolverService', () => {
     expect(validateSession).toHaveBeenCalledTimes(2);
   });
 
+  it('reuses the enriched web session context while revalidating capture provenance', async () => {
+    const resolveForUser = jest
+      .fn()
+      .mockResolvedValue({
+        surface: 'WEB',
+        clientSessionId: 'capture-1',
+        installationIdSha256: null,
+        membershipId: 'member-123',
+        version: 1,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+    (resolver as unknown as { captureProvenance: unknown }).captureProvenance = {
+      resolveForUser,
+    };
+    validateSession.mockResolvedValue({
+      ...sessionUser,
+      verifiedSession: {
+        sid: 'session-123',
+        userId: 'user-123',
+        issuedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    enrichUser.mockResolvedValue(enrichedUser);
+
+    const first = await resolver.resolveUser('token-a');
+    const second = await resolver.resolveUser('token-a');
+
+    expect(validateSession).toHaveBeenCalledTimes(1);
+    expect(enrichUser).toHaveBeenCalledTimes(1);
+    expect(resolveForUser).toHaveBeenCalledTimes(2);
+    expect(first).not.toBe(second);
+    expect(first?.captureSession?.surface).toBe('WEB');
+    expect(second?.captureSession?.surface).toBe('WEB');
+  });
+
   it('deduplicates concurrent resolutions of the same token', async () => {
     let resolveValidation!: (value: SessionUser) => void;
     validateSession.mockReturnValue(
