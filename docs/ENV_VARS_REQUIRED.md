@@ -57,6 +57,16 @@ These have defaults or are only needed for specific features:
 #### Google OAuth (optional - only if using calendar integration)
 - `GOOGLE_CLIENT_ID` - Google OAuth client ID
 - `GOOGLE_CLIENT_SECRET` - Google OAuth client secret
+- `GOOGLE_WEB_CLIENT_ID` / `GOOGLE_WEB_CLIENT_SECRET` - legacy hosted OAuth
+  client credentials, retained to refresh tokens issued before Calendar moved
+  to a dedicated web client
+- `GOOGLE_CALENDAR_WEB_CLIENT_ID` / `GOOGLE_CALENDAR_WEB_CLIENT_SECRET` -
+  dedicated browser/mobile Calendar OAuth client used for new connections
+- `GOOGLE_GMAIL_WEB_CLIENT_ID` / `GOOGLE_GMAIL_WEB_CLIENT_SECRET` - reserved
+  for a future, separately-authorized Gmail integration; do not combine it
+  with Calendar tokens or scopes
+- `GMAIL_DEMO_ALLOWED_WORKOS_EMAILS` - comma-separated WorkOS email allowlist
+  for the private Gmail verification demo; leave empty for everyone else
 
 #### Microsoft OAuth (optional - only if using Outlook calendar integration)
 - `MICROSOFT_CLIENT_ID` - Microsoft Entra app client ID
@@ -83,11 +93,10 @@ These have defaults or are only needed for specific features:
 - `GRAPH_DB_USERNAME` - Memgraph username, if auth is enabled
 - `GRAPH_DB_PASSWORD` - Memgraph password, if auth is enabled
 
-#### OpenAI (optional - only if using embeddings)
-- `OPENAI_API_KEY` - OpenAI API key for embeddings
-
-#### AI Gateway (optional - only if using AI Gateway)
-- `AI_GATEWAY_API_KEY` - AI Gateway API key
+#### OpenRouter (optional - only if using AI features)
+- `OPENROUTER_API_KEY` - OpenRouter API key for all text-generation and embedding calls
+- Text generation is pinned to `openai/gpt-5.6-terra`
+- Embeddings use `openai/text-embedding-3-large`
 
 #### S3 Storage (optional - only if using file uploads)
 - `S3_ENDPOINT` - S3 endpoint URL

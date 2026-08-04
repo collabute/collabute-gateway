@@ -11,6 +11,7 @@ export * from './task-list-conversations';
 export * from './home-chat';
 export * from './folders';
 export * from './google-oauth';
+export * from './gmail-oauth';
 export * from './microsoft-oauth';
 export * from './linear';
 export * from './linear-agent';

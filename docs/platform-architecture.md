@@ -225,7 +225,7 @@ Handles all meeting-related functionality including CRUD operations, real-time t
 
 - **Framework:** NestJS
 - **Transcription:** Deepgram Nova-3, Whisper (fallback)
-- **AI:** OpenAI GPT-4
+- **AI:** OpenRouter (`openai/gpt-5.6-terra`)
 - **Storage:** AWS S3
 - **Real-time:** Socket.IO
 - **Background Jobs:** Inngest
@@ -283,7 +283,7 @@ src/
 ```
 Audio Stream → Deepgram Nova-3 → Redis (real-time) → PostgreSQL
                                                    ↓
-                                           AI Summary (GPT-4)
+                                     AI Summary (GPT-5.6 Terra)
 ```
 
 ### Meeting Lifecycle
@@ -346,7 +346,7 @@ Extracts actionable tasks from meeting transcripts using AI, integrates with Lin
 ### Tech Stack
 
 - **Framework:** NestJS
-- **AI:** Claude 3.5 Sonnet (Anthropic)
+- **AI:** OpenRouter (`openai/gpt-5.6-terra`)
 - **Observability:** Langfuse
 - **Integration:** Linear API
 
@@ -378,11 +378,11 @@ src/
 | `ExternalTasksModule` | Unified task interface |
 | `WebhooksModule` | Linear webhook handling |
 | `ProvidersModule` | Task provider abstraction |
-| `AiModule` | Claude/Langfuse integration |
+| `AiModule` | OpenRouter/PostHog integration |
 
 ### AI Suggestion Generation
 
-The suggestion generator uses Claude 3.5 Sonnet with structured output to extract tasks from meeting transcripts.
+The suggestion generator uses `openai/gpt-5.6-terra` through OpenRouter with structured output to extract tasks from meeting transcripts.
 
 #### Confidence Scoring
 
@@ -744,8 +744,7 @@ Organization ─────┬───── User (via Member)
 |-------------|---------|---------|-------------|
 | **WorkOS** | Gateway | SSO, user management | API Key |
 | **Deepgram** | Meeting | Real-time transcription | API Key |
-| **OpenAI** | Meeting | Summary, chat | API Key |
-| **Claude** | Task | Task extraction | API Key |
+| **OpenRouter** | Gateway, Meeting, Task, Communication | Text generation and embeddings | API Key |
 | **Linear** | Task | Issue sync | OAuth 2.0 |
 | **Slack** | Communication | Messaging, bot | OAuth 2.0 |
 | **Google Calendar** | Meeting | Event sync | OAuth 2.0 |
@@ -910,7 +909,7 @@ GET /healthz   # Kubernetes-style probe
 | **Database** | PostgreSQL, Drizzle ORM |
 | **Cache** | Redis |
 | **Auth** | WorkOS |
-| **AI** | OpenAI GPT-4, Claude 3.5, Deepgram |
+| **AI** | OpenRouter (`openai/gpt-5.6-terra`), Deepgram |
 | **Storage** | AWS S3 |
 | **Real-time** | Socket.IO |
 | **Jobs** | Inngest |

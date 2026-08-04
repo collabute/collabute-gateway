@@ -294,6 +294,51 @@ describe('AuthController (desktop org assignment)', () => {
     expect(result.organizationLogoUrl).toBe('https://assets.example.com/acme.png');
   });
 
+  it('returns the active organization logo in session user info', async () => {
+    jest
+      .spyOn(
+        controller as unknown as {
+          checkOnboardingStatus: () => Promise<{
+            needsOnboarding: boolean;
+            needsPersonalOnboarding: boolean;
+          }>;
+        },
+        'checkOnboardingStatus',
+      )
+      .mockResolvedValue({
+        needsOnboarding: false,
+        needsPersonalOnboarding: false,
+      });
+    dbMock.select.mockReturnValue(
+      createSelectChain([
+        {
+          role: 'owner',
+          timezone: 'UTC',
+          jobTitle: 'Founder',
+          organizationLogoUrl: 'https://assets.example.com/acme.png',
+        },
+      ]),
+    );
+
+    const result = await (
+      controller as unknown as {
+        buildSessionUserInfo: (input: Record<string, unknown>) => Promise<{
+          organizationLogoUrl: string | null;
+        }>;
+      }
+    ).buildSessionUserInfo({
+      workosUserId: 'workos-user-1',
+      email: 'owner@example.com',
+      name: 'Owner',
+      image: null,
+      organizationId: 'org-acme',
+      organizationName: 'Acme',
+      logContext: 'test',
+    });
+
+    expect(result.organizationLogoUrl).toBe('https://assets.example.com/acme.png');
+  });
+
   it('re-authenticates with organization_id when domain auto-join adds org after token issuance', async () => {
     const accessToken = createJwt({ sub: 'workos-user-1' });
     const fetchMock = jest.fn().mockResolvedValue({

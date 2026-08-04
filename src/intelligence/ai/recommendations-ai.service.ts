@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { generateText, Output } from 'ai';
 import type { FlexibleSchema } from 'ai';
 import { z } from 'zod';
-import { VercelAiService } from './vercel-ai.service';
+import { OpenRouterService } from './openrouter.service';
 import type { ProductInsight, FeedbackItem } from '@/database/schema';
 import type {
   RecommendationType,
@@ -69,7 +69,7 @@ export interface GenerateRecommendationsDto {
 export class RecommendationsAiService {
   private readonly logger = new Logger(RecommendationsAiService.name);
 
-  constructor(private readonly aiService: VercelAiService) {}
+  constructor(private readonly aiService: OpenRouterService) {}
 
   isAvailable(): boolean {
     return this.aiService.isAvailable();
@@ -78,7 +78,7 @@ export class RecommendationsAiService {
   async generateRecommendations(
     dto: GenerateRecommendationsDto,
   ): Promise<GeneratedRecommendation[]> {
-    if (!this.aiService.getGateway()) {
+    if (!this.aiService.getProvider()) {
       this.logger.warn('AI service not available');
       return [];
     }

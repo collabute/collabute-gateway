@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { generateText, Output } from 'ai';
 import type { FlexibleSchema } from 'ai';
 import { z } from 'zod';
-import { VercelAiService } from './vercel-ai.service';
+import { OpenRouterService } from './openrouter.service';
 import { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
 import type { ExtractedInsights } from '@/database/schema/feedback';
 import { FEEDBACK_EXTRACTION_MODEL } from './model-constants';
@@ -58,7 +58,7 @@ export class FeedbackAiService {
   private readonly logger = new Logger(FeedbackAiService.name);
 
   constructor(
-    private readonly aiService: VercelAiService,
+    private readonly aiService: OpenRouterService,
     private readonly embeddingService: EmbeddingService,
   ) {}
 
@@ -67,7 +67,7 @@ export class FeedbackAiService {
   }
 
   async extractInsights(dto: ExtractInsightsDto): Promise<ExtractedInsights> {
-    if (!this.aiService.getGateway()) {
+    if (!this.aiService.getProvider()) {
       this.logger.warn('AI service not available, returning empty insights');
       return this.emptyInsights();
     }

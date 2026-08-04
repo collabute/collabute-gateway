@@ -1,0 +1,2 @@
+ALTER TABLE "meeting_capture_ownerships" DROP CONSTRAINT "capture_ownerships_surface_mode_check";--> statement-breakpoint
+ALTER TABLE "meeting_capture_ownerships" ADD CONSTRAINT "capture_ownerships_surface_mode_check" CHECK (("meeting_capture_ownerships"."owner_mode" = 'BOT' and "meeting_capture_ownerships"."owner_surface" in ('WEB', 'DESKTOP', 'BROWSER_EXTENSION', 'AUTOMATION')) or ("meeting_capture_ownerships"."owner_mode" = 'LOCAL_SYSTEM_AUDIO' and "meeting_capture_ownerships"."owner_surface" in ('DESKTOP', 'LEGACY')));

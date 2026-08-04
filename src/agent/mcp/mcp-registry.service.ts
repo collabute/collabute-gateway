@@ -42,6 +42,10 @@ import {
   NotionOauthService,
 } from '@/integrations/notion';
 import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
+import {
+  GmailNotConnectedError,
+  GmailOAuthService,
+} from '@/integrations/gmail-oauth/gmail-oauth.service';
 import type { AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
 import type {
   McpAuthContext,
@@ -267,6 +271,25 @@ const notionUpdatePagePropertiesArgsSchema = z
     { message: 'Provide properties and/or archived' },
   );
 
+const gmailEmptyArgsSchema = z.object({});
+const gmailSearchMessagesArgsSchema = z.object({
+  query: z.string().trim().min(1).optional(),
+  labelIds: z.array(z.string().trim().min(1)).max(25).optional(),
+  maxResults: z.number().int().min(1).max(25).default(10),
+  pageToken: z.string().trim().min(1).optional(),
+});
+const gmailGetMessageArgsSchema = z.object({
+  messageId: z.string().trim().min(1),
+});
+const gmailGetThreadArgsSchema = z.object({
+  threadId: z.string().trim().min(1),
+});
+const gmailGetAttachmentArgsSchema = z.object({
+  messageId: z.string().trim().min(1),
+  attachmentId: z.string().trim().min(1),
+  maxBytes: z.number().int().min(1).max(1_000_000).optional(),
+});
+
 const memoryProposeWriteArgsSchema = z.object({
   type: z.string().trim().min(1),
   content: z.string().trim().min(1),
@@ -349,6 +372,12 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'calendar.list_events': 'calendar:read',
   'calendar.create_event': 'calendar:write',
   'calendar.update_event': 'calendar:write',
+  'gmail.get_profile': 'gmail:read',
+  'gmail.list_labels': 'gmail:read',
+  'gmail.search_messages': 'gmail:read',
+  'gmail.get_message': 'gmail:read',
+  'gmail.get_thread': 'gmail:read',
+  'gmail.get_attachment': 'gmail:read',
   'vercel.list_projects': 'vercel:read',
   'vercel.list_deployments': 'vercel:read',
   'vercel.get_deployment': 'vercel:read',
@@ -389,7 +418,8 @@ export type McpIntegrationProvider =
   | 'vercel'
   | 'github'
   | 'posthog'
-  | 'notion';
+  | 'notion'
+  | 'gmail';
 
 const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   linear: 'linear.',
@@ -401,6 +431,7 @@ const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   github: 'github.',
   posthog: 'posthog.',
   notion: 'notion.',
+  gmail: 'gmail.',
 };
 
 const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
@@ -413,6 +444,7 @@ const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
   github: 'github:read',
   posthog: 'posthog:read',
   notion: 'notion:read',
+  gmail: 'gmail:read',
 };
 
 const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
@@ -425,6 +457,7 @@ const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
   github: 'GitHub',
   posthog: 'PostHog',
   notion: 'Notion',
+  gmail: 'Gmail',
 };
 
 const RESOURCE_URIS = {
@@ -548,6 +581,7 @@ export class McpRegistryService {
     private readonly microsoftOAuth: MicrosoftOAuthService,
     private readonly notionOauth: NotionOauthService,
     private readonly notionApi: NotionApiService,
+    private readonly gmailOAuth: GmailOAuthService,
     private readonly config: ConfigService,
   ) {}
 
@@ -1348,6 +1382,106 @@ export class McpRegistryService {
         },
       },
       {
+        name: 'gmail.get_profile',
+        description:
+          'Get the connected Gmail mailbox profile and message/thread counts for the authenticated user. Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: {
+          title: 'Get Gmail Profile',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'gmail.list_labels',
+        description:
+          'List Gmail system and user labels in the authenticated user mailbox. Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: {
+          title: 'List Gmail Labels',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'gmail.search_messages',
+        description:
+          'Search the authenticated user Gmail mailbox with Gmail search syntax, labels, and pagination. Returns complete message content and attachment metadata for each matched result. Read-only.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            labelIds: { type: 'array', items: { type: 'string' } },
+            maxResults: { type: 'number', minimum: 1, maximum: 25 },
+            pageToken: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search Gmail Messages',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'gmail.get_message',
+        description:
+          'Read one Gmail message by ID, including headers, plain-text and HTML body, labels, and attachment metadata. Read-only.',
+        inputSchema: {
+          type: 'object',
+          properties: { messageId: { type: 'string' } },
+          required: ['messageId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Gmail Message',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'gmail.get_thread',
+        description:
+          'Read a Gmail conversation thread by ID, including every returned message body and attachment metadata. Read-only.',
+        inputSchema: {
+          type: 'object',
+          properties: { threadId: { type: 'string' } },
+          required: ['threadId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Gmail Thread',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'gmail.get_attachment',
+        description:
+          'Read an attachment by Gmail message ID and attachment ID. Returns bounded base64url bytes; use attachment metadata from get_message or get_thread first. Read-only.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            messageId: { type: 'string' },
+            attachmentId: { type: 'string' },
+            maxBytes: { type: 'number', minimum: 1, maximum: 1000000 },
+          },
+          required: ['messageId', 'attachmentId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get Gmail Attachment',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
         name: 'memory.propose_write',
         description:
           'Create a pending proposal to write memory data. This does not mutate data immediately.',
@@ -1473,6 +1607,9 @@ export class McpRegistryService {
     }
     if (input.name.startsWith('notion.')) {
       await this.assertIntegrationUse(input.auth, 'notion');
+    }
+    if (input.name.startsWith('gmail.')) {
+      await this.assertIntegrationUse(input.auth, 'gmail');
     }
 
     switch (input.name) {
@@ -1755,6 +1892,48 @@ export class McpRegistryService {
             notionUpdatePagePropertiesArgsSchema.parse(input.args),
           ),
         );
+      case 'gmail.get_profile':
+        gmailEmptyArgsSchema.parse(input.args);
+        return this.callGmailTool(input.auth, (userId) =>
+          this.gmailOAuth.getProfileForAgent(userId),
+        );
+      case 'gmail.list_labels':
+        gmailEmptyArgsSchema.parse(input.args);
+        return this.callGmailTool(input.auth, (userId) =>
+          this.gmailOAuth.listLabelsForAgent(userId),
+        );
+      case 'gmail.search_messages':
+        return this.callGmailTool(input.auth, (userId) =>
+          this.gmailOAuth.searchMessagesForAgent(
+            userId,
+            gmailSearchMessagesArgsSchema.parse(input.args),
+          ),
+        );
+      case 'gmail.get_message':
+        return this.callGmailTool(input.auth, (userId) =>
+          this.gmailOAuth.getMessageForAgent(
+            userId,
+            gmailGetMessageArgsSchema.parse(input.args).messageId,
+          ),
+        );
+      case 'gmail.get_thread':
+        return this.callGmailTool(input.auth, (userId) =>
+          this.gmailOAuth.getThreadForAgent(
+            userId,
+            gmailGetThreadArgsSchema.parse(input.args).threadId,
+          ),
+        );
+      case 'gmail.get_attachment': {
+        const args = gmailGetAttachmentArgsSchema.parse(input.args);
+        return this.callGmailTool(input.auth, (userId) =>
+          this.gmailOAuth.getAttachmentForAgent(
+            userId,
+            args.messageId,
+            args.attachmentId,
+            args.maxBytes,
+          ),
+        );
+      }
       case 'memory.propose_write':
         return this.ok(
           await this.memoryProposeWrite(memoryProposeWriteArgsSchema.parse(input.args), input.auth),
@@ -3602,6 +3781,10 @@ export class McpRegistryService {
           .limit(1);
         return Boolean(connection);
       }
+      case 'gmail': {
+        const status = await this.gmailOAuth.getAgentStatus(auth.userId);
+        return status.connected && !status.needsReauth;
+      }
     }
   }
 
@@ -3628,6 +3811,20 @@ export class McpRegistryService {
     } catch (error) {
       if (error instanceof NotionNotConnectedError) {
         return this.integrationNotConnected('notion');
+      }
+      throw error;
+    }
+  }
+
+  private async callGmailTool(
+    auth: McpAuthContext,
+    run: (userId: string) => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      return this.ok(await run(auth.userId));
+    } catch (error) {
+      if (error instanceof GmailNotConnectedError) {
+        return this.integrationNotConnected('gmail');
       }
       throw error;
     }

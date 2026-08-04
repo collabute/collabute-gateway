@@ -8,6 +8,8 @@ describe('GoogleOAuthService', () => {
       if (key === 'GOOGLE_CLIENT_SECRET') return 'client-secret';
       if (key === 'GOOGLE_WEB_CLIENT_ID') return 'web-client-id';
       if (key === 'GOOGLE_WEB_CLIENT_SECRET') return 'web-client-secret';
+      if (key === 'GOOGLE_CALENDAR_WEB_CLIENT_ID') return 'calendar-web-client-id';
+      if (key === 'GOOGLE_CALENDAR_WEB_CLIENT_SECRET') return 'calendar-web-client-secret';
       if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
       if (key === 'APP_URL') return 'https://api.collabute.com';
       return undefined;
@@ -51,7 +53,7 @@ describe('GoogleOAuthService', () => {
     expect(params.get('redirect_uri')).toBe(
       'https://api.collabute.com/api/google-oauth/oauth/callback',
     );
-    expect(params.get('client_id')).toBe('web-client-id');
+    expect(params.get('client_id')).toBe('calendar-web-client-id');
     expect(params.get('state')).toBe(state);
 
     jest.spyOn(service, 'exchangeCode').mockResolvedValue({
@@ -74,13 +76,13 @@ describe('GoogleOAuthService', () => {
     expect(service.exchangeCode).toHaveBeenCalledWith(
       'auth-code',
       'https://api.collabute.com/api/google-oauth/oauth/callback',
-      'hosted',
+      'calendar',
     );
     expect(service.saveTokens).toHaveBeenCalledWith(
       'user_123',
       expect.objectContaining({ access_token: 'access-token' }),
       'calendar@example.com',
-      'hosted',
+      'calendar',
     );
   });
 
@@ -95,7 +97,7 @@ describe('GoogleOAuthService', () => {
     expect(new URL(url).searchParams.get('redirect_uri')).toBe(
       'https://api.collabute.com/api/google-oauth/oauth/callback',
     );
-    expect(new URL(url).searchParams.get('client_id')).toBe('web-client-id');
+    expect(new URL(url).searchParams.get('client_id')).toBe('calendar-web-client-id');
     expect(service.getHostedReturnTarget(state)).toBe('web');
 
     jest.spyOn(service, 'exchangeCode').mockResolvedValue({
@@ -125,7 +127,7 @@ describe('GoogleOAuthService', () => {
     ).toThrow('Invalid Google OAuth state signature');
   });
 
-  it('uses the web client credentials when exchanging a hosted authorization code', async () => {
+  it('uses the dedicated Calendar client credentials when exchanging a hosted authorization code', async () => {
     const service = new GoogleOAuthService(
       drizzleMock as never,
       configMock as never,
@@ -147,7 +149,7 @@ describe('GoogleOAuthService', () => {
       await service.exchangeCode(
         'auth-code',
         'https://api.collabute.com/api/google-oauth/oauth/callback',
-        'hosted',
+        'calendar',
       );
     } finally {
       global.fetch = originalFetch;
@@ -155,8 +157,8 @@ describe('GoogleOAuthService', () => {
 
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const body = new URLSearchParams(request.body as string);
-    expect(body.get('client_id')).toBe('web-client-id');
-    expect(body.get('client_secret')).toBe('web-client-secret');
+    expect(body.get('client_id')).toBe('calendar-web-client-id');
+    expect(body.get('client_secret')).toBe('calendar-web-client-secret');
   });
 
   it('uses the issuing web client credentials when refreshing a hosted token', async () => {
