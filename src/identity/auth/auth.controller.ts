@@ -94,6 +94,7 @@ interface SessionUserInfoPayload {
   id: string;
   email: string;
   name: string | null;
+  image: string | null;
   organizationId: string | null;
   organizationName: string | null;
   organizationLogoUrl: string | null;
@@ -232,6 +233,7 @@ export class AuthController {
       id: user.id,
       email: user.email,
       name: user.name,
+      image: user.image,
       organizationId,
       organizationName: user.organizationName ?? null,
       organizationLogoUrl,
@@ -673,7 +675,7 @@ export class AuthController {
               name:
                 [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') ||
                 null,
-              image: null,
+              image: profileImage,
             },
           );
 
@@ -703,10 +705,11 @@ export class AuthController {
 
       const userName =
         [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+      const profileImage = await this.resolveWorkOSProfileImage(tokenData.user.id);
       const userProfile = {
         email: tokenData.user.email,
         name: userName,
-        image: null,
+        image: profileImage,
       };
 
       const sessionUserInfo = await this.buildSessionUserInfo({
@@ -1032,6 +1035,18 @@ export class AuthController {
     return { needsOnboarding, needsPersonalOnboarding };
   }
 
+  private async resolveWorkOSProfileImage(workosUserId: string): Promise<string | null> {
+    try {
+      const workosUser = await this.workos.userManagement.getUser(workosUserId);
+      return workosUser.profilePictureUrl ?? null;
+    } catch (error) {
+      this.logger.debug(
+        `Could not fetch WorkOS profile image for ${workosUserId}: ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
   private async buildSessionUserInfo(input: {
     workosUserId: string;
     email: string;
@@ -1043,10 +1058,12 @@ export class AuthController {
     logContext: string;
   }): Promise<SessionUserInfoPayload> {
     let resolvedUserId = input.workosUserId;
+    const profileImage =
+      input.image ?? (await this.resolveWorkOSProfileImage(input.workosUserId));
     const userInfo = {
       email: input.email,
       name: input.name,
-      image: input.image,
+      image: profileImage,
     };
 
     if (input.organizationId) {
@@ -1055,7 +1072,7 @@ export class AuthController {
           input.workosUserId,
           input.email,
           input.name,
-          input.image,
+          profileImage,
           input.organizationId,
         );
         resolvedUserId = provisioned.id;
@@ -1126,10 +1143,23 @@ export class AuthController {
       }
     }
 
+    let resolvedImage = profileImage;
+    try {
+      const [userRecord] = await this.drizzle.db
+        .select({ image: userTable.image })
+        .from(userTable)
+        .where(eq(userTable.id, resolvedUserId))
+        .limit(1);
+      resolvedImage = userRecord?.image ?? profileImage;
+    } catch {
+      // Fall back to the WorkOS-derived image when the DB read fails.
+    }
+
     return {
       id: resolvedUserId,
       email: input.email,
       name: input.name,
+      image: resolvedImage,
       organizationId: input.organizationId,
       organizationName: input.organizationName,
       organizationLogoUrl,
@@ -1373,10 +1403,11 @@ export class AuthController {
 
       const userName =
         [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+      const profileImage = await this.resolveWorkOSProfileImage(tokenData.user.id);
       const userProfile = {
         email: tokenData.user.email,
         name: userName,
-        image: null,
+        image: profileImage,
       };
       let organizationId: string | null = null;
       let organizationName: string | null = null;
