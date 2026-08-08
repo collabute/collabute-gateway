@@ -19,6 +19,7 @@ export const updateOrgSettingsSchema = z.object({
   requireAdminApproval: z.boolean().optional(),
   meetingAutoShareMode: z.enum(['off', 'organization', 'selected']).optional(),
   meetingAutoShareUserIds: z.array(z.string().min(1)).max(250).optional(),
+  defaultTaskDestination: z.enum(['COLLABUTE', 'LINEAR', 'JIRA']).optional(),
 });
 
 export type UpdateOrgSettingsDto = z.infer<typeof updateOrgSettingsSchema>;
@@ -68,6 +69,7 @@ export interface OrgSettingsResponse {
   requireAdminApproval: boolean;
   meetingAutoShareMode: 'off' | 'organization' | 'selected';
   meetingAutoShareUserIds: string[];
+  defaultTaskDestination: 'COLLABUTE' | 'LINEAR' | 'JIRA';
   createdAt: Date;
   updatedAt: Date;
 }

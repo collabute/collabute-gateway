@@ -32,6 +32,10 @@ export const organizationSettings = pgTable(
       .$type<string[]>()
       .default([])
       .notNull(),
+    defaultTaskDestination: text('default_task_destination')
+      .$type<'COLLABUTE' | 'LINEAR' | 'JIRA'>()
+      .default('COLLABUTE')
+      .notNull(),
     // Metadata
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
