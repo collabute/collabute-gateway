@@ -638,6 +638,10 @@ export class AuthController {
         tokenHasOrgId = !!tokenPayload.org_id;
       }
 
+      const userName =
+        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+      const profileImage = await this.resolveWorkOSProfileImage(tokenData.user.id);
+
       // Check if user has organization memberships
       let organizationId: string | null = null;
       let organizationName: string | null = null;
@@ -672,9 +676,7 @@ export class AuthController {
             tokenData.user.id,
             {
               email: tokenData.user.email,
-              name:
-                [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') ||
-                null,
+              name: userName,
               image: profileImage,
             },
           );
@@ -703,9 +705,6 @@ export class AuthController {
         this.logger.warn('Could not fetch organization memberships:', membershipError);
       }
 
-      const userName =
-        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
-      const profileImage = await this.resolveWorkOSProfileImage(tokenData.user.id);
       const userProfile = {
         email: tokenData.user.email,
         name: userName,
