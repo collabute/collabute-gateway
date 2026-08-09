@@ -3920,7 +3920,7 @@ export class McpRegistryService {
       reason: 'not_connected',
       requiredAction: provider === 'github' ? 'open_settings' : 'connect',
       scope: MCP_PROVIDER_SCOPE[provider],
-      message: `Connect ${integrationName} to continue.`,
+      message: `I can help with that, but ${integrationName} isn't connected yet. Connect it and I'll continue.`,
     });
   }
 

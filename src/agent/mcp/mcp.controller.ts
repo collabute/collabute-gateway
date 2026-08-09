@@ -127,7 +127,7 @@ export class McpController {
           integrationName,
           reason: 'permission_denied',
           requiredAction: 'ask_admin',
-          message: `Ask an admin to enable ${integrationName} for this workspace.`,
+          message: `I can help with that, but you don't have access to ${integrationName} yet. Ask an admin to enable it for this workspace.`,
         });
       } else {
         response = this.error(
