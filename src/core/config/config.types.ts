@@ -88,6 +88,8 @@ export const ConfigSchema = z
 
     // OpenRouter (all text-generation and embedding model access)
     OPENROUTER_API_KEY: z.string().min(1).optional(),
+    // Vercel AI Gateway — ephemeral streaming transcription tokens for desktop/web
+    AI_GATEWAY_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
     POSTHOG_MCP_URL: z.string().url().default('https://mcp.posthog.com/mcp'),
