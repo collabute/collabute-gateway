@@ -22,7 +22,7 @@ overrides:
   protobufjs: 7.6.5
   '@opentelemetry/core': ^2.8.0
   esbuild: '>=0.28.1'
-  js-yaml: ^4.2.0
+  js-yaml: 4.3.1
   http-proxy-middleware: ^2.0.10
   ip-address: 10.4.0
   qs: ^6.15.2

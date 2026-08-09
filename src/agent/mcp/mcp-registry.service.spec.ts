@@ -638,7 +638,7 @@ describe('McpRegistryService integration tool filtering', () => {
         integrationName: 'Vercel',
         reason: 'not_connected',
         requiredAction: 'connect',
-        message: 'Connect Vercel to continue.',
+        message: 'I can help with that, but Vercel isn\'t connected yet. Connect it and I\'ll continue.',
       },
     });
   });
