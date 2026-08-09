@@ -1,0 +1,399 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, desc, eq, lte } from 'drizzle-orm';
+import { DrizzleService } from '@/database/drizzle.service';
+import {
+  scheduleRuns,
+  schedules,
+  type ScheduleDeadlineSpec,
+  type ScheduleRecord,
+  type ScheduleRunRecord,
+} from '@/database/schema';
+import { InngestService } from '@/jobs/inngest/inngest.service';
+import { computeNextRunAt } from './schedule-next-run';
+import type {
+  CompleteScheduleRunDto,
+  CreateScheduleDto,
+  ScheduleResponse,
+  ScheduleRunResponse,
+  UpdateScheduleDto,
+} from './schedules.types';
+
+const SCHEDULE_TRIGGER_EVENT = 'schedule.trigger';
+
+@Injectable()
+export class SchedulesService {
+  private readonly logger = new Logger(SchedulesService.name);
+
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly inngestService: InngestService,
+  ) {}
+
+  async createSchedule(
+    userId: string,
+    organizationId: string,
+    dto: CreateScheduleDto,
+  ): Promise<ScheduleResponse> {
+    const nextRunAt = computeNextRunAt(dto.scheduleSpec, dto.timezone ?? 'UTC');
+    if (!nextRunAt && dto.status !== 'paused') {
+      throw new BadRequestException('Could not compute nextRunAt from scheduleSpec');
+    }
+
+    const [row] = await this.drizzle.db
+      .insert(schedules)
+      .values({
+        userId,
+        organizationId,
+        kind: dto.kind,
+        name: dto.name,
+        prompt: dto.prompt,
+        timezone: dto.timezone ?? 'UTC',
+        scheduleSpec: dto.scheduleSpec,
+        deadlineSpec: dto.deadlineSpec ?? null,
+        trustMode: dto.trustMode ?? 'auto_execute',
+        delivery: dto.delivery ?? { inbox: true },
+        context: dto.context ?? null,
+        source: dto.source ?? 'chat',
+        sourceMeetingId: dto.sourceMeetingId ?? null,
+        status: dto.status ?? 'active',
+        nextRunAt,
+      })
+      .returning();
+
+    this.logger.log(`Created schedule ${row.id} for user ${userId}`);
+    return this.formatSchedule(row);
+  }
+
+  async listSchedules(userId: string): Promise<ScheduleResponse[]> {
+    const rows = await this.drizzle.db
+      .select()
+      .from(schedules)
+      .where(eq(schedules.userId, userId))
+      .orderBy(desc(schedules.createdAt));
+
+    return rows.map((row) => this.formatSchedule(row));
+  }
+
+  async getSchedule(scheduleId: string, userId: string): Promise<ScheduleResponse> {
+    const row = await this.requireSchedule(scheduleId, userId);
+    return this.formatSchedule(row);
+  }
+
+  async updateSchedule(
+    scheduleId: string,
+    userId: string,
+    dto: UpdateScheduleDto,
+  ): Promise<ScheduleResponse> {
+    const existing = await this.requireSchedule(scheduleId, userId);
+    const scheduleSpec = dto.scheduleSpec ?? existing.scheduleSpec;
+    const timezone = dto.timezone ?? existing.timezone;
+
+    let nextRunAt = existing.nextRunAt;
+    if (dto.scheduleSpec || dto.timezone || dto.status === 'active') {
+      nextRunAt = computeNextRunAt(scheduleSpec, timezone);
+    }
+    if (dto.status === 'paused' || dto.status === 'completed') {
+      // Keep nextRunAt as-is for resume, but paused/completed won't dispatch.
+    }
+
+    const [row] = await this.drizzle.db
+      .update(schedules)
+      .set({
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.prompt !== undefined ? { prompt: dto.prompt } : {}),
+        ...(dto.timezone !== undefined ? { timezone: dto.timezone } : {}),
+        ...(dto.scheduleSpec !== undefined ? { scheduleSpec: dto.scheduleSpec } : {}),
+        ...(dto.deadlineSpec !== undefined ? { deadlineSpec: dto.deadlineSpec } : {}),
+        ...(dto.trustMode !== undefined ? { trustMode: dto.trustMode } : {}),
+        ...(dto.delivery !== undefined ? { delivery: dto.delivery } : {}),
+        ...(dto.context !== undefined ? { context: dto.context } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        nextRunAt,
+      })
+      .where(and(eq(schedules.id, scheduleId), eq(schedules.userId, userId)))
+      .returning();
+
+    return this.formatSchedule(row);
+  }
+
+  async deleteSchedule(scheduleId: string, userId: string): Promise<void> {
+    await this.requireSchedule(scheduleId, userId);
+    await this.drizzle.db
+      .delete(schedules)
+      .where(and(eq(schedules.id, scheduleId), eq(schedules.userId, userId)));
+  }
+
+  async listRuns(scheduleId: string, userId: string): Promise<ScheduleRunResponse[]> {
+    await this.requireSchedule(scheduleId, userId);
+    const rows = await this.drizzle.db
+      .select()
+      .from(scheduleRuns)
+      .where(eq(scheduleRuns.scheduleId, scheduleId))
+      .orderBy(desc(scheduleRuns.scheduledFor))
+      .limit(50);
+
+    return rows.map((row) => this.formatRun(row));
+  }
+
+  async getRunInternal(runId: string): Promise<{
+    run: ScheduleRunResponse;
+    schedule: ScheduleResponse;
+  }> {
+    const [run] = await this.drizzle.db
+      .select()
+      .from(scheduleRuns)
+      .where(eq(scheduleRuns.id, runId))
+      .limit(1);
+
+    if (!run) {
+      throw new NotFoundException('Schedule run not found');
+    }
+
+    const [schedule] = await this.drizzle.db
+      .select()
+      .from(schedules)
+      .where(eq(schedules.id, run.scheduleId))
+      .limit(1);
+
+    if (!schedule) {
+      throw new NotFoundException('Schedule not found');
+    }
+
+    return {
+      run: this.formatRun(run),
+      schedule: this.formatSchedule(schedule),
+    };
+  }
+
+  async markRunRunning(runId: string): Promise<ScheduleRunResponse> {
+    const [row] = await this.drizzle.db
+      .update(scheduleRuns)
+      .set({
+        status: 'running',
+        startedAt: new Date(),
+      })
+      .where(eq(scheduleRuns.id, runId))
+      .returning();
+
+    if (!row) {
+      throw new NotFoundException('Schedule run not found');
+    }
+
+    return this.formatRun(row);
+  }
+
+  async completeRun(
+    runId: string,
+    dto: CompleteScheduleRunDto,
+  ): Promise<ScheduleRunResponse> {
+    const [row] = await this.drizzle.db
+      .update(scheduleRuns)
+      .set({
+        status: dto.status,
+        completedAt: new Date(),
+        output: dto.output ?? null,
+        steps: dto.steps ?? [],
+        error: dto.error ?? null,
+      })
+      .where(eq(scheduleRuns.id, runId))
+      .returning();
+
+    if (!row) {
+      throw new NotFoundException('Schedule run not found');
+    }
+
+    await this.drizzle.db
+      .update(schedules)
+      .set({ lastRunAt: new Date() })
+      .where(eq(schedules.id, row.scheduleId));
+
+    return this.formatRun(row);
+  }
+
+  /**
+   * Railway cron entrypoint: claim due schedules, create run rows, emit Inngest events.
+   */
+  async dispatchDueSchedules(input?: {
+    batchSize?: number;
+  }): Promise<{ claimed: number; emitted: number; skipped: number }> {
+    const batchSize = input?.batchSize ?? 50;
+    const now = new Date();
+    let claimed = 0;
+    let emitted = 0;
+    let skipped = 0;
+
+    const due = await this.drizzle.db
+      .select()
+      .from(schedules)
+      .where(and(eq(schedules.status, 'active'), lte(schedules.nextRunAt, now)))
+      .orderBy(schedules.nextRunAt)
+      .limit(batchSize);
+
+    for (const schedule of due) {
+      const scheduledFor = schedule.nextRunAt ?? now;
+      const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
+
+      let run: ScheduleRunRecord | undefined;
+      try {
+        const [inserted] = await this.drizzle.db
+          .insert(scheduleRuns)
+          .values({
+            scheduleId: schedule.id,
+            organizationId: schedule.organizationId,
+            userId: schedule.userId,
+            scheduledFor,
+            status: 'pending',
+            deadlineAt,
+          })
+          .onConflictDoNothing()
+          .returning();
+        run = inserted;
+      } catch (error) {
+        this.logger.warn(
+          `Failed to insert schedule run for ${schedule.id}: ${String(error)}`,
+        );
+        skipped += 1;
+        continue;
+      }
+
+      if (!run) {
+        skipped += 1;
+        // Still advance nextRunAt to avoid hot-looping a duplicate claim.
+      } else {
+        claimed += 1;
+      }
+
+      const nextRunAt =
+        schedule.kind === 'ONE_SHOT'
+          ? null
+          : computeNextRunAt(schedule.scheduleSpec, schedule.timezone, scheduledFor);
+
+      await this.drizzle.db
+        .update(schedules)
+        .set({
+          nextRunAt,
+          ...(schedule.kind === 'ONE_SHOT' ? { status: 'completed' as const } : {}),
+        })
+        .where(eq(schedules.id, schedule.id));
+
+      if (!run) continue;
+
+      try {
+        await this.inngestService.send({
+          name: SCHEDULE_TRIGGER_EVENT,
+          data: {
+            scheduleId: schedule.id,
+            runId: run.id,
+            organizationId: schedule.organizationId,
+            userId: schedule.userId,
+            kind: schedule.kind,
+            prompt: schedule.prompt,
+            trustMode: schedule.trustMode,
+            delivery: schedule.delivery,
+            context: schedule.context,
+            deadlineAt: deadlineAt?.toISOString() ?? null,
+            scheduledFor: scheduledFor.toISOString(),
+          },
+        });
+        emitted += 1;
+      } catch (error) {
+        this.logger.error(
+          `Failed to emit schedule.trigger for run ${run.id}: ${String(error)}`,
+        );
+        await this.drizzle.db
+          .update(scheduleRuns)
+          .set({
+            status: 'failed',
+            error: `Failed to enqueue: ${String(error)}`,
+            completedAt: new Date(),
+          })
+          .where(eq(scheduleRuns.id, run.id));
+      }
+    }
+
+    this.logger.log(
+      `dispatchDueSchedules: due=${due.length} claimed=${claimed} emitted=${emitted} skipped=${skipped}`,
+    );
+
+    return { claimed, emitted, skipped };
+  }
+
+  private resolveDeadline(
+    deadlineSpec: ScheduleDeadlineSpec | null | undefined,
+    scheduledFor: Date,
+  ): Date | null {
+    if (!deadlineSpec) return null;
+    if (deadlineSpec.type === 'absolute') {
+      const at = new Date(String(deadlineSpec.value));
+      return Number.isNaN(at.getTime()) ? null : at;
+    }
+    const hours = Number(deadlineSpec.value);
+    if (!Number.isFinite(hours) || hours <= 0) return null;
+    return new Date(scheduledFor.getTime() + hours * 60 * 60 * 1000);
+  }
+
+  private async requireSchedule(
+    scheduleId: string,
+    userId: string,
+  ): Promise<ScheduleRecord> {
+    const [row] = await this.drizzle.db
+      .select()
+      .from(schedules)
+      .where(and(eq(schedules.id, scheduleId), eq(schedules.userId, userId)))
+      .limit(1);
+
+    if (!row) {
+      throw new NotFoundException('Schedule not found');
+    }
+
+    return row;
+  }
+
+  private formatSchedule(row: ScheduleRecord): ScheduleResponse {
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      userId: row.userId,
+      kind: row.kind,
+      name: row.name,
+      prompt: row.prompt,
+      status: row.status,
+      timezone: row.timezone,
+      scheduleSpec: row.scheduleSpec,
+      deadlineSpec: row.deadlineSpec,
+      trustMode: row.trustMode,
+      delivery: row.delivery,
+      context: row.context,
+      nextRunAt: row.nextRunAt?.toISOString() ?? null,
+      lastRunAt: row.lastRunAt?.toISOString() ?? null,
+      source: row.source,
+      sourceMeetingId: row.sourceMeetingId,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private formatRun(row: ScheduleRunRecord): ScheduleRunResponse {
+    return {
+      id: row.id,
+      scheduleId: row.scheduleId,
+      organizationId: row.organizationId,
+      userId: row.userId,
+      scheduledFor: row.scheduledFor.toISOString(),
+      status: row.status,
+      startedAt: row.startedAt?.toISOString() ?? null,
+      completedAt: row.completedAt?.toISOString() ?? null,
+      deadlineAt: row.deadlineAt?.toISOString() ?? null,
+      output: row.output,
+      steps: row.steps ?? [],
+      error: row.error,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+}

@@ -7,6 +7,7 @@ import { MorningBriefingService } from '@/intelligence/insight-engine/services/m
 import { ProactiveDeckService } from '@/intelligence/insight-engine/services/proactive-deck.service';
 import { GoogleOAuthService } from '@/integrations/google-oauth/google-oauth.service';
 import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
+import { SchedulesService } from '@/product/schedules/schedules.service';
 import { parseCronTasks } from './cron-tasks';
 import { shouldRunOAuthHealthCheck } from './oauth-health-check-window';
 
@@ -113,6 +114,14 @@ async function main() {
       } else {
         logger.log("Skipping oauth-health-check: outside this run's time window");
       }
+    }
+
+    if (tasks.includes('dispatch-due-schedules')) {
+      const service = app.get(SchedulesService);
+      const result = await service.dispatchDueSchedules({
+        batchSize: parsePositiveInt(process.env.SCHEDULE_DISPATCH_BATCH_SIZE, 50),
+      });
+      logger.log(`Schedule dispatch complete: ${JSON.stringify(result)}`);
     }
   } finally {
     await app.close();

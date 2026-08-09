@@ -13,6 +13,7 @@ import { HealthModule } from './core/health/health.module';
 import { AuthModule } from './identity/auth/auth.module';
 import { WidgetsModule } from './product/widgets/widgets.module';
 import { FoldersModule } from './product/folders/folders.module';
+import { SchedulesModule } from './product/schedules/schedules.module';
 import { GoogleOAuthModule } from './integrations/google-oauth/google-oauth.module';
 import { GmailOAuthModule } from './integrations/gmail-oauth/gmail-oauth.module';
 import { MicrosoftOAuthModule } from './integrations/microsoft-oauth/microsoft-oauth.module';
@@ -71,6 +72,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     GmailOAuthModule, // WorkOS-gated Gmail verification demo
     MicrosoftOAuthModule, // Direct Microsoft OAuth for Outlook calendar
     FoldersModule, // User folders/collections for organizing data
+    SchedulesModule, // User schedules & recurring automations
     InboxModule, // User inbox notifications
     OnboardingModule, // Organization onboarding flow
     TeamModule, // Team member management and invitations

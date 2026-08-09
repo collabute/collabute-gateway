@@ -13,12 +13,12 @@
   "environments": {
     "production": {
       "variables": {
-        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check"
+        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check,dispatch-due-schedules"
       }
     },
     "development": {
       "variables": {
-        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check"
+        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check,dispatch-due-schedules"
       }
     }
   }

@@ -1,10 +1,15 @@
-export type CronTaskName = 'proactive-decks' | 'daily-briefings' | 'oauth-health-check';
+export type CronTaskName =
+  | 'proactive-decks'
+  | 'daily-briefings'
+  | 'oauth-health-check'
+  | 'dispatch-due-schedules';
 
 const DEFAULT_TASKS: CronTaskName[] = ['proactive-decks', 'daily-briefings'];
 const SUPPORTED_TASKS = new Set<CronTaskName>([
   'proactive-decks',
   'daily-briefings',
   'oauth-health-check',
+  'dispatch-due-schedules',
 ]);
 
 export function parseCronTasks(raw: string | null | undefined): CronTaskName[] {
