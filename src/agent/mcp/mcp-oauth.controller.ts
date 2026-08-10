@@ -730,7 +730,8 @@ export class McpOAuthController {
       return response;
     }
 
-    return response.redirect(303, redirectUrl);
+    response.redirect(303, redirectUrl);
+    return response;
   }
 
   private sendOAuthHtml(response: Response, status: number, html: string): void {
