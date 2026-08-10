@@ -678,6 +678,10 @@ export class McpOAuthService {
       (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
 
     if (isLocalHttp) {
+      // Cursor and other MCP clients may mix localhost / 127.0.0.1 across steps.
+      if (parsed.hostname === '127.0.0.1') {
+        parsed.hostname = 'localhost';
+      }
       return parsed.toString();
     }
 
