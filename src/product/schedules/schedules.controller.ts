@@ -12,7 +12,7 @@ import {
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { ConfigService } from '@/core/config/config.service';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { Public } from '@/core/common/decorators/public.decorator';
 import type { RequestUser } from '@/identity/session/types';
@@ -156,7 +156,7 @@ export class SchedulesController {
   }
 
   private assertInternalKey(internalKey: string | undefined): void {
-    const expectedKey = this.configService.get<string>('INTERNAL_SERVICE_KEY');
+    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
     if (!expectedKey || !internalKey || internalKey !== expectedKey) {
       throw new UnauthorizedException('Invalid internal service key');
     }
