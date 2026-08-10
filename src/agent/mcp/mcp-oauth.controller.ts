@@ -4,6 +4,15 @@ import { z } from 'zod';
 import { Public } from '@/core/common/decorators/public.decorator';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/identity/session/types';
+import {
+  MCP_OAUTH_PAGE_CSP,
+  renderApprovalFormPage,
+  renderApprovalSuccessPage,
+  renderAuthorizePage,
+  renderOAuthErrorPage,
+  renderOAuthRedirectPage,
+  renderSignInRequiredPage,
+} from './mcp-oauth-pages';
 import { McpOAuthService } from './mcp-oauth.service';
 import { McpRateLimitService } from './mcp-rate-limit.service';
 
@@ -119,7 +128,7 @@ export class McpOAuthController {
       this.sendOAuthHtml(
         response,
         401,
-        this.renderSignInRequiredPage(
+        renderSignInRequiredPage(
           loginPath,
           parsed.data.client_name ?? parsed.data.client_id,
         ),
@@ -130,7 +139,7 @@ export class McpOAuthController {
     this.sendOAuthHtml(
       response,
       200,
-      this.renderAuthorizePage({
+      renderAuthorizePage({
         ...parsed.data,
         redirect_uri: safeRedirectUri,
         scope: scopeString,
@@ -155,7 +164,7 @@ export class McpOAuthController {
         this.sendOAuthHtml(
           response,
           400,
-          this.renderOAuthErrorPage(
+          renderOAuthErrorPage(
             'Authorization failed',
             'Your approval request was incomplete or invalid. Return to Cursor and start authentication again.',
           ),
@@ -178,7 +187,7 @@ export class McpOAuthController {
       this.sendOAuthHtml(
         response,
         401,
-        this.renderSignInRequiredPage(
+        renderSignInRequiredPage(
           loginPath,
           parsed.data.client_name ?? parsed.data.client_id,
         ),
@@ -238,7 +247,7 @@ export class McpOAuthController {
       this.sendOAuthHtml(
         response,
         401,
-        this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'),
+        renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'),
       );
       return;
     }
@@ -246,7 +255,7 @@ export class McpOAuthController {
     this.sendOAuthHtml(
       response,
       200,
-      this.renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes),
+      renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes),
     );
   }
 
@@ -320,7 +329,7 @@ export class McpOAuthController {
 
     const acceptsHtml = (request.headers.accept ?? '').includes('text/html');
     if (acceptsHtml) {
-      this.sendOAuthHtml(response, 200, this.renderApprovalSuccessPage(parsed.data.userCode));
+      this.sendOAuthHtml(response, 200, renderApprovalSuccessPage(parsed.data.userCode));
       return;
     }
 
@@ -492,216 +501,10 @@ export class McpOAuthController {
     return `/api/mcp/oauth/authorize?${params.toString()}`;
   }
 
-  private renderSignInRequiredPage(loginPath: string, clientName: string): string {
-    const safeLoginPath = this.escapeHtml(loginPath);
-    const safeClientName = this.escapeHtml(clientName);
-    const body = `
-      <section class="card">
-        <div class="status-row">
-          <span class="brand-badge">Collabute MCP</span>
-          <span class="status-chip">Auth required</span>
-        </div>
-        <h1>Sign in required</h1>
-        <p class="lead">Sign in with your Collabute account to continue OAuth authorization.</p>
-        <div class="info-grid">
-          <div class="info-row">
-            <span class="info-label">Client</span>
-            <span class="mono">${safeClientName}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-label">Access model</span>
-            <span class="info-value">Org-scoped tools with explicit consent</span>
-          </div>
-        </div>
-        <div class="actions">
-          <a class="btn btn-primary" href="${safeLoginPath}">Sign in to Collabute</a>
-        </div>
-        <p class="footnote">After sign in, you will return here to review requested scopes.</p>
-      </section>
-    `;
-
-    return this.renderPageShell('Sign in required', body);
-  }
-
-  private renderAuthorizePage(input: {
-    response_type: 'code';
-    client_id: string;
-    client_name?: string;
-    redirect_uri: string;
-    scope?: string;
-    state?: string;
-    code_challenge: string;
-    code_challenge_method: 'S256';
-    resource?: string;
-    user: RequestUser;
-  }): string {
-    const safeClient = this.escapeHtml(input.client_name ?? input.client_id);
-    const safeClientId = this.escapeHtml(input.client_id);
-    const safeRedirect = this.escapeHtml(input.redirect_uri);
-    const safeUser = this.escapeHtml(input.user.email);
-    const scopes = (input.scope ?? '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((s) => this.escapeHtml(s));
-    const scopeBadges = this.renderScopeBadges(scopes);
-    const body = `
-      <section class="card">
-        <div class="status-row">
-          <span class="brand-badge">Collabute MCP</span>
-          <span class="status-chip">Consent</span>
-        </div>
-        <h1>Authorize ${safeClient}</h1>
-        <p class="lead">Signed in as <strong>${safeUser}</strong>.</p>
-        <div class="info-grid">
-          <div class="info-row">
-            <span class="info-label">Client ID</span>
-            <span class="mono">${safeClientId}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-label">Redirect URI</span>
-            <span class="mono">${safeRedirect}</span>
-          </div>
-        </div>
-        <p class="section-label">Requested scopes</p>
-        <div class="scope-wrap">
-          ${scopeBadges}
-        </div>
-        <p class="footnote">Access is limited to your active organization and approved scopes.</p>
-
-        <form method="post" action="/api/mcp/oauth/authorize">
-          <input type="hidden" name="decision" value="approve" />
-          <input type="hidden" name="response_type" value="code" />
-          <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
-          <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
-          <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
-          <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
-          <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
-          <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
-          <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
-          ${input.resource ? `<input type="hidden" name="resource" value="${this.escapeHtml(input.resource)}" />` : ''}
-          <div class="actions">
-            <button class="btn btn-primary" type="submit">Approve access</button>
-          </div>
-        </form>
-
-        <form method="post" action="/api/mcp/oauth/authorize">
-          <input type="hidden" name="decision" value="deny" />
-          <input type="hidden" name="response_type" value="code" />
-          <input type="hidden" name="client_id" value="${this.escapeHtml(input.client_id)}" />
-          <input type="hidden" name="client_name" value="${this.escapeHtml(input.client_name ?? '')}" />
-          <input type="hidden" name="redirect_uri" value="${this.escapeHtml(input.redirect_uri)}" />
-          <input type="hidden" name="scope" value="${this.escapeHtml(input.scope ?? '')}" />
-          <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
-          <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
-          <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
-          ${input.resource ? `<input type="hidden" name="resource" value="${this.escapeHtml(input.resource)}" />` : ''}
-          <div class="actions secondary">
-            <button class="btn btn-secondary" type="submit">Deny</button>
-          </div>
-        </form>
-      </section>
-    `;
-
-    return this.renderPageShell('Authorize MCP Client', body);
-  }
-
-  private renderApprovalFormPage(
-    userCode: string,
-    userEmail: string,
-    clientName?: string | null,
-    scopes?: string[],
-  ): string {
-    const safeCode = this.escapeHtml(userCode);
-    const safeEmail = this.escapeHtml(userEmail);
-    const safeClient = this.escapeHtml(clientName || 'MCP Client');
-    const scopeBadges = this.renderScopeBadges(scopes ?? []);
-    const body = `
-      <section class="card">
-        <div class="status-row">
-          <span class="brand-badge">Collabute MCP</span>
-          <span class="status-chip">Device flow</span>
-        </div>
-        <h1>Approve MCP access</h1>
-        <p class="lead">Signed in as <strong>${safeEmail}</strong>.</p>
-        <div class="info-grid">
-          <div class="info-row">
-            <span class="info-label">Client</span>
-            <span class="info-value">${safeClient}</span>
-          </div>
-        </div>
-        <p class="section-label">Requested scopes</p>
-        <div class="scope-wrap">
-          ${scopeBadges}
-        </div>
-        <form method="post" action="/api/mcp/oauth/device/approve">
-          <label class="field-label" for="userCode">User code</label>
-          <input id="userCode" name="userCode" type="text" value="${safeCode}" required autocomplete="off" />
-          <div class="actions">
-            <button class="btn btn-primary" type="submit">Approve access</button>
-          </div>
-        </form>
-        <p class="footnote">Access remains limited to your active organization and approved scopes.</p>
-      </section>
-    `;
-
-    return this.renderPageShell('Approve Collabute MCP Access', body);
-  }
-
-  private renderApprovalSuccessPage(userCode: string): string {
-    const safeCode = this.escapeHtml(userCode);
-    const body = `
-      <section class="card success">
-        <div class="status-row">
-          <span class="brand-badge">Collabute MCP</span>
-          <span class="status-chip success-chip">Approved</span>
-        </div>
-        <h1>Access approved</h1>
-        <p class="lead">Device code <span class="mono">${safeCode}</span> is now authorized.</p>
-        <p class="footnote">Return to your MCP client and complete token exchange.</p>
-      </section>
-    `;
-
-    return this.renderPageShell('MCP access approved', body);
-  }
-
-  private renderOAuthRedirectPage(redirectUrl: string): string {
-    const safeUrl = this.escapeHtml(redirectUrl);
-    const body = `
-      <section class="card success">
-        <div class="status-row">
-          <span class="brand-badge">Collabute MCP</span>
-          <span class="status-chip success-chip">Approved</span>
-        </div>
-        <h1>Authorization complete</h1>
-        <p class="lead">Returning you to Cursor to finish connecting Collabute MCP.</p>
-        <p class="footnote">
-          If nothing happens in a few seconds,
-          <a class="redirect-link" href="${safeUrl}">click here to continue</a>.
-        </p>
-        <p class="footnote">Keep Cursor open while this finishes. If connection fails, ensure port 8787 is free.</p>
-      </section>
-    `;
-
-    return this.renderPageShell(
-      'Authorization complete',
-      body,
-      `<meta http-equiv="refresh" content="0;url=${safeUrl}" />`,
-    );
-  }
-
-  private renderOAuthErrorPage(title: string, message: string): string {
-    const body = `
-      <section class="card">
-        <div class="status-row">
-          <span class="brand-badge">Collabute MCP</span>
-          <span class="status-chip">Error</span>
-        </div>
-        <h1>${this.escapeHtml(title)}</h1>
-        <p class="lead">${this.escapeHtml(message)}</p>
-      </section>
-    `;
-
-    return this.renderPageShell(title, body);
+  private applyOAuthPageHeaders(response: Response): void {
+    // Helmet's default CSP includes upgrade-insecure-requests, which can break
+    // OAuth loopback callbacks (http://localhost:8787) used by Cursor MCP clients.
+    response.setHeader('Content-Security-Policy', MCP_OAUTH_PAGE_CSP);
   }
 
   private acceptsHtml(request: Request): boolean {
@@ -726,7 +529,7 @@ export class McpOAuthController {
 
   private completeOAuthRedirect(response: Response, redirectUrl: string): Response {
     if (this.shouldUseRedirectCompletionPage(redirectUrl)) {
-      this.sendOAuthHtml(response, 200, this.renderOAuthRedirectPage(redirectUrl));
+      this.sendOAuthHtml(response, 200, renderOAuthRedirectPage(redirectUrl));
       return response;
     }
 
@@ -737,267 +540,5 @@ export class McpOAuthController {
   private sendOAuthHtml(response: Response, status: number, html: string): void {
     this.applyOAuthPageHeaders(response);
     response.status(status).type('html').send(html);
-  }
-
-  private applyOAuthPageHeaders(response: Response): void {
-    // Helmet's default CSP includes upgrade-insecure-requests, which can break
-    // OAuth loopback callbacks (http://localhost:8787) used by Cursor MCP clients.
-    response.setHeader(
-      'Content-Security-Policy',
-      "default-src 'none'; base-uri 'none'; form-action 'self'; style-src 'unsafe-inline'; img-src 'self'",
-    );
-  }
-
-  private renderScopeBadges(scopes: string[]): string {
-    const safeScopes = scopes.filter(Boolean);
-    const scopeValues = safeScopes.length ? safeScopes : ['default'];
-    return scopeValues
-      .map((scope) => `<span class="scope-chip mono">${this.escapeHtml(scope)}</span>`)
-      .join('');
-  }
-
-  private renderPageShell(title: string, body: string, headExtra: string = ''): string {
-    const safeTitle = this.escapeHtml(title);
-    return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${safeTitle}</title>
-    ${headExtra}
-    <style>
-      :root {
-        --background: #1a1a1a;
-        --foreground: #e7e7e7;
-        --card: #232323;
-        --muted: #262626;
-        --muted-foreground: #a8a8a8;
-        --border: #333333;
-        --primary: #ffffff;
-        --primary-foreground: #121212;
-        --accent: #3a9ddd;
-        --success: #22c55e;
-        --success-bg: rgba(34, 197, 94, 0.15);
-        --success-border: rgba(34, 197, 94, 0.3);
-      }
-      * { box-sizing: border-box; }
-      html, body { margin: 0; min-height: 100%; }
-      body {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-        background:
-          radial-gradient(circle at 12% 0%, rgba(58, 157, 221, 0.22), transparent 42%),
-          radial-gradient(circle at 90% 100%, rgba(58, 157, 221, 0.12), transparent 36%),
-          var(--background);
-        color: var(--foreground);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 28px 16px;
-      }
-      .shell {
-        width: min(760px, 100%);
-        animation: card-appear 160ms ease-out;
-      }
-      .card {
-        background: #202020;
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        padding: 22px 22px 18px;
-        box-shadow:
-          0 20px 40px -28px rgba(0, 0, 0, 0.8),
-          0 1px 0 rgba(255, 255, 255, 0.06) inset;
-      }
-      .status-row {
-        display: flex;
-        justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 12px;
-      }
-      .brand-badge,
-      .status-chip {
-        display: inline-flex;
-        align-items: center;
-        border-radius: 999px;
-        padding: 5px 10px;
-        font-size: 12px;
-        font-weight: 600;
-        border: 1px solid var(--border);
-        background: var(--muted);
-        color: var(--muted-foreground);
-      }
-      .brand-badge {
-        color: var(--foreground);
-        border-color: rgba(58, 157, 221, 0.34);
-      }
-      .success-chip {
-        color: var(--success);
-        background: var(--success-bg);
-        border-color: var(--success-border);
-      }
-      h1 {
-        margin: 0 0 8px;
-        font-size: clamp(22px, 4vw, 30px);
-        line-height: 1.2;
-        letter-spacing: -0.02em;
-      }
-      .lead {
-        margin: 0 0 14px;
-        color: var(--muted-foreground);
-        line-height: 1.5;
-        font-size: 14px;
-      }
-      .info-grid {
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        background: rgba(38, 38, 38, 0.72);
-        overflow: hidden;
-        margin-bottom: 14px;
-      }
-      .info-row {
-        display: flex;
-        gap: 14px;
-        justify-content: space-between;
-        align-items: baseline;
-        padding: 10px 12px;
-      }
-      .info-row + .info-row {
-        border-top: 1px solid rgba(51, 51, 51, 0.68);
-      }
-      .info-label {
-        color: var(--muted-foreground);
-        font-size: 12px;
-        font-weight: 500;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-      }
-      .info-value {
-        color: var(--foreground);
-        font-size: 14px;
-        text-align: right;
-      }
-      .section-label {
-        margin: 0 0 8px;
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--muted-foreground);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-      }
-      .scope-wrap {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 14px;
-      }
-      .scope-chip {
-        display: inline-flex;
-        align-items: center;
-        padding: 6px 9px;
-        border-radius: 9px;
-        border: 1px solid rgba(58, 157, 221, 0.38);
-        background: rgba(58, 157, 221, 0.12);
-        color: var(--foreground);
-        font-size: 12px;
-      }
-      .mono {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-        word-break: break-all;
-      }
-      .field-label {
-        display: block;
-        margin-bottom: 8px;
-        font-size: 13px;
-        font-weight: 600;
-      }
-      input[type="text"] {
-        width: 100%;
-        border: 1px solid var(--border);
-        background: var(--muted);
-        color: var(--foreground);
-        border-radius: 10px;
-        padding: 11px 12px;
-        font-size: 15px;
-        margin-bottom: 14px;
-        outline: none;
-      }
-      input[type="text"]:focus {
-        border-color: #4da9e3;
-        box-shadow: 0 0 0 2px rgba(58, 157, 221, 0.18);
-      }
-      .actions {
-        display: flex;
-        gap: 10px;
-      }
-      .actions.secondary {
-        margin-top: 10px;
-      }
-      .btn {
-        width: 100%;
-        border: 1px solid transparent;
-        border-radius: 10px;
-        padding: 11px 13px;
-        font-size: 14px;
-        font-weight: 600;
-        cursor: pointer;
-        text-decoration: none;
-        text-align: center;
-        transition: all 140ms ease;
-      }
-      .btn-primary {
-        background: var(--primary);
-        color: var(--primary-foreground);
-      }
-      .btn-primary:hover {
-        background: rgba(255, 255, 255, 0.9);
-      }
-      .btn-secondary {
-        background: transparent;
-        color: var(--muted-foreground);
-        border-color: var(--border);
-      }
-      .btn-secondary:hover {
-        color: var(--foreground);
-        border-color: rgba(58, 157, 221, 0.4);
-        background: rgba(58, 157, 221, 0.08);
-      }
-      .redirect-link {
-        color: var(--accent);
-        text-decoration: underline;
-      }
-      .footnote {
-        margin: 12px 0 0;
-        color: #8e8e8e;
-        font-size: 12px;
-        line-height: 1.45;
-      }
-      @keyframes card-appear {
-        from { opacity: 0; transform: scale(0.97) translateY(4px); }
-        to { opacity: 1; transform: scale(1) translateY(0); }
-      }
-      @media (max-width: 640px) {
-        body { padding: 18px 12px; }
-        .card { padding: 18px 16px 15px; border-radius: 12px; }
-        .info-row { flex-direction: column; align-items: flex-start; gap: 4px; }
-        .info-value { text-align: left; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .shell { animation: none; }
-        .btn { transition: none; }
-      }
-    </style>
-  </head>
-  <body>
-    <main class="shell">${body}</main>
-  </body>
-</html>`;
-  }
-
-  private escapeHtml(value: string): string {
-    return value
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll("'", '&#39;');
   }
 }
