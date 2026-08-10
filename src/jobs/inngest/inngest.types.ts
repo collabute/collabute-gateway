@@ -55,3 +55,17 @@ export type WebhookRegistrationRetryEventData = {
   organizationId: string;
   providerType: 'LINEAR' | 'JIRA';
 };
+
+export type ScheduleTriggerEventData = {
+  scheduleId: string;
+  runId: string;
+  organizationId: string;
+  userId: string;
+  kind: string;
+  prompt: string;
+  trustMode: string;
+  delivery: unknown;
+  context: unknown;
+  deadlineAt: string | null;
+  scheduledFor: string;
+};

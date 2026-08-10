@@ -30,6 +30,7 @@
     "jobs:cron": "tsx src/jobs/cron-runner.job.ts",
     "jobs:proactive-decks": "COLLABUTE_CRON_TASKS=proactive-decks tsx src/jobs/cron-runner.job.ts",
     "jobs:daily-briefings": "COLLABUTE_CRON_TASKS=daily-briefings tsx src/jobs/cron-runner.job.ts",
+    "jobs:dispatch-due-schedules": "COLLABUTE_CRON_TASKS=dispatch-due-schedules tsx src/jobs/cron-runner.job.ts",
     "jobs:morning-briefings": "COLLABUTE_CRON_TASKS=morning-briefings tsx src/jobs/cron-runner.job.ts",
     "backfill:participant-entities": "tsx scripts/backfill-participant-entities.ts",
     "graph": "tsx scripts/graph.ts visualize",

@@ -31,6 +31,13 @@ describe('McpOAuthService redirect URI validation', () => {
     );
   });
 
+  it('normalizes loopback hostnames to localhost', () => {
+    const service = createService();
+    expect(service.validateClientRedirect('http://127.0.0.1:8787/callback')).toBe(
+      'http://localhost:8787/callback',
+    );
+  });
+
   it('accepts native app redirect URIs used by Cursor', () => {
     const service = createService();
     expect(service.validateClientRedirect('cursor://anysphere.cursor-mcp/oauth/callback')).toBe(

@@ -40,4 +40,23 @@ export class InngestService {
       data: input,
     });
   }
+
+  async emitScheduleTrigger(input: {
+    scheduleId: string;
+    runId: string;
+    organizationId: string;
+    userId: string;
+    kind: string;
+    prompt: string;
+    trustMode: string;
+    delivery: unknown;
+    context: unknown;
+    deadlineAt: string | null;
+    scheduledFor: string;
+  }): Promise<void> {
+    await this.send({
+      name: 'schedule.trigger',
+      data: input,
+    });
+  }
 }

@@ -60,4 +60,5 @@ export * from './meeting-capture-bot-authority.contracts';
 export * from './meeting-capture-attribution';
 export * from './meeting-capture-attribution.contracts';
 export * from './email-log';
+export * from './schedules';
 export { createId } from './utils';

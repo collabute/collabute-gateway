@@ -116,29 +116,27 @@ export class McpOAuthController {
       const loginPath = this.buildLoginPath(
         request.originalUrl || request.url || '/api/mcp/oauth/authorize',
       );
-      response
-        .status(401)
-        .type('html')
-        .send(
-          this.renderSignInRequiredPage(
-            loginPath,
-            parsed.data.client_name ?? parsed.data.client_id,
-          ),
-        );
+      this.sendOAuthHtml(
+        response,
+        401,
+        this.renderSignInRequiredPage(
+          loginPath,
+          parsed.data.client_name ?? parsed.data.client_id,
+        ),
+      );
       return;
     }
 
-    response
-      .status(200)
-      .type('html')
-      .send(
-        this.renderAuthorizePage({
-          ...parsed.data,
-          redirect_uri: safeRedirectUri,
-          scope: scopeString,
-          user,
-        }),
-      );
+    this.sendOAuthHtml(
+      response,
+      200,
+      this.renderAuthorizePage({
+        ...parsed.data,
+        redirect_uri: safeRedirectUri,
+        scope: scopeString,
+        user,
+      }),
+    );
   }
 
   @Post('oauth/authorize')
@@ -153,6 +151,18 @@ export class McpOAuthController {
 
     const parsed = authorizeDecisionSchema.safeParse(body ?? {});
     if (!parsed.success) {
+      if (this.acceptsHtml(request)) {
+        this.sendOAuthHtml(
+          response,
+          400,
+          this.renderOAuthErrorPage(
+            'Authorization failed',
+            'Your approval request was incomplete or invalid. Return to Cursor and start authentication again.',
+          ),
+        );
+        return;
+      }
+
       throw new BadRequestException({
         error: 'invalid_request',
         error_description: 'Invalid authorization decision request',
@@ -164,11 +174,16 @@ export class McpOAuthController {
     this.oauth.validateResourceIndicator(parsed.data.resource);
 
     if (!user?.id || !user.activeOrganizationId) {
-      const deniedUrl = this.withOAuthQuery(redirectUri, {
-        error: 'access_denied',
-        ...(parsed.data.state ? { state: parsed.data.state } : {}),
-      });
-      return response.redirect(deniedUrl);
+      const loginPath = this.buildLoginPath(this.buildAuthorizeReturnPath(parsed.data));
+      this.sendOAuthHtml(
+        response,
+        401,
+        this.renderSignInRequiredPage(
+          loginPath,
+          parsed.data.client_name ?? parsed.data.client_id,
+        ),
+      );
+      return;
     }
 
     if (parsed.data.decision === 'deny') {
@@ -176,7 +191,7 @@ export class McpOAuthController {
         error: 'access_denied',
         ...(parsed.data.state ? { state: parsed.data.state } : {}),
       });
-      return response.redirect(deniedUrl);
+      return this.completeOAuthRedirect(response, deniedUrl);
     }
 
     const scopeList = this.resolveScopes(parsed.data.scope);
@@ -202,7 +217,7 @@ export class McpOAuthController {
       ...(authorization.scope ? { scope: authorization.scope } : {}),
     });
 
-    return response.redirect(successUrl);
+    return this.completeOAuthRedirect(response, successUrl);
   }
 
   @Get('oauth/device/approve')
@@ -220,19 +235,19 @@ export class McpOAuthController {
       const loginPath = this.buildLoginPath(
         request.originalUrl || request.url || '/api/mcp/oauth/device/approve',
       );
-      response
-        .status(401)
-        .type('html')
-        .send(this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'));
+      this.sendOAuthHtml(
+        response,
+        401,
+        this.renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'),
+      );
       return;
     }
 
-    response
-      .status(200)
-      .type('html')
-      .send(
-        this.renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes),
-      );
+    this.sendOAuthHtml(
+      response,
+      200,
+      this.renderApprovalFormPage(userCode, user.email, pending?.clientName, pending?.scopes),
+    );
   }
 
   @Post('oauth/device/start')
@@ -305,7 +320,7 @@ export class McpOAuthController {
 
     const acceptsHtml = (request.headers.accept ?? '').includes('text/html');
     if (acceptsHtml) {
-      response.status(200).type('html').send(this.renderApprovalSuccessPage(parsed.data.userCode));
+      this.sendOAuthHtml(response, 200, this.renderApprovalSuccessPage(parsed.data.userCode));
       return;
     }
 
@@ -450,6 +465,33 @@ export class McpOAuthController {
     return `/api/auth/login?return_to=${encodeURIComponent(normalized)}`;
   }
 
+  private buildAuthorizeReturnPath(input: {
+    response_type: 'code';
+    client_id: string;
+    client_name?: string;
+    redirect_uri: string;
+    scope?: string;
+    state?: string;
+    code_challenge: string;
+    code_challenge_method: 'S256';
+    resource?: string;
+  }): string {
+    const params = new URLSearchParams({
+      response_type: input.response_type,
+      client_id: input.client_id,
+      redirect_uri: input.redirect_uri,
+      code_challenge: input.code_challenge,
+      code_challenge_method: input.code_challenge_method,
+    });
+
+    if (input.client_name) params.set('client_name', input.client_name);
+    if (input.scope) params.set('scope', input.scope);
+    if (input.state) params.set('state', input.state);
+    if (input.resource) params.set('resource', input.resource);
+
+    return `/api/mcp/oauth/authorize?${params.toString()}`;
+  }
+
   private renderSignInRequiredPage(loginPath: string, clientName: string): string {
     const safeLoginPath = this.escapeHtml(loginPath);
     const safeClientName = this.escapeHtml(clientName);
@@ -490,6 +532,7 @@ export class McpOAuthController {
     state?: string;
     code_challenge: string;
     code_challenge_method: 'S256';
+    resource?: string;
     user: RequestUser;
   }): string {
     const safeClient = this.escapeHtml(input.client_name ?? input.client_id);
@@ -535,6 +578,7 @@ export class McpOAuthController {
           <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
           <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
           <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
+          ${input.resource ? `<input type="hidden" name="resource" value="${this.escapeHtml(input.resource)}" />` : ''}
           <div class="actions">
             <button class="btn btn-primary" type="submit">Approve access</button>
           </div>
@@ -550,6 +594,7 @@ export class McpOAuthController {
           <input type="hidden" name="state" value="${this.escapeHtml(input.state ?? '')}" />
           <input type="hidden" name="code_challenge" value="${this.escapeHtml(input.code_challenge)}" />
           <input type="hidden" name="code_challenge_method" value="${this.escapeHtml(input.code_challenge_method)}" />
+          ${input.resource ? `<input type="hidden" name="resource" value="${this.escapeHtml(input.resource)}" />` : ''}
           <div class="actions secondary">
             <button class="btn btn-secondary" type="submit">Deny</button>
           </div>
@@ -619,6 +664,89 @@ export class McpOAuthController {
     return this.renderPageShell('MCP access approved', body);
   }
 
+  private renderOAuthRedirectPage(redirectUrl: string): string {
+    const safeUrl = this.escapeHtml(redirectUrl);
+    const body = `
+      <section class="card success">
+        <div class="status-row">
+          <span class="brand-badge">Collabute MCP</span>
+          <span class="status-chip success-chip">Approved</span>
+        </div>
+        <h1>Authorization complete</h1>
+        <p class="lead">Returning you to Cursor to finish connecting Collabute MCP.</p>
+        <p class="footnote">
+          If nothing happens in a few seconds,
+          <a class="redirect-link" href="${safeUrl}">click here to continue</a>.
+        </p>
+        <p class="footnote">Keep Cursor open while this finishes. If connection fails, ensure port 8787 is free.</p>
+      </section>
+    `;
+
+    return this.renderPageShell(
+      'Authorization complete',
+      body,
+      `<meta http-equiv="refresh" content="0;url=${safeUrl}" />`,
+    );
+  }
+
+  private renderOAuthErrorPage(title: string, message: string): string {
+    const body = `
+      <section class="card">
+        <div class="status-row">
+          <span class="brand-badge">Collabute MCP</span>
+          <span class="status-chip">Error</span>
+        </div>
+        <h1>${this.escapeHtml(title)}</h1>
+        <p class="lead">${this.escapeHtml(message)}</p>
+      </section>
+    `;
+
+    return this.renderPageShell(title, body);
+  }
+
+  private acceptsHtml(request: Request): boolean {
+    return (request.headers.accept ?? '').includes('text/html');
+  }
+
+  private shouldUseRedirectCompletionPage(redirectUri: string): boolean {
+    try {
+      const parsed = new URL(redirectUri);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return true;
+      }
+
+      return (
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      );
+    } catch {
+      return true;
+    }
+  }
+
+  private completeOAuthRedirect(response: Response, redirectUrl: string): Response {
+    if (this.shouldUseRedirectCompletionPage(redirectUrl)) {
+      this.sendOAuthHtml(response, 200, this.renderOAuthRedirectPage(redirectUrl));
+      return response;
+    }
+
+    return response.redirect(303, redirectUrl);
+  }
+
+  private sendOAuthHtml(response: Response, status: number, html: string): void {
+    this.applyOAuthPageHeaders(response);
+    response.status(status).type('html').send(html);
+  }
+
+  private applyOAuthPageHeaders(response: Response): void {
+    // Helmet's default CSP includes upgrade-insecure-requests, which can break
+    // OAuth loopback callbacks (http://localhost:8787) used by Cursor MCP clients.
+    response.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; base-uri 'none'; form-action 'self'; style-src 'unsafe-inline'; img-src 'self'",
+    );
+  }
+
   private renderScopeBadges(scopes: string[]): string {
     const safeScopes = scopes.filter(Boolean);
     const scopeValues = safeScopes.length ? safeScopes : ['default'];
@@ -627,7 +755,7 @@ export class McpOAuthController {
       .join('');
   }
 
-  private renderPageShell(title: string, body: string): string {
+  private renderPageShell(title: string, body: string, headExtra: string = ''): string {
     const safeTitle = this.escapeHtml(title);
     return `<!doctype html>
 <html lang="en">
@@ -635,6 +763,7 @@ export class McpOAuthController {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${safeTitle}</title>
+    ${headExtra}
     <style>
       :root {
         --background: #1a1a1a;
@@ -829,6 +958,10 @@ export class McpOAuthController {
         color: var(--foreground);
         border-color: rgba(58, 157, 221, 0.4);
         background: rgba(58, 157, 221, 0.08);
+      }
+      .redirect-link {
+        color: var(--accent);
+        text-decoration: underline;
       }
       .footnote {
         margin: 12px 0 0;
