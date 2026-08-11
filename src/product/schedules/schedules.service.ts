@@ -216,6 +216,81 @@ export class SchedulesService {
   }
 
   /**
+   * Manual "Run now" — creates an ad-hoc run without advancing nextRunAt.
+   */
+  async triggerRunNow(
+    scheduleId: string,
+    userId: string,
+  ): Promise<{ run: ScheduleRunResponse }> {
+    const schedule = await this.requireSchedule(scheduleId, userId);
+
+    if (schedule.status === 'paused') {
+      throw new BadRequestException('Cannot run a paused schedule. Resume it first.');
+    }
+    if (schedule.status === 'completed') {
+      throw new BadRequestException('Cannot run a completed one-shot schedule.');
+    }
+
+    const scheduledFor = new Date();
+    // Unique constraint is (scheduleId, scheduledFor). Truncate to second so
+    // rapid double-clicks collide and onConflictDoNothing can dedupe.
+    scheduledFor.setMilliseconds(0);
+    const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
+
+    const [run] = await this.drizzle.db
+      .insert(scheduleRuns)
+      .values({
+        scheduleId: schedule.id,
+        organizationId: schedule.organizationId,
+        userId: schedule.userId,
+        scheduledFor,
+        status: 'pending',
+        deadlineAt,
+      })
+      .onConflictDoNothing()
+      .returning();
+
+    if (!run) {
+      throw new BadRequestException('A run was already triggered for this second. Try again.');
+    }
+
+    try {
+      await this.inngestService.send({
+        name: SCHEDULE_TRIGGER_EVENT,
+        data: {
+          scheduleId: schedule.id,
+          runId: run.id,
+          organizationId: schedule.organizationId,
+          userId: schedule.userId,
+          kind: schedule.kind,
+          prompt: schedule.prompt,
+          trustMode: schedule.trustMode,
+          delivery: schedule.delivery,
+          context: schedule.context,
+          deadlineAt: deadlineAt?.toISOString() ?? null,
+          scheduledFor: scheduledFor.toISOString(),
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to emit schedule.trigger for manual run ${run.id}: ${String(error)}`,
+      );
+      await this.drizzle.db
+        .update(scheduleRuns)
+        .set({
+          status: 'failed',
+          error: `Failed to enqueue: ${String(error)}`,
+          completedAt: new Date(),
+        })
+        .where(eq(scheduleRuns.id, run.id));
+      throw new BadRequestException('Failed to enqueue schedule run');
+    }
+
+    this.logger.log(`Manual run ${run.id} triggered for schedule ${schedule.id}`);
+    return { run: this.formatRun(run) };
+  }
+
+  /**
    * Railway cron entrypoint: claim due schedules, create run rows, emit Inngest events.
    */
   async dispatchDueSchedules(input?: {

@@ -130,6 +130,11 @@ export class SchedulesController {
     return { runs };
   }
 
+  @Post(':id/run')
+  async runNow(@CurrentUser() user: RequestUser, @Param('id') scheduleId: string) {
+    return this.schedulesService.triggerRunNow(scheduleId, user.id);
+  }
+
   @Get(':id')
   async get(@CurrentUser() user: RequestUser, @Param('id') scheduleId: string) {
     return this.schedulesService.getSchedule(scheduleId, user.id);
