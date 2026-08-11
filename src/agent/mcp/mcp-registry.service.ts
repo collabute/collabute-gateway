@@ -1720,11 +1720,13 @@ export class McpRegistryService {
         );
       case 'posthog.list_projects':
         posthogEmptyArgsSchema.parse(input.args);
-        return this.ok({ projects: await this.posthog.getProjects(input.auth.organizationId) });
+        return this.callPosthogTool(async () => ({
+          projects: await this.posthog.getProjects(input.auth.organizationId),
+        }));
       case 'posthog.project_status': {
         const args = posthogProjectArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'project-get',
             {},
@@ -1734,8 +1736,8 @@ export class McpRegistryService {
       }
       case 'posthog.list_dashboards': {
         const args = posthogListArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'dashboards-get-all',
             { limit: args.limit },
@@ -1745,8 +1747,8 @@ export class McpRegistryService {
       }
       case 'posthog.get_dashboard': {
         const args = posthogGetDashboardArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'dashboard-get',
             { id: args.dashboardId },
@@ -1756,8 +1758,8 @@ export class McpRegistryService {
       }
       case 'posthog.list_insights': {
         const args = posthogListArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'insights-list',
             { limit: args.limit },
@@ -1767,8 +1769,8 @@ export class McpRegistryService {
       }
       case 'posthog.get_insight': {
         const args = posthogGetInsightArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'insight-get',
             { id: args.insightId },
@@ -1778,8 +1780,8 @@ export class McpRegistryService {
       }
       case 'posthog.ask_analytics': {
         const args = posthogAskAnalyticsArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'query-generate-hogql-from-question',
             { question: args.question },
@@ -1789,8 +1791,8 @@ export class McpRegistryService {
       }
       case 'posthog.validate_query': {
         const args = posthogValidateQueryArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'query-validate',
             { query: args.query },
@@ -1800,8 +1802,8 @@ export class McpRegistryService {
       }
       case 'posthog.run_query': {
         const args = posthogRunQueryArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'query-run',
             { query: args.query },
@@ -1811,8 +1813,8 @@ export class McpRegistryService {
       }
       case 'posthog.list_errors': {
         const args = posthogListArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'error-tracking-issues-list',
             { limit: args.limit },
@@ -1822,8 +1824,8 @@ export class McpRegistryService {
       }
       case 'posthog.get_error': {
         const args = posthogErrorArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'error-tracking-issues-retrieve',
             { id: args.issueId },
@@ -1833,8 +1835,8 @@ export class McpRegistryService {
       }
       case 'posthog.web_analytics_digest': {
         const args = posthogWebAnalyticsDigestArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'web-analytics-weekly-digest',
             {},
@@ -1844,8 +1846,8 @@ export class McpRegistryService {
       }
       case 'posthog.llm_cost_summary': {
         const args = posthogLlmCostArgsSchema.parse(input.args);
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'get-llm-total-costs-for-project',
             { days: args.days },
@@ -1854,8 +1856,8 @@ export class McpRegistryService {
         );
       }
       case 'posthog.search_docs':
-        return this.ok(
-          await this.posthog.callAllowedTool(
+        return this.callPosthogTool(() =>
+          this.posthog.callAllowedTool(
             input.auth.organizationId,
             'docs-search',
             posthogDocsSearchArgsSchema.parse(input.args),
@@ -3922,6 +3924,111 @@ export class McpRegistryService {
       scope: MCP_PROVIDER_SCOPE[provider],
       message: `I can help with that, but ${integrationName} isn't connected yet. Connect it and I'll continue.`,
     });
+  }
+
+  private integrationReconnectRequired(
+    provider: McpIntegrationProvider,
+    message?: string,
+  ): Record<string, unknown> {
+    const integrationName = MCP_PROVIDER_LABEL[provider];
+    return this.fail(
+      'MCP_RECONNECT_REQUIRED',
+      message ?? `Reconnect ${integrationName} to finish setup.`,
+      {
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: provider,
+        integrationName,
+        reason: 'reconnect_required',
+        requiredAction: 'reconnect',
+        scope: MCP_PROVIDER_SCOPE[provider],
+        message:
+          message ??
+          `I can help with that, but ${integrationName} needs to be reconnected. Reconnect it and I'll continue.`,
+      },
+    );
+  }
+
+  private integrationProjectRequired(
+    provider: McpIntegrationProvider,
+    message?: string,
+  ): Record<string, unknown> {
+    const integrationName = MCP_PROVIDER_LABEL[provider];
+    return this.fail(
+      'MCP_PROJECT_REQUIRED',
+      message ?? `Select a ${integrationName} project for this query.`,
+      {
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: provider,
+        integrationName,
+        reason: 'setup_required',
+        requiredAction: 'select_project',
+        scope: MCP_PROVIDER_SCOPE[provider],
+        message:
+          message ??
+          `I can help with that, but I need a ${integrationName} project selected first. Pick one and I'll continue.`,
+      },
+    );
+  }
+
+  /**
+   * Runs a PostHog MCP tool, converting known setup/auth BadRequestExceptions
+   * into structured connect_prompt payloads instead of bare HTTP/JSON-RPC errors.
+   */
+  private async callPosthogTool(
+    run: () => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> {
+    try {
+      return this.ok(await run());
+    } catch (error) {
+      const mapped = this.mapPosthogRequirementError(error);
+      if (mapped) return mapped;
+      throw error;
+    }
+  }
+
+  private mapPosthogRequirementError(error: unknown): Record<string, unknown> | null {
+    const message =
+      error instanceof BadRequestException
+        ? this.extractHttpExceptionMessage(error)
+        : error instanceof Error
+          ? error.message
+          : null;
+    if (!message) return null;
+
+    if (/posthog is not connected/i.test(message)) {
+      return this.integrationNotConnected('posthog');
+    }
+    if (/reconnect posthog/i.test(message)) {
+      return this.integrationReconnectRequired(
+        'posthog',
+        "I can help with that, but PostHog needs to be reconnected. Reconnect it and I'll continue.",
+      );
+    }
+    if (
+      /select (a )?posthog project/i.test(message) ||
+      /select a project from your connected posthog account/i.test(message)
+    ) {
+      return this.integrationProjectRequired(
+        'posthog',
+        "I can help with that, but I need a PostHog project selected first. Pick one and I'll continue.",
+      );
+    }
+    return null;
+  }
+
+  private extractHttpExceptionMessage(error: BadRequestException): string | null {
+    const response = error.getResponse();
+    if (typeof response === 'string') return response;
+    if (response && typeof response === 'object') {
+      const record = response as Record<string, unknown>;
+      if (typeof record.message === 'string') return record.message;
+      if (Array.isArray(record.message) && typeof record.message[0] === 'string') {
+        return record.message[0];
+      }
+    }
+    return error.message || null;
   }
 
   private fail(

@@ -130,11 +130,24 @@ export class McpController {
           message: `I can help with that, but you don't have access to ${integrationName} yet. Ask an admin to enable it for this workspace.`,
         });
       } else {
-        response = this.error(
-          id,
-          MCP_ERROR_CODES.INTERNAL_ERROR,
-          error instanceof Error ? error.message : 'Unexpected MCP error',
-        );
+        const posthogRequirement =
+          typeof toolName === 'string' && toolName.startsWith('posthog.')
+            ? this.mapPosthogRequirementException(error)
+            : null;
+        if (posthogRequirement) {
+          response = this.error(
+            id,
+            MCP_ERROR_CODES.INTERNAL_ERROR,
+            posthogRequirement.message,
+            posthogRequirement.data,
+          );
+        } else {
+          response = this.error(
+            id,
+            MCP_ERROR_CODES.INTERNAL_ERROR,
+            error instanceof Error ? error.message : 'Unexpected MCP error',
+          );
+        }
       }
     }
 
@@ -295,6 +308,84 @@ export class McpController {
     if (typeof incoming === 'string' && incoming.trim().length > 0) return incoming;
     if (Array.isArray(incoming) && incoming[0]) return incoming[0];
     return `mcp_${randomUUID()}`;
+  }
+
+  private mapPosthogRequirementException(
+    error: unknown,
+  ): { message: string; data: Record<string, unknown> } | null {
+    const message =
+      error instanceof BadRequestException
+        ? this.extractBadRequestMessage(error)
+        : error instanceof Error
+          ? error.message
+          : null;
+    if (!message) return null;
+
+    if (/reconnect posthog/i.test(message) || /reconnect posthog to finish setup/i.test(message)) {
+      return {
+        message,
+        data: {
+          code: 'MCP_RECONNECT_REQUIRED',
+          type: 'connect_prompt',
+          notConnected: true,
+          integrationType: 'posthog',
+          integrationName: 'PostHog',
+          reason: 'reconnect_required',
+          requiredAction: 'reconnect',
+          message:
+            'I can help with that, but PostHog needs to be reconnected. Reconnect it and I\'ll continue.',
+        },
+      };
+    }
+    if (
+      /select (a )?posthog project/i.test(message) ||
+      /select a project from your connected posthog account/i.test(message)
+    ) {
+      return {
+        message,
+        data: {
+          code: 'MCP_PROJECT_REQUIRED',
+          type: 'connect_prompt',
+          notConnected: true,
+          integrationType: 'posthog',
+          integrationName: 'PostHog',
+          reason: 'setup_required',
+          requiredAction: 'select_project',
+          message:
+            'I can help with that, but I need a PostHog project selected first. Pick one and I\'ll continue.',
+        },
+      };
+    }
+    if (/posthog is not connected/i.test(message)) {
+      return {
+        message,
+        data: {
+          code: 'MCP_NOT_CONNECTED',
+          type: 'connect_prompt',
+          notConnected: true,
+          integrationType: 'posthog',
+          integrationName: 'PostHog',
+          reason: 'not_connected',
+          requiredAction: 'connect',
+          message:
+            'I can help with that, but PostHog isn\'t connected yet. Connect it and I\'ll continue.',
+        },
+      };
+    }
+    return null;
+  }
+
+  private extractBadRequestMessage(error: BadRequestException): string | null {
+    const response = error.getResponse();
+    if (typeof response === 'string') return response;
+    if (response && typeof response === 'object') {
+      const record = response as Record<string, unknown>;
+      if (typeof record.message === 'string') return record.message;
+      if (Array.isArray(record.message) && typeof record.message[0] === 'string') {
+        return record.message[0];
+      }
+    }
+    return error.message || null;
   }
 
   private extractToolName(params: Record<string, unknown> | undefined): string | undefined {

@@ -642,4 +642,74 @@ describe('McpRegistryService integration tool filtering', () => {
       },
     });
   });
+
+  it('maps PostHog reconnect BadRequestException to reconnect connect_prompt', async () => {
+    const { BadRequestException } = await import('@nestjs/common');
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      posthog: {
+        isReady: async () => true,
+        callAllowedTool: async () => {
+          throw new BadRequestException('Reconnect PostHog to finish setup');
+        },
+        getProjects: async () => {
+          throw new BadRequestException('Reconnect PostHog to finish setup');
+        },
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'posthog.run_query',
+      args: { query: { kind: 'TrendsQuery' }, projectId: '1' },
+      auth: auth(['posthog:read']),
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      data: {
+        code: 'MCP_RECONNECT_REQUIRED',
+        type: 'connect_prompt',
+        reason: 'reconnect_required',
+        requiredAction: 'reconnect',
+        integrationType: 'posthog',
+      },
+    });
+  });
+
+  it('maps PostHog missing-project BadRequestException to select_project connect_prompt', async () => {
+    const { BadRequestException } = await import('@nestjs/common');
+    const service = createService({
+      permissions: {
+        hasPermission: () => true,
+        canUseIntegration: async () => true,
+      },
+      posthog: {
+        isReady: async () => true,
+        callAllowedTool: async () => {
+          throw new BadRequestException('Select a PostHog project for this query');
+        },
+        getProjects: async () => [{ id: '1', name: 'A' }],
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'posthog.ask_analytics',
+      args: { question: 'conversion rate' },
+      auth: auth(['posthog:read']),
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      data: {
+        code: 'MCP_PROJECT_REQUIRED',
+        type: 'connect_prompt',
+        reason: 'setup_required',
+        requiredAction: 'select_project',
+        integrationType: 'posthog',
+      },
+    });
+  });
 });
