@@ -20,10 +20,12 @@ import { SchedulesService } from './schedules.service';
 import {
   completeScheduleRunSchema,
   createScheduleSchema,
+  updateScheduleIconSchema,
   updateScheduleSchema,
   type CompleteScheduleRunDto,
   type CreateScheduleDto,
   type UpdateScheduleDto,
+  type UpdateScheduleIconDto,
 } from './schedules.types';
 
 @Controller('api/schedules')
@@ -99,6 +101,21 @@ export class SchedulesController {
       throw new BadRequestException(parsed.error.errors);
     }
     return this.schedulesService.completeRun(runId, parsed.data);
+  }
+
+  @Patch('internal/:id/icon')
+  @Public()
+  async updateIconInternal(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Param('id') scheduleId: string,
+    @Body() body: UpdateScheduleIconDto,
+  ) {
+    this.assertInternalKey(internalKey);
+    const parsed = updateScheduleIconSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+    return this.schedulesService.updateScheduleIcon(scheduleId, parsed.data.iconUrl);
   }
 
   // ─── User-facing CRUD ───

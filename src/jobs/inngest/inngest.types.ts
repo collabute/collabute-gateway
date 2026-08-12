@@ -69,3 +69,11 @@ export type ScheduleTriggerEventData = {
   deadlineAt: string | null;
   scheduledFor: string;
 };
+
+export type ScheduleIconGenerateEventData = {
+  scheduleId: string;
+  organizationId: string;
+  name: string;
+  prompt: string;
+  kind: string;
+};

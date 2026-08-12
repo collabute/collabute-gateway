@@ -24,6 +24,7 @@ import type {
 } from './schedules.types';
 
 const SCHEDULE_TRIGGER_EVENT = 'schedule.trigger';
+const SCHEDULE_ICON_GENERATE_EVENT = 'schedule.icon.generate';
 
 @Injectable()
 export class SchedulesService {
@@ -66,6 +67,25 @@ export class SchedulesService {
       .returning();
 
     this.logger.log(`Created schedule ${row.id} for user ${userId}`);
+
+    // Fire-and-forget icon generation — never block create on image gen.
+    void this.inngestService
+      .send({
+        name: SCHEDULE_ICON_GENERATE_EVENT,
+        data: {
+          scheduleId: row.id,
+          organizationId: row.organizationId,
+          name: row.name,
+          prompt: row.prompt,
+          kind: row.kind,
+        },
+      })
+      .catch((error) => {
+        this.logger.warn(
+          `Failed to enqueue schedule.icon.generate for ${row.id}: ${String(error)}`,
+        );
+      });
+
     return this.formatSchedule(row);
   }
 
@@ -117,6 +137,23 @@ export class SchedulesService {
       })
       .where(and(eq(schedules.id, scheduleId), eq(schedules.userId, userId)))
       .returning();
+
+    return this.formatSchedule(row);
+  }
+
+  async updateScheduleIcon(
+    scheduleId: string,
+    iconUrl: string,
+  ): Promise<ScheduleResponse> {
+    const [row] = await this.drizzle.db
+      .update(schedules)
+      .set({ iconUrl })
+      .where(eq(schedules.id, scheduleId))
+      .returning();
+
+    if (!row) {
+      throw new NotFoundException('Schedule not found');
+    }
 
     return this.formatSchedule(row);
   }
@@ -437,6 +474,7 @@ export class SchedulesService {
       kind: row.kind,
       name: row.name,
       prompt: row.prompt,
+      iconUrl: row.iconUrl ?? null,
       status: row.status,
       timezone: row.timezone,
       scheduleSpec: row.scheduleSpec,

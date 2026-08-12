@@ -33,6 +33,11 @@ export const scheduleDeliverySchema = z.object({
   inbox: z.boolean().optional(),
   email: z.boolean().optional(),
   slack: z.boolean().optional(),
+  imessage: z.boolean().optional(),
+});
+
+export const updateScheduleIconSchema = z.object({
+  iconUrl: z.string().url().min(1).max(2000),
 });
 
 export const scheduleContextSchema = z.object({
@@ -80,6 +85,7 @@ export const completeScheduleRunSchema = z.object({
 export type CreateScheduleDto = z.infer<typeof createScheduleSchema>;
 export type UpdateScheduleDto = z.infer<typeof updateScheduleSchema>;
 export type CompleteScheduleRunDto = z.infer<typeof completeScheduleRunSchema>;
+export type UpdateScheduleIconDto = z.infer<typeof updateScheduleIconSchema>;
 
 export interface ScheduleResponse {
   id: string;
@@ -88,6 +94,7 @@ export interface ScheduleResponse {
   kind: string;
   name: string;
   prompt: string;
+  iconUrl: string | null;
   status: string;
   timezone: string;
   scheduleSpec: unknown;

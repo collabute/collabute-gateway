@@ -105,6 +105,50 @@ export class FileStorageService {
   }
 
   /**
+   * Upload a schedule icon (AI-generated PNG)
+   */
+  async uploadScheduleIcon(
+    organizationId: string,
+    scheduleId: string,
+    buffer: Buffer,
+    mimeType = 'image/png',
+  ): Promise<StoredFile> {
+    if (!this.s3Client) {
+      throw new Error('S3 storage not configured');
+    }
+
+    const key = `schedules/${organizationId}/${scheduleId}/icon.png`;
+
+    await this.s3Client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: mimeType,
+        ContentDisposition: 'inline',
+        Metadata: {
+          'organization-id': organizationId,
+          'schedule-id': scheduleId,
+        },
+      }),
+    );
+
+    const storageUrl = `s3://${this.bucket}/${key}`;
+    const publicUrl = this.publicUrlBase ? `${this.publicUrlBase}/${key}` : undefined;
+
+    this.logger.debug(`Uploaded schedule icon: ${key}`);
+
+    return {
+      storageUrl,
+      publicUrl,
+      key,
+      bucket: this.bucket,
+      mimeType,
+      size: buffer.length,
+    };
+  }
+
+  /**
    * Upload multiple feedback files
    */
   async uploadFeedbackFiles(
