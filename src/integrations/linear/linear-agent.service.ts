@@ -198,8 +198,12 @@ export class LinearAgentService {
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
-        this.logger.error(`Meeting service error: ${response.status} - ${errorText}`);
+        this.logger.error({
+          code: 'MEETING_SERVICE_UPSTREAM_ERROR',
+          status: response.status,
+          requestId: response.headers.get('x-request-id') ?? null,
+          route: '/meetings/{meetingId}/actions',
+        });
         await this.activityService.emitError(
           accessToken,
           sessionId,

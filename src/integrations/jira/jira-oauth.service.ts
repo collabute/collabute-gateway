@@ -641,8 +641,12 @@ export class JiraOAuthService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      this.logger.error('Jira OAuth token exchange failed', errorText);
+      this.logger.error({
+        code: 'JIRA_TOKEN_EXCHANGE_FAILED',
+        status: response.status,
+        requestId: response.headers.get('x-request-id') ?? null,
+        route: '/oauth/token',
+      });
       throw new BadRequestException('Failed to exchange code for Jira token');
     }
 
@@ -720,8 +724,12 @@ export class JiraOAuthService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      this.logger.error('Failed to fetch Jira accessible resources', errorText);
+      this.logger.error({
+        code: 'JIRA_RESOURCES_FETCH_FAILED',
+        status: response.status,
+        requestId: response.headers.get('x-request-id') ?? null,
+        route: '/oauth/token/accessible-resources',
+      });
       throw new BadRequestException('Failed to fetch Jira Cloud sites');
     }
 

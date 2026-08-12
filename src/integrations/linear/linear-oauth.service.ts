@@ -778,8 +778,12 @@ export class LinearOAuthService {
     });
 
     if (!tokenResponse.ok) {
-      const errorText = await tokenResponse.text();
-      this.logger.error('Linear OAuth token exchange failed', errorText);
+      this.logger.error({
+        code: 'LINEAR_TOKEN_EXCHANGE_FAILED',
+        status: tokenResponse.status,
+        requestId: tokenResponse.headers.get('x-request-id') ?? null,
+        route: '/oauth/token',
+      });
       throw new BadRequestException('Failed to exchange code for token');
     }
 

@@ -4,6 +4,12 @@ import Redis from 'ioredis';
 
 export type RedisMessageHandler = (channel: string, message: string) => void;
 
+export interface FixedWindowRateLimitResult {
+  allowed: boolean;
+  count: number;
+  retryAfterSeconds: number;
+}
+
 @Injectable()
 export class RedisService implements OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
@@ -76,6 +82,32 @@ export class RedisService implements OnModuleDestroy {
   async del(key: string): Promise<void> {
     if (!this.client) throw new Error('Redis is not configured');
     await this.client.del(key);
+  }
+
+  async consumeFixedWindow(
+    key: string,
+    limit: number,
+    windowSeconds: number,
+  ): Promise<FixedWindowRateLimitResult> {
+    if (!this.client) throw new Error('Redis is not configured');
+
+    const result = (await this.client.eval(
+      `
+        local current = redis.call('INCR', KEYS[1])
+        if current == 1 then
+          redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        local ttl = redis.call('TTL', KEYS[1])
+        return { current, ttl }
+      `,
+      1,
+      key,
+      windowSeconds,
+    )) as [number, number];
+
+    const count = Number(result[0]);
+    const retryAfterSeconds = Math.max(1, Number(result[1]));
+    return { allowed: count <= limit, count, retryAfterSeconds };
   }
 
   async setJSON<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {

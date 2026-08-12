@@ -78,13 +78,18 @@ export class MicrosoftOAuthService {
     return `Microsoft OAuth is not configured. Missing ${missing.join(', ')}.`;
   }
 
-  hasRequiredScopes(grantedScopeString: string | null | undefined, hasRefreshToken: boolean): boolean {
+  hasRequiredScopes(
+    grantedScopeString: string | null | undefined,
+    hasRefreshToken: boolean,
+  ): boolean {
     if (!grantedScopeString?.trim()) return false;
 
     const granted = new Set(grantedScopeString.split(/\s+/).filter(Boolean));
-    return this.scopes
-      .filter((scope) => scope !== 'offline_access')
-      .every((scope) => granted.has(scope)) && hasRefreshToken;
+    return (
+      this.scopes
+        .filter((scope) => scope !== 'offline_access')
+        .every((scope) => granted.has(scope)) && hasRefreshToken
+    );
   }
 
   async getAuthUrl(
@@ -207,19 +212,19 @@ export class MicrosoftOAuthService {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      this.logger.error(`Microsoft token exchange failed: ${error}`);
+      this.logger.error({
+        code: 'MICROSOFT_TOKEN_EXCHANGE_FAILED',
+        status: response.status,
+        requestId: response.headers.get('request-id') ?? null,
+        route: '/oauth2/v2.0/token',
+      });
       throw new Error(`Microsoft token exchange failed: ${response.status}`);
     }
 
     return response.json() as Promise<MicrosoftTokenResponse>;
   }
 
-  async saveTokens(
-    userId: string,
-    tokens: MicrosoftTokenResponse,
-    email?: string,
-  ): Promise<void> {
+  async saveTokens(userId: string, tokens: MicrosoftTokenResponse, email?: string): Promise<void> {
     const db = this.drizzle.db;
     const expiresAt = new Date(Date.now() + tokens.expires_in * 1000);
     const existing = await db
@@ -286,8 +291,12 @@ export class MicrosoftOAuthService {
       });
 
       if (!response.ok) {
-        const error = await response.text();
-        this.logger.error(`Microsoft token refresh failed for user ${userId}: ${error}`);
+        this.logger.error({
+          code: 'MICROSOFT_TOKEN_REFRESH_FAILED',
+          status: response.status,
+          requestId: response.headers.get('request-id') ?? null,
+          route: '/oauth2/v2.0/token',
+        });
         await this.disconnect(userId);
         return null;
       }
@@ -333,9 +342,7 @@ export class MicrosoftOAuthService {
         lastError: calendarSyncState.lastError,
       })
       .from(calendarSyncState)
-      .where(
-        and(eq(calendarSyncState.userId, userId), eq(calendarSyncState.provider, 'outlook')),
-      )
+      .where(and(eq(calendarSyncState.userId, userId), eq(calendarSyncState.provider, 'outlook')))
       .limit(1);
     const calendarAccessUnavailable =
       syncState?.watchStatus === DISABLED_WATCH_STATUS ||
@@ -466,8 +473,9 @@ export class MicrosoftOAuthService {
       );
     }
 
-    const error = await response.text();
-    throw new Error(`Microsoft calendar access probe failed: ${response.status} - ${error}`);
+    throw new Error(
+      `Microsoft calendar access probe failed code=MICROSOFT_CALENDAR_PROBE_FAILED status=${response.status}`,
+    );
   }
 
   private async recoverMissingEmail(userId: string): Promise<string | null> {

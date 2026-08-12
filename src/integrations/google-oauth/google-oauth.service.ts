@@ -225,8 +225,12 @@ export class GoogleOAuthService {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      this.logger.error(`Token exchange failed: ${error}`);
+      this.logger.error({
+        code: 'GOOGLE_TOKEN_EXCHANGE_FAILED',
+        status: response.status,
+        requestId: response.headers.get('x-request-id') ?? null,
+        route: '/token',
+      });
       throw new Error(`Token exchange failed: ${response.status}`);
     }
 
@@ -411,8 +415,12 @@ export class GoogleOAuthService {
       });
 
       if (!response.ok) {
-        const error = await response.text();
-        this.logger.error(`Token refresh failed for user ${userId}: ${error}`);
+        this.logger.error({
+          code: 'GOOGLE_TOKEN_REFRESH_FAILED',
+          status: response.status,
+          requestId: response.headers.get('x-request-id') ?? null,
+          route: '/token',
+        });
 
         // If refresh fails, the connection is invalid
         await this.disconnect(userId);
@@ -532,10 +540,7 @@ export class GoogleOAuthService {
         this.logger.warn(`Meeting-service calendar activation failed: ${response.status}`);
       }
     } catch (error) {
-      this.logger.warn(
-        `Failed to activate meeting-service calendar for user ${userId}:`,
-        error,
-      );
+      this.logger.warn(`Failed to activate meeting-service calendar for user ${userId}:`, error);
     }
   }
 
