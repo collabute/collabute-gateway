@@ -54,11 +54,13 @@ describe('notification preferences', () => {
 
     const result = await service.list('user_1');
 
-    expect(result.preferences).toHaveLength(3);
+    expect(result.preferences).toHaveLength(5);
     expect(result.preferences.map((preference) => preference.category)).toEqual([
       'MEETING_SUMMARY',
       'TICKET_UPDATE',
       'BLOCKER_ALERT',
+      'INTEGRATIONS',
+      'PRODUCT_TIPS',
     ]);
     expect(result.preferences.every((preference) => preference.deliveryMode === 'IMMEDIATE')).toBe(
       true,
@@ -80,6 +82,8 @@ describe('notification preferences', () => {
     expect(isNotificationCategory('MEETING_SUMMARY')).toBe(true);
     expect(isNotificationCategory('TICKET_UPDATE')).toBe(true);
     expect(isNotificationCategory('BLOCKER_ALERT')).toBe(true);
+    expect(isNotificationCategory('INTEGRATIONS')).toBe(true);
+    expect(isNotificationCategory('PRODUCT_TIPS')).toBe(true);
     expect(isNotificationCategory('TEAM_QUESTION')).toBe(false);
   });
 });

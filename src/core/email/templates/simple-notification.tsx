@@ -14,8 +14,9 @@ export interface SimpleNotificationEmailProps {
  * Generic heading + description (+ optional CTA button) email over
  * BaseLayout. Backs every notification/transactional email whose content is
  * fully data-driven: role changes, member removal, subscription/payment/
- * trial events, task updates, and integration connect/disconnect. See
- * transactional-templates.registry.ts and email-templates.registry.ts.
+ * trial events, lifecycle nudges, task updates, and integration
+ * connect/disconnect. See transactional-templates.registry.ts and
+ * email-templates.registry.ts.
  */
 export function SimpleNotificationEmail({
   heading,
