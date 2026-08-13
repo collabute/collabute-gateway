@@ -68,6 +68,7 @@ export class EmailService {
     title: string;
     description?: string;
     actionUrl?: string;
+    category?: string;
     metadata?: Record<string, unknown>;
   }): Promise<void> {
     await this.inngestService.send({
@@ -78,6 +79,7 @@ export class EmailService {
         userId: input.userId,
         organizationId: input.organizationId,
         transactionalKind: input.transactionalKind,
+        category: input.category,
         title: input.title,
         description: input.description,
         actionUrl: input.actionUrl,
