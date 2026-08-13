@@ -170,4 +170,24 @@ describe('EmailService.sendTransactional', () => {
       }),
     });
   });
+
+  it('forwards category on transactional sends when provided', async () => {
+    await service.sendTransactional({
+      userId: 'user_1',
+      transactionalKind: 'LIFECYCLE_NUDGE',
+      category: 'PRODUCT_TIPS',
+      dedupeKey: 'lifecycle-nudge:user_1:day_2',
+      title: 'Record your first meeting',
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: expect.objectContaining({
+        kind: 'transactional',
+        transactionalKind: 'LIFECYCLE_NUDGE',
+        category: 'PRODUCT_TIPS',
+        dedupeKey: 'lifecycle-nudge:user_1:day_2',
+      }),
+    });
+  });
 });
