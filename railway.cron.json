@@ -11,12 +11,12 @@
     "restartPolicyMaxRetries": 1
   },
   "environments": {
-    "production": {
+    "PROD": {
       "variables": {
         "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check,dispatch-due-schedules"
       }
     },
-    "development": {
+    "DEV": {
       "variables": {
         "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check,dispatch-due-schedules"
       }

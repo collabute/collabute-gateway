@@ -736,6 +736,13 @@
       "when": 1786294000000,
       "tag": "0102_schedule_icon_url",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1786913622750,
+      "tag": "0103_fluffy_radioactive_man",
+      "breakpoints": true
     }
   ]
 }
