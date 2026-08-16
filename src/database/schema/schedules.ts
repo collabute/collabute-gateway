@@ -42,6 +42,7 @@ export type ScheduleContext = {
   meetingId?: string | null;
   taskIds?: string[];
   integrationFilters?: string[];
+  routineId?: string | null;
 };
 
 export type ScheduleRunStatus =

@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   scheduleRuns,
@@ -96,12 +96,16 @@ export class SchedulesService {
       .where(eq(schedules.userId, userId))
       .orderBy(desc(schedules.createdAt));
 
-    return rows.map((row) => this.formatSchedule(row));
+    const latestBySchedule = await this.latestRunsByScheduleIds(rows.map((row) => row.id));
+    return rows.map((row) =>
+      this.formatSchedule(row, latestBySchedule.get(row.id) ?? null),
+    );
   }
 
   async getSchedule(scheduleId: string, userId: string): Promise<ScheduleResponse> {
     const row = await this.requireSchedule(scheduleId, userId);
-    return this.formatSchedule(row);
+    const latestBySchedule = await this.latestRunsByScheduleIds([row.id]);
+    return this.formatSchedule(row, latestBySchedule.get(row.id) ?? null);
   }
 
   async updateSchedule(
@@ -138,7 +142,8 @@ export class SchedulesService {
       .where(and(eq(schedules.id, scheduleId), eq(schedules.userId, userId)))
       .returning();
 
-    return this.formatSchedule(row);
+    const latestBySchedule = await this.latestRunsByScheduleIds([row.id]);
+    return this.formatSchedule(row, latestBySchedule.get(row.id) ?? null);
   }
 
   async updateScheduleIcon(
@@ -348,23 +353,10 @@ export class SchedulesService {
 
     for (const schedule of due) {
       const scheduledFor = schedule.nextRunAt ?? now;
-      const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
 
       let run: ScheduleRunRecord | undefined;
       try {
-        const [inserted] = await this.drizzle.db
-          .insert(scheduleRuns)
-          .values({
-            scheduleId: schedule.id,
-            organizationId: schedule.organizationId,
-            userId: schedule.userId,
-            scheduledFor,
-            status: 'pending',
-            deadlineAt,
-          })
-          .onConflictDoNothing()
-          .returning();
-        run = inserted;
+        run = await this.insertRun(schedule, scheduledFor);
       } catch (error) {
         this.logger.warn(
           `Failed to insert schedule run for ${schedule.id}: ${String(error)}`,
@@ -373,12 +365,7 @@ export class SchedulesService {
         continue;
       }
 
-      if (!run) {
-        skipped += 1;
-        // Still advance nextRunAt to avoid hot-looping a duplicate claim.
-      } else {
-        claimed += 1;
-      }
+      claimed += 1;
 
       const nextRunAt =
         schedule.kind === 'ONE_SHOT'
@@ -393,38 +380,14 @@ export class SchedulesService {
         })
         .where(eq(schedules.id, schedule.id));
 
-      if (!run) continue;
-
       try {
-        await this.inngestService.send({
-          name: SCHEDULE_TRIGGER_EVENT,
-          data: {
-            scheduleId: schedule.id,
-            runId: run.id,
-            organizationId: schedule.organizationId,
-            userId: schedule.userId,
-            kind: schedule.kind,
-            prompt: schedule.prompt,
-            trustMode: schedule.trustMode,
-            delivery: schedule.delivery,
-            context: schedule.context,
-            deadlineAt: deadlineAt?.toISOString() ?? null,
-            scheduledFor: scheduledFor.toISOString(),
-          },
-        });
+        await this.emitRun(schedule, run, scheduledFor);
         emitted += 1;
       } catch (error) {
         this.logger.error(
           `Failed to emit schedule.trigger for run ${run.id}: ${String(error)}`,
         );
-        await this.drizzle.db
-          .update(scheduleRuns)
-          .set({
-            status: 'failed',
-            error: `Failed to enqueue: ${String(error)}`,
-            completedAt: new Date(),
-          })
-          .where(eq(scheduleRuns.id, run.id));
+        skipped += 1;
       }
     }
 
@@ -433,6 +396,87 @@ export class SchedulesService {
     );
 
     return { claimed, emitted, skipped };
+  }
+
+  private async insertRun(
+    schedule: ScheduleRecord,
+    scheduledFor: Date,
+  ): Promise<ScheduleRunRecord> {
+    const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
+    let attemptFor = scheduledFor;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const [inserted] = await this.drizzle.db
+        .insert(scheduleRuns)
+        .values({
+          scheduleId: schedule.id,
+          organizationId: schedule.organizationId,
+          userId: schedule.userId,
+          scheduledFor: attemptFor,
+          status: 'pending',
+          deadlineAt,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (inserted) return inserted;
+      attemptFor = new Date(attemptFor.getTime() + 1);
+    }
+
+    throw new BadRequestException('Could not start a run for this routine');
+  }
+
+  private async emitRun(
+    schedule: ScheduleRecord,
+    run: ScheduleRunRecord,
+    scheduledFor: Date,
+  ): Promise<void> {
+    try {
+      await this.inngestService.emitScheduleTrigger({
+        scheduleId: schedule.id,
+        runId: run.id,
+        organizationId: schedule.organizationId,
+        userId: schedule.userId,
+        kind: schedule.kind,
+        prompt: schedule.prompt,
+        trustMode: schedule.trustMode,
+        delivery: schedule.delivery,
+        context: schedule.context,
+        deadlineAt: run.deadlineAt?.toISOString() ?? null,
+        scheduledFor: scheduledFor.toISOString(),
+      });
+    } catch (error) {
+      await this.drizzle.db
+        .update(scheduleRuns)
+        .set({
+          status: 'failed',
+          error: `Failed to enqueue: ${String(error)}`,
+          completedAt: new Date(),
+        })
+        .where(eq(scheduleRuns.id, run.id));
+      throw error;
+    }
+  }
+
+  private async latestRunsByScheduleIds(
+    scheduleIds: string[],
+  ): Promise<Map<string, ScheduleRunRecord>> {
+    const latest = new Map<string, ScheduleRunRecord>();
+    if (scheduleIds.length === 0) return latest;
+
+    const rows = await this.drizzle.db
+      .select()
+      .from(scheduleRuns)
+      .where(inArray(scheduleRuns.scheduleId, scheduleIds))
+      .orderBy(desc(scheduleRuns.scheduledFor));
+
+    for (const row of rows) {
+      if (!latest.has(row.scheduleId)) {
+        latest.set(row.scheduleId, row);
+      }
+    }
+
+    return latest;
   }
 
   private resolveDeadline(
@@ -466,7 +510,10 @@ export class SchedulesService {
     return row;
   }
 
-  private formatSchedule(row: ScheduleRecord): ScheduleResponse {
+  private formatSchedule(
+    row: ScheduleRecord,
+    lastRun?: ScheduleRunRecord | null,
+  ): ScheduleResponse {
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -484,6 +531,7 @@ export class SchedulesService {
       context: row.context,
       nextRunAt: row.nextRunAt?.toISOString() ?? null,
       lastRunAt: row.lastRunAt?.toISOString() ?? null,
+      lastRun: lastRun ? this.formatRun(lastRun) : null,
       source: row.source,
       sourceMeetingId: row.sourceMeetingId,
       createdAt: row.createdAt.toISOString(),

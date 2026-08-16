@@ -46,6 +46,7 @@ export const scheduleContextSchema = z.object({
   meetingId: z.string().nullable().optional(),
   taskIds: z.array(z.string()).optional(),
   integrationFilters: z.array(z.string()).optional(),
+  routineId: z.string().min(1).max(80).nullable().optional(),
 });
 
 export const createScheduleSchema = z.object({
@@ -104,6 +105,7 @@ export interface ScheduleResponse {
   context: unknown;
   nextRunAt: string | null;
   lastRunAt: string | null;
+  lastRun?: ScheduleRunResponse | null;
   source: string;
   sourceMeetingId: string | null;
   createdAt: string;
