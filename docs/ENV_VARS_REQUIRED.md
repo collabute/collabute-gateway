@@ -85,6 +85,15 @@ These have defaults or are only needed for specific features:
 - `VERCEL_PENDING_LINK_TTL_SECONDS` - Optional pending-link TTL in seconds (default: `600`)
 - `INTERNAL_SERVICE_KEY` - Required (min 32 chars) when Vercel OAuth is enabled
 
+#### GitHub App (optional - required for GitHub connect and PR webhooks)
+- `GITHUB_APP_ID` - Numeric GitHub App ID
+- `GITHUB_APP_CLIENT_ID` - GitHub App OAuth client ID
+- `GITHUB_APP_CLIENT_SECRET` - GitHub App OAuth client secret
+- `GITHUB_APP_PRIVATE_KEY` - App private key PEM (multiline or `\n`-escaped)
+- `GITHUB_APP_WEBHOOK_SECRET` - Webhook signing secret
+- Register webhook URL `${APP_URL}/api/github/webhook` and callback `${APP_URL}/api/github/oauth/callback`
+- Cursor and Tembo are customer BYO API keys (no gateway env). See `docs/coding-agent-onboarding.md`
+
 #### Redis (optional - only if using Redis features)
 - `REDIS_URL` - Redis connection URL
 

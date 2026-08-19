@@ -1,11 +1,12 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { EmailSenderWorker } from '@/core/email/email-sender.worker';
+import { ImplementationModule } from '@/implementation/implementation.module';
+import { SchedulesModule } from '@/product/schedules/schedules.module';
 import { InngestController } from './inngest.controller';
 import { InngestService } from './inngest.service';
-import { EmailSenderWorker } from '@/core/email/email-sender.worker';
-import { SchedulesModule } from '@/product/schedules/schedules.module';
 
 @Module({
-  imports: [forwardRef(() => SchedulesModule)],
+  imports: [forwardRef(() => SchedulesModule), forwardRef(() => ImplementationModule)],
   controllers: [InngestController],
   providers: [InngestService, EmailSenderWorker],
   exports: [InngestService],

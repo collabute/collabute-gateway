@@ -58,7 +58,7 @@ export const organizationIntegrationSettings = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    integrationType: text('integration_type').notNull(), // 'linear' | 'slack' | 'google_calendar' | 'gmail'
+    integrationType: text('integration_type').notNull(), // linear | slack | github | cursor | tembo | …
     // Access control
     enabled: boolean('enabled').default(true).notNull(),
     allowedRoles: jsonb('allowed_roles').$type<string[]>().default(['admin', 'owner']).notNull(),

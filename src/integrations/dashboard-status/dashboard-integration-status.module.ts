@@ -7,6 +7,7 @@ import { MicrosoftOAuthModule } from '@/integrations/microsoft-oauth/microsoft-o
 import { NotionModule } from '@/integrations/notion/notion.module';
 import { PosthogMcpModule } from '@/integrations/posthog-mcp/posthog-mcp.module';
 import { VercelModule } from '@/integrations/vercel/vercel.module';
+import { GithubModule } from '@/integrations/github/github.module';
 import { DashboardIntegrationStatusController } from './dashboard-integration-status.controller';
 import { DashboardIntegrationStatusService } from './dashboard-integration-status.service';
 
@@ -17,6 +18,7 @@ import { DashboardIntegrationStatusService } from './dashboard-integration-statu
     LinearModule,
     JiraModule,
     VercelModule,
+    GithubModule,
     PosthogMcpModule,
     NotionModule,
     TeamModule,

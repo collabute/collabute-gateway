@@ -5,7 +5,6 @@ import { MemoryInjectorService } from '@/intelligence/context-graph/services/mem
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   externalTasks,
-  feedbackIntegrations,
   googleOAuthTokens,
   microsoftOAuthTokens,
   calendarEvents,
@@ -34,7 +33,10 @@ import {
 import { RetrievalService } from '@/intelligence/retrieval/retrieval.service';
 import { buildMeetingAccessCondition } from '@/intelligence/retrieval/meeting-access-condition';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
+import { GithubAppService } from '@/integrations/github/github-app.service';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
+import { ImplementationService } from '@/implementation/implementation.service';
+import { CodingAgentProviderSchema } from '@/integrations/coding-agents/coding-agents.types';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
 import {
   NotionApiService,
@@ -175,6 +177,46 @@ const githubSearchIssuesArgsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
+const githubGetIssueArgsSchema = z.object({
+  repository: z.string().trim().min(1),
+  issueNumber: z.number().int().positive(),
+});
+
+const githubSearchPullRequestsArgsSchema = z.object({
+  query: z.string().trim().min(1),
+  repository: z.string().trim().min(1).optional(),
+  state: z.enum(['open', 'closed', 'all']).default('open'),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
+const githubGetPullRequestArgsSchema = z.object({
+  repository: z.string().trim().min(1),
+  pullNumber: z.number().int().positive(),
+});
+
+const githubGetFileArgsSchema = z.object({
+  repository: z.string().trim().min(1),
+  path: z.string().trim().min(1),
+  ref: z.string().trim().min(1).optional(),
+});
+
+const githubListWorkflowRunsArgsSchema = z.object({
+  repository: z.string().trim().min(1),
+  limit: z.number().int().min(1).max(50).default(20),
+});
+
+const githubProposeActionArgsSchema = z.object({
+  actionType: z.string().trim().min(1).default('launch_implementation'),
+  payload: z.record(z.string(), z.unknown()).optional(),
+});
+
+const codingProposeImplementationArgsSchema = z.object({
+  taskId: z.string().trim().min(1),
+  provider: CodingAgentProviderSchema.optional(),
+  repo: z.string().trim().min(1).optional(),
+  branch: z.string().trim().min(1).optional(),
+});
+
 const posthogEmptyArgsSchema = z.object({});
 const posthogProjectArgsSchema = z.object({
   projectId: z.string().trim().min(1).optional(),
@@ -298,7 +340,7 @@ const memoryProposeWriteArgsSchema = z.object({
 });
 
 const integrationProposeActionArgsSchema = z.object({
-  provider: z.enum(['linear', 'jira', 'slack', 'vercel']),
+  provider: z.enum(['linear', 'jira', 'slack', 'vercel', 'github', 'coding_agent']),
   actionType: z.string().trim().min(1),
   payload: z.record(z.string(), z.unknown()).optional(),
 });
@@ -383,6 +425,12 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'vercel.get_deployment': 'vercel:read',
   'github.list_repositories': 'github:read',
   'github.search_issues': 'github:read',
+  'github.get_issue': 'github:read',
+  'github.search_pull_requests': 'github:read',
+  'github.get_pull_request': 'github:read',
+  'github.get_file': 'github:read',
+  'github.list_workflow_runs': 'github:read',
+  'github.propose_action': 'write:propose',
   'posthog.list_projects': 'posthog:read',
   'posthog.project_status': 'posthog:read',
   'posthog.list_dashboards': 'posthog:read',
@@ -406,6 +454,7 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'notion.update_page_properties': 'notion:write',
   'memory.propose_write': 'write:propose',
   'integration.propose_action': 'write:propose',
+  'coding.propose_implementation': 'write:propose',
   'meeting.propose_task_from_meeting': 'write:propose',
 };
 
@@ -576,7 +625,9 @@ export class McpRegistryService {
     private readonly drizzle: DrizzleService,
     private readonly permissions: PermissionsService,
     private readonly vercelOAuth: VercelOAuthService,
+    private readonly githubApp: GithubAppService,
     private readonly agentProposals: AgentProposalsService,
+    private readonly implementations: ImplementationService,
     private readonly posthog: PosthogMcpOAuthService,
     private readonly microsoftOAuth: MicrosoftOAuthService,
     private readonly notionOauth: NotionOauthService,
@@ -972,7 +1023,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.list_repositories',
-        description: 'List repositories available to the connected GitHub integration token.',
+        description: 'List repositories available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: { limit: { type: 'number' } },
@@ -988,7 +1039,7 @@ export class McpRegistryService {
       {
         name: 'github.search_issues',
         description:
-          'Search GitHub issues and pull requests available to the connected GitHub integration token.',
+          'Search GitHub issues available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1005,6 +1056,123 @@ export class McpRegistryService {
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.get_issue',
+        description: 'Get one GitHub issue by repository and issue number.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            repository: { type: 'string' },
+            issueNumber: { type: 'number' },
+          },
+          required: ['repository', 'issueNumber'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get GitHub Issue',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.search_pull_requests',
+        description: 'Search GitHub pull requests available to the connected GitHub App installation.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            repository: { type: 'string' },
+            state: { type: 'string', enum: ['open', 'closed', 'all'] },
+            limit: { type: 'number' },
+          },
+          required: ['query'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Search GitHub Pull Requests',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.get_pull_request',
+        description: 'Get one GitHub pull request by repository and pull number.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            repository: { type: 'string' },
+            pullNumber: { type: 'number' },
+          },
+          required: ['repository', 'pullNumber'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get GitHub Pull Request',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.get_file',
+        description: 'Read a file from a connected GitHub repository.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            repository: { type: 'string' },
+            path: { type: 'string' },
+            ref: { type: 'string' },
+          },
+          required: ['repository', 'path'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Get GitHub File',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.list_workflow_runs',
+        description: 'List recent GitHub Actions workflow runs for a repository.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            repository: { type: 'string' },
+            limit: { type: 'number' },
+          },
+          required: ['repository'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'List GitHub Workflow Runs',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'github.propose_action',
+        description:
+          'Create a pending coding-agent proposal. Does not launch Cursor or Tembo until approved.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            actionType: { type: 'string' },
+            payload: { type: 'object' },
+          },
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Propose GitHub Coding Action',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
         },
       },
       {
@@ -1504,13 +1672,38 @@ export class McpRegistryService {
         },
       },
       {
-        name: 'integration.propose_action',
+        name: 'coding.propose_implementation',
         description:
-          'Create a pending proposal for integration action (Linear/Jira/Slack/Vercel). No direct external mutation.',
+          'Create a pending proposal to launch Cursor or Tembo on a Linear/Jira task. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.',
         inputSchema: {
           type: 'object',
           properties: {
-            provider: { type: 'string', enum: ['linear', 'jira', 'slack', 'vercel'] },
+            taskId: { type: 'string' },
+            provider: { type: 'string', enum: ['cursor', 'tembo'] },
+            repo: { type: 'string' },
+            branch: { type: 'string' },
+          },
+          required: ['taskId'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Propose Implementation',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      {
+        name: 'integration.propose_action',
+        description:
+          'Create a pending proposal for integration action (Linear/Jira/Slack/Vercel/GitHub/coding agent). No direct external mutation.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            provider: {
+              type: 'string',
+              enum: ['linear', 'jira', 'slack', 'vercel', 'github', 'coding_agent'],
+            },
             actionType: { type: 'string' },
             payload: { type: 'object' },
           },
@@ -1717,6 +1910,42 @@ export class McpRegistryService {
       case 'github.search_issues':
         return this.ok(
           await this.githubSearchIssues(githubSearchIssuesArgsSchema.parse(input.args), input.auth),
+        );
+      case 'github.get_issue':
+        return this.ok(
+          await this.githubGetIssue(githubGetIssueArgsSchema.parse(input.args), input.auth),
+        );
+      case 'github.search_pull_requests':
+        return this.ok(
+          await this.githubSearchPullRequests(
+            githubSearchPullRequestsArgsSchema.parse(input.args),
+            input.auth,
+          ),
+        );
+      case 'github.get_pull_request':
+        return this.ok(
+          await this.githubGetPullRequest(
+            githubGetPullRequestArgsSchema.parse(input.args),
+            input.auth,
+          ),
+        );
+      case 'github.get_file':
+        return this.ok(
+          await this.githubGetFile(githubGetFileArgsSchema.parse(input.args), input.auth),
+        );
+      case 'github.list_workflow_runs':
+        return this.ok(
+          await this.githubListWorkflowRuns(
+            githubListWorkflowRunsArgsSchema.parse(input.args),
+            input.auth,
+          ),
+        );
+      case 'github.propose_action':
+        return this.ok(
+          await this.githubProposeAction(
+            githubProposeActionArgsSchema.parse(input.args),
+            input.auth,
+          ),
         );
       case 'posthog.list_projects':
         posthogEmptyArgsSchema.parse(input.args);
@@ -1939,6 +2168,13 @@ export class McpRegistryService {
       case 'memory.propose_write':
         return this.ok(
           await this.memoryProposeWrite(memoryProposeWriteArgsSchema.parse(input.args), input.auth),
+        );
+      case 'coding.propose_implementation':
+        return this.ok(
+          await this.codingProposeImplementation(
+            codingProposeImplementationArgsSchema.parse(input.args),
+            input.auth,
+          ),
         );
       case 'integration.propose_action':
         return this.ok(
@@ -2268,6 +2504,11 @@ export class McpRegistryService {
         scope: 'write:propose',
         whenToUse: 'Propose a memory write safely for review/approval.',
         exampleArgs: { type: 'decision', content: 'Use feature flag for rollout' },
+      },
+      'coding.propose_implementation': {
+        scope: 'write:propose',
+        whenToUse: 'Propose a Cursor or Tembo implementation run for a Linear/Jira task.',
+        exampleArgs: { taskId: 'task_1', provider: 'cursor', repo: 'acme/api' },
       },
       'integration.propose_action': {
         scope: 'write:propose',
@@ -3326,37 +3567,17 @@ export class McpRegistryService {
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
     await this.assertIntegrationUse(auth, 'github');
-    const integration = await this.getGitHubIntegration(auth);
-    if (!integration) {
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
       return this.integrationNotConnected('github');
     }
 
-    const config = this.githubIntegrationConfig(integration);
-    if (config.repositories.length > 0) {
-      return {
-        provider: 'github',
-        count: Math.min(config.repositories.length, args.limit),
-        items: config.repositories.slice(0, args.limit).map((fullName) => ({ fullName })),
-      };
-    }
-
-    const data = await this.githubFetchJson<Record<string, unknown>[]>(
-      integration.accessToken,
-      config.host,
-      `/user/repos?per_page=${args.limit}&sort=updated`,
-    );
-    const repos = Array.isArray(data) ? data : [];
+    const repos = await this.githubApp.listRepos(auth.organizationId);
+    const items = repos.slice(0, args.limit);
     return {
       provider: 'github',
-      count: repos.length,
-      items: repos.map((repo) => ({
-        id: repo.id,
-        name: repo.name,
-        fullName: repo.full_name,
-        private: repo.private,
-        htmlUrl: repo.html_url,
-        updatedAt: repo.updated_at,
-      })),
+      count: items.length,
+      items,
     };
   }
 
@@ -3365,23 +3586,22 @@ export class McpRegistryService {
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
     await this.assertIntegrationUse(auth, 'github');
-    const integration = await this.getGitHubIntegration(auth);
-    if (!integration) {
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
       return this.integrationNotConnected('github');
     }
 
-    const config = this.githubIntegrationConfig(integration);
+    const config = this.githubInstallationConfig(access);
     const scope = this.resolveGitHubSearchScope(args.repository, config);
-    const searchParts = [args.query, `state:${args.state}`];
+    const searchParts = [args.query, `is:issue`, `state:${args.state}`];
     if (scope.repository) searchParts.push(`repo:${scope.repository}`);
     if (scope.owner) searchParts.push(`org:${scope.owner}`);
 
-    const data = await this.githubFetchJson<{
+    const data = await this.githubApp.githubRequest<{
       total_count?: number;
       items?: Record<string, unknown>[];
     }>(
-      integration.accessToken,
-      config.host,
+      auth.organizationId,
       `/search/issues?q=${encodeURIComponent(searchParts.join(' '))}&per_page=${args.limit}`,
     );
     const items = Array.isArray(data.items) ? data.items : [];
@@ -3389,17 +3609,187 @@ export class McpRegistryService {
       provider: 'github',
       count: items.length,
       total: data.total_count ?? items.length,
-      items: items.map((item) => ({
+      items: items.map((item) => this.mapGithubIssue(item)),
+    };
+  }
+
+  private async githubGetIssue(
+    args: z.infer<typeof githubGetIssueArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
+      return this.integrationNotConnected('github');
+    }
+
+    const repository = this.requireAllowedRepository(args.repository, access);
+    const [owner, repo] = repository.split('/');
+    const item = await this.githubApp.githubRequest<Record<string, unknown>>(
+      auth.organizationId,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${args.issueNumber}`,
+    );
+    return { provider: 'github', item: this.mapGithubIssue(item) };
+  }
+
+  private async githubSearchPullRequests(
+    args: z.infer<typeof githubSearchPullRequestsArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
+      return this.integrationNotConnected('github');
+    }
+
+    const config = this.githubInstallationConfig(access);
+    const scope = this.resolveGitHubSearchScope(args.repository, config);
+    const searchParts = [args.query, `is:pr`, `state:${args.state}`];
+    if (scope.repository) searchParts.push(`repo:${scope.repository}`);
+    if (scope.owner) searchParts.push(`org:${scope.owner}`);
+
+    const data = await this.githubApp.githubRequest<{
+      total_count?: number;
+      items?: Record<string, unknown>[];
+    }>(
+      auth.organizationId,
+      `/search/issues?q=${encodeURIComponent(searchParts.join(' '))}&per_page=${args.limit}`,
+    );
+    const items = Array.isArray(data.items) ? data.items : [];
+    return {
+      provider: 'github',
+      count: items.length,
+      total: data.total_count ?? items.length,
+      items: items.map((item) => this.mapGithubIssue(item, 'pull_request')),
+    };
+  }
+
+  private async githubGetPullRequest(
+    args: z.infer<typeof githubGetPullRequestArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
+      return this.integrationNotConnected('github');
+    }
+
+    const repository = this.requireAllowedRepository(args.repository, access);
+    const [owner, repo] = repository.split('/');
+    const item = await this.githubApp.githubRequest<Record<string, unknown>>(
+      auth.organizationId,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${args.pullNumber}`,
+    );
+    return {
+      provider: 'github',
+      item: {
         id: item.id,
         number: item.number,
         title: item.title,
         state: item.state,
         htmlUrl: item.html_url,
-        repositoryUrl: item.repository_url,
+        draft: item.draft,
+        merged: item.merged,
+        user: this.readGithubLogin(item.user),
         updatedAt: item.updated_at,
-        type: item.pull_request ? 'pull_request' : 'issue',
+        type: 'pull_request',
+      },
+    };
+  }
+
+  private async githubGetFile(
+    args: z.infer<typeof githubGetFileArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
+      return this.integrationNotConnected('github');
+    }
+
+    const repository = this.requireAllowedRepository(args.repository, access);
+    const [owner, repo] = repository.split('/');
+    const ref = args.ref ? `?ref=${encodeURIComponent(args.ref)}` : '';
+    const item = await this.githubApp.githubRequest<Record<string, unknown>>(
+      auth.organizationId,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeURIComponent(args.path)}${ref}`,
+    );
+    const encoded = typeof item.content === 'string' ? item.content.replace(/\n/g, '') : '';
+    const content =
+      item.encoding === 'base64' && encoded
+        ? Buffer.from(encoded, 'base64').toString('utf8')
+        : typeof item.content === 'string'
+          ? item.content
+          : null;
+    return {
+      provider: 'github',
+      item: {
+        path: item.path,
+        name: item.name,
+        sha: item.sha,
+        size: item.size,
+        htmlUrl: item.html_url,
+        content,
+      },
+    };
+  }
+
+  private async githubListWorkflowRuns(
+    args: z.infer<typeof githubListWorkflowRunsArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    const access = await this.githubApp.getInstallationAccess(auth.organizationId);
+    if (!access) {
+      return this.integrationNotConnected('github');
+    }
+
+    const repository = this.requireAllowedRepository(args.repository, access);
+    const [owner, repo] = repository.split('/');
+    const data = await this.githubApp.githubRequest<{
+      total_count?: number;
+      workflow_runs?: Record<string, unknown>[];
+    }>(
+      auth.organizationId,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/runs?per_page=${args.limit}`,
+    );
+    const runs = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
+    return {
+      provider: 'github',
+      count: runs.length,
+      total: data.total_count ?? runs.length,
+      items: runs.map((run) => ({
+        id: run.id,
+        name: run.name,
+        status: run.status,
+        conclusion: run.conclusion,
+        htmlUrl: run.html_url,
+        headBranch: run.head_branch,
+        event: run.event,
+        updatedAt: run.updated_at,
       })),
     };
+  }
+
+  private async githubProposeAction(
+    args: z.infer<typeof githubProposeActionArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertIntegrationUse(auth, 'github');
+    if (args.actionType === 'launch_implementation') {
+      return this.codingProposeImplementation(
+        this.launchImplementationArgsFromPayload(args.payload),
+        auth,
+      );
+    }
+    return this.integrationProposeAction(
+      {
+        provider: 'coding_agent',
+        actionType: args.actionType,
+        payload: args.payload,
+      },
+      auth,
+    );
   }
 
   private resolveGitHubSearchScope(
@@ -3466,6 +3856,85 @@ export class McpRegistryService {
     return normalizedRequested ? { repository: requestedRepository?.trim() } : {};
   }
 
+  private launchImplementationArgsFromPayload(
+    payload: Record<string, unknown> | undefined,
+  ): z.infer<typeof codingProposeImplementationArgsSchema> {
+    const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
+    if (!taskId) {
+      throw new BadRequestException('taskId is required to propose an implementation');
+    }
+    const repo = typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
+    const branch =
+      typeof payload?.branch === 'string' && payload.branch.trim() ? payload.branch : undefined;
+    return {
+      taskId,
+      provider: this.readCodingAgentProvider(payload),
+      repo,
+      branch,
+    };
+  }
+
+  private readCodingAgentProvider(
+    payload: Record<string, unknown> | undefined,
+  ): 'cursor' | 'tembo' | undefined {
+    return payload?.provider === 'cursor' || payload?.provider === 'tembo'
+      ? payload.provider
+      : undefined;
+  }
+
+  private async assertCodingAgentAccess(
+    auth: McpAuthContext,
+    provider?: 'cursor' | 'tembo',
+  ): Promise<void> {
+    const requestUser = await this.buildRequestUser(auth);
+    const context = {
+      userId: auth.userId,
+      organizationId: auth.organizationId,
+      role: (requestUser.membership?.role ?? 'member') as RoleValue,
+    };
+
+    if (provider) {
+      const allowed = await this.permissions.canUseIntegration(context, provider);
+      if (!allowed) {
+        throw new ForbiddenException(`You do not have access to ${provider}`);
+      }
+      return;
+    }
+
+    const cursor = await this.permissions.canUseIntegration(context, 'cursor');
+    const tembo = await this.permissions.canUseIntegration(context, 'tembo');
+    if (!cursor && !tembo) {
+      throw new ForbiddenException('You do not have access to Cursor or Tembo');
+    }
+  }
+
+  private async codingProposeImplementation(
+    args: z.infer<typeof codingProposeImplementationArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    await this.assertCodingAgentAccess(auth, args.provider);
+
+    const proposal = await this.implementations.createProposal({
+      taskId: args.taskId,
+      provider: args.provider,
+      repo: args.repo,
+      branch: args.branch,
+      organizationId: auth.organizationId,
+      userId: auth.userId,
+    });
+
+    return {
+      status: proposal.status,
+      proposalId: proposal.proposalId,
+      autoApproved: proposal.autoApproved,
+      actionType: proposal.actionType,
+      provider: proposal.provider,
+      repoFullName: proposal.repoFullName,
+      branch: proposal.branch,
+      taskId: proposal.taskId,
+    };
+  }
+
   private async memoryProposeWrite(
     args: z.infer<typeof memoryProposeWriteArgsSchema>,
     auth: McpAuthContext,
@@ -3494,7 +3963,17 @@ export class McpRegistryService {
     args: z.infer<typeof integrationProposeActionArgsSchema>,
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, args.provider);
+    if (args.provider === 'coding_agent') {
+      if (args.actionType === 'launch_implementation') {
+        return this.codingProposeImplementation(
+          this.launchImplementationArgsFromPayload(args.payload),
+          auth,
+        );
+      }
+      await this.assertCodingAgentAccess(auth, this.readCodingAgentProvider(args.payload));
+    } else {
+      await this.assertIntegrationUse(auth, args.provider);
+    }
 
     const proposal = await this.agentProposals.createFromMcp(auth, {
       provider: 'integration',
@@ -3555,41 +4034,47 @@ export class McpRegistryService {
     throw lastError ?? new Error('Vercel API request failed');
   }
 
-  private async getGitHubIntegration(
-    auth: McpAuthContext,
-  ): Promise<typeof feedbackIntegrations.$inferSelect | null> {
-    const [integration] = await this.drizzle.db
-      .select()
-      .from(feedbackIntegrations)
-      .where(
-        and(
-          eq(feedbackIntegrations.organizationId, auth.organizationId),
-          eq(feedbackIntegrations.providerType, 'github'),
-        ),
-      )
-      .orderBy(desc(feedbackIntegrations.updatedAt))
-      .limit(1);
-
-    return integration ?? null;
+  private githubInstallationConfig(access: {
+    accountLogin: string;
+    allowedRepositories: string[];
+  }): { repositories: string[]; owners: string[] } {
+    return {
+      repositories: access.allowedRepositories,
+      owners: access.accountLogin ? [access.accountLogin] : [],
+    };
   }
 
-  private githubIntegrationConfig(integration: typeof feedbackIntegrations.$inferSelect): {
-    host: string;
-    repositories: string[];
-    owners: string[];
-  } {
-    const config = (integration.config ?? {}) as Record<string, unknown>;
-    const host =
-      typeof config.host === 'string' && config.host ? config.host : 'https://api.github.com';
+  private requireAllowedRepository(
+    repository: string,
+    access: { allowedRepositories: string[]; accountLogin: string },
+  ): string {
+    const scope = this.resolveGitHubSearchScope(repository, this.githubInstallationConfig(access));
+    if (!scope.repository) {
+      throw new BadRequestException('GitHub repository must be in owner/repo format.');
+    }
+    return scope.repository;
+  }
+
+  private mapGithubIssue(
+    item: Record<string, unknown>,
+    type?: 'issue' | 'pull_request',
+  ): Record<string, unknown> {
     return {
-      host,
-      repositories: Array.isArray(config.repositories)
-        ? config.repositories.filter((value): value is string => typeof value === 'string')
-        : [],
-      owners: Array.isArray(config.owners)
-        ? config.owners.filter((value): value is string => typeof value === 'string')
-        : [],
+      id: item.id,
+      number: item.number,
+      title: item.title,
+      state: item.state,
+      htmlUrl: item.html_url,
+      repositoryUrl: item.repository_url,
+      updatedAt: item.updated_at,
+      type: type ?? (item.pull_request ? 'pull_request' : 'issue'),
     };
+  }
+
+  private readGithubLogin(value: unknown): string | null {
+    if (!value || typeof value !== 'object') return null;
+    const login = (value as { login?: unknown }).login;
+    return typeof login === 'string' ? login : null;
   }
 
   private normalizeGitHubRepository(repository: string | undefined): string | undefined {
@@ -3603,22 +4088,6 @@ export class McpRegistryService {
   private normalizeGitHubOwner(owner: string | undefined): string | undefined {
     const trimmed = owner?.trim();
     return trimmed ? trimmed.toLowerCase() : undefined;
-  }
-
-  private async githubFetchJson<T>(accessToken: string, host: string, path: string): Promise<T> {
-    const base = host.replace(/\/+$/, '') || 'https://api.github.com';
-    const response = await fetch(`${base}${path}`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-    });
-    const payload = (await response.json().catch(() => ({}))) as T;
-    if (!response.ok) {
-      throw new Error(`GitHub API request failed (${response.status})`);
-    }
-    return payload;
   }
 
   private async buildRequestUser(auth: McpAuthContext): Promise<RequestUser> {
@@ -3760,17 +4229,8 @@ export class McpRegistryService {
         return status.isConnected === true;
       }
       case 'github': {
-        const [integration] = await this.drizzle.db
-          .select({ id: feedbackIntegrations.id })
-          .from(feedbackIntegrations)
-          .where(
-            and(
-              eq(feedbackIntegrations.organizationId, auth.organizationId),
-              eq(feedbackIntegrations.providerType, 'github'),
-            ),
-          )
-          .limit(1);
-        return Boolean(integration);
+        const status = await this.githubApp.getStatus(auth.organizationId);
+        return status.isConnected === true;
       }
       case 'posthog':
         return this.posthog.isReady(auth.organizationId);
@@ -3920,7 +4380,7 @@ export class McpRegistryService {
       integrationType: provider,
       integrationName,
       reason: 'not_connected',
-      requiredAction: provider === 'github' ? 'open_settings' : 'connect',
+      requiredAction: 'connect',
       scope: MCP_PROVIDER_SCOPE[provider],
       message: `I can help with that, but ${integrationName} isn't connected yet. Connect it and I'll continue.`,
     });

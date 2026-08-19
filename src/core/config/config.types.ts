@@ -169,6 +169,14 @@ export const ConfigSchema = z
       }),
     VERCEL_PENDING_LINK_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(600),
 
+    // GitHub App (org or selected-repo install). Required for GitHub connect UI.
+    GITHUB_APP_ID: z.string().min(1).optional(),
+    GITHUB_APP_CLIENT_ID: z.string().min(1).optional(),
+    GITHUB_APP_CLIENT_SECRET: z.string().min(1).optional(),
+    /** PEM content of the GitHub App private key. Multiline or `\n`-escaped. */
+    GITHUB_APP_PRIVATE_KEY: z.string().min(1).optional(),
+    GITHUB_APP_WEBHOOK_SECRET: z.string().min(1).optional(),
+
     // Stripe Billing
     STRIPE_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_WEBHOOK_SECRET: z.string().min(1).optional(),

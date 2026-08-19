@@ -29,6 +29,14 @@ function createService(overrides?: {
     getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
     getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
   };
+  github?: {
+    getStatus: (
+      ...args: unknown[]
+    ) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
+    getInstallationAccess?: (...args: unknown[]) => unknown | Promise<unknown>;
+    listRepos?: (...args: unknown[]) => unknown | Promise<unknown>;
+    githubRequest?: (...args: unknown[]) => unknown | Promise<unknown>;
+  };
   gmail?: {
     getAgentStatus: (
       ...args: unknown[]
@@ -70,6 +78,14 @@ function createService(overrides?: {
       getStatus: async () => ({ isConnected: false }),
       getAccessToken: async () => null,
     } as const);
+  const github =
+    overrides?.github ??
+    ({
+      getStatus: async () => ({ isConnected: false }),
+      getInstallationAccess: async () => null,
+      listRepos: async () => [],
+      githubRequest: async () => ({}),
+    } as const);
   const config = overrides?.config ?? ({ get: () => undefined } as const);
   const gmail =
     overrides?.gmail ??
@@ -84,6 +100,8 @@ function createService(overrides?: {
     drizzle as never,
     permissions as never,
     vercel as never,
+    github as never,
+    {} as never,
     {} as never,
     posthog as never,
     {} as never,
@@ -476,18 +494,21 @@ describe('McpRegistryService GitHub tools', () => {
   }
 
   it('rejects issue searches outside the connected repository allowlist', async () => {
+    const githubRequest = jest.fn();
     const service = createService({
-      drizzle: dbWithSelectResults([
-        [{ role: 'member' }],
-        [
-          {
-            accessToken: 'github-token',
-            config: { repositories: ['collabute/allowed-repo'] },
-          },
-        ],
-      ]),
+      drizzle: dbWithSelectResults([[{ role: 'member' }]]),
+      github: {
+        getStatus: async () => ({ isConnected: true }),
+        getInstallationAccess: async () => ({
+          installationId: '1',
+          accountLogin: 'collabute',
+          token: 'install-token',
+          allowedRepoIds: ['collabute/allowed-repo'],
+          allowedRepositories: ['collabute/allowed-repo'],
+        }),
+        githubRequest,
+      },
     });
-    (global as Record<string, unknown>).fetch = jest.fn();
 
     await expect(
       service.callTool({
@@ -500,26 +521,25 @@ describe('McpRegistryService GitHub tools', () => {
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(githubRequest).not.toHaveBeenCalled();
   });
 
   it('adds the allowed repository qualifier before calling GitHub search', async () => {
+    const githubRequest = jest.fn().mockResolvedValue({ total_count: 0, items: [] });
     const service = createService({
-      drizzle: dbWithSelectResults([
-        [{ role: 'member' }],
-        [
-          {
-            accessToken: 'github-token',
-            config: { repositories: ['collabute/allowed-repo'] },
-          },
-        ],
-      ]),
+      drizzle: dbWithSelectResults([[{ role: 'member' }]]),
+      github: {
+        getStatus: async () => ({ isConnected: true }),
+        getInstallationAccess: async () => ({
+          installationId: '1',
+          accountLogin: 'collabute',
+          token: 'install-token',
+          allowedRepoIds: ['collabute/allowed-repo'],
+          allowedRepositories: ['collabute/allowed-repo'],
+        }),
+        githubRequest,
+      },
     });
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ total_count: 0, items: [] }),
-    });
-    (global as Record<string, unknown>).fetch = fetchMock;
 
     const result = await service.callTool({
       name: 'github.search_issues',
@@ -531,8 +551,8 @@ describe('McpRegistryService GitHub tools', () => {
     });
 
     expect(result.isError).toBe(false);
-    const requestedUrl = fetchMock.mock.calls[0][0] as string;
-    const query = new URL(requestedUrl).searchParams.get('q');
+    const requestedPath = githubRequest.mock.calls[0][1] as string;
+    const query = new URL(`https://api.github.com${requestedPath}`).searchParams.get('q');
     expect(query).toContain('repo:collabute/allowed-repo');
   });
 });

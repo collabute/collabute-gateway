@@ -1,0 +1,200 @@
+import { BadRequestException } from '@nestjs/common';
+import { ImplementationService } from './implementation.service';
+
+describe('ImplementationService.createProposal', () => {
+  it('does not auto-approve and creates a launch_implementation proposal', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'prop_1', status: 'pending' });
+    const service = new ImplementationService(
+      { db: {} } as never,
+      {
+        pack: jest.fn().mockResolvedValue({
+          task: { id: 'task_1', externalUrl: null, meetingId: null },
+          repoFullName: 'acme/web',
+          baseBranch: 'main',
+          preferredProvider: 'cursor',
+          prompt: 'Implement logout\nDo not merge',
+        }),
+      } as never,
+      { create } as never,
+    );
+
+    const result = await service.createProposal({
+      taskId: 'task_1',
+      organizationId: 'org_1',
+      userId: 'user_1',
+    });
+
+    expect(result.autoApproved).toBe(false);
+    expect(result.status).toBe('pending');
+    expect(result.proposalId).toBe('prop_1');
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'coding_agent',
+        actionType: 'launch_implementation',
+        payload: expect.objectContaining({
+          provider: 'cursor',
+          repoFullName: 'acme/web',
+        }),
+      }),
+    );
+  });
+
+  it('surfaces a missing-repo error from the packager', async () => {
+    const service = new ImplementationService(
+      { db: {} } as never,
+      {
+        pack: jest.fn().mockRejectedValue(
+          new BadRequestException(
+            'No repository specified. Pass `repo` as owner/name (or a GitHub URL), or create a repo binding for this organization. Collabute will not guess a repository.',
+          ),
+        ),
+      } as never,
+      { create: jest.fn() } as never,
+    );
+
+    await expect(
+      service.createProposal({
+        taskId: 'task_1',
+        organizationId: 'org_1',
+        userId: 'user_1',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('reuses the existing PR and branch for a follow-up proposal', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'prop_2', status: 'pending' });
+    const pack = jest.fn().mockResolvedValue({
+      task: { id: 'task_1', externalUrl: null, meetingId: null },
+      repoFullName: 'acme/web',
+      baseBranch: 'cursor/logout',
+      preferredProvider: 'cursor',
+      prompt: 'Address review comments on https://github.com/acme/web/pull/4',
+    });
+
+    const followUpSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          orderBy: jest.fn().mockReturnValue({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'run_1',
+                repoFullName: 'acme/web',
+                branch: 'cursor/logout',
+                provider: 'cursor',
+                prUrl: 'https://github.com/acme/web/pull/4',
+              },
+            ]),
+          }),
+        }),
+      }),
+    };
+    const expandSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          limit: jest.fn().mockResolvedValue([{ id: 'task_1', externalId: 'lin_1', externalKey: 'ENG-1' }]),
+        }),
+      }),
+    };
+
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest.fn().mockReturnValueOnce(expandSelect).mockReturnValueOnce(followUpSelect),
+        },
+      } as never,
+      { pack } as never,
+      { create } as never,
+    );
+
+    const result = await service.createProposal({
+      taskId: 'ENG-1',
+      followUp: true,
+      organizationId: 'org_1',
+      userId: 'user_1',
+    });
+
+    expect(result.proposalId).toBe('prop_2');
+    expect(pack).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repo: 'acme/web',
+        branch: 'cursor/logout',
+        prUrl: 'https://github.com/acme/web/pull/4',
+      }),
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          followUp: true,
+          prUrl: 'https://github.com/acme/web/pull/4',
+          baseBranch: 'cursor/logout',
+        }),
+      }),
+    );
+  });
+
+  it('returns the latest pending launch_implementation proposal for a task', async () => {
+    const runSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          orderBy: jest.fn().mockResolvedValue([]),
+        }),
+      }),
+    };
+    const expandSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          limit: jest.fn().mockResolvedValue([{ id: 'task_1', externalId: 'lin_1', externalKey: 'ENG-1' }]),
+        }),
+      }),
+    };
+    const proposalSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          orderBy: jest.fn().mockReturnValue({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'prop_9',
+                status: 'pending',
+                payload: {
+                  taskId: 'task_1',
+                  provider: 'cursor',
+                  repoFullName: 'acme/web',
+                  baseBranch: 'develop',
+                },
+              },
+            ]),
+          }),
+        }),
+      }),
+    };
+
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest
+            .fn()
+            .mockReturnValueOnce(runSelect)
+            .mockReturnValueOnce(expandSelect)
+            .mockReturnValueOnce(proposalSelect),
+        },
+      } as never,
+      { pack: jest.fn() } as never,
+      { create: jest.fn() } as never,
+    );
+
+    await expect(service.listForTask('org_1', 'ENG-1')).resolves.toEqual({
+      items: [],
+      pendingProposal: {
+        proposalId: 'prop_9',
+        status: 'pending',
+        autoApproved: false,
+        actionType: 'launch_implementation',
+        provider: 'cursor',
+        repoFullName: 'acme/web',
+        branch: 'develop',
+        taskId: 'task_1',
+      },
+    });
+  });
+});
+

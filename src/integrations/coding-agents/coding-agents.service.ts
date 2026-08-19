@@ -1,0 +1,219 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { and, eq } from 'drizzle-orm';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { codingAgentConnections } from '@/database/schema';
+import {
+  TEMBO_API_BASE,
+  type CodingAgentConnectionStatus,
+  type CodingAgentProviderId,
+  type CodingAgentValidateResult,
+} from './coding-agents.types';
+
+const CURSOR_ME_URL = 'https://api.cursor.com/v1/me';
+const TEMBO_SESSION_LIST_URL = `${TEMBO_API_BASE}/session/list`;
+
+const disconnected = (provider: CodingAgentProviderId): CodingAgentConnectionStatus => ({
+  connected: false,
+  provider,
+  displayName: null,
+  validatedAt: null,
+  lastError: null,
+  isDefault: false,
+});
+
+@Injectable()
+export class CodingAgentsService {
+  private readonly logger = new Logger(CodingAgentsService.name);
+
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly tokenEncryption: TokenEncryptionService,
+  ) {}
+
+  async getStatus(
+    organizationId: string,
+    provider: CodingAgentProviderId,
+  ): Promise<CodingAgentConnectionStatus> {
+    const row = await this.findConnection(organizationId, provider);
+    if (!row) return disconnected(provider);
+
+    return {
+      connected: Boolean(row.validatedAt) && !row.lastError,
+      provider,
+      displayName: row.displayName,
+      validatedAt: row.validatedAt?.toISOString() ?? null,
+      lastError: row.lastError,
+      isDefault: row.isDefault,
+    };
+  }
+
+  async connect(
+    organizationId: string,
+    provider: CodingAgentProviderId,
+    input: { apiKey: string; displayName?: string; isDefault?: boolean },
+  ): Promise<CodingAgentConnectionStatus> {
+    const validation = await this.validateKey(provider, input.apiKey);
+    const encryptedApiKey = this.tokenEncryption.encrypt(input.apiKey);
+    const displayName = input.displayName ?? validation.displayName ?? this.defaultDisplayName(provider);
+    const isDefault = input.isDefault ?? false;
+    const now = new Date();
+
+    if (isDefault) {
+      await this.clearDefault(organizationId);
+    }
+
+    const existing = await this.findConnection(organizationId, provider);
+    if (existing) {
+      await this.drizzle.db
+        .update(codingAgentConnections)
+        .set({
+          encryptedApiKey,
+          displayName,
+          validatedAt: validation.valid ? now : null,
+          lastError: validation.error,
+          isDefault: isDefault || existing.isDefault,
+          updatedAt: now,
+        })
+        .where(eq(codingAgentConnections.id, existing.id));
+    } else {
+      await this.drizzle.db.insert(codingAgentConnections).values({
+        organizationId,
+        provider,
+        encryptedApiKey,
+        displayName,
+        validatedAt: validation.valid ? now : null,
+        lastError: validation.error,
+        isDefault,
+      });
+    }
+
+    if (!validation.valid) {
+      throw new BadRequestException(validation.error ?? `Invalid ${provider} API key`);
+    }
+
+    return this.getStatus(organizationId, provider);
+  }
+
+  async disconnect(
+    organizationId: string,
+    provider: CodingAgentProviderId,
+  ): Promise<{ success: true }> {
+    await this.drizzle.db
+      .delete(codingAgentConnections)
+      .where(
+        and(
+          eq(codingAgentConnections.organizationId, organizationId),
+          eq(codingAgentConnections.provider, provider),
+        ),
+      );
+    return { success: true };
+  }
+
+  async validate(
+    provider: CodingAgentProviderId,
+    apiKey: string,
+  ): Promise<CodingAgentValidateResult> {
+    return this.validateKey(provider, apiKey);
+  }
+
+  private async validateKey(
+    provider: CodingAgentProviderId,
+    apiKey: string,
+  ): Promise<CodingAgentValidateResult> {
+    try {
+      if (provider === 'cursor') {
+        return await this.validateCursor(apiKey);
+      }
+      return await this.validateTembo(apiKey);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : `Failed to validate ${provider} key`;
+      this.logger.warn({ code: 'CODING_AGENT_VALIDATE_FAILED', provider, message });
+      return { valid: false, displayName: null, error: message };
+    }
+  }
+
+  private async validateCursor(apiKey: string): Promise<CodingAgentValidateResult> {
+    const response = await fetch(CURSOR_ME_URL, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+    });
+    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      return {
+        valid: false,
+        displayName: null,
+        error: `Cursor rejected this API key (${response.status})`,
+      };
+    }
+
+    const name =
+      this.readString(payload, ['name', 'userName', 'email']) ??
+      this.readNestedName(payload) ??
+      'Cursor';
+    return { valid: true, displayName: name, error: null };
+  }
+
+  private async validateTembo(apiKey: string): Promise<CodingAgentValidateResult> {
+    const response = await fetch(TEMBO_SESSION_LIST_URL, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!response.ok) {
+      return {
+        valid: false,
+        displayName: null,
+        error: `Tembo rejected this API key (${response.status})`,
+      };
+    }
+    return { valid: true, displayName: 'Tembo', error: null };
+  }
+
+  private async findConnection(organizationId: string, provider: CodingAgentProviderId) {
+    const [row] = await this.drizzle.db
+      .select()
+      .from(codingAgentConnections)
+      .where(
+        and(
+          eq(codingAgentConnections.organizationId, organizationId),
+          eq(codingAgentConnections.provider, provider),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  private async clearDefault(organizationId: string): Promise<void> {
+    await this.drizzle.db
+      .update(codingAgentConnections)
+      .set({ isDefault: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(codingAgentConnections.organizationId, organizationId),
+          eq(codingAgentConnections.isDefault, true),
+        ),
+      );
+  }
+
+  private defaultDisplayName(provider: CodingAgentProviderId): string {
+    return provider === 'cursor' ? 'Cursor' : 'Tembo';
+  }
+
+  private readString(record: Record<string, unknown>, keys: string[]): string | null {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return null;
+  }
+
+  private readNestedName(payload: Record<string, unknown>): string | null {
+    const user = payload.user;
+    if (!user || typeof user !== 'object') return null;
+    return this.readString(user as Record<string, unknown>, ['name', 'email']);
+  }
+}

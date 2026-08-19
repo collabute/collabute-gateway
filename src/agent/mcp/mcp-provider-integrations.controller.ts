@@ -1,116 +1,58 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
-import { and, desc, eq } from 'drizzle-orm';
-import { z } from 'zod';
+import {
+  BadRequestException,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Post,
+} from '@nestjs/common';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
-import { DrizzleService } from '@/database/drizzle.service';
-import { feedbackIntegrations } from '@/database/schema';
-
-const githubConnectSchema = z.object({
-  accessToken: z.string().trim().min(1),
-  host: z.string().trim().url().optional(),
-  displayName: z.string().trim().min(1).optional(),
-  allowedRepositories: z.array(z.string().trim().min(1)).optional(),
-  allowedOwners: z.array(z.string().trim().min(1)).optional(),
-  allowedProjects: z.array(z.string().trim().min(1)).optional(),
-});
-
-type CurrentUserLike = {
-  id?: string;
-  userId?: string;
-  activeOrganizationId?: string | null;
-  organizationId?: string | null;
-};
-
-type GithubStatus = {
-  connected: boolean;
-  provider: 'github';
-  displayName: string | null;
-  host: string | null;
-  organizationId: string | null;
-  projectId: string | null;
-  scopes: string[];
-  status: 'active' | 'error' | 'disconnected';
-  lastValidatedAt: string | null;
-  lastValidationError: string | null;
-  connectedBy: string | null;
-  expiresAt: string | null;
-  allowedResources: {
-    repositories?: string[];
-    owners?: string[];
-    projects?: string[];
-  };
-};
+import { GithubAppService } from '@/integrations/github/github-app.service';
+import type { GithubConnectionStatus } from '@/integrations/github/github.types';
+import { Permission } from '@/identity/permissions/permissions.constants';
+import { PermissionsService } from '@/identity/permissions/permissions.service';
+import { RequirePermissions } from '@/identity/permissions/permissions.guard';
+import type { RequestUser } from '@/identity/session/types';
 
 @Controller('api/mcp/provider-integrations')
 export class McpProviderIntegrationsController {
-  constructor(private readonly drizzle: DrizzleService) {}
+  constructor(
+    private readonly githubApp: GithubAppService,
+    private readonly permissionsService: PermissionsService,
+  ) {}
 
   @Get(':provider/status')
+  @RequirePermissions(Permission.INTEGRATION_VIEW)
   async getStatus(
-    @CurrentUser() user: CurrentUserLike,
+    @CurrentUser() user: RequestUser,
     @Param('provider') provider: string,
-  ): Promise<GithubStatus> {
+  ): Promise<GithubConnectionStatus> {
     this.assertGithub(provider);
-    const { organizationId } = this.resolveUser(user);
-    const integration = await this.findGithubIntegration(organizationId);
-    return this.toGithubStatus(integration);
+    const organizationId = this.requireOrganization(user);
+    await this.assertCanUse(user, organizationId);
+    return this.githubApp.getStatus(organizationId);
   }
 
   @Post(':provider/connect')
-  async connect(
-    @CurrentUser() user: CurrentUserLike,
-    @Param('provider') provider: string,
-    @Body() body: unknown,
-  ): Promise<GithubStatus> {
+  @RequirePermissions(Permission.INTEGRATION_CONNECT)
+  connect(@Param('provider') provider: string): never {
     this.assertGithub(provider);
-    const { userId, organizationId } = this.resolveUser(user);
-    const input = githubConnectSchema.parse(body);
-
-    await this.drizzle.db
-      .delete(feedbackIntegrations)
-      .where(
-        and(
-          eq(feedbackIntegrations.organizationId, organizationId),
-          eq(feedbackIntegrations.providerType, 'github'),
-        ),
-      );
-
-    const [integration] = await this.drizzle.db
-      .insert(feedbackIntegrations)
-      .values({
-        providerType: 'github',
-        accessToken: input.accessToken,
-        syncStatus: 'active',
-        displayName: input.displayName ?? 'GitHub',
-        organizationId,
-        userId,
-        config: {
-          host: input.host ?? 'https://api.github.com',
-          repositories: input.allowedRepositories ?? [],
-          owners: input.allowedOwners ?? [],
-          projects: input.allowedProjects ?? [],
-        },
-      })
-      .returning();
-
-    return this.toGithubStatus(integration);
+    throw new BadRequestException(
+      'GitHub PAT connect is no longer supported. Install the Collabute GitHub App via /api/github/oauth/url.',
+    );
   }
 
   @Delete(':provider')
+  @RequirePermissions(Permission.INTEGRATION_DISCONNECT)
   async disconnect(
-    @CurrentUser() user: CurrentUserLike,
+    @CurrentUser() user: RequestUser,
     @Param('provider') provider: string,
   ): Promise<{ success: boolean }> {
     this.assertGithub(provider);
-    const { organizationId } = this.resolveUser(user);
-    await this.drizzle.db
-      .delete(feedbackIntegrations)
-      .where(
-        and(
-          eq(feedbackIntegrations.organizationId, organizationId),
-          eq(feedbackIntegrations.providerType, 'github'),
-        ),
-      );
+    const organizationId = this.requireOrganization(user);
+    await this.assertCanManage(user, organizationId, 'disconnect');
+    await this.githubApp.disconnect(organizationId);
     return { success: true };
   }
 
@@ -120,82 +62,48 @@ export class McpProviderIntegrationsController {
     }
   }
 
-  private resolveUser(user: CurrentUserLike): { userId: string; organizationId: string } {
-    const userId = user.userId ?? user.id;
-    const organizationId = user.organizationId ?? user.activeOrganizationId;
-    if (!userId || !organizationId) {
-      throw new BadRequestException('Missing authenticated user organization context');
+  private requireOrganization(user: RequestUser): string {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) {
+      throw new BadRequestException('User must belong to an organization');
     }
-    return { userId, organizationId };
+    return organizationId;
   }
 
-  private async findGithubIntegration(
+  private async assertCanManage(
+    user: RequestUser,
     organizationId: string,
-  ): Promise<typeof feedbackIntegrations.$inferSelect | null> {
-    const [integration] = await this.drizzle.db
-      .select()
-      .from(feedbackIntegrations)
-      .where(
-        and(
-          eq(feedbackIntegrations.organizationId, organizationId),
-          eq(feedbackIntegrations.providerType, 'github'),
-        ),
-      )
-      .orderBy(desc(feedbackIntegrations.updatedAt))
-      .limit(1);
-    return integration ?? null;
+    action: 'connect' | 'disconnect',
+  ): Promise<void> {
+    const canManage = await this.permissionsService.canManageIntegration(
+      {
+        userId: user.id,
+        organizationId,
+        role: this.userRole(user),
+      },
+      'github',
+      action,
+    );
+    if (!canManage) {
+      throw new ForbiddenException(`You do not have permission to ${action} GitHub`);
+    }
   }
 
-  private toGithubStatus(
-    integration: typeof feedbackIntegrations.$inferSelect | null,
-  ): GithubStatus {
-    if (!integration) {
-      return {
-        connected: false,
-        provider: 'github',
-        displayName: null,
-        host: null,
-        organizationId: null,
-        projectId: null,
-        scopes: [],
-        status: 'disconnected',
-        lastValidatedAt: null,
-        lastValidationError: null,
-        connectedBy: null,
-        expiresAt: null,
-        allowedResources: {},
-      };
-    }
-
-    const config = (integration.config ?? {}) as Record<string, unknown>;
-    const repositories = Array.isArray(config.repositories)
-      ? config.repositories.filter((value): value is string => typeof value === 'string')
-      : [];
-    const owners = Array.isArray(config.owners)
-      ? config.owners.filter((value): value is string => typeof value === 'string')
-      : [];
-    const projects = Array.isArray(config.projects)
-      ? config.projects.filter((value): value is string => typeof value === 'string')
-      : [];
-
-    return {
-      connected: integration.syncStatus === 'active',
-      provider: 'github',
-      displayName: integration.displayName,
-      host: typeof config.host === 'string' ? config.host : 'https://api.github.com',
-      organizationId: integration.organizationId,
-      projectId: null,
-      scopes: ['repo'],
-      status: integration.syncStatus === 'error' ? 'error' : 'active',
-      lastValidatedAt: integration.updatedAt?.toISOString() ?? null,
-      lastValidationError: integration.syncError,
-      connectedBy: integration.userId,
-      expiresAt: integration.tokenExpiresAt?.toISOString() ?? null,
-      allowedResources: {
-        repositories,
-        owners,
-        projects,
+  private async assertCanUse(user: RequestUser, organizationId: string): Promise<void> {
+    const canUse = await this.permissionsService.canUseIntegration(
+      {
+        userId: user.id,
+        organizationId,
+        role: this.userRole(user),
       },
-    };
+      'github',
+    );
+    if (!canUse) {
+      throw new ForbiddenException('You do not have access to the GitHub integration');
+    }
+  }
+
+  private userRole(user: RequestUser): 'member' | 'pm' | 'admin' | 'owner' {
+    return (user.membership?.role ?? 'member') as 'member' | 'pm' | 'admin' | 'owner';
   }
 }

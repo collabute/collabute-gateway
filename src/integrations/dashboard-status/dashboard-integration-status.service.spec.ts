@@ -15,6 +15,7 @@ describe('DashboardIntegrationStatusService', () => {
       getWorkspaceStatus: jest.fn().mockResolvedValue({ isConnected: false }),
     };
     const vercel = { getStatus: jest.fn().mockResolvedValue({ isConnected: true }) };
+    const github = { getStatus: jest.fn().mockResolvedValue({ isConnected: true, connected: true }) };
     const posthog = { getStatus: jest.fn().mockResolvedValue({ connected: true }) };
     const notion = { getStatus: jest.fn().mockResolvedValue({ connected: true }) };
     const team = { listIntegrationSettings: jest.fn().mockResolvedValue([]) };
@@ -44,6 +45,7 @@ describe('DashboardIntegrationStatusService', () => {
       linear as never,
       jira as never,
       vercel as never,
+      github as never,
       posthog as never,
       notion as never,
       team as never,
@@ -65,6 +67,7 @@ describe('DashboardIntegrationStatusService', () => {
       slack: { isConnected: true },
       teams: { connected: true },
       vercel: { isConnected: true },
+      github: { isConnected: true, connected: true },
       posthog: { connected: true },
       notion: { connected: true },
     });

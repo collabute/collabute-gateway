@@ -9,6 +9,7 @@ import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-
 import { NotionOauthService } from '@/integrations/notion/notion-oauth.service';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp/posthog-mcp-oauth.service';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
+import { GithubAppService } from '@/integrations/github/github-app.service';
 
 type StatusRecord = Record<string, unknown>;
 
@@ -32,6 +33,7 @@ export class DashboardIntegrationStatusService {
     private readonly linear: LinearOAuthService,
     private readonly jira: JiraOAuthService,
     private readonly vercel: VercelOAuthService,
+    private readonly github: GithubAppService,
     private readonly posthog: PosthogMcpOAuthService,
     private readonly notion: NotionOauthService,
     private readonly team: TeamService,
@@ -50,12 +52,13 @@ export class DashboardIntegrationStatusService {
       this.safeStatus(() => this.getCommunicationStatus('slack', input.organizationId)),
       this.safeStatus(() => this.getCommunicationStatus('teams', input.organizationId)),
       this.safeStatus(() => this.vercel.getStatus(input.organizationId)),
+      this.safeStatus(() => this.github.getStatus(input.organizationId)),
       this.safeStatus(() => this.posthog.getStatus(input.organizationId)),
       this.safeStatus(() => this.notion.getStatus(input.userId)),
     ]);
 
     const [settings, statuses] = await Promise.all([settingsPromise, statusesPromise] as const);
-    const [google, outlook, linear, jira, slack, teams, vercel, posthog, notion] = statuses;
+    const [google, outlook, linear, jira, slack, teams, vercel, github, posthog, notion] = statuses;
 
     const allowed = (integrationType: string) => {
       const setting = settings.find((item) => item.integrationType === integrationType);
@@ -78,6 +81,7 @@ export class DashboardIntegrationStatusService {
       slack: visible('slack', slack),
       teams: visible('microsoft_teams', teams),
       vercel: visible('vercel', vercel),
+      github: visible('github', github),
       posthog: visible('posthog', posthog),
       notion,
     };

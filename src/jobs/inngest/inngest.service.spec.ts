@@ -49,6 +49,22 @@ describe('InngestService external task sync', () => {
     });
   });
 
+  it('emits implementation launch events after proposal approve', async () => {
+    await service.emitImplementationLaunchRequested({
+      proposalId: 'prop_1',
+      organizationId: 'org_4',
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      id: 'implementation-launch/prop_1',
+      name: 'implementation/launch.requested',
+      data: {
+        proposalId: 'prop_1',
+        organizationId: 'org_4',
+      },
+    });
+  });
+
   it('emits webhook registration retry events', async () => {
     await service.emitWebhookRegistrationRetry({
       organizationId: 'org_3',
