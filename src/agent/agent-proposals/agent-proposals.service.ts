@@ -3,6 +3,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   AGENT_WRITE_PROPOSAL_ACTION,
+  AGENT_WRITE_PROPOSAL_PROVIDERS,
   agentWriteProposals,
   type AgentWriteProposalProvider,
 } from '@/database/schema';
@@ -57,7 +58,8 @@ export class AgentProposalsService {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
     const whereClauses = [eq(agentWriteProposals.organizationId, options.organizationId)];
     if (options.status) whereClauses.push(eq(agentWriteProposals.status, options.status));
-    if (options.provider) whereClauses.push(eq(agentWriteProposals.provider, options.provider));
+    const provider = AGENT_WRITE_PROPOSAL_PROVIDERS.find((value) => value === options.provider);
+    if (provider) whereClauses.push(eq(agentWriteProposals.provider, provider));
 
     return this.drizzle.db
       .select()

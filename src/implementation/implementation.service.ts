@@ -53,7 +53,7 @@ export class ImplementationService {
       requested: packed.preferredProvider,
     });
 
-    const payload: LaunchImplementationPayload = {
+    const payload = {
       taskId: packed.task.id,
       provider,
       repoFullName: packed.repoFullName,
@@ -63,7 +63,7 @@ export class ImplementationService {
       meetingId: packed.task.meetingId,
       prUrl: followUpRun?.prUrl ?? null,
       followUp: Boolean(followUpRun),
-    };
+    } satisfies LaunchImplementationPayload;
 
     const proposal = await this.proposals.create({
       organizationId: input.organizationId,
