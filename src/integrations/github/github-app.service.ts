@@ -14,11 +14,11 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { DrizzleService } from '@/database/drizzle.service';
 import { githubInstallations, organization } from '@/database/schema';
 import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
-import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
 import {
   githubFullNamesFromAllowed,
   matchesAllowedGithubRepo,
+  parseGithubReturnTarget,
   type GithubAppInfo,
   type GithubCallbackResult,
   type GithubConnectionStatus,
@@ -28,6 +28,7 @@ import {
   type GithubInstallationRepositoriesApi,
   type GithubOAuthState,
   type GithubRepoSummary,
+  type GithubReturnTarget,
 } from './github.types';
 
 const GITHUB_API = 'https://api.github.com';
@@ -106,7 +107,7 @@ export class GithubAppService {
   async getInstallUrl(
     organizationId: string,
     userId: string,
-    options: { returnTo?: OAuthReturnTarget } = {},
+    options: { returnTo?: GithubReturnTarget } = {},
   ): Promise<string> {
     if (!this.isConfigured()) {
       throw new BadRequestException('GitHub App is not configured');
@@ -153,6 +154,9 @@ export class GithubAppService {
     }
     if (returnTo === 'web') {
       return `${this.frontendUrl}/app/integrations?provider=github&status=error&error=${encodeURIComponent(code)}`;
+    }
+    if (returnTo === 'desktop') {
+      return `collabute://open?integration=github&status=error&error=${encodeURIComponent(code)}`;
     }
     return `${this.appUrl}/auth/oauth/complete?provider=github&status=error&error=${encodeURIComponent(code)}`;
   }
@@ -547,7 +551,7 @@ export class GithubAppService {
   private createState(
     organizationId: string,
     userId: string,
-    returnTo?: OAuthReturnTarget,
+    returnTo?: GithubReturnTarget,
   ): string {
     const payload: GithubOAuthState = {
       v: 1,
@@ -598,12 +602,11 @@ export class GithubAppService {
 
     return {
       ...(parsed as GithubOAuthState),
-      returnTo:
-        parsed.returnTo === 'mobile' ? 'mobile' : parsed.returnTo === 'web' ? 'web' : undefined,
+      returnTo: parseGithubReturnTarget(parsed.returnTo),
     };
   }
 
-  private tryParseReturnTo(stateParam: string): OAuthReturnTarget | undefined {
+  private tryParseReturnTo(stateParam: string): GithubReturnTarget | undefined {
     try {
       return this.parseState(stateParam).returnTo;
     } catch {
@@ -611,12 +614,15 @@ export class GithubAppService {
     }
   }
 
-  private resolveSuccessRedirect(returnTo?: OAuthReturnTarget): string {
+  private resolveSuccessRedirect(returnTo?: GithubReturnTarget): string {
     if (returnTo === 'mobile') {
       return 'collabute-mobile://integrations/oauth-complete?provider=github&status=success';
     }
     if (returnTo === 'web') {
       return `${this.frontendUrl}/app/integrations?provider=github&status=success`;
+    }
+    if (returnTo === 'desktop') {
+      return 'collabute://open?integration=github&status=success';
     }
     return `${this.appUrl}/auth/oauth/complete?provider=github&status=success`;
   }

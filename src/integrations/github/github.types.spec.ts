@@ -1,4 +1,21 @@
-import { githubFullNamesFromAllowed, matchesAllowedGithubRepo } from './github.types';
+import {
+  githubFullNamesFromAllowed,
+  matchesAllowedGithubRepo,
+  parseGithubReturnTarget,
+} from './github.types';
+
+describe('parseGithubReturnTarget', () => {
+  it('accepts desktop, web, and mobile', () => {
+    expect(parseGithubReturnTarget('desktop')).toBe('desktop');
+    expect(parseGithubReturnTarget('web')).toBe('web');
+    expect(parseGithubReturnTarget('mobile')).toBe('mobile');
+  });
+
+  it('rejects unknown targets', () => {
+    expect(parseGithubReturnTarget('app')).toBeUndefined();
+    expect(parseGithubReturnTarget(undefined)).toBeUndefined();
+  });
+});
 
 describe('allowedRepoIds matching', () => {
   it('accepts owner/name values stored by existing rows', () => {

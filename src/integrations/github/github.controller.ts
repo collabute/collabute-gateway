@@ -19,7 +19,7 @@ import { PermissionsService } from '@/identity/permissions/permissions.service';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
 import type { RequestUser } from '@/identity/session/types';
 import { GithubAppService } from './github-app.service';
-import { GithubOAuthCallbackSchema } from './github.types';
+import { GithubOAuthCallbackSchema, parseGithubReturnTarget } from './github.types';
 
 interface RawBodyRequest extends Request {
   rawBody?: Buffer;
@@ -54,7 +54,7 @@ export class GithubController {
 
     return {
       url: await this.githubApp.getInstallUrl(organizationId, user.id, {
-        returnTo: returnTo === 'mobile' ? 'mobile' : returnTo === 'web' ? 'web' : undefined,
+        returnTo: parseGithubReturnTarget(returnTo),
       }),
     };
   }

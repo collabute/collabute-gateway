@@ -91,7 +91,7 @@ These have defaults or are only needed for specific features:
 - `GITHUB_APP_CLIENT_SECRET` - GitHub App OAuth client secret
 - `GITHUB_APP_PRIVATE_KEY` - App private key PEM (multiline or `\n`-escaped)
 - `GITHUB_APP_WEBHOOK_SECRET` - Webhook signing secret
-- Register webhook URL `${APP_URL}/api/github/webhook` and callback `${APP_URL}/api/github/oauth/callback`
+- Register webhook URL `${APP_URL}/api/github/webhook` and both callback + Setup URL `${APP_URL}/api/github/oauth/callback`
 - Cursor and Tembo are customer BYO API keys (no gateway env). See `docs/coding-agent-onboarding.md`
 
 #### Redis (optional - only if using Redis features)

@@ -733,3 +733,29 @@ describe('McpRegistryService integration tool filtering', () => {
     });
   });
 });
+
+describe('McpRegistryService coding.propose_implementation args', () => {
+  const readArgs = (payload: Record<string, unknown> | undefined) =>
+    (
+      McpRegistryService.prototype as unknown as {
+        launchImplementationArgsFromPayload: (
+          payload: Record<string, unknown> | undefined,
+        ) => Record<string, unknown>;
+      }
+    ).launchImplementationArgsFromPayload(payload);
+
+  it('allows omitting taskId when title or prompt is present', () => {
+    expect(readArgs({ title: 'Add typecheck', prompt: 'Add a typecheck command' })).toEqual({
+      taskId: undefined,
+      title: 'Add typecheck',
+      prompt: 'Add a typecheck command',
+      provider: undefined,
+      repo: undefined,
+      branch: undefined,
+    });
+  });
+
+  it('rejects empty payload', () => {
+    expect(() => readArgs({})).toThrow('Describe the work to implement.');
+  });
+});

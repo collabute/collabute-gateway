@@ -196,5 +196,68 @@ describe('ImplementationService.createProposal', () => {
       },
     });
   });
+
+  it('creates a task then proposes when taskId is omitted', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ task: { id: 'task_created' } }),
+    }) as typeof fetch;
+
+    const create = jest.fn().mockResolvedValue({ id: 'prop_3', status: 'pending' });
+    const pack = jest.fn().mockResolvedValue({
+      task: { id: 'task_created', externalUrl: null, meetingId: null },
+      repoFullName: 'acme/web',
+      baseBranch: 'main',
+      preferredProvider: 'cursor',
+      prompt: 'Add a typecheck command',
+    });
+    const service = new ImplementationService(
+      { db: {} } as never,
+      { pack } as never,
+      { create } as never,
+      {
+        get: (key: string) => {
+          if (key === 'TASK_SERVICE_URL') return 'http://task.test';
+          if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
+          return undefined;
+        },
+      } as never,
+    );
+
+    try {
+      const result = await service.createProposal({
+        title: 'Add typecheck',
+        prompt: 'Add a typecheck command',
+        organizationId: 'org_1',
+        userId: 'user_1',
+      });
+
+      expect(global.fetch).toHaveBeenCalledWith(
+        'http://task.test/external-tasks',
+        expect.objectContaining({ method: 'POST' }),
+      );
+      expect(pack).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'task_created' }));
+      expect(result.taskId).toBe('task_created');
+      expect(result.autoApproved).toBe(false);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('rejects propose-without-task when title and prompt are empty', async () => {
+    const service = new ImplementationService(
+      { db: {} } as never,
+      { pack: jest.fn() } as never,
+      { create: jest.fn() } as never,
+    );
+
+    await expect(
+      service.createProposal({
+        organizationId: 'org_1',
+        userId: 'user_1',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
 });
 

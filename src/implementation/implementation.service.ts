@@ -1,7 +1,13 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
+import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
+import {
+  INTERNAL_CONTEXT_HEADER,
+  INTERNAL_CONTEXT_TTL_MS,
+  signInternalContext,
+} from '@/edge/proxy/internal-context';
 import {
   AGENT_WRITE_PROPOSAL_ACTION,
   agentWriteProposals,
@@ -29,19 +35,21 @@ export class ImplementationService {
     private readonly drizzle: DrizzleService,
     private readonly packager: ContextPackagerService,
     private readonly proposals: AgentProposalsService,
+    private readonly config?: ConfigService,
   ) {}
 
   async createProposal(
     input: CreateImplementationBody & { organizationId: string; userId: string },
   ): Promise<ImplementationProposalDto> {
+    const taskId = await this.ensureImplementationTaskId(input);
     const followUpRun = input.followUp
-      ? await this.resolveFollowUpRun(input.organizationId, input.taskId, input.runId)
+      ? await this.resolveFollowUpRun(input.organizationId, taskId, input.runId)
       : null;
 
     const packed = await this.packager.pack({
       organizationId: input.organizationId,
       userId: input.userId,
-      taskId: input.taskId,
+      taskId,
       repo: input.repo ?? followUpRun?.repoFullName,
       branch: input.branch ?? followUpRun?.branch ?? undefined,
       provider: input.provider ?? followUpRun?.provider,
@@ -88,6 +96,83 @@ export class ImplementationService {
       branch: packed.baseBranch,
       taskId: packed.task.id,
     };
+  }
+
+  async ensureImplementationTaskId(input: {
+    organizationId: string;
+    userId: string;
+    taskId?: string;
+    title?: string;
+    prompt?: string;
+  }): Promise<string> {
+    const existing = input.taskId?.trim();
+    if (existing) return existing;
+
+    const title = (input.title?.trim() || input.prompt?.trim() || '').slice(0, 200);
+    if (!title) {
+      throw new BadRequestException('Describe the work to implement.');
+    }
+
+    return this.createExternalTaskForImplementation({
+      organizationId: input.organizationId,
+      userId: input.userId,
+      title,
+      description: input.prompt?.trim(),
+    });
+  }
+
+  private async createExternalTaskForImplementation(input: {
+    organizationId: string;
+    userId: string;
+    title: string;
+    description?: string;
+  }): Promise<string> {
+    const taskServiceUrl = this.config?.get('TASK_SERVICE_URL') ?? process.env.TASK_SERVICE_URL;
+    const internalKey =
+      this.config?.get('INTERNAL_SERVICE_KEY') ?? process.env.INTERNAL_SERVICE_KEY;
+    if (!taskServiceUrl || !internalKey) {
+      throw new BadRequestException('Task service is not configured');
+    }
+
+    const now = Date.now();
+    const signedContext = signInternalContext(
+      {
+        userId: input.userId,
+        organizationId: input.organizationId,
+        requestId: `implement_create_${input.organizationId}_${input.userId}_${now}`,
+        iat: now,
+        exp: now + INTERNAL_CONTEXT_TTL_MS,
+      },
+      internalKey,
+    );
+
+    const response = await fetch(`${taskServiceUrl.replace(/\/+$/, '')}/external-tasks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-service-key': internalKey,
+        'x-organization-id': input.organizationId,
+        [INTERNAL_CONTEXT_HEADER]: signedContext,
+      },
+      body: JSON.stringify({
+        providerType: 'COLLABUTE',
+        title: input.title,
+        description: input.description,
+      }),
+    });
+
+    if (!response.ok) {
+      const detail = await response.text();
+      this.logger.error(`Implement task create failed: ${response.status} ${detail}`);
+      throw new BadRequestException('Failed to create a task for this implementation');
+    }
+
+    const data = (await response.json()) as { task?: { id?: string } };
+    const taskId = data.task?.id;
+    if (!taskId) {
+      throw new BadRequestException('Failed to create a task for this implementation');
+    }
+    return taskId;
   }
 
   async listForTask(organizationId: string, taskId: string): Promise<ImplementationListDto> {

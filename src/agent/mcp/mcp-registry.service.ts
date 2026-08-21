@@ -211,7 +211,9 @@ const githubProposeActionArgsSchema = z.object({
 });
 
 const codingProposeImplementationArgsSchema = z.object({
-  taskId: z.string().trim().min(1),
+  taskId: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(1).optional(),
+  prompt: z.string().trim().min(1).optional(),
   provider: CodingAgentProviderSchema.optional(),
   repo: z.string().trim().min(1).optional(),
   branch: z.string().trim().min(1).optional(),
@@ -1674,16 +1676,17 @@ export class McpRegistryService {
       {
         name: 'coding.propose_implementation',
         description:
-          'Create a pending proposal to launch Cursor or Tembo on a Linear/Jira task. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.',
+          'Create a pending proposal to launch Cursor or Tembo. If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.',
         inputSchema: {
           type: 'object',
           properties: {
             taskId: { type: 'string' },
+            title: { type: 'string' },
+            prompt: { type: 'string' },
             provider: { type: 'string', enum: ['cursor', 'tembo'] },
             repo: { type: 'string' },
             branch: { type: 'string' },
           },
-          required: ['taskId'],
           additionalProperties: false,
         },
         annotations: {
@@ -2507,8 +2510,9 @@ export class McpRegistryService {
       },
       'coding.propose_implementation': {
         scope: 'write:propose',
-        whenToUse: 'Propose a Cursor or Tembo implementation run for a Linear/Jira task.',
-        exampleArgs: { taskId: 'task_1', provider: 'cursor', repo: 'acme/api' },
+        whenToUse:
+          'Propose a Cursor or Tembo implementation. Omit taskId to create a task from title/prompt first.',
+        exampleArgs: { title: 'Add typecheck', prompt: 'Add a typecheck command', provider: 'cursor' },
       },
       'integration.propose_action': {
         scope: 'write:propose',
@@ -3860,14 +3864,18 @@ export class McpRegistryService {
     payload: Record<string, unknown> | undefined,
   ): z.infer<typeof codingProposeImplementationArgsSchema> {
     const taskId = typeof payload?.taskId === 'string' ? payload.taskId.trim() : '';
-    if (!taskId) {
-      throw new BadRequestException('taskId is required to propose an implementation');
+    const title = typeof payload?.title === 'string' ? payload.title.trim() : '';
+    const prompt = typeof payload?.prompt === 'string' ? payload.prompt.trim() : '';
+    if (!taskId && !title && !prompt) {
+      throw new BadRequestException('Describe the work to implement.');
     }
     const repo = typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
     const branch =
       typeof payload?.branch === 'string' && payload.branch.trim() ? payload.branch : undefined;
     return {
-      taskId,
+      taskId: taskId || undefined,
+      title: title || undefined,
+      prompt: prompt || undefined,
       provider: this.readCodingAgentProvider(payload),
       repo,
       branch,
@@ -3916,6 +3924,8 @@ export class McpRegistryService {
 
     const proposal = await this.implementations.createProposal({
       taskId: args.taskId,
+      title: args.title,
+      prompt: args.prompt,
       provider: args.provider,
       repo: args.repo,
       branch: args.branch,

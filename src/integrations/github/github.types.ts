@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
+
+export type GithubReturnTarget = 'mobile' | 'web' | 'desktop';
+
+export function parseGithubReturnTarget(value: unknown): GithubReturnTarget | undefined {
+  if (value === 'mobile' || value === 'web' || value === 'desktop') return value;
+  return undefined;
+}
 
 export const GithubOAuthCallbackSchema = z.object({
   code: z.string().min(1).optional(),
@@ -19,7 +25,7 @@ export interface GithubOAuthState {
   appUrl?: string;
   timestamp: number;
   nonce: string;
-  returnTo?: OAuthReturnTarget;
+  returnTo?: GithubReturnTarget;
 }
 
 export interface GithubCallbackResult {

@@ -16,7 +16,8 @@ Create at [GitHub → Settings → Developer settings → GitHub Apps](https://g
 |---------|-------|
 | Callback URL | `${APP_URL}/api/github/oauth/callback` |
 | Webhook URL | `${APP_URL}/api/github/webhook` |
-| Setup URL (optional) | Desktop Settings → Integrations |
+| Setup URL | `${APP_URL}/api/github/oauth/callback` (required — GitHub stays on the install page if this is blank) |
+| Redirect on update | On |
 
 Local: `http://localhost:8080`. Production: the public gateway origin (e.g. `https://api.collabute.ai`).
 
@@ -56,7 +57,7 @@ GITHUB_APP_WEBHOOK_SECRET=your-github-app-webhook-secret
 - [ ] App created, named `Collabute`
 - [ ] Permissions and events above
 - [ ] Webhook URL is `${APP_URL}/api/github/webhook`
-- [ ] Callback URL is `${APP_URL}/api/github/oauth/callback`
+- [ ] Callback URL and Setup URL are `${APP_URL}/api/github/oauth/callback`
 - [ ] Five `GITHUB_APP_*` vars set on gateway (dev + Railway)
 - [ ] Installed on the target org or selected repos
 - [ ] Webhook deliveries reach the gateway (signature uses `GITHUB_APP_WEBHOOK_SECRET`)

@@ -15,14 +15,20 @@ import {
 export { IMPLEMENTATION_LAUNCH_EVENT };
 export type { ImplementationLaunchEventData };
 
-export const createImplementationBodySchema = z.object({
-  taskId: z.string().trim().min(1),
-  provider: CodingAgentProviderSchema.optional(),
-  repo: z.string().trim().min(1).optional(),
-  branch: z.string().trim().min(1).optional(),
-  followUp: z.boolean().optional(),
-  runId: z.string().trim().min(1).optional(),
-});
+export const createImplementationBodySchema = z
+  .object({
+    taskId: z.string().trim().min(1).optional(),
+    title: z.string().trim().min(1).optional(),
+    prompt: z.string().trim().min(1).optional(),
+    provider: CodingAgentProviderSchema.optional(),
+    repo: z.string().trim().min(1).optional(),
+    branch: z.string().trim().min(1).optional(),
+    followUp: z.boolean().optional(),
+    runId: z.string().trim().min(1).optional(),
+  })
+  .refine((body) => Boolean(body.taskId || body.title || body.prompt), {
+    message: 'Describe the work to implement.',
+  });
 
 export type CreateImplementationBody = z.infer<typeof createImplementationBodySchema>;
 
