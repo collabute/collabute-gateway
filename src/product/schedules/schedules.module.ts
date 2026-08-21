@@ -7,7 +7,9 @@ import { SchedulesService } from './schedules.service';
 import { ScheduleIconService } from './schedule-icon.service';
 
 @Module({
-  imports: [forwardRef(() => InngestModule), StorageModule, EmailModule],
+  // EmailModule → InngestModule → SchedulesModule. An eager EmailModule import
+  // is undefined on that path and crashes gateway + cron on boot.
+  imports: [forwardRef(() => InngestModule), StorageModule, forwardRef(() => EmailModule)],
   controllers: [SchedulesController],
   providers: [SchedulesService, ScheduleIconService],
   exports: [SchedulesService, ScheduleIconService],
