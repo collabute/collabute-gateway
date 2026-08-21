@@ -7,7 +7,9 @@ export type TransactionalEmailKind =
   | 'MEMBER_REMOVED'
   | 'SUBSCRIPTION_CHANGED'
   | 'PAYMENT_FAILED'
-  | 'TRIAL_ENDING';
+  | 'TRIAL_ENDING'
+  | 'SCHEDULE_RUN'
+  | 'SCHEDULE_RUN_FAILED';
 
 export type TransactionalTemplate = (
   data: EmailSendEventData,
@@ -26,6 +28,19 @@ const simpleTransactionalTemplate: TransactionalTemplate = (data, preferenceUrl)
   }),
 });
 
+// Schedule runs link back to the schedule detail, so they get a CTA unlike
+// the role/billing transactional kinds above.
+const scheduleRunTemplate: TransactionalTemplate = (data, preferenceUrl) => ({
+  subject: data.title,
+  react: SimpleNotificationEmail({
+    heading: data.title,
+    description: data.description,
+    actionUrl: data.actionUrl,
+    actionLabel: 'View schedule',
+    preferenceUrl,
+  }),
+});
+
 export const TRANSACTIONAL_TEMPLATES: Partial<Record<TransactionalEmailKind, TransactionalTemplate>> = {
   // Populated incrementally: Task 2 added ROLE_CHANGED and MEMBER_REMOVED,
   // Task 3 added SUBSCRIPTION_CHANGED, Task 4 adds PAYMENT_FAILED and
@@ -35,4 +50,6 @@ export const TRANSACTIONAL_TEMPLATES: Partial<Record<TransactionalEmailKind, Tra
   SUBSCRIPTION_CHANGED: simpleTransactionalTemplate,
   PAYMENT_FAILED: simpleTransactionalTemplate,
   TRIAL_ENDING: simpleTransactionalTemplate,
+  SCHEDULE_RUN: scheduleRunTemplate,
+  SCHEDULE_RUN_FAILED: scheduleRunTemplate,
 };

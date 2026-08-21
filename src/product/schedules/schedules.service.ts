@@ -14,10 +14,12 @@ import {
   type ScheduleRunRecord,
 } from '@/database/schema';
 import { InngestService } from '@/jobs/inngest/inngest.service';
+import { EmailService } from '@/core/email/email.service';
 import { computeNextRunAt } from './schedule-next-run';
 import type {
   CompleteScheduleRunDto,
   CreateScheduleDto,
+  DeliverScheduleEmailDto,
   ScheduleResponse,
   ScheduleRunResponse,
   UpdateScheduleDto,
@@ -33,6 +35,7 @@ export class SchedulesService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly inngestService: InngestService,
+    private readonly emailService: EmailService,
   ) {}
 
   async createSchedule(
@@ -161,6 +164,33 @@ export class SchedulesService {
     }
 
     return this.formatSchedule(row);
+  }
+
+  /**
+   * Queue a transactional email for a schedule run when delivery.email is set.
+   * The `email_log` dedupe key prevents duplicate sends across retries.
+   */
+  async deliverRunEmail(dto: DeliverScheduleEmailDto): Promise<void> {
+    const appBase =
+      process.env.APP_URL || process.env.FRONTEND_URL || null;
+    const actionUrl = appBase
+      ? `${appBase.replace(/\/$/, '')}/schedules/${dto.scheduleId}`
+      : undefined;
+
+    await this.emailService.sendTransactional({
+      userId: dto.userId,
+      organizationId: dto.organizationId,
+      transactionalKind:
+        dto.status === 'failed' ? 'SCHEDULE_RUN_FAILED' : 'SCHEDULE_RUN',
+      dedupeKey: `schedule-run-email:${dto.runId}:${dto.status}`,
+      title: dto.title,
+      description: dto.description?.slice(0, 2000),
+      actionUrl,
+      metadata: {
+        scheduleId: dto.scheduleId,
+        runId: dto.runId,
+      },
+    });
   }
 
   async deleteSchedule(scheduleId: string, userId: string): Promise<void> {

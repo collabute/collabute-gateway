@@ -83,10 +83,21 @@ export const completeScheduleRunSchema = z.object({
   error: z.string().nullable().optional(),
 });
 
+export const deliverScheduleEmailSchema = z.object({
+  userId: z.string().min(1),
+  organizationId: z.string().min(1),
+  scheduleId: z.string().min(1),
+  runId: z.string().min(1),
+  status: z.enum(['completed', 'failed']),
+  title: z.string().min(1).max(300),
+  description: z.string().max(4000).optional(),
+});
+
 export type CreateScheduleDto = z.infer<typeof createScheduleSchema>;
 export type UpdateScheduleDto = z.infer<typeof updateScheduleSchema>;
 export type CompleteScheduleRunDto = z.infer<typeof completeScheduleRunSchema>;
 export type UpdateScheduleIconDto = z.infer<typeof updateScheduleIconSchema>;
+export type DeliverScheduleEmailDto = z.infer<typeof deliverScheduleEmailSchema>;
 
 export interface ScheduleResponse {
   id: string;
