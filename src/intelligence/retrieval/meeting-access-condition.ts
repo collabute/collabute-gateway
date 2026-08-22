@@ -9,15 +9,14 @@ export interface MeetingAccessIdentity {
 /**
  * Canonical relational meeting visibility rule used by agent and retrieval paths.
  *
- * Organization membership alone does not grant access. A viewer must own/attend
- * the meeting, receive an explicit internal share, or be covered by the
- * organization's deliberate auto-share policy.
+ * Organization membership alone does not grant access. Agent and retrieval
+ * context is always tenant-local: external direct shares are deliberately
+ * view-only and never become inherited AI/MCP visibility.
  */
 export function buildMeetingAccessCondition(identity: MeetingAccessIdentity) {
   return sql<boolean>`(
-    (
-      ${meetings.organizationId} = ${identity.organizationId}
-      and (
+    ${meetings.organizationId} = ${identity.organizationId}
+    and (
         ${meetings.createdBy} = ${identity.userId}
         or exists (
           select 1
@@ -31,9 +30,7 @@ export function buildMeetingAccessCondition(identity: MeetingAccessIdentity) {
               )
             )
         )
-      )
-    )
-    or exists (
+        or exists (
         select 1
         from meeting_participants mp
         where mp.meeting_id = ${meetings.id}
@@ -46,13 +43,15 @@ export function buildMeetingAccessCondition(identity: MeetingAccessIdentity) {
               limit 1
             )
           )
-    )
-    or exists (
+        )
+        or exists (
         select 1
         from meeting_internal_shares mis
         where mis.meeting_id = ${meetings.id}
           and mis.recipient_user_id = ${identity.userId}
+          and mis.organization_id = ${meetings.organizationId}
           and mis.revoked_at is null
+        )
     )
   )`;
 }

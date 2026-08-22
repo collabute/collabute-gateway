@@ -1,25 +1,36 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
-import { agentWriteProposals } from '@/database/schema';
+import {
+  AGENT_WRITE_PROPOSAL_ACTION,
+  AGENT_WRITE_PROPOSAL_PROVIDERS,
+  agentWriteProposals,
+  type AgentWriteProposalProvider,
+} from '@/database/schema';
 import type { McpAuthContext } from '@/agent/mcp/mcp.types';
+import { InngestService } from '@/jobs/inngest/inngest.service';
 
 export interface CreateAgentProposalInput {
-  provider: 'memory' | 'linear' | 'slack' | 'vercel' | 'integration';
+  provider: AgentWriteProposalProvider;
   actionType: string;
   payload: Record<string, unknown>;
 }
 
 @Injectable()
 export class AgentProposalsService {
-  constructor(private readonly drizzle: DrizzleService) {}
+  private readonly logger = new Logger(AgentProposalsService.name);
 
-  async createFromMcp(auth: McpAuthContext, input: CreateAgentProposalInput) {
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly inngest: InngestService,
+  ) {}
+
+  async create(input: CreateAgentProposalInput & { organizationId: string; userId: string }) {
     const [proposal] = await this.drizzle.db
       .insert(agentWriteProposals)
       .values({
-        organizationId: auth.organizationId,
-        userId: auth.userId,
+        organizationId: input.organizationId,
+        userId: input.userId,
         provider: input.provider,
         actionType: input.actionType,
         payload: input.payload,
@@ -28,6 +39,14 @@ export class AgentProposalsService {
       .returning();
 
     return proposal;
+  }
+
+  async createFromMcp(auth: McpAuthContext, input: CreateAgentProposalInput) {
+    return this.create({
+      ...input,
+      organizationId: auth.organizationId,
+      userId: auth.userId,
+    });
   }
 
   async listForOrganization(options: {
@@ -39,7 +58,8 @@ export class AgentProposalsService {
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
     const whereClauses = [eq(agentWriteProposals.organizationId, options.organizationId)];
     if (options.status) whereClauses.push(eq(agentWriteProposals.status, options.status));
-    if (options.provider) whereClauses.push(eq(agentWriteProposals.provider, options.provider));
+    const provider = AGENT_WRITE_PROPOSAL_PROVIDERS.find((value) => value === options.provider);
+    if (provider) whereClauses.push(eq(agentWriteProposals.provider, provider));
 
     return this.drizzle.db
       .select()
@@ -47,6 +67,19 @@ export class AgentProposalsService {
       .where(and(...whereClauses))
       .orderBy(desc(agentWriteProposals.createdAt))
       .limit(limit);
+  }
+
+  async getForOrganization(id: string, organizationId: string) {
+    const [existing] = await this.drizzle.db
+      .select()
+      .from(agentWriteProposals)
+      .where(
+        and(eq(agentWriteProposals.id, id), eq(agentWriteProposals.organizationId, organizationId)),
+      )
+      .limit(1);
+
+    if (!existing) throw new NotFoundException(`Proposal ${id} was not found`);
+    return existing;
   }
 
   async approve(id: string, organizationId: string, approverUserId: string) {
@@ -72,6 +105,37 @@ export class AgentProposalsService {
       })
       .where(eq(agentWriteProposals.id, id))
       .returning();
+
+    if (updated?.actionType === AGENT_WRITE_PROPOSAL_ACTION.LAUNCH_IMPLEMENTATION) {
+      try {
+        await this.inngest.emitImplementationLaunchRequested({
+          proposalId: updated.id,
+          organizationId: organizationId,
+        });
+      } catch (error) {
+        await this.drizzle.db
+          .update(agentWriteProposals)
+          .set({
+            status: 'pending',
+            approvedBy: null,
+            approvedAt: null,
+          })
+          .where(
+            and(
+              eq(agentWriteProposals.id, id),
+              eq(agentWriteProposals.organizationId, organizationId),
+              eq(agentWriteProposals.status, 'approved'),
+            ),
+          );
+        const reason = error instanceof Error ? error.message : 'unknown inngest error';
+        this.logger.error(
+          `Approved launch_implementation ${updated.id} but failed to enqueue worker: ${reason}`,
+        );
+        throw new BadRequestException(
+          'The implementation worker could not be queued. Please try approving again.',
+        );
+      }
+    }
 
     return updated;
   }

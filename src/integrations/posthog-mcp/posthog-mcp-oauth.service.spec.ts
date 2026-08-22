@@ -123,7 +123,7 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
     });
 
     expect(redirect).toBe(
-      'collabute-mobile://integrations/posthog?status=error&error=access_denied',
+      'collabute-mobile://integrations/oauth-complete?provider=posthog&status=error&error=access_denied',
     );
     expect(updateWhere).toHaveBeenCalled();
   });
@@ -150,7 +150,7 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
     });
 
     expect(redirect).toBe(
-      'collabute-mobile://integrations/posthog?status=error&error=oauth_failed',
+      'collabute-mobile://integrations/oauth-complete?provider=posthog&status=error&error=oauth_failed',
     );
   });
 

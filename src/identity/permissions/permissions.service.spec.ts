@@ -69,4 +69,89 @@ describe('PermissionsService integration management', () => {
       ),
     ).resolves.toBe(true);
   });
+
+  it('still allows members Linear when no settings row exists', async () => {
+    const query = {
+      from: jest.fn(),
+      where: jest.fn(),
+      limit: jest.fn(async () => []),
+    };
+    query.from.mockReturnValue(query);
+    query.where.mockReturnValue(query);
+
+    const drizzle = {
+      db: {
+        select: jest.fn(() => query),
+      },
+    } as unknown as DrizzleService;
+    const permissions = new PermissionsService(drizzle);
+
+    await expect(
+      permissions.canUseIntegration(
+        {
+          userId: 'member-1',
+          organizationId: 'org-1',
+          role: Role.MEMBER,
+        },
+        IntegrationType.LINEAR,
+      ),
+    ).resolves.toBe(true);
+  });
+
+  it('denies members Cursor/Tembo when no settings row exists', async () => {
+    const query = {
+      from: jest.fn(),
+      where: jest.fn(),
+      limit: jest.fn(async () => []),
+    };
+    query.from.mockReturnValue(query);
+    query.where.mockReturnValue(query);
+
+    const drizzle = {
+      db: {
+        select: jest.fn(() => query),
+      },
+    } as unknown as DrizzleService;
+    const permissions = new PermissionsService(drizzle);
+    const member = {
+      userId: 'member-1',
+      organizationId: 'org-1',
+      role: Role.MEMBER,
+    };
+
+    await expect(permissions.canUseIntegration(member, IntegrationType.CURSOR)).resolves.toBe(
+      false,
+    );
+    await expect(permissions.canUseIntegration(member, IntegrationType.TEMBO)).resolves.toBe(
+      false,
+    );
+  });
+
+  it('allows admins Cursor when no settings row exists', async () => {
+    const query = {
+      from: jest.fn(),
+      where: jest.fn(),
+      limit: jest.fn(async () => []),
+    };
+    query.from.mockReturnValue(query);
+    query.where.mockReturnValue(query);
+
+    const drizzle = {
+      db: {
+        select: jest.fn(() => query),
+      },
+    } as unknown as DrizzleService;
+    const permissions = new PermissionsService(drizzle);
+
+    await expect(
+      permissions.canUseIntegration(
+        {
+          userId: 'admin-1',
+          organizationId: 'org-1',
+          role: Role.ADMIN,
+        },
+        IntegrationType.CURSOR,
+      ),
+    ).resolves.toBe(true);
+  });
 });

@@ -7,6 +7,8 @@ import {
   organizationActivityLog,
 } from '@/database/schema/organization-settings';
 import {
+  DEFAULT_INTEGRATION_ALLOWED_ROLES,
+  IntegrationType,
   Permission,
   PermissionValue,
   RoleValue,
@@ -51,7 +53,8 @@ export class PermissionsService {
   /**
    * Check if user can use (view, list, create tasks) a specific integration.
    * For org-level integrations: user's role must be in allowedRoles.
-   * When no org settings exist, allow all org members (backward compat).
+   * Missing cursor/tembo settings inherit the schema default (admin/owner).
+   * Other integrations still allow all org members when no settings row exists.
    */
   async canUseIntegration(
     context: PermissionContext,
@@ -72,8 +75,13 @@ export class PermissionsService {
       )
       .limit(1);
 
-    // No settings: allow all org members (backward compat)
-    if (!integrationSettings) return true;
+    if (!integrationSettings) {
+      if (isRestrictedCodingAgent(integrationType)) {
+        return DEFAULT_INTEGRATION_ALLOWED_ROLES.includes(context.role);
+      }
+      // Older integrations: allow all org members when no settings row exists.
+      return true;
+    }
 
     // Integration disabled: deny use
     if (!integrationSettings.enabled) return false;
@@ -289,4 +297,8 @@ export class PermissionsService {
       .limit(options?.limit ?? 50)
       .offset(options?.offset ?? 0);
   }
+}
+
+function isRestrictedCodingAgent(integrationType: IntegrationTypeValue): boolean {
+  return integrationType === IntegrationType.CURSOR || integrationType === IntegrationType.TEMBO;
 }

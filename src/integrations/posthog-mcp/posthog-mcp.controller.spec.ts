@@ -55,7 +55,10 @@ describe('PosthogMcpController OAuth return targets', () => {
 
   it('redirects with the service result for success and error callbacks', async () => {
     const posthog = {
-      handleCallback: jest.fn(async () => 'collabute-mobile://integrations/posthog?status=success'),
+      handleCallback: jest.fn(
+        async () =>
+          'collabute-mobile://integrations/oauth-complete?provider=posthog&status=success',
+      ),
     } as unknown as PosthogMcpOAuthService;
     const controller = new PosthogMcpController(permissions, posthog);
     const response = { redirect: jest.fn() } as unknown as Response;
@@ -68,7 +71,7 @@ describe('PosthogMcpController OAuth return targets', () => {
       error: undefined,
     });
     expect(response.redirect).toHaveBeenCalledWith(
-      'collabute-mobile://integrations/posthog?status=success',
+      'collabute-mobile://integrations/oauth-complete?provider=posthog&status=success',
     );
   });
 });

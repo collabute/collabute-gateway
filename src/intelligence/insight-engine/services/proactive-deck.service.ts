@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { OpenRouterService, PROACTIVE_DECK_MODEL } from '@/intelligence/ai';
+import { VercelAiService, PROACTIVE_DECK_MODEL } from '@/intelligence/ai';
 import { ConfigService } from '@/core/config/config.service';
 import {
   getBriefingProfileConfig,
@@ -172,7 +172,7 @@ export class ProactiveDeckService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly morningBriefing: MorningBriefingService,
-    private readonly ai: OpenRouterService,
+    private readonly ai: VercelAiService,
     private readonly config: ConfigService,
   ) {}
 

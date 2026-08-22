@@ -181,10 +181,22 @@ export const IntegrationType = {
   GITHUB: 'github',
   POSTHOG: 'posthog',
   NOTION: 'notion',
+  CURSOR: 'cursor',
+  TEMBO: 'tembo',
 } as const;
 
 export type IntegrationTypeKey = keyof typeof IntegrationType;
 export type IntegrationTypeValue = (typeof IntegrationType)[IntegrationTypeKey];
+
+/**
+ * Schema default for `organization_integration_settings.allowed_roles`.
+ * Used when a cursor/tembo settings row has not been created yet — do not
+ * treat a missing row as allow-all.
+ */
+export const DEFAULT_INTEGRATION_ALLOWED_ROLES: readonly RoleValue[] = [
+  Role.ADMIN,
+  Role.OWNER,
+];
 
 /**
  * Integration ownership model.
@@ -204,6 +216,8 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.GITHUB]: 'org',
   [IntegrationType.POSTHOG]: 'org',
   [IntegrationType.NOTION]: 'user',
+  [IntegrationType.CURSOR]: 'org',
+  [IntegrationType.TEMBO]: 'org',
 } as const;
 
 /**

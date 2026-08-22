@@ -806,8 +806,12 @@ export class VercelOAuthService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text().catch(() => 'Unknown OAuth error');
-      this.logger.error(`Vercel token exchange failed: ${errorText}`);
+      this.logger.error({
+        code: 'VERCEL_TOKEN_EXCHANGE_FAILED',
+        status: response.status,
+        requestId: response.headers.get('x-vercel-id') ?? null,
+        route: '/v2/oauth/access_token',
+      });
       throw new BadRequestException('Failed to exchange OAuth code with Vercel');
     }
 
@@ -920,8 +924,12 @@ export class VercelOAuthService {
       });
 
       if (!response.ok) {
-        const body = await response.text().catch(() => 'Unknown error');
-        this.logger.warn(`Failed to refresh Vercel token: ${body}`);
+        this.logger.warn({
+          code: 'VERCEL_TOKEN_REFRESH_FAILED',
+          status: response.status,
+          requestId: response.headers.get('x-vercel-id') ?? null,
+          route: '/v2/oauth/access_token',
+        });
         return null;
       }
 

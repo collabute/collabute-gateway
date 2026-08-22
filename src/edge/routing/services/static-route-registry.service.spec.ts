@@ -87,6 +87,12 @@ describe('StaticRouteRegistryService', () => {
       expect(match.timeout).toBe(30000);
     });
 
+    it('keeps authenticated share content on a protected meeting route', () => {
+      const match = service.getRouteMatch('/api/shared-meetings/abcdefghijklmnopqrstu');
+      expect(match.isPublic).toBe(false);
+      expect(match.service).toBe('meeting');
+    });
+
     it.each(['/api/meeting-capture', '/api/meeting-capture/sessions/session-1'])(
       'routes protected meeting capture path %s as a standard meeting route',
       (path) => {

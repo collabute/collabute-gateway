@@ -20,10 +20,14 @@ import { SchedulesService } from './schedules.service';
 import {
   completeScheduleRunSchema,
   createScheduleSchema,
+  deliverScheduleEmailSchema,
+  updateScheduleIconSchema,
   updateScheduleSchema,
   type CompleteScheduleRunDto,
   type CreateScheduleDto,
+  type DeliverScheduleEmailDto,
   type UpdateScheduleDto,
+  type UpdateScheduleIconDto,
 } from './schedules.types';
 
 @Controller('api/schedules')
@@ -101,6 +105,37 @@ export class SchedulesController {
     return this.schedulesService.completeRun(runId, parsed.data);
   }
 
+  @Patch('internal/:id/icon')
+  @Public()
+  async updateIconInternal(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Param('id') scheduleId: string,
+    @Body() body: UpdateScheduleIconDto,
+  ) {
+    this.assertInternalKey(internalKey);
+    const parsed = updateScheduleIconSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+    return this.schedulesService.updateScheduleIcon(scheduleId, parsed.data.iconUrl);
+  }
+
+  @Post('internal/deliver-email')
+  @Public()
+  @HttpCode(HttpStatus.ACCEPTED)
+  async deliverEmailInternal(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: DeliverScheduleEmailDto,
+  ) {
+    this.assertInternalKey(internalKey);
+    const parsed = deliverScheduleEmailSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+    await this.schedulesService.deliverRunEmail(parsed.data);
+    return { queued: true };
+  }
+
   // ─── User-facing CRUD ───
 
   @Post()
@@ -128,6 +163,11 @@ export class SchedulesController {
   async listRuns(@CurrentUser() user: RequestUser, @Param('id') scheduleId: string) {
     const runs = await this.schedulesService.listRuns(scheduleId, user.id);
     return { runs };
+  }
+
+  @Post(':id/run')
+  async runNow(@CurrentUser() user: RequestUser, @Param('id') scheduleId: string) {
+    return this.schedulesService.triggerRunNow(scheduleId, user.id);
   }
 
   @Get(':id')

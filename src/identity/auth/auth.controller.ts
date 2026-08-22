@@ -185,9 +185,9 @@ export class AuthController {
       });
     } catch (error) {
       this.logger.error('Session validation error:', error);
-      return response.status(HttpStatus.UNAUTHORIZED).json({
-        error: 'Unauthorized',
-        message: 'Token validation failed',
+      return response.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+        error: 'Service Unavailable',
+        message: 'Session validation temporarily unavailable',
       });
     }
   }

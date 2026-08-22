@@ -3,13 +3,30 @@ import { index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 import { organization, user } from './auth';
 import { createId } from './utils';
 
+export const AGENT_WRITE_PROPOSAL_PROVIDERS = [
+  'memory',
+  'linear',
+  'slack',
+  'vercel',
+  'integration',
+  'github',
+  'coding_agent',
+] as const;
+export type AgentWriteProposalProvider = (typeof AGENT_WRITE_PROPOSAL_PROVIDERS)[number];
+
+export const AGENT_WRITE_PROPOSAL_ACTION = {
+  LAUNCH_IMPLEMENTATION: 'launch_implementation',
+} as const;
+export type AgentWriteProposalAction =
+  (typeof AGENT_WRITE_PROPOSAL_ACTION)[keyof typeof AGENT_WRITE_PROPOSAL_ACTION];
+
 export const agentWriteProposals = pgTable(
   'agent_write_proposals',
   {
     id: text('id')
       .primaryKey()
       .$defaultFn(() => createId()),
-    provider: text('provider').notNull(), // memory | linear | slack | vercel
+    provider: text('provider').$type<AgentWriteProposalProvider>().notNull(),
     actionType: text('action_type').notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
     status: text('status').notNull().default('pending'), // pending | approved | rejected | executed

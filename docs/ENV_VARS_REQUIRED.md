@@ -85,6 +85,15 @@ These have defaults or are only needed for specific features:
 - `VERCEL_PENDING_LINK_TTL_SECONDS` - Optional pending-link TTL in seconds (default: `600`)
 - `INTERNAL_SERVICE_KEY` - Required (min 32 chars) when Vercel OAuth is enabled
 
+#### GitHub App (optional - required for GitHub connect and PR webhooks)
+- `GITHUB_APP_ID` - Numeric GitHub App ID
+- `GITHUB_APP_CLIENT_ID` - GitHub App OAuth client ID
+- `GITHUB_APP_CLIENT_SECRET` - GitHub App OAuth client secret
+- `GITHUB_APP_PRIVATE_KEY` - App private key PEM (multiline or `\n`-escaped)
+- `GITHUB_APP_WEBHOOK_SECRET` - Webhook signing secret
+- Register webhook URL `${APP_URL}/api/github/webhook` and both callback + Setup URL `${APP_URL}/api/github/oauth/callback`
+- Cursor and Tembo are customer BYO API keys (no gateway env). See `docs/coding-agent-onboarding.md`
+
 #### Redis (optional - only if using Redis features)
 - `REDIS_URL` - Redis connection URL
 
@@ -93,9 +102,9 @@ These have defaults or are only needed for specific features:
 - `GRAPH_DB_USERNAME` - Memgraph username, if auth is enabled
 - `GRAPH_DB_PASSWORD` - Memgraph password, if auth is enabled
 
-#### OpenRouter (optional - only if using AI features)
-- `OPENROUTER_API_KEY` - OpenRouter API key for all text-generation and embedding calls
-- Text generation is pinned to `openai/gpt-5.6-terra`
+#### Vercel AI Gateway (optional - only if using AI features)
+- `AI_GATEWAY_API_KEY` - Vercel AI Gateway API key for text generation, embeddings, voice, and images
+- Text generation is pinned to `openai/gpt-5.6-luna` via AWS Bedrock
 - Embeddings use `openai/text-embedding-3-large`
 
 #### S3 Storage (optional - only if using file uploads)

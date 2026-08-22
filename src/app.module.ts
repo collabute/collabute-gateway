@@ -32,11 +32,14 @@ import { ReferralModule } from './commerce/referral/referral.module';
 import { BillingModule } from './commerce/billing/billing.module';
 import { RetrievalModule } from './intelligence/retrieval/retrieval.module';
 import { VercelModule } from './integrations/vercel/vercel.module';
+import { GithubModule } from './integrations/github/github.module';
+import { CodingAgentsModule } from './integrations/coding-agents/coding-agents.module';
 import { PosthogMcpModule } from './integrations/posthog-mcp';
 import { NotionModule } from './integrations/notion';
 import { AgentTokensModule } from './agent/agent-tokens/agent-tokens.module';
 import { McpModule } from './agent/mcp/mcp.module';
 import { AgentProposalsModule } from './agent/agent-proposals/agent-proposals.module';
+import { ImplementationModule } from './implementation/implementation.module';
 import { EarlyBirdModule } from './product/early-bird/early-bird.module';
 import { PushTokensModule } from './product/push-tokens/push-tokens.module';
 import { PushProducerModule } from './product/push-producer/push-producer.module';
@@ -89,10 +92,13 @@ import { ThrottlerModule } from '@nestjs/throttler';
     BillingModule, // Stripe subscriptions per organization
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
+    GithubModule, // GitHub App install, webhook, and installation tokens
+    CodingAgentsModule, // Cursor / Tembo BYO API key connections
     PosthogMcpModule, // PostHog hosted MCP OAuth integration
     NotionModule, // Notion OAuth + REST tools for AI agents
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
+    ImplementationModule, // Cursor/Tembo task→PR dispatch via write proposals
     McpModule, // MCP transport and capability registry for external AI agents
     EarlyBirdModule, // Public landing capture for Windows early access
     WebsiteSignupsModule, // Public website download signup capture

@@ -225,7 +225,7 @@ Handles all meeting-related functionality including CRUD operations, real-time t
 
 - **Framework:** NestJS
 - **Transcription:** Deepgram Nova-3, Whisper (fallback)
-- **AI:** OpenRouter (`openai/gpt-5.6-terra`)
+- **AI:** Vercel AI Gateway (`openai/gpt-5.6-luna`)
 - **Storage:** AWS S3
 - **Real-time:** Socket.IO
 - **Background Jobs:** Inngest
@@ -346,7 +346,7 @@ Extracts actionable tasks from meeting transcripts using AI, integrates with Lin
 ### Tech Stack
 
 - **Framework:** NestJS
-- **AI:** OpenRouter (`openai/gpt-5.6-terra`)
+- **AI:** Vercel AI Gateway (`openai/gpt-5.6-luna`)
 - **Observability:** Langfuse
 - **Integration:** Linear API
 
@@ -382,7 +382,7 @@ src/
 
 ### AI Suggestion Generation
 
-The suggestion generator uses `openai/gpt-5.6-terra` through OpenRouter with structured output to extract tasks from meeting transcripts.
+The suggestion generator uses `openai/gpt-5.6-luna` through Vercel AI Gateway with structured output to extract tasks from meeting transcripts.
 
 #### Confidence Scoring
 
@@ -744,7 +744,7 @@ Organization ─────┬───── User (via Member)
 |-------------|---------|---------|-------------|
 | **WorkOS** | Gateway | SSO, user management | API Key |
 | **Deepgram** | Meeting | Real-time transcription | API Key |
-| **OpenRouter** | Gateway, Meeting, Task, Communication | Text generation and embeddings | API Key |
+| **Vercel AI Gateway** | Gateway, Meeting, Task, Communication | Text generation and embeddings | API Key |
 | **Linear** | Task | Issue sync | OAuth 2.0 |
 | **Slack** | Communication | Messaging, bot | OAuth 2.0 |
 | **Google Calendar** | Meeting | Event sync | OAuth 2.0 |
@@ -909,7 +909,7 @@ GET /healthz   # Kubernetes-style probe
 | **Database** | PostgreSQL, Drizzle ORM |
 | **Cache** | Redis |
 | **Auth** | WorkOS |
-| **AI** | OpenRouter (`openai/gpt-5.6-terra`), Deepgram |
+| **AI** | Vercel AI Gateway (`openai/gpt-5.6-luna`), Deepgram |
 | **Storage** | AWS S3 |
 | **Real-time** | Socket.IO |
 | **Jobs** | Inngest |

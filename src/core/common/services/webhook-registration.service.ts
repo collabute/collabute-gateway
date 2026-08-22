@@ -111,8 +111,7 @@ export class WebhookRegistrationService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Jira webhook registration failed (${response.status}): ${errorText}`);
+      throw new Error(`Jira webhook registration failed status=${response.status}`);
     }
 
     const data = (await response.json()) as {
@@ -132,11 +131,7 @@ export class WebhookRegistrationService {
     return { webhookId: result.createdWebhookId };
   }
 
-  async deleteJiraWebhook(
-    accessToken: string,
-    cloudId: string,
-    webhookId: string,
-  ): Promise<void> {
+  async deleteJiraWebhook(accessToken: string, cloudId: string, webhookId: string): Promise<void> {
     const url = `${JIRA_API_BASE}/${cloudId}/rest/api/3/webhook`;
 
     const response = await fetch(url, {
@@ -151,8 +146,7 @@ export class WebhookRegistrationService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Jira webhook deletion failed (${response.status}): ${errorText}`);
+      throw new Error(`Jira webhook deletion failed status=${response.status}`);
     }
 
     this.logger.log(`Jira webhook deleted: ${webhookId}`);
@@ -177,8 +171,7 @@ export class WebhookRegistrationService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Jira webhook refresh failed (${response.status}): ${errorText}`);
+      throw new Error(`Jira webhook refresh failed status=${response.status}`);
     }
 
     this.logger.log(`Jira webhooks refreshed: ${webhookIds.join(', ')}`);
@@ -201,8 +194,7 @@ export class WebhookRegistrationService {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Linear GraphQL request failed (${response.status}): ${errorText}`);
+      throw new Error(`Linear GraphQL request failed status=${response.status}`);
     }
 
     const json = (await response.json()) as { data?: T; errors?: Array<{ message: string }> };

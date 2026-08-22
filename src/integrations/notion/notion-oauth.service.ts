@@ -55,9 +55,7 @@ export class NotionOauthService {
 
   getWebCallbackUrl(status: 'success' | 'error', error?: string): string {
     const base = this.trimTrailingSlash(
-      this.config.get('FRONTEND_URL') ??
-        this.config.get('LANDING_URL') ??
-        'http://localhost:3000',
+      this.config.get('FRONTEND_URL') ?? this.config.get('LANDING_URL') ?? 'http://localhost:3000',
     );
     const params = new URLSearchParams({ provider: 'notion', status });
     if (status === 'error') params.set('error', safeOAuthErrorCode(error));
@@ -212,8 +210,12 @@ export class NotionOauthService {
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      this.logger.error(`Notion token exchange failed: ${error}`);
+      this.logger.error({
+        code: 'NOTION_TOKEN_EXCHANGE_FAILED',
+        status: response.status,
+        requestId: response.headers.get('x-request-id') ?? null,
+        route: '/v1/oauth/token',
+      });
       throw new Error(`Notion token exchange failed: ${response.status}`);
     }
 

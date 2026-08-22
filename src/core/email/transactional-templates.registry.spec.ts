@@ -2,12 +2,14 @@ import { render } from '@react-email/render';
 import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 
 describe('TRANSACTIONAL_TEMPLATES', () => {
-  it('is fully populated across Tasks 2-4 (ROLE_CHANGED/MEMBER_REMOVED, SUBSCRIPTION_CHANGED, PAYMENT_FAILED/TRIAL_ENDING)', () => {
+  it('is fully populated (role/billing kinds + schedule run kinds)', () => {
     expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
       'LIFECYCLE_NUDGE',
       'MEMBER_REMOVED',
       'PAYMENT_FAILED',
       'ROLE_CHANGED',
+      'SCHEDULE_RUN',
+      'SCHEDULE_RUN_FAILED',
       'SUBSCRIPTION_CHANGED',
       'TRIAL_ENDING',
     ]);
@@ -41,6 +43,53 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(subject).toContain('admin');
     const html = await render(react);
     expect(html).toContain('updated to admin');
+  });
+
+  it('SCHEDULE_RUN renders heading, description, and View schedule CTA', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.SCHEDULE_RUN;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'schedule-run-email:run_1:completed',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'SCHEDULE_RUN',
+        title: 'Schedule: Weekly digest',
+        description: 'Closed 5 Linear tickets this week.',
+        actionUrl: 'https://app.collabute.com/schedules/sched_1',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Schedule: Weekly digest');
+    const html = await render(react);
+    expect(html).toContain('Closed 5 Linear tickets this week.');
+    expect(html).toContain('https://app.collabute.com/schedules/sched_1');
+    expect(html).toContain('View schedule');
+  });
+
+  it('SCHEDULE_RUN_FAILED uses the same template for failure alerts', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.SCHEDULE_RUN_FAILED;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'schedule-run-email:run_2:failed',
+        userId: 'user_1',
+        organizationId: 'org_1',
+        transactionalKind: 'SCHEDULE_RUN_FAILED',
+        title: 'Schedule failed: Invoice reminder',
+        description: 'Slack integration disconnected.',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Schedule failed: Invoice reminder');
+    const html = await render(react);
+    expect(html).toContain('Slack integration disconnected.');
   });
 
   it('has a MEMBER_REMOVED template', async () => {

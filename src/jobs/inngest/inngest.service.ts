@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { inngest } from './inngest.client';
-import type { InngestEvent } from './inngest.types';
+import { IMPLEMENTATION_LAUNCH_EVENT, type InngestEvent } from './inngest.types';
 
 const EXTERNAL_TASK_SYNC_REQUESTED = 'task-management/external-task-sync.requested';
 const WEBHOOK_REGISTRATION_RETRY = 'webhook/registration-retry';
@@ -13,6 +13,7 @@ export class InngestService {
     await inngest.send({
       name: event.name,
       data: event.data,
+      ...(event.id ? { id: event.id } : {}),
     } as Parameters<typeof inngest.send>[0]);
   }
 
@@ -56,6 +57,17 @@ export class InngestService {
   }): Promise<void> {
     await this.send({
       name: 'schedule.trigger',
+      data: input,
+    });
+  }
+
+  async emitImplementationLaunchRequested(input: {
+    proposalId: string;
+    organizationId: string;
+  }): Promise<void> {
+    await this.send({
+      id: `implementation-launch/${input.proposalId}`,
+      name: IMPLEMENTATION_LAUNCH_EVENT,
       data: input,
     });
   }

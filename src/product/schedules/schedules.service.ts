@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, inArray, lte } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   scheduleRuns,
@@ -14,16 +14,19 @@ import {
   type ScheduleRunRecord,
 } from '@/database/schema';
 import { InngestService } from '@/jobs/inngest/inngest.service';
+import { EmailService } from '@/core/email/email.service';
 import { computeNextRunAt } from './schedule-next-run';
 import type {
   CompleteScheduleRunDto,
   CreateScheduleDto,
+  DeliverScheduleEmailDto,
   ScheduleResponse,
   ScheduleRunResponse,
   UpdateScheduleDto,
 } from './schedules.types';
 
 const SCHEDULE_TRIGGER_EVENT = 'schedule.trigger';
+const SCHEDULE_ICON_GENERATE_EVENT = 'schedule.icon.generate';
 
 @Injectable()
 export class SchedulesService {
@@ -32,6 +35,7 @@ export class SchedulesService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly inngestService: InngestService,
+    private readonly emailService: EmailService,
   ) {}
 
   async createSchedule(
@@ -66,6 +70,25 @@ export class SchedulesService {
       .returning();
 
     this.logger.log(`Created schedule ${row.id} for user ${userId}`);
+
+    // Fire-and-forget icon generation — never block create on image gen.
+    void this.inngestService
+      .send({
+        name: SCHEDULE_ICON_GENERATE_EVENT,
+        data: {
+          scheduleId: row.id,
+          organizationId: row.organizationId,
+          name: row.name,
+          prompt: row.prompt,
+          kind: row.kind,
+        },
+      })
+      .catch((error) => {
+        this.logger.warn(
+          `Failed to enqueue schedule.icon.generate for ${row.id}: ${String(error)}`,
+        );
+      });
+
     return this.formatSchedule(row);
   }
 
@@ -76,12 +99,16 @@ export class SchedulesService {
       .where(eq(schedules.userId, userId))
       .orderBy(desc(schedules.createdAt));
 
-    return rows.map((row) => this.formatSchedule(row));
+    const latestBySchedule = await this.latestRunsByScheduleIds(rows.map((row) => row.id));
+    return rows.map((row) =>
+      this.formatSchedule(row, latestBySchedule.get(row.id) ?? null),
+    );
   }
 
   async getSchedule(scheduleId: string, userId: string): Promise<ScheduleResponse> {
     const row = await this.requireSchedule(scheduleId, userId);
-    return this.formatSchedule(row);
+    const latestBySchedule = await this.latestRunsByScheduleIds([row.id]);
+    return this.formatSchedule(row, latestBySchedule.get(row.id) ?? null);
   }
 
   async updateSchedule(
@@ -118,7 +145,52 @@ export class SchedulesService {
       .where(and(eq(schedules.id, scheduleId), eq(schedules.userId, userId)))
       .returning();
 
+    const latestBySchedule = await this.latestRunsByScheduleIds([row.id]);
+    return this.formatSchedule(row, latestBySchedule.get(row.id) ?? null);
+  }
+
+  async updateScheduleIcon(
+    scheduleId: string,
+    iconUrl: string,
+  ): Promise<ScheduleResponse> {
+    const [row] = await this.drizzle.db
+      .update(schedules)
+      .set({ iconUrl })
+      .where(eq(schedules.id, scheduleId))
+      .returning();
+
+    if (!row) {
+      throw new NotFoundException('Schedule not found');
+    }
+
     return this.formatSchedule(row);
+  }
+
+  /**
+   * Queue a transactional email for a schedule run when delivery.email is set.
+   * The `email_log` dedupe key prevents duplicate sends across retries.
+   */
+  async deliverRunEmail(dto: DeliverScheduleEmailDto): Promise<void> {
+    const appBase =
+      process.env.APP_URL || process.env.FRONTEND_URL || null;
+    const actionUrl = appBase
+      ? `${appBase.replace(/\/$/, '')}/schedules/${dto.scheduleId}`
+      : undefined;
+
+    await this.emailService.sendTransactional({
+      userId: dto.userId,
+      organizationId: dto.organizationId,
+      transactionalKind:
+        dto.status === 'failed' ? 'SCHEDULE_RUN_FAILED' : 'SCHEDULE_RUN',
+      dedupeKey: `schedule-run-email:${dto.runId}:${dto.status}`,
+      title: dto.title,
+      description: dto.description?.slice(0, 2000),
+      actionUrl,
+      metadata: {
+        scheduleId: dto.scheduleId,
+        runId: dto.runId,
+      },
+    });
   }
 
   async deleteSchedule(scheduleId: string, userId: string): Promise<void> {
@@ -216,6 +288,81 @@ export class SchedulesService {
   }
 
   /**
+   * Manual "Run now" — creates an ad-hoc run without advancing nextRunAt.
+   */
+  async triggerRunNow(
+    scheduleId: string,
+    userId: string,
+  ): Promise<{ run: ScheduleRunResponse }> {
+    const schedule = await this.requireSchedule(scheduleId, userId);
+
+    if (schedule.status === 'paused') {
+      throw new BadRequestException('Cannot run a paused schedule. Resume it first.');
+    }
+    if (schedule.status === 'completed') {
+      throw new BadRequestException('Cannot run a completed one-shot schedule.');
+    }
+
+    const scheduledFor = new Date();
+    // Unique constraint is (scheduleId, scheduledFor). Truncate to second so
+    // rapid double-clicks collide and onConflictDoNothing can dedupe.
+    scheduledFor.setMilliseconds(0);
+    const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
+
+    const [run] = await this.drizzle.db
+      .insert(scheduleRuns)
+      .values({
+        scheduleId: schedule.id,
+        organizationId: schedule.organizationId,
+        userId: schedule.userId,
+        scheduledFor,
+        status: 'pending',
+        deadlineAt,
+      })
+      .onConflictDoNothing()
+      .returning();
+
+    if (!run) {
+      throw new BadRequestException('A run was already triggered for this second. Try again.');
+    }
+
+    try {
+      await this.inngestService.send({
+        name: SCHEDULE_TRIGGER_EVENT,
+        data: {
+          scheduleId: schedule.id,
+          runId: run.id,
+          organizationId: schedule.organizationId,
+          userId: schedule.userId,
+          kind: schedule.kind,
+          prompt: schedule.prompt,
+          trustMode: schedule.trustMode,
+          delivery: schedule.delivery,
+          context: schedule.context,
+          deadlineAt: deadlineAt?.toISOString() ?? null,
+          scheduledFor: scheduledFor.toISOString(),
+        },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to emit schedule.trigger for manual run ${run.id}: ${String(error)}`,
+      );
+      await this.drizzle.db
+        .update(scheduleRuns)
+        .set({
+          status: 'failed',
+          error: `Failed to enqueue: ${String(error)}`,
+          completedAt: new Date(),
+        })
+        .where(eq(scheduleRuns.id, run.id));
+      throw new BadRequestException('Failed to enqueue schedule run');
+    }
+
+    this.logger.log(`Manual run ${run.id} triggered for schedule ${schedule.id}`);
+    return { run: this.formatRun(run) };
+  }
+
+  /**
    * Railway cron entrypoint: claim due schedules, create run rows, emit Inngest events.
    */
   async dispatchDueSchedules(input?: {
@@ -236,23 +383,10 @@ export class SchedulesService {
 
     for (const schedule of due) {
       const scheduledFor = schedule.nextRunAt ?? now;
-      const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
 
       let run: ScheduleRunRecord | undefined;
       try {
-        const [inserted] = await this.drizzle.db
-          .insert(scheduleRuns)
-          .values({
-            scheduleId: schedule.id,
-            organizationId: schedule.organizationId,
-            userId: schedule.userId,
-            scheduledFor,
-            status: 'pending',
-            deadlineAt,
-          })
-          .onConflictDoNothing()
-          .returning();
-        run = inserted;
+        run = await this.insertRun(schedule, scheduledFor);
       } catch (error) {
         this.logger.warn(
           `Failed to insert schedule run for ${schedule.id}: ${String(error)}`,
@@ -261,12 +395,7 @@ export class SchedulesService {
         continue;
       }
 
-      if (!run) {
-        skipped += 1;
-        // Still advance nextRunAt to avoid hot-looping a duplicate claim.
-      } else {
-        claimed += 1;
-      }
+      claimed += 1;
 
       const nextRunAt =
         schedule.kind === 'ONE_SHOT'
@@ -281,38 +410,14 @@ export class SchedulesService {
         })
         .where(eq(schedules.id, schedule.id));
 
-      if (!run) continue;
-
       try {
-        await this.inngestService.send({
-          name: SCHEDULE_TRIGGER_EVENT,
-          data: {
-            scheduleId: schedule.id,
-            runId: run.id,
-            organizationId: schedule.organizationId,
-            userId: schedule.userId,
-            kind: schedule.kind,
-            prompt: schedule.prompt,
-            trustMode: schedule.trustMode,
-            delivery: schedule.delivery,
-            context: schedule.context,
-            deadlineAt: deadlineAt?.toISOString() ?? null,
-            scheduledFor: scheduledFor.toISOString(),
-          },
-        });
+        await this.emitRun(schedule, run, scheduledFor);
         emitted += 1;
       } catch (error) {
         this.logger.error(
           `Failed to emit schedule.trigger for run ${run.id}: ${String(error)}`,
         );
-        await this.drizzle.db
-          .update(scheduleRuns)
-          .set({
-            status: 'failed',
-            error: `Failed to enqueue: ${String(error)}`,
-            completedAt: new Date(),
-          })
-          .where(eq(scheduleRuns.id, run.id));
+        skipped += 1;
       }
     }
 
@@ -321,6 +426,87 @@ export class SchedulesService {
     );
 
     return { claimed, emitted, skipped };
+  }
+
+  private async insertRun(
+    schedule: ScheduleRecord,
+    scheduledFor: Date,
+  ): Promise<ScheduleRunRecord> {
+    const deadlineAt = this.resolveDeadline(schedule.deadlineSpec, scheduledFor);
+    let attemptFor = scheduledFor;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const [inserted] = await this.drizzle.db
+        .insert(scheduleRuns)
+        .values({
+          scheduleId: schedule.id,
+          organizationId: schedule.organizationId,
+          userId: schedule.userId,
+          scheduledFor: attemptFor,
+          status: 'pending',
+          deadlineAt,
+        })
+        .onConflictDoNothing()
+        .returning();
+
+      if (inserted) return inserted;
+      attemptFor = new Date(attemptFor.getTime() + 1);
+    }
+
+    throw new BadRequestException('Could not start a run for this routine');
+  }
+
+  private async emitRun(
+    schedule: ScheduleRecord,
+    run: ScheduleRunRecord,
+    scheduledFor: Date,
+  ): Promise<void> {
+    try {
+      await this.inngestService.emitScheduleTrigger({
+        scheduleId: schedule.id,
+        runId: run.id,
+        organizationId: schedule.organizationId,
+        userId: schedule.userId,
+        kind: schedule.kind,
+        prompt: schedule.prompt,
+        trustMode: schedule.trustMode,
+        delivery: schedule.delivery,
+        context: schedule.context,
+        deadlineAt: run.deadlineAt?.toISOString() ?? null,
+        scheduledFor: scheduledFor.toISOString(),
+      });
+    } catch (error) {
+      await this.drizzle.db
+        .update(scheduleRuns)
+        .set({
+          status: 'failed',
+          error: `Failed to enqueue: ${String(error)}`,
+          completedAt: new Date(),
+        })
+        .where(eq(scheduleRuns.id, run.id));
+      throw error;
+    }
+  }
+
+  private async latestRunsByScheduleIds(
+    scheduleIds: string[],
+  ): Promise<Map<string, ScheduleRunRecord>> {
+    const latest = new Map<string, ScheduleRunRecord>();
+    if (scheduleIds.length === 0) return latest;
+
+    const rows = await this.drizzle.db
+      .select()
+      .from(scheduleRuns)
+      .where(inArray(scheduleRuns.scheduleId, scheduleIds))
+      .orderBy(desc(scheduleRuns.scheduledFor));
+
+    for (const row of rows) {
+      if (!latest.has(row.scheduleId)) {
+        latest.set(row.scheduleId, row);
+      }
+    }
+
+    return latest;
   }
 
   private resolveDeadline(
@@ -354,7 +540,10 @@ export class SchedulesService {
     return row;
   }
 
-  private formatSchedule(row: ScheduleRecord): ScheduleResponse {
+  private formatSchedule(
+    row: ScheduleRecord,
+    lastRun?: ScheduleRunRecord | null,
+  ): ScheduleResponse {
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -362,6 +551,7 @@ export class SchedulesService {
       kind: row.kind,
       name: row.name,
       prompt: row.prompt,
+      iconUrl: row.iconUrl ?? null,
       status: row.status,
       timezone: row.timezone,
       scheduleSpec: row.scheduleSpec,
@@ -371,6 +561,7 @@ export class SchedulesService {
       context: row.context,
       nextRunAt: row.nextRunAt?.toISOString() ?? null,
       lastRunAt: row.lastRunAt?.toISOString() ?? null,
+      lastRun: lastRun ? this.formatRun(lastRun) : null,
       source: row.source,
       sourceMeetingId: row.sourceMeetingId,
       createdAt: row.createdAt.toISOString(),

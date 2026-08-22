@@ -33,6 +33,7 @@ export type ScheduleDelivery = {
   inbox?: boolean;
   email?: boolean;
   slack?: boolean;
+  imessage?: boolean;
 };
 
 export type ScheduleContext = {
@@ -41,6 +42,7 @@ export type ScheduleContext = {
   meetingId?: string | null;
   taskIds?: string[];
   integrationFilters?: string[];
+  routineId?: string | null;
 };
 
 export type ScheduleRunStatus =
@@ -63,6 +65,7 @@ export const schedules = pgTable(
     kind: text('kind').$type<ScheduleKind>().notNull(),
     name: text('name').notNull(),
     prompt: text('prompt').notNull(),
+    iconUrl: text('icon_url'),
     status: text('status').$type<ScheduleStatus>().notNull().default('active'),
     timezone: text('timezone').notNull().default('UTC'),
     scheduleSpec: jsonb('schedule_spec').$type<ScheduleSpec>().notNull(),

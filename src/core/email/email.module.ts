@@ -1,9 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { InngestModule } from '@/jobs/inngest/inngest.module';
 import { EmailService } from './email.service';
 
 @Module({
-  imports: [InngestModule],
+  imports: [forwardRef(() => InngestModule)],
   providers: [EmailService],
   exports: [EmailService],
 })

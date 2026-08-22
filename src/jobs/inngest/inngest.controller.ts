@@ -2,9 +2,15 @@ import { Controller, All, Req, Res, Logger } from '@nestjs/common';
 import { serve } from 'inngest/express';
 import type { Request, Response } from 'express';
 import { Public } from '@/core/common/decorators/public.decorator';
-import { inngest } from './inngest.client';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
+import { ImplementationLaunchService } from '@/implementation/implementation-launch.service';
+import { ImplementationStatusService } from '@/implementation/implementation-status.service';
+import { ScheduleIconService } from '@/product/schedules/schedule-icon.service';
+import { inngest } from './inngest.client';
 import { createEmailSendWorkflow } from './workflows/email-send.workflow';
+import { createImplementationLaunchWorkflow } from './workflows/implementation-launch.workflow';
+import { createImplementationStatusPollWorkflow } from './workflows/implementation-status-poll.workflow';
+import { createScheduleIconGenerateWorkflow } from './workflows/schedule-icon.workflow';
 
 // NOTE: this is deliberately NOT `api/inngest` -- that path is proxied
 // (via the `specialHandlers` "webhook" entry in
@@ -28,11 +34,19 @@ export class InngestController {
   // collabute-communication-service) of leaving it as `ReturnType<typeof serve>`.
   private readonly handler: ReturnType<typeof serve>;
 
-  constructor(sender: EmailSenderWorker) {
+  constructor(
+    sender: EmailSenderWorker,
+    scheduleIconService: ScheduleIconService,
+    launchService: ImplementationLaunchService,
+    statusService: ImplementationStatusService,
+  ) {
     this.handler = serve({
       client: inngest,
       functions: [
         createEmailSendWorkflow({ sender }),
+        createScheduleIconGenerateWorkflow({ scheduleIconService }),
+        createImplementationLaunchWorkflow({ launchService }),
+        createImplementationStatusPollWorkflow({ statusService }),
         // Gateway also defines feedback-processing / recommendation-generation /
         // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,
         // but those need their own service dependencies wired in — out of scope

@@ -33,6 +33,11 @@ export const scheduleDeliverySchema = z.object({
   inbox: z.boolean().optional(),
   email: z.boolean().optional(),
   slack: z.boolean().optional(),
+  imessage: z.boolean().optional(),
+});
+
+export const updateScheduleIconSchema = z.object({
+  iconUrl: z.string().url().min(1).max(2000),
 });
 
 export const scheduleContextSchema = z.object({
@@ -41,6 +46,7 @@ export const scheduleContextSchema = z.object({
   meetingId: z.string().nullable().optional(),
   taskIds: z.array(z.string()).optional(),
   integrationFilters: z.array(z.string()).optional(),
+  routineId: z.string().min(1).max(80).nullable().optional(),
 });
 
 export const createScheduleSchema = z.object({
@@ -77,9 +83,21 @@ export const completeScheduleRunSchema = z.object({
   error: z.string().nullable().optional(),
 });
 
+export const deliverScheduleEmailSchema = z.object({
+  userId: z.string().min(1),
+  organizationId: z.string().min(1),
+  scheduleId: z.string().min(1),
+  runId: z.string().min(1),
+  status: z.enum(['completed', 'failed']),
+  title: z.string().min(1).max(300),
+  description: z.string().max(4000).optional(),
+});
+
 export type CreateScheduleDto = z.infer<typeof createScheduleSchema>;
 export type UpdateScheduleDto = z.infer<typeof updateScheduleSchema>;
 export type CompleteScheduleRunDto = z.infer<typeof completeScheduleRunSchema>;
+export type UpdateScheduleIconDto = z.infer<typeof updateScheduleIconSchema>;
+export type DeliverScheduleEmailDto = z.infer<typeof deliverScheduleEmailSchema>;
 
 export interface ScheduleResponse {
   id: string;
@@ -88,6 +106,7 @@ export interface ScheduleResponse {
   kind: string;
   name: string;
   prompt: string;
+  iconUrl: string | null;
   status: string;
   timezone: string;
   scheduleSpec: unknown;
@@ -97,6 +116,7 @@ export interface ScheduleResponse {
   context: unknown;
   nextRunAt: string | null;
   lastRunAt: string | null;
+  lastRun?: ScheduleRunResponse | null;
   source: string;
   sourceMeetingId: string | null;
   createdAt: string;

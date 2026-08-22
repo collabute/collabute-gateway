@@ -1,5 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
-import { OpenRouterService } from './openrouter.service';
+import { VercelAiService } from './vercel-ai.service';
 import { FeedbackAiService } from './feedback-ai.service';
 import { RecommendationsAiService } from './recommendations-ai.service';
 import { PosthogAnalyticsService } from './posthog-analytics.service';
@@ -12,14 +12,14 @@ import { ConfigModule } from '@/core/config/config.module';
   imports: [ConfigModule, forwardRef(() => ContextGraphModule)],
   controllers: [VoiceTokenController],
   providers: [
-    OpenRouterService,
+    VercelAiService,
     FeedbackAiService,
     RecommendationsAiService,
     PosthogAnalyticsService,
     VoiceTokenService,
   ],
   exports: [
-    OpenRouterService,
+    VercelAiService,
     FeedbackAiService,
     RecommendationsAiService,
     PosthogAnalyticsService,

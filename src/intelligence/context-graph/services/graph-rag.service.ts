@@ -109,6 +109,7 @@ export interface ExistingDecision {
 export interface TeamMemberAssignmentContext {
   userId: string;
   name: string;
+  email: string | null;
   assignedTaskCount: number;
   completedSimilarTasks: number;
   meetingParticipation: number;
@@ -641,8 +642,16 @@ export class GraphRAGService {
     try {
       const result = await this.graphDb.runQuery(
         `
-        MATCH (u:User {organizationId: $orgId})
-        WHERE u.active = true OR u.active IS NULL
+        MATCH (u:User)
+        WHERE (u.active = true OR u.active IS NULL)
+          AND (
+            exists((u)-[:MEMBER_OF]->(:Organization {id: $orgId}))
+            OR exists((u)-[:ATTENDED]->(:Meeting {organizationId: $orgId}))
+            OR exists((u)-[:MADE]->(:Decision {organizationId: $orgId}))
+            OR exists((u)-[:ASSIGNED_TO]->(:Task {organizationId: $orgId}))
+            OR exists((u)-[:CREATED]->(:Task {organizationId: $orgId}))
+            OR exists((u)-[:REVIEWED]->(:Outcome {organizationId: $orgId}))
+          )
 
         // Active assigned tasks (workload)
         OPTIONAL MATCH (u)-[:ASSIGNED_TO]->(activeTask:Task)
@@ -653,7 +662,7 @@ export class GraphRAGService {
         // Completed tasks (experience signal)
         OPTIONAL MATCH (u)-[:ASSIGNED_TO]->(completedTask:Task)
         WHERE completedTask.organizationId = $orgId
-          AND completedTask.status IN ['DONE', 'CANCELLED']
+          AND completedTask.status IN ['DONE', 'COMPLETED']
         WITH u, assignedTaskCount, count(DISTINCT completedTask) AS completedCount
 
         // Meeting participation (last 30 days)
@@ -671,6 +680,7 @@ export class GraphRAGService {
         RETURN
           u.id AS userId,
           u.name AS name,
+          u.email AS email,
           assignedTaskCount,
           completedCount AS completedSimilarTasks,
           meetingCount AS meetingParticipation,
@@ -682,9 +692,11 @@ export class GraphRAGService {
 
       return result.records.map((r: GraphRecord) => {
         const record = r.toObject();
+        const email = typeof record.email === 'string' ? record.email.trim() : null;
         return {
           userId: record.userId as string,
           name: (record.name as string) ?? 'Unknown',
+          email: email && email.length > 0 ? email : null,
           assignedTaskCount: this.toInt(record.assignedTaskCount),
           completedSimilarTasks: this.toInt(record.completedSimilarTasks),
           meetingParticipation: this.toInt(record.meetingParticipation),

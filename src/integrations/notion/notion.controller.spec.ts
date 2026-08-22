@@ -72,7 +72,7 @@ describe('NotionController mobile OAuth', () => {
     await controller.handleOauthCallback(undefined, 'opaque.mobile', 'access_denied', response);
 
     expect(response.redirect).toHaveBeenCalledWith(
-      'collabute-mobile://integrations/notion?status=error&error=access_denied',
+      'collabute-mobile://integrations/oauth-complete?provider=notion&status=error&error=access_denied',
     );
   });
 
@@ -90,7 +90,7 @@ describe('NotionController mobile OAuth', () => {
     await controller.handleOauthCallback(undefined, 'opaque.mobile', 'provider-error', response);
 
     expect(response.redirect).toHaveBeenCalledWith(
-      'collabute-mobile://integrations/notion?status=error&error=oauth_failed',
+      'collabute-mobile://integrations/oauth-complete?provider=notion&status=error&error=oauth_failed',
     );
   });
 });

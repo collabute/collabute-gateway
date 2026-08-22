@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { generateText, Output } from 'ai';
 import type { FlexibleSchema } from 'ai';
 import { z } from 'zod';
-import { OpenRouterService } from './openrouter.service';
+import { VercelAiService } from './vercel-ai.service';
 import type { ProductInsight, FeedbackItem } from '@/database/schema';
 import type {
   RecommendationType,
@@ -11,6 +11,7 @@ import type {
   SupportingQuote,
 } from '@/database/schema/build-recommendations';
 import { RECOMMENDATION_MODEL } from './model-constants';
+import { mergeBedrockGatewayProviderOptions } from './ai-gateway-provider';
 
 // Zod schema for structured AI output
 const RecommendationSchema = z.object({
@@ -69,7 +70,7 @@ export interface GenerateRecommendationsDto {
 export class RecommendationsAiService {
   private readonly logger = new Logger(RecommendationsAiService.name);
 
-  constructor(private readonly aiService: OpenRouterService) {}
+  constructor(private readonly aiService: VercelAiService) {}
 
   isAvailable(): boolean {
     return this.aiService.isAvailable();
@@ -78,7 +79,7 @@ export class RecommendationsAiService {
   async generateRecommendations(
     dto: GenerateRecommendationsDto,
   ): Promise<GeneratedRecommendation[]> {
-    if (!this.aiService.getProvider()) {
+    if (!this.aiService.getGateway()) {
       this.logger.warn('AI service not available');
       return [];
     }
@@ -108,6 +109,7 @@ export class RecommendationsAiService {
           element: RecommendationSchema as unknown as FlexibleSchema<unknown>,
         }),
         temperature: 0.4,
+        providerOptions: mergeBedrockGatewayProviderOptions(),
       });
 
       if (!output) {

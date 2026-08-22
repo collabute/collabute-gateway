@@ -5,6 +5,7 @@
 
 export interface InngestStep {
   run<T>(stepId: string, fn: () => Promise<T> | T): Promise<T>;
+  sleep(stepId: string, duration: string): Promise<void>;
   sendEvent(
     stepId: string,
     events:
@@ -69,3 +70,20 @@ export type ScheduleTriggerEventData = {
   deadlineAt: string | null;
   scheduledFor: string;
 };
+
+export type ScheduleIconGenerateEventData = {
+  scheduleId: string;
+  organizationId: string;
+  name: string;
+  prompt: string;
+  kind: string;
+};
+
+export const IMPLEMENTATION_LAUNCH_EVENT = 'implementation/launch.requested';
+
+export type ImplementationLaunchEventData = {
+  proposalId: string;
+  organizationId: string;
+};
+
+export const IMPLEMENTATION_STATUS_POLL_CRON = '* * * * *';
