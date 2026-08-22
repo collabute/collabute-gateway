@@ -6,6 +6,7 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@hono/node-server@2.0.12'
+  - '@ai-sdk/gateway@3.0.179'
 
 overrides:
   '@hono/node-server': 2.0.12
