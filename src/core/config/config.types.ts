@@ -86,9 +86,7 @@ export const ConfigSchema = z
     GRAPH_DB_USERNAME: z.string().optional(),
     GRAPH_DB_PASSWORD: z.string().optional(),
 
-    // OpenRouter (all text-generation and embedding model access)
-    OPENROUTER_API_KEY: z.string().min(1).optional(),
-    // Vercel AI Gateway — ephemeral streaming transcription tokens for desktop/web
+    // Vercel AI Gateway (text generation, embeddings, voice tokens, image generation)
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),

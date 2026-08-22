@@ -102,9 +102,9 @@ These have defaults or are only needed for specific features:
 - `GRAPH_DB_USERNAME` - Memgraph username, if auth is enabled
 - `GRAPH_DB_PASSWORD` - Memgraph password, if auth is enabled
 
-#### OpenRouter (optional - only if using AI features)
-- `OPENROUTER_API_KEY` - OpenRouter API key for all text-generation and embedding calls
-- Text generation is pinned to `openai/gpt-5.6-terra`
+#### Vercel AI Gateway (optional - only if using AI features)
+- `AI_GATEWAY_API_KEY` - Vercel AI Gateway API key for text generation, embeddings, voice, and images
+- Text generation is pinned to `openai/gpt-5.6-luna` via AWS Bedrock
 - Embeddings use `openai/text-embedding-3-large`
 
 #### S3 Storage (optional - only if using file uploads)

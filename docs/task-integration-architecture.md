@@ -164,9 +164,9 @@ No new environment variables required for schema.
 
 ### Task Service
 ```bash
-# OpenRouter (same as meeting-service)
-OPENROUTER_API_KEY=sk-or-v1-your-openrouter-key
-# Text generation is pinned to openai/gpt-5.6-terra
+# Vercel AI Gateway (same as meeting-service)
+AI_GATEWAY_API_KEY=your-vercel-ai-gateway-key
+# Text generation is pinned to openai/gpt-5.6-luna
 
 # Linear (existing)
 LINEAR_CLIENT_ID=your-linear-client-id

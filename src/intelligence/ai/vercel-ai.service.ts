@@ -1,13 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
-import { generateText, Output } from 'ai';
+import { createGateway, generateText, Output } from 'ai';
 import type { FlexibleSchema } from 'ai';
 import { PostHog } from 'posthog-node';
 import type { ZodSchema } from 'zod';
 import {
-  createOpenRouterProvider,
-  OPENROUTER_CHAT_MODEL,
-} from './openrouter-provider';
+  AI_GATEWAY_CHAT_MODEL,
+  mergeBedrockGatewayProviderOptions,
+} from './ai-gateway-provider';
 
 type PosthogAiModule = typeof import('@posthog/ai');
 type WithPosthogTracing = PosthogAiModule['withTracing'];
@@ -36,23 +36,23 @@ export interface LlmAnalyticsContext {
 }
 
 @Injectable()
-export class OpenRouterService implements OnModuleDestroy {
-  private readonly logger = new Logger(OpenRouterService.name);
-  private readonly provider: ReturnType<typeof createOpenRouterProvider> | null;
+export class VercelAiService implements OnModuleDestroy {
+  private readonly logger = new Logger(VercelAiService.name);
+  private readonly gateway: ReturnType<typeof createGateway> | null;
   private readonly posthogClient: PostHog | null;
   private posthogTracing: Promise<WithPosthogTracing | null> | null = null;
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = this.configService.get('OPENROUTER_API_KEY');
+    const apiKey = this.configService.get('AI_GATEWAY_API_KEY');
     const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as string | undefined;
     const posthogHost =
       (this.configService.get('POSTHOG_HOST') as string | undefined) ?? 'https://us.i.posthog.com';
 
     if (!apiKey) {
-      this.logger.warn('OPENROUTER_API_KEY not configured - AI features disabled');
-      this.provider = null;
+      this.logger.warn('AI_GATEWAY_API_KEY not configured - AI features disabled');
+      this.gateway = null;
     } else {
-      this.provider = createOpenRouterProvider(apiKey);
+      this.gateway = createGateway({ apiKey: apiKey as string });
     }
 
     this.posthogClient = posthogApiKey ? new PostHog(posthogApiKey, { host: posthogHost }) : null;
@@ -91,24 +91,24 @@ export class OpenRouterService implements OnModuleDestroy {
   async getLanguageModel(
     modelId: string,
     analytics?: LlmAnalyticsContext,
-  ): Promise<ReturnType<ReturnType<typeof createOpenRouterProvider>['chat']>> {
-    if (!this.provider) {
-      throw new Error('OpenRouter not configured');
+  ): Promise<ReturnType<ReturnType<typeof createGateway>['languageModel']>> {
+    if (!this.gateway) {
+      throw new Error('AI Gateway not configured');
     }
-    if (modelId !== OPENROUTER_CHAT_MODEL) {
+    if (modelId !== AI_GATEWAY_CHAT_MODEL) {
       this.logger.warn(
-        `Ignoring non-compliant model "${modelId}"; using ${OPENROUTER_CHAT_MODEL}`,
+        `Ignoring non-compliant model "${modelId}"; using ${AI_GATEWAY_CHAT_MODEL} via Bedrock`,
       );
     }
-    return this.withPosthogTracing(this.provider.chat(OPENROUTER_CHAT_MODEL), analytics);
+    return this.withPosthogTracing(this.gateway.languageModel(AI_GATEWAY_CHAT_MODEL), analytics);
   }
 
   isAvailable(): boolean {
-    return this.provider !== null;
+    return this.gateway !== null;
   }
 
-  getProvider(): ReturnType<typeof createOpenRouterProvider> | null {
-    return this.provider;
+  getGateway(): ReturnType<typeof createGateway> | null {
+    return this.gateway;
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -141,12 +141,9 @@ export class OpenRouterService implements OnModuleDestroy {
     });
   }
 
-  /**
-   * Generate text response
-   */
   async generateText(request: GenerateTextRequest): Promise<string> {
-    if (!this.provider) {
-      throw new Error('OpenRouter not configured');
+    if (!this.gateway) {
+      throw new Error('AI Gateway not configured');
     }
 
     const model = await this.getLanguageModel(request.model, request.analytics);
@@ -155,29 +152,21 @@ export class OpenRouterService implements OnModuleDestroy {
       model,
       messages: request.messages,
       temperature: request.temperature,
+      providerOptions: mergeBedrockGatewayProviderOptions(),
     });
 
     return text;
   }
 
-  /**
-   * Generate structured output using Zod schema (modern AI SDK pattern)
-   * Uses generateText with Output.object() instead of deprecated generateObject
-   */
   async generateStructuredOutput<T>(
     request: GenerateTextRequest & { schema: ZodSchema<T> },
   ): Promise<T> {
-    if (!this.provider) {
-      throw new Error('OpenRouter not configured');
+    if (!this.gateway) {
+      throw new Error('AI Gateway not configured');
     }
 
     const model = await this.getLanguageModel(request.model, request.analytics);
 
-    // Pin the output spec to a shallow `unknown` instantiation. `Output.object`
-    // returns `Output<OBJECT, DeepPartial<OBJECT>, never>`, and `DeepPartial`
-    // over a deeply-nested schema `T` exceeds TypeScript's generic recursion
-    // limit under whole-program type-checking. The runtime schema is unchanged;
-    // we restore the precise `T` on the returned value.
     const objectOutput = Output.object<unknown>({
       schema: request.schema as unknown as FlexibleSchema<unknown>,
     });
@@ -187,15 +176,13 @@ export class OpenRouterService implements OnModuleDestroy {
       messages: request.messages,
       output: objectOutput,
       temperature: request.temperature,
+      providerOptions: mergeBedrockGatewayProviderOptions(),
     });
 
     if (output === undefined) {
       throw new Error('AI model did not return structured output');
     }
 
-    // Re-validate against the precise schema. The output spec above is pinned to
-    // `unknown` to stay within TypeScript's recursion limit, so this is the only
-    // place the full schema enforces the runtime contract for `T`.
     const parsed = request.schema.safeParse(output);
     if (!parsed.success) {
       this.logger.warn(
