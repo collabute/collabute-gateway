@@ -5,6 +5,16 @@ import {
 } from './ai-gateway-provider';
 import { VercelAiService } from './vercel-ai.service';
 
+// Real 'ai' is ESM-only; under --experimental-vm-modules Jest 29 can't load it
+// (needs Node 24.9+). The suite only asserts model routing, so stub it.
+jest.mock('ai', () => ({
+  createGateway: jest.fn(() => ({
+    languageModel: jest.fn((modelId: string) => ({ modelId })),
+  })),
+  generateText: jest.fn(),
+  Output: { object: jest.fn() },
+}));
+
 describe('AI Gateway provider', () => {
   it('uses Luna as the pinned chat model', () => {
     expect(AI_GATEWAY_CHAT_MODEL).toBe('openai/gpt-5.6-luna');

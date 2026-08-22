@@ -146,7 +146,9 @@ describe('ImplementationStatusService', () => {
         method: 'POST',
       }),
     );
-    const slackBody = JSON.parse(fetchMock.mock.calls[1][1].body as string) as {
+    // notifySlack and commentOnTask race via Promise.allSettled — find by URL, not call order.
+    const slackCall = fetchMock.mock.calls.find(([url]) => url === 'http://comm.test/internal/slack/dm');
+    const slackBody = JSON.parse(slackCall?.[1]?.body as string) as {
       userId: string;
       text: string;
     };

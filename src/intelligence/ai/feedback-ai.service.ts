@@ -91,6 +91,7 @@ export class FeedbackAiService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
+        allowSystemInMessages: true,
         // Shallow `unknown` instantiation avoids the `DeepPartial` recursion
         // limit; the result is validated/cast back to the concrete type below.
         output: Output.object<unknown>({

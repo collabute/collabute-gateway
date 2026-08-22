@@ -151,6 +151,8 @@ export class VercelAiService implements OnModuleDestroy {
     const { text } = await generateText({
       model,
       messages: request.messages,
+      // Callers embed their system prompt as the first message rather than passing `instructions`.
+      allowSystemInMessages: true,
       temperature: request.temperature,
       providerOptions: mergeBedrockGatewayProviderOptions(),
     });
@@ -174,6 +176,7 @@ export class VercelAiService implements OnModuleDestroy {
     const { output } = await generateText({
       model,
       messages: request.messages,
+      allowSystemInMessages: true,
       output: objectOutput,
       temperature: request.temperature,
       providerOptions: mergeBedrockGatewayProviderOptions(),

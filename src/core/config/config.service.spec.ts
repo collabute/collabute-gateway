@@ -31,6 +31,8 @@ describe('ConfigService', () => {
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
     process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    process.env.WORKOS_ACTIONS_SECRET = 'actions-secret';
+    process.env.ENCRYPTION_KEY = 'b'.repeat(32);
     process.env.BACKEND_URL = 'http://localhost:3000';
 
     const service = new ConfigService();
@@ -42,6 +44,8 @@ describe('ConfigService', () => {
   });
 
   it('should use default values', () => {
+    // Jest sets NODE_ENV=test; defaults only apply when it is unset.
+    delete process.env.NODE_ENV;
     process.env.DATABASE_URL = 'postgresql://localhost/test';
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
