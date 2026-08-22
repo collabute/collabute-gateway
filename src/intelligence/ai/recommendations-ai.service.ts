@@ -103,6 +103,7 @@ export class RecommendationsAiService {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
+        allowSystemInMessages: true,
         // Shallow `unknown` instantiation avoids the deep generic recursion
         // limit; the result is validated with Zod (`safeParse`) below.
         output: Output.array<unknown>({

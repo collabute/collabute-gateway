@@ -8,6 +8,7 @@ import { VercelController } from '@/integrations/vercel/vercel.controller';
 import type { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { ConfigService } from '@/core/config/config.service';
+import type { EntitlementService } from '@/commerce/billing/entitlement.service';
 
 describe('OAuth controllers web return', () => {
   const user = {
@@ -16,19 +17,23 @@ describe('OAuth controllers web return', () => {
     membership: { organizationId: 'org-1', role: 'owner' },
   } as RequestUser;
 
-  it('passes returnTo=web to Linear state creation', () => {
+  it('passes returnTo=web to Linear state creation', async () => {
     const oauth = {
       isConfigured: jest.fn(() => true),
       getUserInstallUrl: jest.fn(() => 'https://linear.example'),
     } as unknown as LinearOAuthService;
+    const entitlementService = {
+      getEntitlement: jest.fn(async () => ({ gates: { canUsePremiumIntegrations: true } })),
+    } as unknown as EntitlementService;
     const controller = new LinearController(
       oauth,
       {} as LinearAgentService,
       {} as PermissionsService,
       {} as ConfigService,
+      entitlementService,
     );
 
-    controller.getUserOAuthUrl(user, 'web');
+    await controller.getUserOAuthUrl(user, 'web');
 
     expect(oauth.getUserInstallUrl).toHaveBeenCalledWith('org-1', 'user-1', {
       returnTo: 'web',
