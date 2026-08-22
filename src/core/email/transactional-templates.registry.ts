@@ -9,16 +9,17 @@ export type TransactionalEmailKind =
   | 'PAYMENT_FAILED'
   | 'TRIAL_ENDING'
   | 'SCHEDULE_RUN'
-  | 'SCHEDULE_RUN_FAILED';
+  | 'SCHEDULE_RUN_FAILED'
+  | 'LIFECYCLE_NUDGE';
 
 export type TransactionalTemplate = (
   data: EmailSendEventData,
   preferenceUrl: string | undefined,
 ) => { subject: string; react: ReactElement };
 
-// All 5 kinds render the same heading + description layout with no action
-// button (per design -- none of these events has a natural deep link), so
-// they share one closure over SimpleNotificationEmail.
+// Account/billing kinds render heading + description with no action button
+// (none of those events has a natural deep link). Lifecycle nudges use a
+// dedicated template so they can include a CTA.
 const simpleTransactionalTemplate: TransactionalTemplate = (data, preferenceUrl) => ({
   subject: data.title,
   react: SimpleNotificationEmail({
@@ -52,4 +53,15 @@ export const TRANSACTIONAL_TEMPLATES: Partial<Record<TransactionalEmailKind, Tra
   TRIAL_ENDING: simpleTransactionalTemplate,
   SCHEDULE_RUN: scheduleRunTemplate,
   SCHEDULE_RUN_FAILED: scheduleRunTemplate,
+  LIFECYCLE_NUDGE: (data, preferenceUrl) => ({
+    subject: data.title,
+    react: SimpleNotificationEmail({
+      heading: data.title,
+      description: data.description,
+      actionUrl: data.actionUrl,
+      actionLabel:
+        typeof data.metadata?.actionLabel === 'string' ? data.metadata.actionLabel : 'Open Collabute',
+      preferenceUrl,
+    }),
+  }),
 };

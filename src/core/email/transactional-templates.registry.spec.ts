@@ -4,6 +4,7 @@ import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 describe('TRANSACTIONAL_TEMPLATES', () => {
   it('is fully populated (role/billing kinds + schedule run kinds)', () => {
     expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
+      'LIFECYCLE_NUDGE',
       'MEMBER_REMOVED',
       'PAYMENT_FAILED',
       'ROLE_CHANGED',
@@ -177,5 +178,30 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(subject).toContain('trial is ending soon');
     const html = await render(react);
     expect(html).toContain('Add a payment method to keep your subscription active.');
+  });
+
+  it('has a LIFECYCLE_NUDGE template that renders a CTA', async () => {
+    const template = TRANSACTIONAL_TEMPLATES.LIFECYCLE_NUDGE;
+    expect(template).toBeDefined();
+
+    const { subject, react } = template!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'lifecycle-nudge:user_1:day_2',
+        userId: 'user_1',
+        transactionalKind: 'LIFECYCLE_NUDGE',
+        title: 'Record your first meeting',
+        description: "You're in — the next step is one recorded meeting.",
+        actionUrl: 'https://collabute.ai',
+        metadata: { actionLabel: 'Record a meeting', variant: 'never_recorded' },
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Record your first meeting');
+    const html = await render(react);
+    expect(html).toContain('https://collabute.ai');
+    expect(html).toContain('Record a meeting');
+    expect(html).toContain('one recorded meeting');
   });
 });

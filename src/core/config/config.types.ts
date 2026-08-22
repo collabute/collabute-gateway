@@ -90,6 +90,9 @@ export const ConfigSchema = z
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
+    // Shared secret PostHog Workflows send on lifecycle nudge webhooks.
+    // Endpoint fails closed when unset — does not block process boot.
+    POSTHOG_LIFECYCLE_WEBHOOK_SECRET: z.string().min(16).optional(),
     POSTHOG_MCP_URL: z.string().url().default('https://mcp.posthog.com/mcp'),
     POSTHOG_OAUTH_ISSUER: z.string().url().default('https://oauth.posthog.com'),
     POSTHOG_OAUTH_REDIRECT_URI: z.string().url().optional(),
