@@ -2,6 +2,7 @@ import type { ConfigService } from '@/core/config/config.service';
 import {
   AI_GATEWAY_CHAT_MODEL,
   AI_GATEWAY_EMBEDDING_MODEL,
+  mergeBedrockGatewayProviderOptions,
 } from './ai-gateway-provider';
 import { VercelAiService } from './vercel-ai.service';
 
@@ -18,6 +19,15 @@ jest.mock('ai', () => ({
 describe('AI Gateway provider', () => {
   it('uses Luna as the pinned chat model', () => {
     expect(AI_GATEWAY_CHAT_MODEL).toBe('openai/gpt-5.6-luna');
+  });
+
+  it('prefers Bedrock and fails over to OpenAI', () => {
+    expect(mergeBedrockGatewayProviderOptions()).toEqual({
+      gateway: {
+        order: ['bedrock', 'openai'],
+        only: ['bedrock', 'openai'],
+      },
+    });
   });
 
   it('keeps embeddings on their modality-specific model', () => {
