@@ -5,4 +5,4 @@ export * from './recommendations-ai.service';
 export * from './posthog-analytics.service';
 export * from './voice-token.service';
 export * from './model-constants';
-export * from './ai-gateway-provider';
+export * from './openrouter-provider';

@@ -11,7 +11,6 @@ import type {
   SupportingQuote,
 } from '@/database/schema/build-recommendations';
 import { RECOMMENDATION_MODEL } from './model-constants';
-import { mergeBedrockGatewayProviderOptions } from './ai-gateway-provider';
 
 // Zod schema for structured AI output
 const RecommendationSchema = z.object({
@@ -110,7 +109,6 @@ export class RecommendationsAiService {
           element: RecommendationSchema as unknown as FlexibleSchema<unknown>,
         }),
         temperature: 0.4,
-        providerOptions: mergeBedrockGatewayProviderOptions(),
       });
 
       if (!output) {

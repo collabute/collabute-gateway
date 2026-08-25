@@ -6,7 +6,6 @@ import { VercelAiService } from './vercel-ai.service';
 import { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
 import type { ExtractedInsights } from '@/database/schema/feedback';
 import { FEEDBACK_EXTRACTION_MODEL } from './model-constants';
-import { mergeBedrockGatewayProviderOptions } from './ai-gateway-provider';
 
 // Zod schema for structured AI output
 const ExtractedInsightsSchema = z.object({
@@ -98,7 +97,6 @@ export class FeedbackAiService {
           schema: ExtractedInsightsSchema as unknown as FlexibleSchema<unknown>,
         }),
         temperature: 0.3,
-        providerOptions: mergeBedrockGatewayProviderOptions(),
       });
 
       if (!output) {
