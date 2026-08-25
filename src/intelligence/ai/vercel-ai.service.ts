@@ -1,13 +1,13 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
-import { createGateway, generateText, Output } from 'ai';
+import { generateText, Output } from 'ai';
 import type { FlexibleSchema } from 'ai';
 import { PostHog } from 'posthog-node';
 import type { ZodSchema } from 'zod';
 import {
-  AI_GATEWAY_CHAT_MODEL,
-  mergeBedrockGatewayProviderOptions,
-} from './ai-gateway-provider';
+  createOpenRouterProvider,
+  OPENROUTER_CHAT_MODEL,
+} from './openrouter-provider';
 
 type PosthogAiModule = typeof import('@posthog/ai');
 type WithPosthogTracing = PosthogAiModule['withTracing'];
@@ -38,21 +38,21 @@ export interface LlmAnalyticsContext {
 @Injectable()
 export class VercelAiService implements OnModuleDestroy {
   private readonly logger = new Logger(VercelAiService.name);
-  private readonly gateway: ReturnType<typeof createGateway> | null;
+  private readonly provider: ReturnType<typeof createOpenRouterProvider> | null;
   private readonly posthogClient: PostHog | null;
   private posthogTracing: Promise<WithPosthogTracing | null> | null = null;
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = this.configService.get('AI_GATEWAY_API_KEY');
+    const apiKey = this.configService.get('OPENROUTER_API_KEY');
     const posthogApiKey = this.configService.get('POSTHOG_PROJECT_API_KEY') as string | undefined;
     const posthogHost =
       (this.configService.get('POSTHOG_HOST') as string | undefined) ?? 'https://us.i.posthog.com';
 
     if (!apiKey) {
-      this.logger.warn('AI_GATEWAY_API_KEY not configured - AI features disabled');
-      this.gateway = null;
+      this.logger.warn('OPENROUTER_API_KEY not configured - AI features disabled');
+      this.provider = null;
     } else {
-      this.gateway = createGateway({ apiKey: apiKey as string });
+      this.provider = createOpenRouterProvider(apiKey as string);
     }
 
     this.posthogClient = posthogApiKey ? new PostHog(posthogApiKey, { host: posthogHost }) : null;
@@ -91,24 +91,22 @@ export class VercelAiService implements OnModuleDestroy {
   async getLanguageModel(
     modelId: string,
     analytics?: LlmAnalyticsContext,
-  ): Promise<ReturnType<ReturnType<typeof createGateway>['languageModel']>> {
-    if (!this.gateway) {
-      throw new Error('AI Gateway not configured');
+  ): Promise<ReturnType<ReturnType<typeof createOpenRouterProvider>['chat']>> {
+    if (!this.provider) {
+      throw new Error('OpenRouter not configured');
     }
-    if (modelId !== AI_GATEWAY_CHAT_MODEL) {
-      this.logger.warn(
-        `Ignoring non-compliant model "${modelId}"; using ${AI_GATEWAY_CHAT_MODEL} via Bedrock`,
-      );
+    if (modelId !== OPENROUTER_CHAT_MODEL) {
+      this.logger.warn(`Ignoring non-compliant model "${modelId}"; using ${OPENROUTER_CHAT_MODEL}`);
     }
-    return this.withPosthogTracing(this.gateway.languageModel(AI_GATEWAY_CHAT_MODEL), analytics);
+    return this.withPosthogTracing(this.provider.chat(OPENROUTER_CHAT_MODEL), analytics);
   }
 
   isAvailable(): boolean {
-    return this.gateway !== null;
+    return this.provider !== null;
   }
 
-  getGateway(): ReturnType<typeof createGateway> | null {
-    return this.gateway;
+  getGateway(): ReturnType<typeof createOpenRouterProvider> | null {
+    return this.provider;
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -142,8 +140,8 @@ export class VercelAiService implements OnModuleDestroy {
   }
 
   async generateText(request: GenerateTextRequest): Promise<string> {
-    if (!this.gateway) {
-      throw new Error('AI Gateway not configured');
+    if (!this.provider) {
+      throw new Error('OpenRouter not configured');
     }
 
     const model = await this.getLanguageModel(request.model, request.analytics);
@@ -154,7 +152,6 @@ export class VercelAiService implements OnModuleDestroy {
       // Callers embed their system prompt as the first message rather than passing `instructions`.
       allowSystemInMessages: true,
       temperature: request.temperature,
-      providerOptions: mergeBedrockGatewayProviderOptions(),
     });
 
     return text;
@@ -163,8 +160,8 @@ export class VercelAiService implements OnModuleDestroy {
   async generateStructuredOutput<T>(
     request: GenerateTextRequest & { schema: ZodSchema<T> },
   ): Promise<T> {
-    if (!this.gateway) {
-      throw new Error('AI Gateway not configured');
+    if (!this.provider) {
+      throw new Error('OpenRouter not configured');
     }
 
     const model = await this.getLanguageModel(request.model, request.analytics);
@@ -179,7 +176,6 @@ export class VercelAiService implements OnModuleDestroy {
       allowSystemInMessages: true,
       output: objectOutput,
       temperature: request.temperature,
-      providerOptions: mergeBedrockGatewayProviderOptions(),
     });
 
     if (output === undefined) {
