@@ -79,8 +79,17 @@ describe('BrowserCompanionService', () => {
     Object.assign(global, { fetch: fetchMock });
   });
 
+  const pairedAccount = {
+    email: 'user@example.com',
+    name: 'User',
+    image: null,
+    emailVerified: true,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  };
+
   it('does not forward a browser capture after its credential was revoked before the final liveness check', async () => {
-    const select = selectResults([installation], [member]);
+    const select = selectResults([installation], [member], [pairedAccount]);
     const returning = jest.fn(async () => []);
     const update = jest.fn(() => ({
       set: jest.fn(() => ({
@@ -100,6 +109,7 @@ describe('BrowserCompanionService', () => {
       service.capture(`cbc_${'a'.repeat(43)}`, {
         meetingUrl: 'https://meet.google.com/abc-defg-hij',
         eventId: '58f381b4-f0f3-4e14-aa1b-d00a7e2bba89',
+        signedInEmail: 'user@example.com',
       }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
@@ -107,8 +117,62 @@ describe('BrowserCompanionService', () => {
     expect(returning).toHaveBeenCalledTimes(1);
   });
 
+  it('does not forward a capture when the signed-in Google account is not the paired Collabute account', async () => {
+    const select = selectResults([installation], [member], [pairedAccount]);
+    const service = new BrowserCompanionService(
+      { db: { select, update: jest.fn() } } as never,
+      { get: jest.fn() } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+
+    await expect(
+      service.capture(`cbc_${'a'.repeat(43)}`, {
+        meetingUrl: 'https://meet.google.com/abc-defg-hij',
+        eventId: '58f381b4-f0f3-4e14-aa1b-d00a7e2bba89',
+        signedInEmail: 'muperdev@gmail.com',
+      }),
+    ).rejects.toMatchObject({
+      response: {
+        code: 'BROWSER_CAPTURE_IDENTITY_MISMATCH',
+      },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('forwards a capture only when the signed-in Google account matches the paired account', async () => {
+    const select = selectResults([installation], [member], [pairedAccount]);
+    const update = jest.fn(() => ({
+      set: jest.fn(() => ({
+        where: jest.fn(() => ({ returning: jest.fn(async () => [installation]) })),
+      })),
+    }));
+    const service = new BrowserCompanionService(
+      { db: { select, update } } as never,
+      {
+        get: jest.fn((key: string) => {
+          if (key === 'INTERNAL_SERVICE_KEY') return 'service-key';
+          if (key === 'MEETING_SERVICE_URL') return 'https://meeting.internal';
+          return undefined;
+        }),
+      } as never,
+      { getEffectivePermissions: jest.fn(() => [Permission.MEETING_CAPTURE_USE]) } as never,
+    );
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ accepted: true }) });
+
+    await service.capture(`cbc_${'a'.repeat(43)}`, {
+      meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      eventId: '58f381b4-f0f3-4e14-aa1b-d00a7e2bba89',
+      signedInEmail: 'User@example.com',
+    });
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      meetingUrl: 'https://meet.google.com/abc-defg-hij',
+      signedInEmail: 'User@example.com',
+    });
+  });
+
   it('forwards bounded speaker observations with stable batch idempotency', async () => {
-    const select = selectResults([installation], [member]);
+    const select = selectResults([installation], [member], [pairedAccount]);
     const update = jest.fn(() => ({
       set: jest.fn(() => ({
         where: jest.fn(() => ({ returning: jest.fn(async () => [installation]) })),
