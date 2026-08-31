@@ -432,6 +432,11 @@ export class AuthController {
       authUrl.searchParams.set('screen_hint', 'sign-up');
     }
 
+    const prompt = this.coerceQueryString(request.query.prompt);
+    if (prompt === 'login') {
+      authUrl.searchParams.set('prompt', 'login');
+    }
+
     const mobilePkce = client === 'mobile' ? this.extractMobilePkce(request) : undefined;
     const desktopPkce =
       client === 'desktop' || client === 'desktop-dev'
