@@ -13,17 +13,25 @@ describe('browser companion request boundary', () => {
     expect(parseBrowserCompanionCredential('Basic anything')).toBeNull();
   });
 
-  it('requires a UUID event and excludes unneeded browser payload fields', () => {
+  it('requires a UUID event, the signed-in Google account, and excludes unneeded browser payload fields', () => {
     expect(
       browserCompanionCaptureSchema.safeParse({
         meetingUrl: 'https://meet.google.com/abc-defg-hij',
         eventId: '5533f4a5-1a8f-4f4a-a4f1-b643ec701269',
+        signedInEmail: 'muperdev@gmail.com',
       }).success,
     ).toBe(true);
     expect(
       browserCompanionCaptureSchema.safeParse({
         meetingUrl: 'https://meet.google.com/abc-defg-hij',
         eventId: '5533f4a5-1a8f-4f4a-a4f1-b643ec701269',
+      }).success,
+    ).toBe(false);
+    expect(
+      browserCompanionCaptureSchema.safeParse({
+        meetingUrl: 'https://meet.google.com/abc-defg-hij',
+        eventId: '5533f4a5-1a8f-4f4a-a4f1-b643ec701269',
+        signedInEmail: 'muperdev@gmail.com',
         participants: ['not accepted'],
       }).success,
     ).toBe(false);

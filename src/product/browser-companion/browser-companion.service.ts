@@ -17,7 +17,9 @@ import {
   meetingCaptureConsentReceipts,
   meetingCaptureDisclosures,
   members,
+  users,
 } from '@/database/schema';
+import { captureIdentityMatches } from './browser-companion-identity';
 import { Permission, type RoleValue } from '@/identity/permissions/permissions.constants';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { RequestUser } from '@/identity/session/types';
@@ -307,13 +309,20 @@ export class BrowserCompanionService {
     const installation = await this.requireInstallation(credential);
     const user = await this.resolveCurrentActor(installation);
     this.requireCapturePermission(user);
+    if (!captureIdentityMatches(input.signedInEmail, user.email)) {
+      throw new ForbiddenException({
+        code: 'BROWSER_CAPTURE_IDENTITY_MISMATCH',
+        message:
+          'This browser is connected to a different Collabute account than the Google account in this meeting.',
+      });
+    }
     const liveInstallation = await this.touchLiveInstallation(installation, credential);
     return this.forwardToMeeting({
       installation: liveInstallation,
       method: 'POST',
       path: '/meeting-capture/browser',
       user,
-      body: { meetingUrl: input.meetingUrl },
+      body: { meetingUrl: input.meetingUrl, signedInEmail: input.signedInEmail },
       // A page refresh or content-script retry must stay within the same
       // durable command. The meeting URL itself never enters this key.
       idempotencyKey: `browser:${installation.id}:${input.eventId}`,
@@ -422,15 +431,30 @@ export class BrowserCompanionService {
       .limit(1);
     if (!membership)
       throw new UnauthorizedException('Browser companion membership is no longer active.');
+    const [account] = await this.drizzle.db
+      .select({
+        email: users.email,
+        name: users.name,
+        image: users.image,
+        emailVerified: users.emailVerified,
+        createdAt: users.createdAt,
+        updatedAt: users.updatedAt,
+      })
+      .from(users)
+      .where(eq(users.id, installation.userId))
+      .limit(1);
+    if (!account?.email) {
+      throw new UnauthorizedException('Browser companion account is no longer available.');
+    }
     const role = membership.role as RoleValue;
     return {
       id: installation.userId,
-      email: '',
-      name: null,
-      image: null,
-      emailVerified: null,
-      createdAt: new Date(0),
-      updatedAt: new Date(0),
+      email: account.email,
+      name: account.name,
+      image: account.image,
+      emailVerified: account.emailVerified,
+      createdAt: account.createdAt,
+      updatedAt: account.updatedAt,
       activeOrganizationId: installation.organizationId,
       membership: {
         id: membership.id,
@@ -467,7 +491,10 @@ export class BrowserCompanionService {
       | '/meeting-capture/browser'
       | '/meeting-capture/browser/speaker-observations';
     user: RequestUser;
-    body: Record<string, never> | { meetingUrl: string } | BrowserCompanionSpeakerObservationsInput;
+    body:
+      | Record<string, never>
+      | { meetingUrl: string; signedInEmail: string }
+      | BrowserCompanionSpeakerObservationsInput;
     idempotencyKey: string;
   }): Promise<unknown> {
     const serviceKey = this.config.get('INTERNAL_SERVICE_KEY');
