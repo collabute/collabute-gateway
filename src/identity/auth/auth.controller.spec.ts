@@ -435,6 +435,46 @@ describe('AuthController (desktop org assignment)', () => {
     expect(response.status).not.toHaveBeenCalled();
   });
 
+  it('forwards prompt=login to WorkOS so add-account can force a fresh identity', async () => {
+    const request = {
+      query: {
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+        state: TEST_CLIENT_STATE,
+        prompt: 'login',
+      },
+    } as unknown as Request;
+    const redirectMock = jest.fn();
+    const response = { redirect: redirectMock } as unknown as Response;
+
+    await controller.desktopLogin(request, response);
+
+    expect(redirectMock).toHaveBeenCalledTimes(1);
+    const redirected = new URL(redirectMock.mock.calls[0][0] as string);
+    expect(redirected.origin + redirected.pathname).toBe(
+      'https://api.workos.com/user_management/authorize',
+    );
+    expect(redirected.searchParams.get('prompt')).toBe('login');
+  });
+
+  it('ignores unsupported WorkOS prompt values on desktop login', async () => {
+    const request = {
+      query: {
+        code_challenge: TEST_CODE_CHALLENGE,
+        code_challenge_method: 'S256',
+        state: TEST_CLIENT_STATE,
+        prompt: 'consent',
+      },
+    } as unknown as Request;
+    const redirectMock = jest.fn();
+    const response = { redirect: redirectMock } as unknown as Response;
+
+    await controller.desktopLogin(request, response);
+
+    const redirected = new URL(redirectMock.mock.calls[0][0] as string);
+    expect(redirected.searchParams.get('prompt')).toBeNull();
+  });
+
   it('still rejects partial desktop PKCE input instead of treating it as a web login', async () => {
     const request = {
       query: { state: TEST_CLIENT_STATE },
