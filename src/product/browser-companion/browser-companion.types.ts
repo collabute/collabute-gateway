@@ -15,6 +15,7 @@ export const browserCompanionCaptureSchema = z
   .object({
     meetingUrl: z.string().trim().min(1).max(2048),
     eventId: z.string().uuid(),
+    signedInEmail: z.string().trim().min(3).max(320).email(),
   })
   .strict();
 
