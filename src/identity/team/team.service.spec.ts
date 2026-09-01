@@ -58,6 +58,7 @@ describe('TeamService — role change & removal notifications', () => {
     userManagement: {
       updateOrganizationMembership: jest.fn().mockResolvedValue(undefined),
       deleteOrganizationMembership: jest.fn().mockResolvedValue(undefined),
+      revokeInvitation: jest.fn().mockResolvedValue(undefined),
     },
   };
 
@@ -67,6 +68,7 @@ describe('TeamService — role change & removal notifications', () => {
     emailServiceMock.sendTransactional.mockResolvedValue(undefined);
     workosMock.userManagement.updateOrganizationMembership.mockResolvedValue(undefined);
     workosMock.userManagement.deleteOrganizationMembership.mockResolvedValue(undefined);
+    workosMock.userManagement.revokeInvitation.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -230,6 +232,82 @@ describe('TeamService — role change & removal notifications', () => {
       ).resolves.toBeUndefined();
 
       expect(deleteMock).toHaveBeenCalled();
+    });
+  });
+
+  describe('listInvitations', () => {
+    it('hides pending invites whose email is already a member', async () => {
+      selectMock
+        .mockReturnValueOnce(
+          selectWithoutLimit([
+            {
+              id: 'inv_member',
+              email: 'zara@example.com',
+              role: 'member',
+              status: 'pending',
+              expiresAt: new Date(),
+              createdAt: new Date(),
+              inviterName: 'Astha',
+            },
+            {
+              id: 'inv_open',
+              email: 'james@example.com',
+              role: 'member',
+              status: 'pending',
+              expiresAt: new Date(),
+              createdAt: new Date(),
+              inviterName: 'Astha',
+            },
+          ]),
+        )
+        .mockReturnValueOnce(selectWithoutLimit([{ email: 'zara@example.com' }]));
+
+      const result = await service.listInvitations('org_1');
+
+      expect(result).toHaveLength(1);
+      expect(result[0]?.email).toBe('james@example.com');
+    });
+  });
+
+  describe('revokeInvitation', () => {
+    const pendingInvite = {
+      id: 'invitation_1',
+      organizationId: 'org_1',
+      email: 'mostafa@example.com',
+      status: 'pending',
+    };
+
+    it('marks the local invitation revoked when WorkOS revoke succeeds', async () => {
+      selectMock.mockReturnValueOnce(selectWithLimit([pendingInvite]));
+
+      await service.revokeInvitation('actor-user', 'invitation_1', 'org_1');
+
+      expect(workosMock.userManagement.revokeInvitation).toHaveBeenCalledWith('invitation_1');
+      expect(updateSetMock).toHaveBeenCalledWith({ status: 'revoked' });
+      expect(billingServiceMock.getStatus).toHaveBeenCalledWith('org_1');
+    });
+
+    it('marks the local invitation revoked when WorkOS says the invite is not pending', async () => {
+      selectMock.mockReturnValueOnce(selectWithLimit([pendingInvite]));
+      workosMock.userManagement.revokeInvitation.mockRejectedValueOnce(
+        new Error('Invite is not pending.'),
+      );
+
+      await service.revokeInvitation('actor-user', 'invitation_1', 'org_1');
+
+      expect(updateSetMock).toHaveBeenCalledWith({ status: 'revoked' });
+      expect(insertMock).toHaveBeenCalled();
+    });
+
+    it('does not update local status when WorkOS revoke fails for another reason', async () => {
+      selectMock.mockReturnValueOnce(selectWithLimit([pendingInvite]));
+      workosMock.userManagement.revokeInvitation.mockRejectedValueOnce(new Error('rate limited'));
+
+      await expect(
+        service.revokeInvitation('actor-user', 'invitation_1', 'org_1'),
+      ).rejects.toThrow('rate limited');
+
+      expect(updateMock).not.toHaveBeenCalled();
     });
   });
 });

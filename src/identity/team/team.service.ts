@@ -238,15 +238,24 @@ export class TeamService {
         ),
       );
 
-    return invitations.map((inv) => ({
-      id: inv.id,
-      email: inv.email,
-      role: inv.role,
-      status: inv.status,
-      expiresAt: inv.expiresAt,
-      createdAt: inv.createdAt,
-      inviterName: inv.inviterName,
-    }));
+    const memberEmails = await this.drizzle.db
+      .select({ email: user.email })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(eq(member.organizationId, organizationId));
+    const memberEmailSet = new Set(memberEmails.map((row) => row.email.toLowerCase()));
+
+    return invitations
+      .filter((inv) => !memberEmailSet.has(inv.email.toLowerCase()))
+      .map((inv) => ({
+        id: inv.id,
+        email: inv.email,
+        role: inv.role,
+        status: inv.status,
+        expiresAt: inv.expiresAt,
+        createdAt: inv.createdAt,
+        inviterName: inv.inviterName,
+      }));
   }
 
   async revokeInvitation(
@@ -271,7 +280,16 @@ export class TeamService {
     }
 
     if (inv.status === 'pending') {
-      await this.workos.userManagement.revokeInvitation(invitationId);
+      try {
+        await this.workos.userManagement.revokeInvitation(invitationId);
+      } catch (error) {
+        if (!isWorkOsInviteAlreadyClosed(error)) {
+          throw error;
+        }
+        this.logger.warn(
+          `WorkOS invite ${invitationId} is already closed; marking local row revoked`,
+        );
+      }
     }
 
     // Update local status
@@ -820,4 +838,19 @@ export class TeamService {
       metadata: metadata ?? {},
     });
   }
+}
+
+function isWorkOsInviteAlreadyClosed(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  const message = error.message.toLowerCase();
+  return (
+    message.includes('invite is not pending') ||
+    message.includes('invitation is not pending') ||
+    message.includes('already been accepted') ||
+    message.includes('already been revoked') ||
+    message.includes('already expired')
+  );
 }
