@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import { user, organization, member, account, createId } from '@/database/schema';
+import { user, organization, member, account, invitation, createId } from '@/database/schema';
 import { isUniqueViolation } from '@/database/pg-error.util';
 import { eq, and } from 'drizzle-orm';
 import { ResendAudienceService } from '@/integrations/resend/resend-audience.service';
@@ -97,6 +97,7 @@ export class JITProvisioningService {
     if (organizationId) {
       await this.ensureOrganizationExists(organizationId);
       membershipRecord = await this.ensureMembershipExists(resolvedUserId, organizationId, userId);
+      await this.markPendingInvitationsAccepted(organizationId, email);
     }
 
     return {
@@ -275,7 +276,9 @@ export class JITProvisioningService {
       .where(and(eq(member.userId, resolvedUserId), eq(member.organizationId, organizationId)))
       .limit(1);
 
-    if (existingMembership) return existingMembership;
+    if (existingMembership) {
+      return existingMembership;
+    }
 
     const role = await this.fetchMembershipRoleFromWorkOS(workosUserId, organizationId);
 
@@ -290,6 +293,22 @@ export class JITProvisioningService {
       .returning();
 
     return newMembership;
+  }
+
+  private async markPendingInvitationsAccepted(
+    organizationId: string,
+    email: string,
+  ): Promise<void> {
+    await this.drizzle.db
+      .update(invitation)
+      .set({ status: 'accepted' })
+      .where(
+        and(
+          eq(invitation.organizationId, organizationId),
+          eq(invitation.email, email),
+          eq(invitation.status, 'pending'),
+        ),
+      );
   }
 
   /**
