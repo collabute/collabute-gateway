@@ -170,6 +170,16 @@ export class SchedulesController {
     return this.schedulesService.triggerRunNow(scheduleId, user.id);
   }
 
+  @Delete(':id/runs/:runId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async cancelRun(
+    @CurrentUser() user: RequestUser,
+    @Param('id') scheduleId: string,
+    @Param('runId') runId: string,
+  ) {
+    await this.schedulesService.cancelRun(scheduleId, runId, user.id);
+  }
+
   @Get(':id')
   async get(@CurrentUser() user: RequestUser, @Param('id') scheduleId: string) {
     return this.schedulesService.getSchedule(scheduleId, user.id);

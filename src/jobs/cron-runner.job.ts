@@ -118,6 +118,9 @@ async function main() {
 
     if (tasks.includes('dispatch-due-schedules')) {
       const service = app.get(SchedulesService);
+      // Reap before dispatching so this tick's fresh runs are never candidates.
+      const reaped = await service.reapStaleRuns();
+      logger.log(`Stale schedule run reap complete: ${JSON.stringify(reaped)}`);
       const result = await service.dispatchDueSchedules({
         batchSize: parsePositiveInt(process.env.SCHEDULE_DISPATCH_BATCH_SIZE, 50),
       });

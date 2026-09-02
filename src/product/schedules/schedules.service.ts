@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, lte } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   scheduleRuns,
@@ -27,6 +27,18 @@ import type {
 
 const SCHEDULE_TRIGGER_EVENT = 'schedule.trigger';
 const SCHEDULE_ICON_GENERATE_EVENT = 'schedule.icon.generate';
+
+/**
+ * A run the worker never claimed is dead, not late: the Inngest event was either
+ * dropped or consumed by a workflow that failed to call back. Reap it so the user
+ * sees a failure instead of a permanent spinner.
+ */
+const PENDING_RUN_TIMEOUT_MS = 15 * 60 * 1000;
+const RUNNING_RUN_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+const PENDING_RUN_TIMEOUT_ERROR =
+  'Run was never picked up by the worker. Check that the meeting service is reachable and its Inngest app is synced.';
+const RUNNING_RUN_TIMEOUT_ERROR = 'Run timed out before reporting a result.';
+const ACTIVE_RUN_STATUSES = ['pending', 'running'] as const;
 
 @Injectable()
 export class SchedulesService {
@@ -243,20 +255,98 @@ export class SchedulesService {
   }
 
   async markRunRunning(runId: string): Promise<ScheduleRunResponse> {
+    // Inngest retries the mark-running step; keep the original startedAt.
     const [row] = await this.drizzle.db
       .update(scheduleRuns)
-      .set({
-        status: 'running',
-        startedAt: new Date(),
-      })
-      .where(eq(scheduleRuns.id, runId))
+      .set({ status: 'running', startedAt: new Date() })
+      .where(and(eq(scheduleRuns.id, runId), eq(scheduleRuns.status, 'pending')))
       .returning();
 
-    if (!row) {
+    if (row) return this.formatRun(row);
+
+    const [existing] = await this.drizzle.db
+      .select()
+      .from(scheduleRuns)
+      .where(eq(scheduleRuns.id, runId))
+      .limit(1);
+
+    if (!existing) {
       throw new NotFoundException('Schedule run not found');
     }
 
-    return this.formatRun(row);
+    return this.formatRun(existing);
+  }
+
+  /**
+   * User-initiated dismissal of a run that is stuck in `pending`/`running`.
+   * Finished runs are history and cannot be removed.
+   */
+  async cancelRun(scheduleId: string, runId: string, userId: string): Promise<void> {
+    await this.requireSchedule(scheduleId, userId);
+
+    const [deleted] = await this.drizzle.db
+      .delete(scheduleRuns)
+      .where(
+        and(
+          eq(scheduleRuns.id, runId),
+          eq(scheduleRuns.scheduleId, scheduleId),
+          inArray(scheduleRuns.status, [...ACTIVE_RUN_STATUSES]),
+        ),
+      )
+      .returning({ id: scheduleRuns.id });
+
+    if (deleted) {
+      this.logger.log(`Run ${runId} cancelled by user ${userId}`);
+      return;
+    }
+
+    const [existing] = await this.drizzle.db
+      .select({ status: scheduleRuns.status })
+      .from(scheduleRuns)
+      .where(and(eq(scheduleRuns.id, runId), eq(scheduleRuns.scheduleId, scheduleId)))
+      .limit(1);
+
+    if (!existing) {
+      throw new NotFoundException('Schedule run not found');
+    }
+    throw new BadRequestException(`Cannot cancel a run that already ${existing.status}.`);
+  }
+
+  /**
+   * Fail runs that never left `pending` or never finished `running`.
+   * Runs from the same cron tick as this reaper are still fresh, so the pending
+   * window is comfortably longer than the cron interval.
+   */
+  async reapStaleRuns(now = new Date()): Promise<{ pending: number; running: number }> {
+    const pendingCutoff = new Date(now.getTime() - PENDING_RUN_TIMEOUT_MS);
+    const runningCutoff = new Date(now.getTime() - RUNNING_RUN_TIMEOUT_MS);
+
+    const reapedPending = await this.drizzle.db
+      .update(scheduleRuns)
+      .set({ status: 'failed', error: PENDING_RUN_TIMEOUT_ERROR, completedAt: now })
+      .where(
+        and(
+          eq(scheduleRuns.status, 'pending'),
+          isNull(scheduleRuns.startedAt),
+          lt(scheduleRuns.createdAt, pendingCutoff),
+          lte(scheduleRuns.scheduledFor, pendingCutoff),
+        ),
+      )
+      .returning({ id: scheduleRuns.id });
+
+    const reapedRunning = await this.drizzle.db
+      .update(scheduleRuns)
+      .set({ status: 'failed', error: RUNNING_RUN_TIMEOUT_ERROR, completedAt: now })
+      .where(
+        and(eq(scheduleRuns.status, 'running'), lt(scheduleRuns.startedAt, runningCutoff)),
+      )
+      .returning({ id: scheduleRuns.id });
+
+    const result = { pending: reapedPending.length, running: reapedRunning.length };
+    if (result.pending > 0 || result.running > 0) {
+      this.logger.warn(`reapStaleRuns: ${JSON.stringify(result)}`);
+    }
+    return result;
   }
 
   async completeRun(
