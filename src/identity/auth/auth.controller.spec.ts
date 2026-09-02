@@ -1135,6 +1135,67 @@ describe('AuthController (desktop org assignment)', () => {
     });
   });
 
+  it('still returns the rotated tokens when enrichment fails after the WorkOS exchange', async () => {
+    // Once WorkOS has answered, the refresh token the client sent is spent.
+    // A 5xx here would strand the client with a token that becomes
+    // terminally invalid after the 30s replay grace window.
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        access_token: 'new-access-token',
+        refresh_token: 'new-refresh-token',
+        user: { id: 'user-1', email: 'user@example.com', first_name: 'User', last_name: 'One' },
+      }),
+    }) as unknown as typeof fetch;
+    (
+      controller as unknown as {
+        workos: { userManagement: { listOrganizationMemberships: jest.Mock } };
+      }
+    ).workos.userManagement.listOrganizationMemberships.mockResolvedValue({
+      autoPagination: jest.fn().mockResolvedValue([]),
+    });
+    jest
+      .spyOn(
+        controller as unknown as { buildSessionUserInfo: (...args: unknown[]) => Promise<unknown> },
+        'buildSessionUserInfo',
+      )
+      .mockRejectedValue(new Error('database connection lost'));
+    const statusMock = jest.fn().mockReturnThis();
+    const response = { json: jest.fn(), status: statusMock } as unknown as Response;
+
+    await controller.refreshToken({ refreshToken: 'refresh-token' }, response);
+
+    expect(statusMock).not.toHaveBeenCalledWith(500);
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        token: 'new-access-token',
+        refreshToken: 'new-refresh-token',
+      }),
+    );
+    expect((response.json as jest.Mock).mock.calls[0][0]).not.toHaveProperty('user');
+  });
+
+  it('logs the WorkOS error body so terminal and retryable refresh failures are distinguishable', async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => '{"code":"invalid_grant","message":"already used"}',
+    }) as unknown as typeof fetch;
+    const warn = jest
+      .spyOn((controller as unknown as { logger: { warn: jest.Mock } }).logger, 'warn')
+      .mockImplementation(() => undefined);
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
+
+    await controller.refreshToken({ refreshToken: 'refresh-token' }, response);
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('status 400 (terminal): {"code":"invalid_grant"'),
+    );
+  });
+
   it('extends trusted capture across a refresh race only for the exact verified SID', async () => {
     const oldSession = {
       sid: 'session-stable',
