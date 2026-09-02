@@ -27,3 +27,4 @@ overrides:
   ip-address: 10.4.0
   qs: ^6.15.2
   cookie: ^0.7.0
+  browserslist: 4.28.8

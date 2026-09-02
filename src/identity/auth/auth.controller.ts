@@ -35,7 +35,7 @@ import {
   SESSION_VALIDATOR,
   type ISessionValidator,
 } from '@/identity/session/interfaces/session-validator.interface';
-import type { RequestUser } from '@/identity/session/types';
+import type { RequestUser, VerifiedSessionMetadata } from '@/identity/session/types';
 import { CaptureSessionProvenanceService } from '@/identity/session/services/capture-session-provenance.service';
 import { SessionResolverService } from '@/identity/session/services/session-resolver.service';
 import { pickPreferredMembership } from '@/identity/session/services/session-enricher.service';
@@ -105,6 +105,17 @@ interface SessionUserInfoPayload {
   briefingProfile: ReturnType<typeof resolveBriefingProfile>;
   timezone: string | null;
   plan?: string | null;
+}
+
+interface RefreshTokenGrantResponse {
+  access_token: string;
+  refresh_token?: string;
+  user: {
+    id: string;
+    email: string;
+    first_name: string | null;
+    last_name: string | null;
+  };
 }
 
 const CLIENT_FLOWS: Record<ClientKind, ClientFlowConfig> = {
@@ -1372,7 +1383,12 @@ export class AuthController {
           tokenResponse.status,
           errorBody,
         );
-        this.logger.warn(`Token refresh failed with status ${tokenResponse.status}`);
+        // The body only carries WorkOS error codes (e.g. invalid_grant), never
+        // tokens. Without it, terminal and transient failures are
+        // indistinguishable in production logs.
+        this.logger.warn(
+          `Token refresh failed with status ${tokenResponse.status} (${invalidRefreshToken ? 'terminal' : 'retryable'}): ${errorBody.slice(0, 500)}`,
+        );
 
         if (invalidRefreshToken) {
           return response.status(HttpStatus.UNAUTHORIZED).json({
@@ -1392,116 +1408,30 @@ export class AuthController {
         });
       }
 
-      const tokenData = (await tokenResponse.json()) as {
-        access_token: string;
-        refresh_token?: string;
-        user: {
-          id: string;
-          email: string;
-          first_name: string | null;
-          last_name: string | null;
-        };
-      };
+      const tokenData = (await tokenResponse.json()) as RefreshTokenGrantResponse;
 
       this.logger.log(`Token refreshed: ${tokenData.user.email}`);
 
-      const userName =
-        [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
-      const profileImage = await this.resolveWorkOSProfileImage(tokenData.user.id);
-      const userProfile = {
-        email: tokenData.user.email,
-        name: userName,
-        image: profileImage,
-      };
-      let organizationId: string | null = null;
-      let organizationName: string | null = null;
-
-      try {
-        const memberships = await this.workos.userManagement.listOrganizationMemberships({
-          userId: tokenData.user.id,
-          statuses: ['active'],
-        });
-        const allMemberships = await memberships.autoPagination();
-        if (allMemberships.length >= 1) {
-          organizationId = allMemberships[0].organizationId;
-          organizationName = allMemberships[0].organizationName;
-        }
-      } catch (membershipError) {
-        this.logger.warn(
-          'Could not fetch organization memberships during token refresh:',
-          membershipError,
-        );
-      }
-
-      const sessionUserInfo = await this.buildSessionUserInfo({
-        workosUserId: tokenData.user.id,
-        email: tokenData.user.email,
-        name: userName,
-        image: userProfile.image,
-        organizationId,
-        organizationName,
-        logContext: 'token refresh',
-      });
-
-      let captureTrusted = false;
-      let captureReauthRequired = !currentSession;
-      let captureReauthReason: string | null = currentSession ? null : 'CURRENT_SESSION_REQUIRED';
-      if (this.captureProvenance) {
-        try {
-          const nextSession = await this.sessionValidator.getVerifiedSessionMetadata(
-            tokenData.access_token,
+      // From here on the refresh token the client sent is already spent at
+      // WorkOS. Anything that fails below must still hand back the rotated
+      // tokens: a 5xx here leaves the client holding a token that is
+      // terminally invalid once the 30s replay grace elapses, forcing sign-in.
+      const [sessionUserInfo, capture] = await Promise.all([
+        this.enrichRefreshedSessionUser(tokenData).catch((error: unknown) => {
+          this.logger.error(
+            'Token refresh enrichment failed after rotation; returning tokens without user payload:',
+            error,
           );
-          if (!currentSession) {
-            captureReauthRequired = true;
-            captureReauthReason = 'CURRENT_SESSION_REQUIRED';
-          } else if (!nextSession) {
-            captureReauthRequired = true;
-            captureReauthReason = 'REFRESHED_SESSION_INVALID';
-          } else if (
-            currentSession.userId !== nextSession.userId ||
-            currentSession.organizationId !== nextSession.organizationId
-          ) {
-            captureReauthRequired = true;
-            captureReauthReason = 'SESSION_IDENTITY_CHANGED';
-          } else if (currentSession.sid !== nextSession.sid) {
-            captureReauthRequired = true;
-            captureReauthReason = 'SESSION_FAMILY_CHANGED';
-          } else {
-            const requiresContinuity = await this.captureProvenance.requiresTrustedContinuity(
-              currentSession.sid,
-            );
-            if (requiresContinuity) {
-              const extended = await this.captureProvenance.rotateVerifiedSid({
-                currentVerifiedSid: currentSession.sid,
-                nextVerifiedSid: currentSession.sid,
-                nextExpiresAt: nextSession.expiresAt,
-                // The old access token was verified at request entry and the
-                // refreshed token preserves its exact SID and identity. WorkOS
-                // and membership lookups can cross the provenance expiry while
-                // this request is in flight, so allow that narrow stable-SID
-                // race to renew instead of permanently losing capture trust.
-                allowExpiredStableSidRefresh: true,
-              });
-              if (!extended) throw new Error('Trusted capture provenance disappeared');
-              captureTrusted = true;
-              captureReauthRequired = false;
-              captureReauthReason = null;
-            }
-          }
-        } catch {
-          this.logger.warn('Capture session provenance was not extended during token refresh');
-          captureReauthRequired = true;
-          captureReauthReason = 'PROVENANCE_CAS_FAILED';
-        }
-      }
+          return undefined;
+        }),
+        this.resolveRefreshedCaptureState(currentSession, tokenData.access_token),
+      ]);
 
       return response.json({
         token: tokenData.access_token,
         refreshToken: tokenData.refresh_token,
-        user: sessionUserInfo,
-        captureTrusted,
-        captureReauthRequired,
-        captureReauthReason,
+        ...(sessionUserInfo ? { user: sessionUserInfo } : {}),
+        ...capture,
       });
     } catch (error) {
       this.logger.error('Token refresh error:', error);
@@ -1510,6 +1440,103 @@ export class AuthController {
         message: 'Failed to refresh token',
       });
     }
+  }
+
+  private async enrichRefreshedSessionUser(
+    tokenData: RefreshTokenGrantResponse,
+  ): Promise<SessionUserInfoPayload> {
+    const userName =
+      [tokenData.user.first_name, tokenData.user.last_name].filter(Boolean).join(' ') || null;
+    const profileImage = await this.resolveWorkOSProfileImage(tokenData.user.id);
+    let organizationId: string | null = null;
+    let organizationName: string | null = null;
+
+    try {
+      const memberships = await this.workos.userManagement.listOrganizationMemberships({
+        userId: tokenData.user.id,
+        statuses: ['active'],
+      });
+      const allMemberships = await memberships.autoPagination();
+      if (allMemberships.length >= 1) {
+        organizationId = allMemberships[0].organizationId;
+        organizationName = allMemberships[0].organizationName;
+      }
+    } catch (membershipError) {
+      this.logger.warn(
+        'Could not fetch organization memberships during token refresh:',
+        membershipError,
+      );
+    }
+
+    return this.buildSessionUserInfo({
+      workosUserId: tokenData.user.id,
+      email: tokenData.user.email,
+      name: userName,
+      image: profileImage,
+      organizationId,
+      organizationName,
+      logContext: 'token refresh',
+    });
+  }
+
+  private async resolveRefreshedCaptureState(
+    currentSession: VerifiedSessionMetadata | null,
+    nextAccessToken: string,
+  ): Promise<{
+    captureTrusted: boolean;
+    captureReauthRequired: boolean;
+    captureReauthReason: string | null;
+  }> {
+    let captureTrusted = false;
+    let captureReauthRequired = !currentSession;
+    let captureReauthReason: string | null = currentSession ? null : 'CURRENT_SESSION_REQUIRED';
+    if (this.captureProvenance) {
+      try {
+        const nextSession = await this.sessionValidator.getVerifiedSessionMetadata(nextAccessToken);
+        if (!currentSession) {
+          captureReauthRequired = true;
+          captureReauthReason = 'CURRENT_SESSION_REQUIRED';
+        } else if (!nextSession) {
+          captureReauthRequired = true;
+          captureReauthReason = 'REFRESHED_SESSION_INVALID';
+        } else if (
+          currentSession.userId !== nextSession.userId ||
+          currentSession.organizationId !== nextSession.organizationId
+        ) {
+          captureReauthRequired = true;
+          captureReauthReason = 'SESSION_IDENTITY_CHANGED';
+        } else if (currentSession.sid !== nextSession.sid) {
+          captureReauthRequired = true;
+          captureReauthReason = 'SESSION_FAMILY_CHANGED';
+        } else {
+          const requiresContinuity = await this.captureProvenance.requiresTrustedContinuity(
+            currentSession.sid,
+          );
+          if (requiresContinuity) {
+            const extended = await this.captureProvenance.rotateVerifiedSid({
+              currentVerifiedSid: currentSession.sid,
+              nextVerifiedSid: currentSession.sid,
+              nextExpiresAt: nextSession.expiresAt,
+              // The old access token was verified at request entry and the
+              // refreshed token preserves its exact SID and identity. WorkOS
+              // and membership lookups can cross the provenance expiry while
+              // this request is in flight, so allow that narrow stable-SID
+              // race to renew instead of permanently losing capture trust.
+              allowExpiredStableSidRefresh: true,
+            });
+            if (!extended) throw new Error('Trusted capture provenance disappeared');
+            captureTrusted = true;
+            captureReauthRequired = false;
+            captureReauthReason = null;
+          }
+        }
+      } catch {
+        this.logger.warn('Capture session provenance was not extended during token refresh');
+        captureReauthRequired = true;
+        captureReauthReason = 'PROVENANCE_CAS_FAILED';
+      }
+    }
+    return { captureTrusted, captureReauthRequired, captureReauthReason };
   }
 
   private isInvalidRefreshTokenResponse(status: number, errorBody: string): boolean {
