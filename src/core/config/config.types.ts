@@ -127,6 +127,7 @@ export const ConfigSchema = z
     // S3 Storage (for file uploads)
     S3_ENDPOINT: z.string().url().optional(),
     S3_REGION: z.string().optional(),
+    S3_URL_STYLE: z.enum(['path', 'virtual-host']).default('path'),
     S3_ACCESS_KEY: z.string().optional(),
     S3_SECRET_KEY: z.string().optional(),
     S3_DOCUMENTS_BUCKET: z.string().optional(),

@@ -46,7 +46,7 @@ export class FileStorageService {
           accessKeyId: this.configService.get('S3_ACCESS_KEY') || '',
           secretAccessKey: this.configService.get('S3_SECRET_KEY') || '',
         },
-        forcePathStyle: true,
+        forcePathStyle: this.configService.get('S3_URL_STYLE') !== 'virtual-host',
       });
       this.enabled = true;
       this.logger.log('S3 file storage configured');
