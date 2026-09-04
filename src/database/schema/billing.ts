@@ -19,6 +19,8 @@ export const organizationBilling = pgTable(
     currentTier: text('current_tier').notNull().default('free'),
     billingInterval: text('billing_interval'),
     currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+    stripePriceId: text('stripe_price_id'),
+    seatQuantity: integer('seat_quantity'),
     pendingTier: text('pending_tier'),
     pendingInterval: text('pending_interval'),
     pendingEffectiveAt: timestamp('pending_effective_at', { withTimezone: true }),

@@ -183,6 +183,7 @@ export const IntegrationType = {
   NOTION: 'notion',
   CURSOR: 'cursor',
   TEMBO: 'tembo',
+  GRANOLA: 'granola',
 } as const;
 
 export type IntegrationTypeKey = keyof typeof IntegrationType;
@@ -218,6 +219,7 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.NOTION]: 'user',
   [IntegrationType.CURSOR]: 'org',
   [IntegrationType.TEMBO]: 'org',
+  [IntegrationType.GRANOLA]: 'user',
 } as const;
 
 /**

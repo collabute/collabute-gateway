@@ -48,6 +48,7 @@ export * from './billing';
 export * from './vercel-integrations';
 export * from './github-installations';
 export * from './coding-agent-connections';
+export * from './granola';
 export * from './repo-bindings';
 export * from './implementation-runs';
 export * from './early-bird';

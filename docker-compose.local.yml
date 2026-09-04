@@ -37,6 +37,8 @@ services:
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       # Set in .env or .env.development (min 32 chars)
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
+      - INNGEST_DEV=1
+      - INNGEST_BASE_URL=http://inngest:8288
       # Override with host env vars if needed (takes precedence over env_file)
       - WORKOS_API_KEY=${WORKOS_API_KEY}
       - WORKOS_CLIENT_ID=${WORKOS_CLIENT_ID}
@@ -72,6 +74,8 @@ services:
         condition: service_started
       memgraph:
         condition: service_healthy
+      inngest:
+        condition: service_started
     command: ["pnpm", "run", "start:docker"]
 
   memgraph:
@@ -116,6 +120,8 @@ services:
         "http://meeting:3001/api/inngest",
         "-u",
         "http://task:3004/inngest",
+        "-u",
+        "http://gateway:8080/api/inngest-gateway",
       ]
 
   meeting:

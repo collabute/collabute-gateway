@@ -32,6 +32,13 @@ describe('jsonBodyLimitFor', () => {
     expect(jsonBodyLimitFor(undefined)).toBe('100kb');
   });
 
+  it('allows large Granola CSV exports only on the preview-csv route', () => {
+    expect(jsonBodyLimitFor('/api/granola/import/preview-csv')).toBe('50mb');
+    expect(jsonBodyLimitFor('/api/granola/import/preview-csv?retry=1')).toBe('50mb');
+    expect(jsonBodyLimitFor('/api/granola/import/preview')).toBe('100kb');
+    expect(jsonBodyLimitFor('/api/granola/connect')).toBe('100kb');
+  });
+
   it('allows bounded pasted-text display metadata only on home session sync', () => {
     expect(jsonBodyLimitFor('/api/chat/home/sessions/session-1/sync')).toBe('1mb');
     expect(jsonBodyLimitFor('/api/chat/home/sessions/session-1/sync?retry=1')).toBe('1mb');

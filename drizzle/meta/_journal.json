@@ -757,6 +757,20 @@
       "when": 1787174877077,
       "tag": "0105_skinny_nico_minoru",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1788436380784,
+      "tag": "0106_hesitant_puppet_master",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1788501454996,
+      "tag": "0107_swift_nighthawk",
+      "breakpoints": true
     }
   ]
 }

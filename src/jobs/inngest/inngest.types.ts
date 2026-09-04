@@ -87,3 +87,10 @@ export type ImplementationLaunchEventData = {
 };
 
 export const IMPLEMENTATION_STATUS_POLL_CRON = '* * * * *';
+
+export const GRANOLA_IMPORT_REQUESTED_EVENT = 'granola/import.requested';
+
+export type GranolaImportEventData = {
+  jobId: string;
+  organizationId: string;
+};

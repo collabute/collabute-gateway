@@ -5,9 +5,11 @@ import { Public } from '@/core/common/decorators/public.decorator';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
 import { ImplementationLaunchService } from '@/implementation/implementation-launch.service';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
+import { GranolaService } from '@/integrations/granola/granola.service';
 import { ScheduleIconService } from '@/product/schedules/schedule-icon.service';
 import { inngest } from './inngest.client';
 import { createEmailSendWorkflow } from './workflows/email-send.workflow';
+import { createGranolaImportWorkflow } from './workflows/granola-import.workflow';
 import { createImplementationLaunchWorkflow } from './workflows/implementation-launch.workflow';
 import { createImplementationStatusPollWorkflow } from './workflows/implementation-status-poll.workflow';
 import { createScheduleIconGenerateWorkflow } from './workflows/schedule-icon.workflow';
@@ -39,6 +41,7 @@ export class InngestController {
     scheduleIconService: ScheduleIconService,
     launchService: ImplementationLaunchService,
     statusService: ImplementationStatusService,
+    granolaService: GranolaService,
   ) {
     this.handler = serve({
       client: inngest,
@@ -47,6 +50,7 @@ export class InngestController {
         createScheduleIconGenerateWorkflow({ scheduleIconService }),
         createImplementationLaunchWorkflow({ launchService }),
         createImplementationStatusPollWorkflow({ statusService }),
+        createGranolaImportWorkflow({ granolaService }),
         // Gateway also defines feedback-processing / recommendation-generation /
         // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,
         // but those need their own service dependencies wired in — out of scope

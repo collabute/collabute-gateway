@@ -36,6 +36,7 @@ import { GithubModule } from './integrations/github/github.module';
 import { CodingAgentsModule } from './integrations/coding-agents/coding-agents.module';
 import { PosthogMcpModule } from './integrations/posthog-mcp';
 import { NotionModule } from './integrations/notion';
+import { GranolaModule } from './integrations/granola';
 import { AgentTokensModule } from './agent/agent-tokens/agent-tokens.module';
 import { McpModule } from './agent/mcp/mcp.module';
 import { AgentProposalsModule } from './agent/agent-proposals/agent-proposals.module';
@@ -96,6 +97,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     CodingAgentsModule, // Cursor / Tembo BYO API key connections
     PosthogMcpModule, // PostHog hosted MCP OAuth integration
     NotionModule, // Notion OAuth + REST tools for AI agents
+    GranolaModule, // Granola BYO API key / CSV import into company brain
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     ImplementationModule, // Cursor/Tembo task→PR dispatch via write proposals
