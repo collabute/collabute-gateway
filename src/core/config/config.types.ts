@@ -129,6 +129,7 @@ export const ConfigSchema = z
     S3_REGION: z.string().optional(),
     S3_ACCESS_KEY: z.string().optional(),
     S3_SECRET_KEY: z.string().optional(),
+    S3_DOCUMENTS_BUCKET: z.string().optional(),
     S3_FEEDBACK_BUCKET: z.string().optional(),
     S3_PUBLIC_URL: z.string().url().optional(),
 

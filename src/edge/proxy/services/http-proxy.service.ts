@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { DOCUMENT_CONTEXT_SERVICE } from '@/product/documents/documents.tokens';
+import type { DocumentsService } from '@/product/documents/documents.service';
+import { Injectable, Logger, Optional, HttpException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
 import {
@@ -88,6 +90,7 @@ export class HttpProxyService implements IBackendProxy {
     private readonly retrievalService: RetrievalService,
     @Inject(ROUTE_REGISTRY)
     private readonly routeRegistry: IRouteRegistry,
+    @Optional() @Inject(DOCUMENT_CONTEXT_SERVICE) private readonly documents?: DocumentsService,
   ) {}
 
   async proxyRequest(context: ProxyContext): Promise<void> {
@@ -411,7 +414,9 @@ export class HttpProxyService implements IBackendProxy {
       // Retrieval preflight is intentionally disabled for chat SSE flows.
       // Let downstream services own routing/disambiguation without gateway interception.
       const preflight: Awaited<ReturnType<HttpProxyService['runChatQaRetrievalPreflight']>> = null;
-      const requestBody = request.body;
+      const requestBody = this.documents && CHAT_STREAM_PATH.test(request.path) && context.organizationId && context.userId
+        ? await this.documents.augment({ userId: context.userId, organizationId: context.organizationId, role: context.userRole }, request.body ?? {})
+        : request.body;
 
       const proxyResponse = await fetch(targetUrl, {
         method: request.method,
@@ -562,6 +567,8 @@ export class HttpProxyService implements IBackendProxy {
             path: safePath,
           });
         }
+      } else if (error instanceof HttpException) {
+        response.status(error.getStatus()).json({ message: error.message });
       } else {
         this.logger.error(`SSE proxy error for ${safePath}`, error);
         response.status(502).json({

@@ -28,11 +28,13 @@ export class FileStorageService {
   private readonly logger = new Logger(FileStorageService.name);
   private readonly s3Client: S3Client | null = null;
   private readonly bucket: string;
+  private readonly documentsBucket: string | undefined;
   private readonly enabled: boolean;
   private readonly publicUrlBase: string | null;
 
   constructor(private readonly configService: ConfigService) {
     const endpoint = this.configService.get('S3_ENDPOINT');
+    this.documentsBucket = this.configService.get('S3_DOCUMENTS_BUCKET');
     this.bucket = this.configService.get('S3_FEEDBACK_BUCKET') || 'feedback-attachments';
     this.publicUrlBase = this.configService.get('S3_PUBLIC_URL') || null;
 
@@ -52,6 +54,25 @@ export class FileStorageService {
       this.enabled = false;
       this.logger.warn('S3 file storage not configured - file uploads will fail');
     }
+  }
+
+  async uploadDocument(organizationId: string, documentId: string, file: UploadedFile): Promise<StoredFile> {
+    if (!this.s3Client || !this.documentsBucket) throw new Error('S3 storage not configured');
+    const key = `documents/${organizationId}/${documentId}/original`;
+    await this.s3Client.send(new PutObjectCommand({
+      Bucket: this.documentsBucket, Key: key, Body: file.buffer, ContentType: file.mimetype,
+      ContentDisposition: 'attachment',
+    }));
+    // Never expose a public URL for document originals.
+    return { storageUrl: `s3://${this.documentsBucket}/${key}`, key, bucket: this.documentsBucket, mimeType: file.mimetype, size: file.buffer.length };
+  }
+
+  isDocumentStorageEnabled(): boolean { return this.enabled && Boolean(this.documentsBucket); }
+
+  private storageLocation(storageUrl: string): { bucket: string; key: string } {
+    const url = new URL(storageUrl);
+    if (url.protocol !== 's3:' || ![this.bucket, this.documentsBucket].includes(url.hostname)) throw new Error('Invalid storage location');
+    return { bucket: url.hostname, key: url.pathname.slice(1) };
   }
 
   isEnabled(): boolean {
@@ -179,11 +200,11 @@ export class FileStorageService {
       throw new Error('S3 storage not configured');
     }
 
-    const key = storageUrl.replace(`s3://${this.bucket}/`, '');
+    const { bucket, key } = this.storageLocation(storageUrl);
 
     const response = await this.s3Client.send(
       new GetObjectCommand({
-        Bucket: this.bucket,
+        Bucket: bucket,
         Key: key,
       }),
     );
@@ -209,10 +230,10 @@ export class FileStorageService {
       throw new Error('S3 storage not configured');
     }
 
-    const key = storageUrl.replace(`s3://${this.bucket}/`, '');
+    const { bucket, key } = this.storageLocation(storageUrl);
 
     const command = new GetObjectCommand({
-      Bucket: this.bucket,
+      Bucket: bucket,
       Key: key,
     });
 
@@ -227,11 +248,11 @@ export class FileStorageService {
       throw new Error('S3 storage not configured');
     }
 
-    const key = storageUrl.replace(`s3://${this.bucket}/`, '');
+    const { bucket, key } = this.storageLocation(storageUrl);
 
     await this.s3Client.send(
       new DeleteObjectCommand({
-        Bucket: this.bucket,
+        Bucket: bucket,
         Key: key,
       }),
     );

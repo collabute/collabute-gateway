@@ -1,3 +1,4 @@
+import { DocumentsModule } from './product/documents/documents.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from './core/config/config.module';
 import { DatabaseModule } from './database/database.module';
@@ -76,6 +77,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     GoogleOAuthModule, // Direct Google OAuth for calendar
     GmailOAuthModule, // WorkOS-gated Gmail verification demo
     MicrosoftOAuthModule, // Direct Microsoft OAuth for Outlook calendar
+    DocumentsModule,
     FoldersModule, // User folders/collections for organizing data
     SchedulesModule, // User schedules & recurring automations
     InboxModule, // User inbox notifications

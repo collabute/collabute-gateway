@@ -1,3 +1,4 @@
+import { DocumentsModule } from '@/product/documents/documents.module';
 import { Module } from '@nestjs/common';
 import { HttpProxyService } from './services/http-proxy.service';
 import { WebSocketProxyService } from './services/websocket-proxy.service';
@@ -8,7 +9,7 @@ import { RetrievalModule } from '@/intelligence/retrieval/retrieval.module';
 import { SessionModule } from '@/identity/session/session.module';
 
 @Module({
-  imports: [ConfigModule, RoutingModule, RetrievalModule, SessionModule],
+  imports: [DocumentsModule, ConfigModule, RoutingModule, RetrievalModule, SessionModule],
   providers: [
     {
       provide: BACKEND_PROXY,

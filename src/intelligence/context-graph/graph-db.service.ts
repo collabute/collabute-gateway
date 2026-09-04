@@ -45,6 +45,9 @@ interface VectorIndexSpec {
 const DEFAULT_LOCAL_URI = 'bolt://localhost:7687';
 
 const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
+  { name: 'hub_document_id', label: 'HubDocument', property: 'id' },
+  { name: 'hub_document_section_id', label: 'HubDocumentSection', property: 'id' },
+  { name: 'document_chat_context_id', label: 'DocumentChatContext', property: 'id' },
   { name: 'user_id', label: 'User', property: 'id' },
   { name: 'org_id', label: 'Organization', property: 'id' },
   { name: 'meeting_id', label: 'Meeting', property: 'id' },
@@ -70,6 +73,7 @@ const UNIQUE_CONSTRAINTS: ConstraintSpec[] = [
 ];
 
 const PROPERTY_INDEXES: IndexSpec[] = [
+  { label: 'HubDocument', property: 'organizationId' },
   { label: 'User', property: 'email' },
   { label: 'Meeting', property: 'organizationId' },
   { label: 'Meeting', property: 'status' },
@@ -151,6 +155,7 @@ const TEXT_INDEXES: TextIndexSpec[] = [
 ];
 
 const VECTOR_INDEXES: VectorIndexSpec[] = [
+  { name: 'hub_document_embedding', label: 'HubDocumentSection', property: 'embedding' },
   { name: 'meeting_embedding', label: 'Meeting', property: 'embedding' },
   { name: 'decision_embedding', label: 'Decision', property: 'embedding' },
   { name: 'topic_embedding', label: 'Topic', property: 'embedding' },
