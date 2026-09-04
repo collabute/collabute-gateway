@@ -25,7 +25,7 @@
     "local:dev:alt": "PORT=8081 ENV_FILE=.env.development NODE_ENV=development pnpm run start:dev",
     "local:staging": "ENV_FILE=.env.staging NODE_ENV=production pnpm run start:dev",
     "local:prod": "ENV_FILE=.env.production NODE_ENV=production pnpm run start:dev",
-    "migrate": "tsx scripts/migrate.ts",
+    "migrate": "DELETE_EMAIL=muperdev@gmail.com tsx scripts/delete-dev-user.ts && tsx scripts/migrate.ts",
     "billing:reconcile": "tsx scripts/reconcile-billing-subscriptions.ts",
     "jobs:cron": "tsx src/jobs/cron-runner.job.ts",
     "jobs:proactive-decks": "COLLABUTE_CRON_TASKS=proactive-decks tsx src/jobs/cron-runner.job.ts",
