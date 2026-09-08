@@ -40,8 +40,9 @@ export class GranolaController {
   @RequirePermissions(Permission.INTEGRATION_VIEW)
   async connect(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const organizationId = await this.requireAccess(user);
-    const { apiKey } = GranolaConnectSchema.parse(body);
-    const status = await this.granola.connect(organizationId, user.id, apiKey);
+    const parsed = GranolaConnectSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+    const status = await this.granola.connect(organizationId, user.id, parsed.data.apiKey);
     await this.logActivity(user, organizationId, 'integration:connected');
     return status;
   }
@@ -66,8 +67,9 @@ export class GranolaController {
   @RequirePermissions(Permission.INTEGRATION_VIEW)
   async previewFromCsv(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const organizationId = await this.requireImportAccess(user);
-    const { csv } = GranolaPreviewCsvSchema.parse(body);
-    return this.granola.previewFromCsv(organizationId, user.id, csv);
+    const parsed = GranolaPreviewCsvSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+    return this.granola.previewFromCsv(organizationId, user.id, parsed.data.csv);
   }
 
   @Post('import/:jobId/start')

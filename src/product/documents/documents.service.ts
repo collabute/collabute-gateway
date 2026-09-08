@@ -4,10 +4,12 @@ import {
   NotFoundException,
   ServiceUnavailableException,
   ConflictException,
+  HttpException,
   Logger,
   Optional,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import type { Integer } from 'neo4j-driver';
 import { z } from 'zod';
 import { GraphDbService, graphInt } from '@/intelligence/context-graph/graph-db.service';
 import { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
@@ -20,11 +22,45 @@ export interface DocumentActor {
   name?: string;
   role?: string;
 }
+/** HubDocument node properties as written by this service. Integers come back as driver Integers. */
+interface HubDocumentRecord {
+  id: string;
+  organizationId: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  mediaType: string;
+  size: Integer | number;
+  access: 'private' | 'workspace';
+  availableToAi: boolean;
+  status: 'processing' | 'ready' | 'failed' | 'deleting';
+  origin: 'chat' | 'hub';
+  error?: string;
+  warning?: string;
+  storageUrl?: string;
+  lease?: string | null;
+  leaseUntil?: Integer | number;
+  createdAt: string;
+  updatedAt: string;
+}
+interface ChatTextPart {
+  type: string;
+  text?: string;
+}
+/** Chat request forwarded by the proxy. Only fields read here are typed; the rest passes through. */
+export interface ChatRequestBody {
+  message?: unknown;
+  conversationId?: string;
+  documentContext?: unknown;
+  parts?: ChatTextPart[];
+  [key: string]: unknown;
+}
 export const contextSchema = z.object({
   selectedIds: z.array(z.string().max(100)).max(5),
   excludedIds: z.array(z.string().max(100)).max(500),
   automatic: z.boolean(),
 });
+export type DocumentContext = z.infer<typeof contextSchema>;
 export const updateSchema = z
   .object({
     name: z.string().trim().min(1).max(255).optional(),
@@ -36,6 +72,7 @@ const ACCESS =
   "d.organizationId = $organizationId AND (d.ownerId = $userId OR d.access = 'workspace')";
 const MANAGE =
   "d.organizationId = $organizationId AND (d.ownerId = $userId OR (d.access = 'workspace' AND $admin))";
+const SEARCH_UNAVAILABLE = 'Document search is unavailable. Retry or send without documents.';
 const defaults = () => ({
   selectedIds: [] as string[],
   excludedIds: [] as string[],
@@ -67,19 +104,19 @@ export class DocumentsService {
     if (!this.graph.isAvailable())
       throw new ServiceUnavailableException('Documents are temporarily unavailable. Please retry.');
   }
-  private present(d: Record<string, any>, actor: DocumentActor) {
+  private present(d: HubDocumentRecord, actor: DocumentActor) {
     return {
       id: String(d.id),
       name: String(d.name),
       mediaType: String(d.mediaType),
       ownerId: String(d.ownerId),
       ownerName: String(d.ownerName),
-      access: d.access as 'private' | 'workspace',
+      access: d.access,
       availableToAi: Boolean(d.availableToAi),
-      status: d.status as 'processing' | 'ready' | 'failed' | 'deleting',
-      error: d.error as string | undefined,
-      warning: d.warning as string | undefined,
-      origin: d.origin as 'chat' | 'hub',
+      status: d.status,
+      error: d.error,
+      warning: d.warning,
+      origin: d.origin,
       createdAt: String(d.createdAt),
       updatedAt: String(d.updatedAt),
       size: Number(d.size),
@@ -105,7 +142,7 @@ export class DocumentsService {
     );
     if (!result.records[0])
       throw new NotFoundException('Document is unavailable or you no longer have access.');
-    return result.records[0].get('d').properties as Record<string, any>;
+    return result.records[0].get('d').properties as HubDocumentRecord;
   }
   async get(actor: DocumentActor, id: string) {
     const d = await this.read(actor, id);
@@ -215,7 +252,9 @@ export class DocumentsService {
         },
       );
     } catch (error) {
-      this.logger.warn(`Document processing failed: ${id}`);
+      this.logger.warn(
+        `Document processing failed: ${id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       const detail =
         error instanceof Error && /UTF-8|readable text|too much text/.test(error.message)
           ? error.message
@@ -285,10 +324,7 @@ export class DocumentsService {
       bytes: await this.storage.downloadFile(d.storageUrl),
     };
   }
-  async getContext(
-    actor: DocumentActor,
-    conversationId: string,
-  ): Promise<z.infer<typeof contextSchema>> {
+  async getContext(actor: DocumentActor, conversationId: string): Promise<DocumentContext> {
     const result = await this.graph.runQuery(`MATCH (c:DocumentChatContext {id: $id}) RETURN c`, {
       id: `${actor.organizationId}:${actor.userId}:${conversationId}`,
     });
@@ -297,23 +333,36 @@ export class DocumentsService {
       ? { selectedIds: c.selectedIds, excludedIds: c.excludedIds, automatic: c.automatic }
       : defaults();
   }
-  async augment(actor: DocumentActor, body: Record<string, any>) {
-    if (!this.graph.isAvailable()) {
-      if (body.documentContext?.selectedIds?.length)
-        throw new ServiceUnavailableException(
-          'Document search is unavailable. Retry or send without documents.',
-        );
-      return body;
-    }
+  async augment(actor: DocumentActor, body: ChatRequestBody): Promise<ChatRequestBody> {
     const parsed = contextSchema.safeParse(body.documentContext);
     if (body.documentContext !== undefined && !parsed.success)
       throw new BadRequestException('Invalid document sources.');
-    const context = parsed.success
-      ? parsed.data
-      : body.conversationId
-        ? await this.getContext(actor, body.conversationId)
-        : defaults();
-    if (body.conversationId && parsed.success)
+    const explicitlySelected = parsed.success && parsed.data.selectedIds.length > 0;
+    if (!this.graph.isAvailable()) {
+      if (explicitlySelected) throw new ServiceUnavailableException(SEARCH_UNAVAILABLE);
+      return body;
+    }
+    try {
+      return await this.augmentWithDocuments(actor, body, parsed.success ? parsed.data : undefined);
+    } catch (error) {
+      // Validation errors are the caller's; anything else means the graph failed after boot.
+      if (error instanceof HttpException) throw error;
+      if (explicitlySelected) throw new ServiceUnavailableException(SEARCH_UNAVAILABLE);
+      this.logger.warn(
+        `Document retrieval skipped for chat: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return body;
+    }
+  }
+  private async augmentWithDocuments(
+    actor: DocumentActor,
+    body: ChatRequestBody,
+    requested: DocumentContext | undefined,
+  ): Promise<ChatRequestBody> {
+    const context =
+      requested ??
+      (body.conversationId ? await this.getContext(actor, body.conversationId) : defaults());
+    if (body.conversationId && requested)
       await this.graph.runWriteQuery(
         `MERGE (c:DocumentChatContext {id: $id}) SET c.selectedIds = $selectedIds, c.excludedIds = $excludedIds, c.automatic = $automatic`,
         { id: `${actor.organizationId}:${actor.userId}:${body.conversationId}`, ...context },

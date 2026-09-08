@@ -66,7 +66,7 @@ export async function parseDocument(bytes: Buffer, mediaType: string) {
     for (let offset = 0; offset < page.content.length; offset += 3600) {
       const content = page.content
         .slice(offset, offset + 4000)
-        .replace(/\u0000/g, '')
+        .replaceAll('\u0000', '') // PDF/DOCX extraction leaves NUL characters behind
         .trim();
       if (content)
         sections.push({

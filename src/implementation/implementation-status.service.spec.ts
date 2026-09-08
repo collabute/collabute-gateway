@@ -121,7 +121,8 @@ describe('ImplementationStatusService', () => {
     const result = await service.pollActiveRuns();
     expect(result).toEqual({ polled: 1, becameReady: 1 });
     expect(update).toHaveBeenCalledTimes(2);
-    const secondSet = (update.mock.results[1]?.value as { set: jest.Mock }).set;
+    // The call-count assertion above guarantees a second result exists.
+    const secondSet = (update.mock.results[1].value as { set: jest.Mock }).set;
     expect(secondSet).toHaveBeenCalledWith({
       providerMetadata: {
         stateId: 'state_1',

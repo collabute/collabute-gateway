@@ -3,9 +3,43 @@ import { join } from 'node:path';
 jest.mock('@/intelligence/context-graph/services/embedding.service', () => ({
   EmbeddingService: class {},
 }));
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
-import { DocumentsService } from './documents.service';
+import type { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
+import type { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
+import type { FileStorageService } from '@/core/storage/file-storage.service';
+import { type ChatRequestBody, DocumentsService } from './documents.service';
 import { documentType, parseDocument } from './documents.parser';
+
+// Fakes implement only what DocumentsService calls; Pick keeps them in sync with the real signatures.
+type DocumentGraph = Pick<GraphDbService, 'isAvailable' | 'runQuery' | 'runWriteQuery'>;
+type DocumentStorage = Pick<
+  FileStorageService,
+  'isDocumentStorageEnabled' | 'uploadDocument' | 'downloadFile' | 'deleteFile'
+>;
+type DocumentEmbeddings = Pick<EmbeddingService, 'isAvailable' | 'embed' | 'embedBatch'>;
+const excerpt = (body: ChatRequestBody) => body.parts?.at(-1)?.text;
+const memoryStorage = (originals: Map<string, Buffer>): DocumentStorage => ({
+  isDocumentStorageEnabled: () => true,
+  uploadDocument: async (_org, id, file) => {
+    originals.set(id, file.buffer);
+    return {
+      storageUrl: id,
+      key: id,
+      bucket: 'test',
+      mimeType: file.mimetype,
+      size: file.buffer.length,
+    };
+  },
+  downloadFile: async (id) => {
+    const bytes = originals.get(id);
+    if (!bytes) throw new Error(`Missing original ${id}`);
+    return bytes;
+  },
+  deleteFile: async (id) => {
+    originals.delete(id);
+  },
+});
 
 // Explicitly local: these tests never connect to Railway/AWS or upload real user files.
 const url = process.env.DOCUMENTS_TEST_GRAPH_URL;
@@ -14,9 +48,9 @@ const integration =
 integration('Documents access and retrieval (local Memgraph)', () => {
   const driver = neo4j.driver(url ?? 'bolt://127.0.0.1:17687');
   const originals = new Map<string, Buffer>();
-  const graph = {
+  const graph: DocumentGraph = {
     isAvailable: () => true,
-    runQuery: async (query: string, params: Record<string, unknown>) => {
+    runQuery: async (query, params) => {
       const session = driver.session();
       try {
         return await session.run(query, params);
@@ -24,7 +58,7 @@ integration('Documents access and retrieval (local Memgraph)', () => {
         await session.close();
       }
     },
-    runWriteQuery: async (query: string, params: Record<string, unknown>) => {
+    runWriteQuery: async (query, params) => {
       const session = driver.session();
       try {
         return await session.executeWrite((tx) => tx.run(query, params));
@@ -33,18 +67,8 @@ integration('Documents access and retrieval (local Memgraph)', () => {
       }
     },
   };
-  const storage = {
-    isDocumentStorageEnabled: () => true,
-    uploadDocument: async (_org: string, id: string, file: { buffer: Buffer }) => {
-      originals.set(id, file.buffer);
-      return { storageUrl: id };
-    },
-    downloadFile: async (id: string) => originals.get(id),
-    deleteFile: async (id: string) => {
-      originals.delete(id);
-    },
-  };
-  const service = new DocumentsService(graph as any, storage as any);
+  const storage = memoryStorage(originals);
+  const service = new DocumentsService(graph as GraphDbService, storage as FileStorageService);
   const owner = {
     userId: 'owner',
     organizationId: 'documents-test-' + crypto.randomUUID(),
@@ -103,10 +127,10 @@ integration('Documents access and retrieval (local Memgraph)', () => {
   });
   it('automatically retrieves matching documents in a new chat and supplies exact citation locations', async () => {
     const result = await service.augment(owner, { message: 'pricing', conversationId: 'one' });
-    expect(result.parts.at(-1).text).toContain(`https://documents.collabute.com/${id}?section=0`);
-    expect(result.parts.at(-1).text).toContain('nineteen');
+    expect(excerpt(result)).toContain(`https://documents.collabute.com/${id}?section=0`);
+    expect(excerpt(result)).toContain('nineteen');
     expect(result.message).toBeUndefined();
-    expect(result.parts.at(-1).text).toMatch(/^\[pasted_text label="Saved document excerpts"\]/);
+    expect(excerpt(result)).toMatch(/^\[pasted_text label="Saved document excerpts"\]/);
   });
   it('distinguishes AI availability from explicit selection, and persists per-chat exclusions', async () => {
     await service.update(owner, id, { availableToAi: false });
@@ -172,8 +196,8 @@ integration('Documents access and retrieval (local Memgraph)', () => {
       message: 'pricing',
       documentContext: { selectedIds: [long.id, id], excludedIds: [], automatic: false },
     });
-    expect(result.parts.at(-1).text).toContain(long.id);
-    expect(result.parts.at(-1).text).toContain(id);
+    expect(excerpt(result)).toContain(long.id);
+    expect(excerpt(result)).toContain(id);
     await service.delete(owner, long.id);
   });
   it('recovers an expired processing lease after an interrupted upload', async () => {
@@ -197,14 +221,15 @@ integration('Documents access and retrieval (local Memgraph)', () => {
       Buffer.from('Deletion retry document'),
       'hub',
     );
+    const failingStorage: DocumentStorage = {
+      ...storage,
+      deleteFile: async () => {
+        throw new Error('Storage unavailable');
+      },
+    };
     const failing = new DocumentsService(
-      graph as any,
-      {
-        ...storage,
-        deleteFile: async () => {
-          throw new Error('Storage unavailable');
-        },
-      } as any,
+      graph as GraphDbService,
+      failingStorage as FileStorageService,
     );
     await expect(failing.delete(owner, doc.id)).rejects.toThrow('Storage unavailable');
     expect((await service.get(owner, doc.id)).status).toBe('deleting');
@@ -224,14 +249,15 @@ integration('Documents access and retrieval (local Memgraph)', () => {
       {},
     );
     const vector = Array.from({ length: 1536 }, (_, index) => (index === 0 ? 1 : 0));
+    const embeddings: DocumentEmbeddings = {
+      isAvailable: () => true,
+      embed: async () => vector,
+      embedBatch: async (texts) => texts.map(() => vector),
+    };
     const semantic = new DocumentsService(
-      graph as any,
-      storage as any,
-      {
-        isAvailable: () => true,
-        embed: async () => vector,
-        embedBatch: async (texts: string[]) => texts.map(() => vector),
-      } as any,
+      graph as GraphDbService,
+      storage as FileStorageService,
+      embeddings as EmbeddingService,
     );
     const doc = await semantic.upload(
       owner,
@@ -239,9 +265,7 @@ integration('Documents access and retrieval (local Memgraph)', () => {
       Buffer.from('Annual membership fee is two hundred dollars.'),
       'hub',
     );
-    expect((await semantic.augment(owner, { message: 'pricing' })).parts.at(-1).text).toContain(
-      doc.id,
-    );
+    expect(excerpt(await semantic.augment(owner, { message: 'pricing' }))).toContain(doc.id);
     expect((await semantic.augment(member, { message: 'pricing' })).parts).toBeUndefined();
     expect(
       (
@@ -259,6 +283,40 @@ integration('Documents access and retrieval (local Memgraph)', () => {
     expect(originals.has(id)).toBe(false);
     await expect(service.get(owner, id)).rejects.toThrow();
     expect((await service.augment(owner, { message: 'pricing' })).parts).toBeUndefined();
+  });
+});
+
+describe('Documents chat augmentation when the graph fails after boot', () => {
+  const owner = { userId: 'owner', organizationId: 'org', role: 'member' };
+  const unreachable: DocumentGraph = {
+    isAvailable: () => true,
+    runQuery: async () => {
+      throw new Error('Connection refused');
+    },
+    runWriteQuery: async () => {
+      throw new Error('Connection refused');
+    },
+  };
+  const service = new DocumentsService(
+    unreachable as GraphDbService,
+    memoryStorage(new Map()) as FileStorageService,
+  );
+  it('sends the chat without documents when none were explicitly selected', async () => {
+    const body = { message: 'pricing', conversationId: 'one' };
+    expect(await service.augment(owner, body)).toBe(body);
+  });
+  it('fails clearly when the caller selected documents that cannot be retrieved', async () => {
+    await expect(
+      service.augment(owner, {
+        message: 'pricing',
+        documentContext: { selectedIds: ['doc_1'], excludedIds: [], automatic: false },
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+  it('still rejects invalid document sources as a client error', async () => {
+    await expect(
+      service.augment(owner, { message: 'pricing', documentContext: { selectedIds: 'doc_1' } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 
