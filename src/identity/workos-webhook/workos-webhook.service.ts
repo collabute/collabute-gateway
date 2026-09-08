@@ -144,9 +144,15 @@ export class WorkosWebhookService {
   }
 
   private async handleMembershipEvent(data: Record<string, unknown>): Promise<void> {
+    // WorkOS membership statuses: active | inactive | pending.
+    // Only a deactivated membership removes the local member row; a pending one
+    // is an unaccepted invite and is already counted as a seat via invitations.
     const status = this.getString(data, ['status']);
-    if (status && status !== 'active') {
+    if (status === 'inactive') {
       await this.removeMembership(data);
+      return;
+    }
+    if (status === 'pending') {
       return;
     }
 
