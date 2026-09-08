@@ -11,9 +11,17 @@ jest.mock('@workos-inc/node', () => ({
 }));
 
 const subscriptionsRetrieve = jest.fn();
+const subscriptionsUpdate = jest.fn();
+const checkoutSessionsCreate = jest.fn();
 jest.mock('stripe', () =>
   jest.fn().mockImplementation(() => ({
-    subscriptions: { retrieve: subscriptionsRetrieve },
+    subscriptions: {
+      retrieve: subscriptionsRetrieve,
+      update: subscriptionsUpdate,
+    },
+    checkout: {
+      sessions: { create: checkoutSessionsCreate },
+    },
   })),
 );
 
@@ -93,6 +101,10 @@ describe('BillingService — Stripe off the request path', () => {
     get: jest.fn((key: string) => {
       if (key === 'STRIPE_SECRET_KEY') return 'sk_test_123';
       if (key === 'WORKOS_API_KEY') return 'wk_test_123';
+      if (key === 'STRIPE_PRO_MONTHLY_PRICE_ID') return 'price_pro_monthly';
+      if (key === 'STRIPE_PRO_ANNUAL_PRICE_ID') return 'price_pro_annual';
+      if (key === 'STRIPE_BUSINESS_MONTHLY_PRICE_ID') return 'price_business_monthly';
+      if (key === 'STRIPE_BUSINESS_ANNUAL_PRICE_ID') return 'price_business_annual';
       return undefined;
     }),
   };
@@ -111,6 +123,7 @@ describe('BillingService — Stripe off the request path', () => {
     jest.clearAllMocks();
     selectResult.rows = [paidButFreeRow];
     emailServiceMock.sendTransactional.mockResolvedValue(undefined);
+    checkoutSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe.test/session' });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -195,6 +208,113 @@ describe('BillingService — Stripe off the request path', () => {
     await service.reconcileAllStaleRows();
 
     expect(subscriptionsRetrieve).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['small_teams', 3, 3],
+    ['big_teams', 2, 5],
+  ] as const)(
+    'creates %s checkout with the correct seat quantity and trial',
+    async (targetTier, reservedSeats, expectedQuantity) => {
+      selectResult.rows = [
+        {
+          ...paidButFreeRow,
+          stripeSubscriptionId: null,
+          status: 'canceled',
+        },
+      ];
+      jest.spyOn(service, 'getReservedTeamCounts').mockResolvedValue({
+        acceptedMemberCount: reservedSeats,
+        pendingInviteCount: 0,
+        billingTeamSize: reservedSeats,
+      });
+
+      await service.createCheckoutSession(
+        'org-checkout',
+        'owner@collabute.com',
+        'Collabute',
+        { targetTier, billingInterval: 'monthly' },
+      );
+
+      expect(checkoutSessionsCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          line_items: [
+            expect.objectContaining({ quantity: expectedQuantity }),
+          ],
+          subscription_data: expect.objectContaining({
+            trial_period_days: 14,
+          }),
+        }),
+      );
+    },
+  );
+
+  it('synchronizes recognized per-seat subscription quantities', async () => {
+    selectResult.rows = [
+      {
+        ...paidButFreeRow,
+        currentTier: 'small_teams',
+        stripePriceId: 'price_pro_monthly',
+        seatQuantity: 2,
+      },
+    ];
+    const subscription = {
+      id: 'sub_1',
+      customer: 'cus_1',
+      status: 'active',
+      metadata: {
+        organizationId: 'org-stale',
+        targetTier: 'small_teams',
+        billingInterval: 'monthly',
+      },
+      items: {
+        data: [
+          {
+            id: 'si_1',
+            quantity: 2,
+            price: {
+              id: 'price_pro_monthly',
+              recurring: { interval: 'month', interval_count: 1 },
+            },
+          },
+        ],
+      },
+    } as unknown as Stripe.Subscription;
+    subscriptionsRetrieve.mockResolvedValue(subscription);
+    subscriptionsUpdate.mockResolvedValue({
+      ...subscription,
+      items: {
+        data: [{ ...subscription.items.data[0], quantity: 3 }],
+      },
+    });
+    jest.spyOn(service, 'getReservedTeamCounts').mockResolvedValue({
+      acceptedMemberCount: 3,
+      pendingInviteCount: 0,
+      billingTeamSize: 3,
+    });
+
+    await service.syncSubscriptionSeatQuantity('org-stale');
+
+    expect(subscriptionsUpdate).toHaveBeenCalledWith('sub_1', {
+      items: [{ id: 'si_1', quantity: 3 }],
+      proration_behavior: 'create_prorations',
+    });
+  });
+
+  it('does not change legacy flat-price subscription quantities', async () => {
+    selectResult.rows = [
+      {
+        ...paidButFreeRow,
+        currentTier: 'small_teams',
+        stripePriceId: 'price_legacy_flat',
+        seatQuantity: 1,
+      },
+    ];
+
+    await service.syncSubscriptionSeatQuantity('org-stale');
+
+    expect(subscriptionsRetrieve).not.toHaveBeenCalled();
+    expect(subscriptionsUpdate).not.toHaveBeenCalled();
   });
 });
 
@@ -311,13 +431,11 @@ describe('BillingService — subscription lifecycle emails', () => {
    * billingInterval set, and status 'active', takes the shortest path
    * through syncBillingFromSubscriptionEvent: resolveOrganizationId short-
    * circuits on metadataOrganizationId (no DB call), and
-   * maybeMigrateLegacySubscriptionAtRenewal short-circuits via
-   * getPlanForSubscription's metadata fallback (no Stripe call). That
    * leaves exactly 4 select() calls before the owner lookup:
    *   1. getBillingRow (existingBilling)            -> selectWithLimit([])
    *   2. getReservedTeamCounts: member count         -> selectWithoutLimit
    *   3. getReservedTeamCounts: invitation count      -> selectWithoutLimit
-   *   4. getBillingRow (syncPendingTierChangeFromTeamSize) -> selectWithLimit([]) -> null -> early return
+   *   4. getBillingRow (scheduled seat sync)          -> selectWithLimit([]) -> null -> early return
    *   5. findOrganizationOwner (member/user join)     -> selectWithLimit([ownerRow])
    */
   function queueSyncBillingSelects() {

@@ -21,6 +21,8 @@ interface BillingRow {
   currentTier: string | null;
   billingInterval: string | null;
   currentPeriodEnd: Date | null;
+  stripePriceId: string | null;
+  seatQuantity: number | null;
 }
 
 interface ReconcileTarget {
@@ -125,6 +127,8 @@ async function main() {
           currentTier: organizationBilling.currentTier,
           billingInterval: organizationBilling.billingInterval,
           currentPeriodEnd: organizationBilling.currentPeriodEnd,
+          stripePriceId: organizationBilling.stripePriceId,
+          seatQuantity: organizationBilling.seatQuantity,
         })
         .from(organizationBilling),
     ]);
@@ -186,10 +190,13 @@ async function main() {
         const nextStatus = canonical?.status ?? 'canceled';
         const nextSubscriptionId = canonical?.id ?? null;
         const nextPeriodEnd = canonical ? getCurrentPeriodEnd(canonical) : null;
+        const nextSubscriptionItem = canonical?.items.data[0];
+        const nextPriceId = nextSubscriptionItem?.price?.id ?? null;
+        const nextSeatQuantity = nextSubscriptionItem?.quantity ?? null;
         const current = existingByOrg.get(target.organizationId);
         const nextPlan =
-          canonical && canonical.items.data[0]?.price?.id
-            ? findBillingPlanForPriceId(priceMatrix, canonical.items.data[0]?.price?.id)
+          canonical && nextPriceId
+            ? findBillingPlanForPriceId(priceMatrix, nextPriceId)
             : null;
         const nextTier: BillingTier =
           nextStatus === 'canceled'
@@ -208,6 +215,8 @@ async function main() {
           (current?.status ?? null) !== nextStatus ||
           (current?.currentTier ?? null) !== nextTier ||
           (current?.billingInterval ?? null) !== nextInterval ||
+          (current?.stripePriceId ?? null) !== nextPriceId ||
+          (current?.seatQuantity ?? null) !== nextSeatQuantity ||
           !sameInstant(current?.currentPeriodEnd ?? null, nextPeriodEnd);
 
         if (!hasChange) {
@@ -235,6 +244,8 @@ async function main() {
             currentTier: nextTier,
             billingInterval: nextInterval,
             currentPeriodEnd: nextPeriodEnd,
+            stripePriceId: nextPriceId,
+            seatQuantity: nextSeatQuantity,
           })
           .onConflictDoUpdate({
             target: organizationBilling.organizationId,
@@ -245,6 +256,8 @@ async function main() {
               currentTier: nextTier,
               billingInterval: nextInterval,
               currentPeriodEnd: nextPeriodEnd,
+              stripePriceId: nextPriceId,
+              seatQuantity: nextSeatQuantity,
               updatedAt: new Date(),
             },
           });

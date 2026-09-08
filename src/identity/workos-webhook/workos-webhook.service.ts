@@ -4,8 +4,9 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import { invitation } from '@/database/schema';
+import { invitation, member } from '@/database/schema';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
+import { BillingService } from '@/commerce/billing/billing.service';
 
 interface WorkosWebhookEvent {
   id: string;
@@ -31,6 +32,7 @@ export class WorkosWebhookService {
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
     private readonly jitProvisioning: JITProvisioningService,
+    private readonly billingService: BillingService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
     this.webhookSecret = this.configService.get('WORKOS_WEBHOOK_SECRET');
@@ -72,6 +74,9 @@ export class WorkosWebhookService {
       case 'organization_membership.created':
       case 'organization_membership.updated':
         await this.handleMembershipEvent(event.data);
+        return;
+      case 'organization_membership.deleted':
+        await this.removeMembership(event.data);
         return;
       case 'user.created':
       case 'user.updated':
@@ -121,11 +126,17 @@ export class WorkosWebhookService {
 
     if (invitationId) {
       await this.updateInvitationStatusById(invitationId, status);
+      if (organizationId && status !== 'accepted') {
+        this.billingService.scheduleSeatQuantitySync(organizationId);
+      }
       return;
     }
 
     if (organizationId && email) {
       await this.updateInvitationStatusByEmail(organizationId, email, status);
+      if (status !== 'accepted') {
+        this.billingService.scheduleSeatQuantitySync(organizationId);
+      }
       return;
     }
 
@@ -135,6 +146,7 @@ export class WorkosWebhookService {
   private async handleMembershipEvent(data: Record<string, unknown>): Promise<void> {
     const status = this.getString(data, ['status']);
     if (status && status !== 'active') {
+      await this.removeMembership(data);
       return;
     }
 
@@ -147,6 +159,25 @@ export class WorkosWebhookService {
     }
 
     await this.provisionMembership(userId, organizationId);
+  }
+
+  private async removeMembership(data: Record<string, unknown>): Promise<void> {
+    const organizationId = this.getString(data, ['organization_id', 'organizationId']);
+    const userId = this.getString(data, ['user_id', 'userId']);
+    if (!organizationId || !userId) {
+      this.logger.warn('WorkOS membership removal event missing identifiers');
+      return;
+    }
+
+    await this.drizzle.db
+      .delete(member)
+      .where(
+        and(
+          eq(member.organizationId, organizationId),
+          eq(member.userId, userId),
+        ),
+      );
+    this.billingService.scheduleSeatQuantitySync(organizationId);
   }
 
   private async provisionMembership(userId: string, organizationId: string): Promise<void> {
@@ -164,6 +195,7 @@ export class WorkosWebhookService {
       );
 
       await this.updateInvitationStatusByEmail(organizationId, workosUser.email, 'accepted');
+      this.billingService.scheduleSeatQuantitySync(organizationId);
     } catch (error) {
       this.logger.error('Failed to provision membership from WorkOS webhook', error);
     }

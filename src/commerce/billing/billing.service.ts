@@ -17,9 +17,9 @@ import { isPaidStatus } from './billing-status';
 import { EntitlementCacheService } from './entitlement-cache.service';
 import { EmailService } from '@/core/email/email.service';
 import {
-  compareBillingTiers,
   createCheckoutSchema,
   findBillingPlanForPriceId,
+  getBillableSeatQuantity,
   getBillingPriceId,
   getBillingTierForTeamSize,
   getFallbackPaidTierForTeamSize,
@@ -38,6 +38,7 @@ import {
 } from './billing.types';
 
 const PENDING_INVITATION_STATUSES = ['pending', 'pending_approval'] as const;
+const TRIAL_DAYS = 14;
 
 type ReservedMemberIdentity = {
   userId: string;
@@ -84,6 +85,8 @@ export class BillingService {
   private readonly priceMatrix: BillingPriceMatrix;
   /** Orgs with an in-flight background Stripe reconcile (dedupe). */
   private readonly reconcilingOrgs = new Set<string>();
+  private readonly syncingSeatOrgs = new Set<string>();
+  private readonly pendingSeatSyncOrgs = new Set<string>();
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -153,7 +156,12 @@ export class BillingService {
     billingTeamSize: number,
   ): Promise<void> {
     const status = await this.getStatus(organizationId);
-    const requiredTier = getBillingTierForTeamSize(billingTeamSize);
+    // Legacy Pro was flat-priced for up to five seats. Preserve that cap
+    // without mutating its Price or quantity.
+    const requiredTier =
+      status.legacyPricing && billingTeamSize > 5
+        ? 'big_teams'
+        : getBillingTierForTeamSize(billingTeamSize);
 
     if (isBillingTierSufficient(status.currentTier, requiredTier)) {
       return;
@@ -194,6 +202,11 @@ export class BillingService {
 
     const stripe = this.getStripe();
     const priceId = this.requirePriceId(parsed.targetTier, parsed.billingInterval);
+    const counts = await this.getReservedTeamCounts(organizationId);
+    const seatQuantity = getBillableSeatQuantity(
+      parsed.targetTier,
+      counts.billingTeamSize,
+    );
     const stripeCustomerId = await this.ensureStripeCustomerId(
       organizationId,
       userEmail,
@@ -205,9 +218,9 @@ export class BillingService {
       mode: 'subscription',
       customer: stripeCustomerId,
       allow_promotion_codes: true,
-      line_items: [{ price: priceId, quantity: 1 }],
+      line_items: [{ price: priceId, quantity: seatQuantity }],
       subscription_data: {
-        trial_period_days: 30,
+        trial_period_days: TRIAL_DAYS,
         metadata: this.buildSubscriptionMetadata(
           organizationId,
           parsed.targetTier,
@@ -264,7 +277,10 @@ export class BillingService {
     }
 
     const targetPriceId = this.requirePriceId(targetTier, targetInterval);
+    const counts = await this.getReservedTeamCounts(organizationId);
+    const seatQuantity = getBillableSeatQuantity(targetTier, counts.billingTeamSize);
     if (item.price?.id === targetPriceId) {
+      this.scheduleSeatQuantitySync(organizationId);
       return this.createGenericPortalSession(billing.stripeCustomerId, options.returnUrl);
     }
 
@@ -280,7 +296,7 @@ export class BillingService {
           },
           subscription_update_confirm: {
             subscription: subscription.id,
-            items: [{ id: item.id, price: targetPriceId }],
+            items: [{ id: item.id, price: targetPriceId, quantity: seatQuantity }],
           },
         },
       });
@@ -295,44 +311,115 @@ export class BillingService {
   }
 
   async getStatus(organizationId: string): Promise<BillingStatus> {
-    // Pending billing changes are applied by BillingMaintenanceService's
-    // hourly cron, not on the request path — applying here meant a DB read
-    // plus potential Stripe calls on every status check.
-    let billing = await this.getReconciledBillingRow(organizationId);
+    const billing = await this.getReconciledBillingRow(organizationId);
     if (!billing) {
       return {
         subscribed: false,
         currentTier: 'free',
+        seatQuantity: 1,
+        legacyPricing: false,
         pendingTierChange: null,
       };
     }
 
-    try {
-      await this.syncPendingTierChangeFromTeamSize(organizationId, billing);
-      // Plain re-read: the sync only mutates pending fields, no need to
-      // re-trigger reconcile scheduling.
-      billing = await this.getBillingRow(organizationId);
-    } catch (error) {
-      // Team counts only drive a future downgrade. Losing that auxiliary
-      // calculation must not erase the authoritative paid billing row and
-      // make an active customer appear to be on Free.
-      this.logger.warn(
-        `Failed to sync pending tier change for org ${organizationId}; using stored billing status: ${String(
-          error,
-        )}`,
-      );
-    }
-
-    if (!billing?.stripeSubscriptionId || !billing.status) {
+    if (!billing.stripeSubscriptionId || !billing.status) {
       return {
         subscribed: false,
-        currentTier: normalizeBillingTier(billing?.currentTier) ?? 'free',
-        billingInterval: normalizeBillingInterval(billing?.billingInterval) ?? undefined,
-        pendingTierChange: this.buildPendingTierChange(billing),
+        currentTier: normalizeBillingTier(billing.currentTier) ?? 'free',
+        billingInterval: normalizeBillingInterval(billing.billingInterval) ?? undefined,
+        seatQuantity: 1,
+        legacyPricing: false,
+        pendingTierChange: null,
       };
     }
 
     return this.mapBillingRowToStatus(billing);
+  }
+
+  scheduleSeatQuantitySync(organizationId: string): void {
+    if (this.syncingSeatOrgs.has(organizationId)) {
+      this.pendingSeatSyncOrgs.add(organizationId);
+      return;
+    }
+
+    this.syncingSeatOrgs.add(organizationId);
+    void this.syncSubscriptionSeatQuantity(organizationId)
+      .catch((error) => {
+        this.logger.warn(
+          `Failed to synchronize seat quantity for org ${organizationId}: ${String(error)}`,
+        );
+      })
+      .finally(() => {
+        this.syncingSeatOrgs.delete(organizationId);
+        if (this.pendingSeatSyncOrgs.delete(organizationId)) {
+          this.scheduleSeatQuantitySync(organizationId);
+        }
+      });
+  }
+
+  async syncSubscriptionSeatQuantity(organizationId: string): Promise<void> {
+    const billing = await this.getBillingRow(organizationId);
+    const currentTier = normalizeBillingTier(billing?.currentTier);
+
+    if (
+      !billing?.stripeSubscriptionId ||
+      !isPaidStatus(billing.status) ||
+      !currentTier ||
+      currentTier === 'free' ||
+      this.isLegacyPricing(billing.stripePriceId)
+    ) {
+      return;
+    }
+
+    const subscription = await this.getStripe().subscriptions.retrieve(
+      billing.stripeSubscriptionId,
+    );
+    const item = this.getPrimarySubscriptionItem(subscription);
+    const livePlan = findBillingPlanForPriceId(
+      this.priceMatrix,
+      item?.price?.id ?? null,
+    );
+    if (!item || !livePlan) {
+      return;
+    }
+
+    const counts = await this.getReservedTeamCounts(organizationId);
+    const seatQuantity = getBillableSeatQuantity(
+      livePlan.tier,
+      counts.billingTeamSize,
+    );
+    if ((item.quantity ?? 1) === seatQuantity) {
+      if (
+        billing.seatQuantity !== seatQuantity ||
+        billing.stripePriceId !== item.price.id
+      ) {
+        await this.drizzle.db
+          .update(organizationBilling)
+          .set({
+            stripePriceId: item.price.id,
+            seatQuantity,
+            updatedAt: new Date(),
+          })
+          .where(eq(organizationBilling.organizationId, organizationId));
+        this.entitlementCache.invalidate(organizationId);
+      }
+      return;
+    }
+
+    const updated = await this.getStripe().subscriptions.update(subscription.id, {
+      items: [{ id: item.id, quantity: seatQuantity }],
+      proration_behavior: 'create_prorations',
+    });
+    const customerId =
+      typeof updated.customer === 'string'
+        ? updated.customer
+        : billing.stripeCustomerId;
+    await this.upsertFromSubscription(
+      organizationId,
+      customerId,
+      updated,
+      billing,
+    );
   }
 
   async handleCheckoutCompleted(session: Stripe.Checkout.Session): Promise<void> {
@@ -548,23 +635,16 @@ export class BillingService {
     }
   }
 
-  async applyDueBillingMaintenance(): Promise<void> {
-    const now = new Date();
+  async clearLegacyPendingBillingChanges(): Promise<void> {
     const rows = await this.drizzle.db
       .select({
         organizationId: organizationBilling.organizationId,
       })
       .from(organizationBilling)
-      .where(
-        and(
-          sql`${organizationBilling.pendingTier} IS NOT NULL`,
-          sql`${organizationBilling.pendingEffectiveAt} IS NOT NULL`,
-          sql`${organizationBilling.pendingEffectiveAt} <= ${now}`,
-        ),
-      );
+      .where(sql`${organizationBilling.pendingTier} IS NOT NULL`);
 
     for (const row of rows) {
-      await this.applyPendingBillingChangeIfDue(row.organizationId);
+      await this.clearPendingTierChange(row.organizationId);
     }
   }
 
@@ -593,22 +673,17 @@ export class BillingService {
     }
 
     const existingBilling = await this.getBillingRow(resolvedOrganizationId);
-    const syncedSubscription = await this.maybeMigrateLegacySubscriptionAtRenewal(
-      resolvedOrganizationId,
-      subscription,
-      existingBilling,
-    );
 
     await this.upsertFromSubscription(
       resolvedOrganizationId,
       customerId,
-      syncedSubscription,
+      subscription,
       existingBilling,
     );
-    await this.syncPendingTierChangeFromTeamSize(resolvedOrganizationId);
+    this.scheduleSeatQuantitySync(resolvedOrganizationId);
 
     this.logger.log(
-      `Billing synced for org ${resolvedOrganizationId}: ${syncedSubscription.status}`,
+      `Billing synced for org ${resolvedOrganizationId}: ${subscription.status}`,
     );
 
     return resolvedOrganizationId;
@@ -670,60 +745,6 @@ export class BillingService {
     return owner ?? null;
   }
 
-  private async maybeMigrateLegacySubscriptionAtRenewal(
-    organizationId: string,
-    subscription: Stripe.Subscription,
-    existingBilling: OrganizationBilling | null,
-  ): Promise<Stripe.Subscription> {
-    if (!isPaidStatus(subscription.status)) {
-      return subscription;
-    }
-
-    if (this.getPlanForSubscription(subscription)) {
-      return subscription;
-    }
-
-    const nextPeriodEnd = this.getCurrentPeriodEndDate(subscription);
-    const renewalAdvanced =
-      !!nextPeriodEnd &&
-      !!existingBilling?.currentPeriodEnd &&
-      nextPeriodEnd.getTime() > existingBilling.currentPeriodEnd.getTime();
-
-    if (!renewalAdvanced) {
-      return subscription;
-    }
-
-    const counts = await this.getReservedTeamCounts(organizationId);
-    const targetTier = getBillingTierForTeamSize(counts.billingTeamSize);
-    const targetInterval =
-      this.getIntervalForSubscription(subscription) ??
-      normalizeBillingInterval(existingBilling?.billingInterval) ??
-      'monthly';
-
-    if (targetTier === 'free') {
-      this.logger.log(`Migrating legacy billing to free for org ${organizationId}`);
-      return this.getStripe().subscriptions.cancel(subscription.id, {
-        prorate: false,
-      });
-    }
-
-    const targetPriceId = this.requirePriceId(targetTier, targetInterval);
-    const item = this.getPrimarySubscriptionItem(subscription);
-    if (!item || item.price?.id === targetPriceId) {
-      return subscription;
-    }
-
-    this.logger.log(
-      `Migrating legacy billing to ${targetTier}/${targetInterval} for org ${organizationId}`,
-    );
-
-    return this.getStripe().subscriptions.update(subscription.id, {
-      items: [{ id: item.id, price: targetPriceId }],
-      proration_behavior: 'none',
-      metadata: this.buildSubscriptionMetadata(organizationId, targetTier, targetInterval),
-    });
-  }
-
   private async upsertFromSubscription(
     organizationId: string,
     customerId: string | null | undefined,
@@ -731,6 +752,7 @@ export class BillingService {
     existingBilling: OrganizationBilling | null,
   ): Promise<void> {
     const counts = await this.getReservedTeamCounts(organizationId);
+    const item = this.getPrimarySubscriptionItem(subscription);
     const plan = this.getPlanForSubscription(subscription);
     const currentTier =
       plan?.tier ??
@@ -742,12 +764,6 @@ export class BillingService {
       normalizeBillingInterval(existingBilling?.billingInterval) ??
       'monthly';
 
-    const pendingTier = normalizeBillingTier(existingBilling?.pendingTier);
-    const pendingInterval = normalizeBillingInterval(existingBilling?.pendingInterval);
-    const pendingMatchesCurrent =
-      pendingTier === currentTier &&
-      (!pendingInterval || pendingInterval === billingInterval);
-
     await this.upsertOrganizationBillingRecord({
       organizationId,
       stripeCustomerId: customerId ?? existingBilling?.stripeCustomerId ?? null,
@@ -756,157 +772,12 @@ export class BillingService {
       currentTier: subscription.status === 'canceled' ? 'free' : currentTier,
       billingInterval,
       currentPeriodEnd: this.getCurrentPeriodEndDate(subscription),
-      pendingTier: pendingMatchesCurrent ? null : pendingTier,
-      pendingInterval: pendingMatchesCurrent ? null : pendingInterval,
-      pendingEffectiveAt: pendingMatchesCurrent ? null : existingBilling?.pendingEffectiveAt ?? null,
+      stripePriceId: item?.price?.id ?? null,
+      seatQuantity: item?.quantity ?? null,
+      pendingTier: null,
+      pendingInterval: null,
+      pendingEffectiveAt: null,
     });
-  }
-
-  private async applyPendingBillingChangeIfDue(organizationId: string): Promise<void> {
-    const billing = await this.getBillingRow(organizationId);
-    const targetTier = normalizeBillingTier(billing?.pendingTier);
-    const now = new Date();
-
-    if (
-      !billing ||
-      !targetTier ||
-      !billing.pendingEffectiveAt ||
-      billing.pendingEffectiveAt.getTime() > now.getTime() ||
-      !billing.stripeSubscriptionId
-    ) {
-      return;
-    }
-
-    const stripe = this.getStripe();
-    const targetInterval =
-      normalizeBillingInterval(billing.pendingInterval) ??
-      normalizeBillingInterval(billing.billingInterval) ??
-      'monthly';
-
-    try {
-      const subscription = await stripe.subscriptions.retrieve(billing.stripeSubscriptionId);
-      if (targetTier === 'free') {
-        const canceled = await stripe.subscriptions.cancel(subscription.id, {
-          prorate: false,
-        });
-        await this.upsertOrganizationBillingRecord({
-          organizationId,
-          stripeCustomerId: billing.stripeCustomerId,
-          stripeSubscriptionId: null,
-          status: canceled.status,
-          currentTier: 'free',
-          billingInterval: targetInterval,
-          currentPeriodEnd: null,
-          pendingTier: null,
-          pendingInterval: null,
-          pendingEffectiveAt: null,
-        });
-        return;
-      }
-
-      const item = this.getPrimarySubscriptionItem(subscription);
-      if (!item) {
-        this.logger.warn(`Pending billing change could not find subscription item for ${organizationId}`);
-        return;
-      }
-
-      const targetPriceId = this.requirePriceId(targetTier, targetInterval);
-      if (item.price?.id === targetPriceId) {
-        await this.clearPendingTierChange(organizationId);
-        return;
-      }
-
-      const updated = await stripe.subscriptions.update(subscription.id, {
-        items: [{ id: item.id, price: targetPriceId }],
-        proration_behavior: 'none',
-        metadata: this.buildSubscriptionMetadata(organizationId, targetTier, targetInterval),
-      });
-
-      await this.upsertOrganizationBillingRecord({
-        organizationId,
-        stripeCustomerId: billing.stripeCustomerId,
-        stripeSubscriptionId: updated.id,
-        status: updated.status,
-        currentTier: targetTier,
-        billingInterval: targetInterval,
-        currentPeriodEnd: this.getCurrentPeriodEndDate(updated),
-        pendingTier: null,
-        pendingInterval: null,
-        pendingEffectiveAt: null,
-      });
-    } catch (error) {
-      this.logger.warn(
-        `Failed to apply pending billing change for org ${organizationId}: ${String(error)}`,
-      );
-    }
-  }
-
-  private async syncPendingTierChangeFromTeamSize(
-    organizationId: string,
-    billing?: OrganizationBilling | null,
-  ): Promise<void> {
-    const currentBilling = billing ?? (await this.getBillingRow(organizationId));
-    if (!currentBilling) {
-      return;
-    }
-
-    const currentTier = normalizeBillingTier(currentBilling.currentTier) ?? 'free';
-    const currentInterval = normalizeBillingInterval(currentBilling.billingInterval) ?? 'monthly';
-
-    if (!currentBilling.stripeSubscriptionId || !isPaidStatus(currentBilling.status) || currentTier === 'free') {
-      if (currentBilling.pendingTier || currentBilling.pendingInterval || currentBilling.pendingEffectiveAt) {
-        await this.clearPendingTierChange(organizationId);
-      }
-      return;
-    }
-
-    const counts = await this.getReservedTeamCounts(organizationId);
-    const requiredTier = getBillingTierForTeamSize(counts.billingTeamSize);
-
-    if (compareBillingTiers(requiredTier, currentTier) < 0) {
-      const pendingTier = normalizeBillingTier(currentBilling.pendingTier);
-      const pendingInterval = normalizeBillingInterval(currentBilling.pendingInterval);
-      const samePending =
-        pendingTier === requiredTier &&
-        pendingInterval === currentInterval &&
-        sameInstant(currentBilling.pendingEffectiveAt, currentBilling.currentPeriodEnd);
-
-      if (!samePending) {
-        await this.drizzle.db
-          .update(organizationBilling)
-          .set({
-            pendingTier: requiredTier,
-            pendingInterval: currentInterval,
-            pendingEffectiveAt: currentBilling.currentPeriodEnd,
-            updatedAt: new Date(),
-          })
-          .where(eq(organizationBilling.organizationId, organizationId));
-      }
-      return;
-    }
-
-    if (currentBilling.pendingTier || currentBilling.pendingInterval || currentBilling.pendingEffectiveAt) {
-      await this.clearPendingTierChange(organizationId);
-    }
-  }
-
-  private buildPendingTierChange(billing: OrganizationBilling | null): BillingStatus['pendingTierChange'] {
-    const tier = normalizeBillingTier(billing?.pendingTier);
-    if (!tier) {
-      return null;
-    }
-
-    return {
-      tier,
-      billingInterval: normalizeBillingInterval(billing?.pendingInterval) ?? undefined,
-      effectiveAt: billing?.pendingEffectiveAt?.toISOString(),
-      direction: compareBillingTiers(
-        tier,
-        normalizeBillingTier(billing?.currentTier) ?? 'free',
-      ) >= 0
-        ? 'upgrade'
-        : 'downgrade',
-    };
   }
 
   private mapBillingRowToStatus(billing: OrganizationBilling): BillingStatus {
@@ -916,7 +787,9 @@ export class BillingService {
       currentTier: normalizeBillingTier(billing.currentTier) ?? 'free',
       billingInterval: normalizeBillingInterval(billing.billingInterval) ?? undefined,
       currentPeriodEnd: billing.currentPeriodEnd?.toISOString(),
-      pendingTierChange: this.buildPendingTierChange(billing),
+      seatQuantity: billing.seatQuantity ?? undefined,
+      legacyPricing: this.isLegacyPricing(billing.stripePriceId),
+      pendingTierChange: null,
     };
   }
 
@@ -1022,6 +895,10 @@ export class BillingService {
     }
 
     return null;
+  }
+
+  private isLegacyPricing(priceId: string | null | undefined): boolean {
+    return !findBillingPlanForPriceId(this.priceMatrix, priceId ?? null);
   }
 
   private buildSubscriptionMetadata(
@@ -1146,6 +1023,17 @@ export class BillingService {
     }
   }
 
+  async syncAllSeatQuantities(): Promise<void> {
+    const rows = await this.drizzle.db
+      .select({ organizationId: organizationBilling.organizationId })
+      .from(organizationBilling)
+      .where(sql`${organizationBilling.stripeSubscriptionId} IS NOT NULL`);
+
+    for (const row of rows) {
+      this.scheduleSeatQuantitySync(row.organizationId);
+    }
+  }
+
   private isMissingStripeSubscriptionError(error: unknown): boolean {
     if (!error || typeof error !== 'object') {
       return false;
@@ -1256,6 +1144,8 @@ export class BillingService {
     currentTier: BillingTier;
     billingInterval?: BillingInterval;
     currentPeriodEnd: Date | null;
+    stripePriceId?: string | null;
+    seatQuantity?: number | null;
     pendingTier: BillingTier | null;
     pendingInterval: BillingInterval | null;
     pendingEffectiveAt: Date | null;
@@ -1270,6 +1160,8 @@ export class BillingService {
         currentTier: args.currentTier,
         billingInterval: args.billingInterval ?? null,
         currentPeriodEnd: args.currentPeriodEnd,
+        stripePriceId: args.stripePriceId ?? null,
+        seatQuantity: args.seatQuantity ?? null,
         pendingTier: args.pendingTier,
         pendingInterval: args.pendingInterval,
         pendingEffectiveAt: args.pendingEffectiveAt,
@@ -1283,6 +1175,8 @@ export class BillingService {
           currentTier: args.currentTier,
           billingInterval: args.billingInterval ?? null,
           currentPeriodEnd: args.currentPeriodEnd,
+          stripePriceId: args.stripePriceId ?? null,
+          seatQuantity: args.seatQuantity ?? null,
           pendingTier: args.pendingTier,
           pendingInterval: args.pendingInterval,
           pendingEffectiveAt: args.pendingEffectiveAt,
@@ -1307,16 +1201,4 @@ export class BillingService {
 
     return `A plan update is required for ${billingTeamSize} reserved members.`;
   }
-}
-
-function sameInstant(a: Date | null | undefined, b: Date | null | undefined): boolean {
-  if (!a && !b) {
-    return true;
-  }
-
-  if (!a || !b) {
-    return false;
-  }
-
-  return a.getTime() === b.getTime();
 }

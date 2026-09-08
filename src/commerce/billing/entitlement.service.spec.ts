@@ -93,12 +93,14 @@ describe('EntitlementService', () => {
     expect(result.gates.reason).toBe('TEAMS_PLAN_REQUIRED');
   });
 
-  it('requires Businesses when reserved team size reaches 5', async () => {
+  it('keeps Teams available when reserved team size reaches 5', async () => {
     billingServiceMock.getStatus.mockResolvedValue({
       subscribed: true,
       status: 'active',
       currentTier: 'small_teams',
       billingInterval: 'monthly',
+      seatQuantity: 5,
+      legacyPricing: false,
       pendingTierChange: null,
     });
     billingServiceMock.getReservedTeamCounts.mockResolvedValue({
@@ -110,10 +112,33 @@ describe('EntitlementService', () => {
 
     const result = await service.getEntitlement('org-big');
 
+    expect(result.requiredTier).toBe('small_teams');
+    expect(result.requiresPlanUpgrade).toBe(false);
+    expect(result.gates.canUseAI).toBe(true);
+    expect(result.seats).toEqual({ purchased: 5, reserved: 5, minimum: 1 });
+  });
+
+  it('preserves the five-seat cap for legacy Teams subscriptions', async () => {
+    billingServiceMock.getStatus.mockResolvedValue({
+      subscribed: true,
+      status: 'active',
+      currentTier: 'small_teams',
+      billingInterval: 'monthly',
+      legacyPricing: true,
+      pendingTierChange: null,
+    });
+    billingServiceMock.getReservedTeamCounts.mockResolvedValue({
+      acceptedMemberCount: 6,
+      pendingInviteCount: 0,
+      billingTeamSize: 6,
+    });
+    mockUsageCounter();
+
+    const result = await service.getEntitlement('org-legacy');
+
     expect(result.requiredTier).toBe('big_teams');
     expect(result.requiresPlanUpgrade).toBe(true);
-    expect(result.gates.canUseAI).toBe(false);
-    expect(result.gates.reason).toBe('BUSINESSES_PLAN_REQUIRED');
+    expect(result.seats).toBeUndefined();
   });
 
   it('blocks solo free workspaces when free quota is exhausted', async () => {

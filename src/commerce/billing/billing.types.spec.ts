@@ -1,6 +1,9 @@
 import {
   createCheckoutSchema,
   createPortalSchema,
+  getBillableSeatQuantity,
+  getBillingTierForTeamSize,
+  getMinimumSeatQuantity,
   toPublicBillingEntitlement,
   toPublicBillingStatus,
 } from './billing.types';
@@ -35,6 +38,8 @@ describe('billing public contract helpers', () => {
         status: 'active',
         currentTier: 'big_teams',
         billingInterval: 'monthly',
+        seatQuantity: 5,
+        legacyPricing: false,
         pendingTierChange: {
           tier: 'small_teams',
           billingInterval: 'annual',
@@ -46,6 +51,8 @@ describe('billing public contract helpers', () => {
       status: 'active',
       currentTier: 'businesses',
       billingInterval: 'monthly',
+      seatQuantity: 5,
+      legacyPricing: false,
       pendingTierChange: {
         tier: 'teams',
         billingInterval: 'annual',
@@ -64,6 +71,11 @@ describe('billing public contract helpers', () => {
         billingTeamSize: 2,
         acceptedMemberCount: 1,
         pendingInviteCount: 1,
+        seats: {
+          purchased: 1,
+          reserved: 2,
+          minimum: 1,
+        },
         usagePeriod: {
           periodStart: '2026-04-01T00:00:00.000Z',
           periodEnd: '2026-05-01T00:00:00.000Z',
@@ -95,9 +107,30 @@ describe('billing public contract helpers', () => {
     ).toMatchObject({
       currentTier: 'starter',
       requiredTier: 'teams',
+      seats: {
+        purchased: 1,
+        reserved: 2,
+        minimum: 1,
+      },
       gates: {
         reason: 'TEAMS_PLAN_REQUIRED',
       },
     });
+  });
+});
+
+describe('per-seat billing rules', () => {
+  it('never forces Businesses based on team size', () => {
+    expect(getBillingTierForTeamSize(1)).toBe('free');
+    expect(getBillingTierForTeamSize(2)).toBe('small_teams');
+    expect(getBillingTierForTeamSize(100)).toBe('small_teams');
+  });
+
+  it('enforces the Businesses five-seat minimum', () => {
+    expect(getMinimumSeatQuantity('small_teams')).toBe(1);
+    expect(getMinimumSeatQuantity('big_teams')).toBe(5);
+    expect(getBillableSeatQuantity('small_teams', 3)).toBe(3);
+    expect(getBillableSeatQuantity('big_teams', 2)).toBe(5);
+    expect(getBillableSeatQuantity('big_teams', 8)).toBe(8);
   });
 });
