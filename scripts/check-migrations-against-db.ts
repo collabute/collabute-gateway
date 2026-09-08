@@ -91,6 +91,21 @@ export function resolveMigrationDatabaseUrl(env: NodeJS.ProcessEnv = process.env
   return migrationDatabaseUrl;
 }
 
+/**
+ * The migrator serialises replicas with a session-level advisory lock, which a
+ * transaction pooler (Neon `-pooler` hosts, PgBouncer) silently breaks: every
+ * statement may land on a different backend, so two replicas can both "acquire"
+ * the lock and record the same migration twice.
+ */
+export function assertDirectMigrationConnection(databaseUrl: string): void {
+  const host = new URL(databaseUrl).hostname;
+  if (/-pooler\./i.test(host)) {
+    throw new Error(
+      `${MIGRATION_SECRET_NAME} must use the direct database endpoint, not the pooler (${host}). Advisory locks are not exclusive through a transaction pooler.`,
+    );
+  }
+}
+
 export function loadLocalMigrations(
   migrationsFolder = DEFAULT_MIGRATIONS_FOLDER,
 ): LocalMigration[] {
@@ -160,9 +175,17 @@ export function analyzeMigrationState(
   const errors = [
     ...findDuplicateLocalValues(localMigrations, 'when'),
     ...findDuplicateLocalValues(localMigrations, 'tag'),
-    ...findDuplicateDbCreatedAt(dbMigrations),
   ];
   const warnings: string[] = [];
+
+  // Duplicate ledger rows must not block the preflight, otherwise a forward
+  // repair migration could never run; they still fail the post-migration check.
+  const duplicateDbRows = findDuplicateDbCreatedAt(dbMigrations);
+  if (mode === 'post') {
+    errors.push(...duplicateDbRows);
+  } else {
+    warnings.push(...duplicateDbRows.map((message) => `${message} Expecting a repair migration.`));
+  }
 
   const dbByCreatedAt = new Map<number, DbMigration>();
   const dbByHash = new Map<string, DbMigration>();

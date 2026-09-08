@@ -1,6 +1,7 @@
 import type { DbMigration, LocalMigration } from './check-migrations-against-db';
 import {
   analyzeMigrationState,
+  assertDirectMigrationConnection,
   databaseUsername,
   resolveMigrationDatabaseUrl,
   resolveMigrationGuardDatabaseUrl,
@@ -124,6 +125,47 @@ describe('analyzeMigrationState', () => {
 
     expect(result.ok).toBe(false);
     expect(result.errors).toContain('Duplicate local migration when: 100.');
+  });
+
+  it('lets the preflight proceed past duplicate ledger rows so a repair migration can run', () => {
+    const migrations = [local('0001_init', 100)];
+    const duplicated = [db(100, '0001_init-hash', 1), db(100, '0001_init-hash', 2)];
+    const result = analyzeMigrationState(migrations, duplicated, 'pre');
+
+    expect(result.ok).toBe(true);
+    expect(result.warnings).toContain(
+      'Duplicate DB migration created_at: 100. Expecting a repair migration.',
+    );
+  });
+
+  it('fails the post-migration check on duplicate ledger rows', () => {
+    const migrations = [local('0001_init', 100)];
+    const duplicated = [db(100, '0001_init-hash', 1), db(100, '0001_init-hash', 2)];
+    const result = analyzeMigrationState(migrations, duplicated, 'post');
+
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain('Duplicate DB migration created_at: 100.');
+  });
+});
+
+describe('assertDirectMigrationConnection', () => {
+  it('rejects Neon pooler hosts', () => {
+    expect(() =>
+      assertDirectMigrationConnection(
+        'postgresql://user:pw@ep-small-flower-amgat2lq-pooler.c-5.us-east-1.aws.neon.tech/neondb',
+      ),
+    ).toThrow(/direct database endpoint/);
+  });
+
+  it('accepts direct hosts', () => {
+    expect(() =>
+      assertDirectMigrationConnection(
+        'postgresql://user:pw@ep-small-flower-amgat2lq.c-5.us-east-1.aws.neon.tech/neondb',
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertDirectMigrationConnection('postgresql://postgres:postgres@localhost:5432/collabute'),
+    ).not.toThrow();
   });
 });
 
