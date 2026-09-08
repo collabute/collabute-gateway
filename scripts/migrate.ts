@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool, type PoolClient } from 'pg';
 import {
+  assertDirectMigrationConnection,
   resolveMigrationDatabaseUrl,
   resolveMigrationGuardDatabaseUrl,
   runMigrationGuard,
@@ -22,6 +23,7 @@ const MIGRATION_LOCK_POLL_INTERVAL_MS = 1_000;
  */
 async function runMigrations() {
   const databaseUrl = resolveMigrationDatabaseUrl();
+  assertDirectMigrationConnection(databaseUrl);
 
   console.log('🔄 Attempting to run database migrations...');
 
