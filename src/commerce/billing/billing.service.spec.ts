@@ -238,6 +238,7 @@ describe('BillingService — Stripe off the request path', () => {
 
       expect(checkoutSessionsCreate).toHaveBeenCalledWith(
         expect.objectContaining({
+          managed_payments: { enabled: true },
           line_items: [
             expect.objectContaining({ quantity: expectedQuantity }),
           ],

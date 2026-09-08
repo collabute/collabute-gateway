@@ -40,6 +40,10 @@ import {
 const PENDING_INVITATION_STATUSES = ['pending', 'pending_approval'] as const;
 const TRIAL_DAYS = 14;
 
+type ManagedCheckoutSessionCreateParams = Stripe.Checkout.SessionCreateParams & {
+  managed_payments: { enabled: true };
+};
+
 type ReservedMemberIdentity = {
   userId: string;
   email: string;
@@ -214,10 +218,11 @@ export class BillingService {
       existingBilling?.stripeCustomerId ?? null,
     );
 
-    const session = await stripe.checkout.sessions.create({
+    const checkoutParams: ManagedCheckoutSessionCreateParams = {
       mode: 'subscription',
       customer: stripeCustomerId,
       allow_promotion_codes: true,
+      managed_payments: { enabled: true },
       line_items: [{ price: priceId, quantity: seatQuantity }],
       subscription_data: {
         trial_period_days: TRIAL_DAYS,
@@ -234,7 +239,8 @@ export class BillingService {
         parsed.targetTier,
         parsed.billingInterval,
       ),
-    });
+    };
+    const session = await stripe.checkout.sessions.create(checkoutParams);
 
     if (!session.url) {
       throw new BadRequestException('Failed to create checkout session');
