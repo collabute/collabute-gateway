@@ -5,23 +5,25 @@ import { Public } from '@/core/common/decorators/public.decorator';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
 import { ImplementationLaunchService } from '@/implementation/implementation-launch.service';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
+import { GranolaService } from '@/integrations/granola/granola.service';
 import { ScheduleIconService } from '@/product/schedules/schedule-icon.service';
 import { inngest } from './inngest.client';
+import { INNGEST_GATEWAY_SERVE_PATH } from './inngest-sync';
 import { createEmailSendWorkflow } from './workflows/email-send.workflow';
+import { createGranolaImportWorkflow } from './workflows/granola-import.workflow';
 import { createImplementationLaunchWorkflow } from './workflows/implementation-launch.workflow';
 import { createImplementationStatusPollWorkflow } from './workflows/implementation-status-poll.workflow';
 import { createScheduleIconGenerateWorkflow } from './workflows/schedule-icon.workflow';
 
 // NOTE: this is deliberately NOT `api/inngest` -- that path is proxied
 // (via the `specialHandlers` "webhook" entry in
-// `src/edge/routing/config/routes.json`) to meeting-service, whose Inngest
-// app is already registered with Inngest Cloud at the gateway's public URL
-// (backend services are private on Railway, so the gateway is the only
-// reachable endpoint). Registering this controller at `api/inngest` would
-// shadow that proxy with the gateway's own Inngest app/signing key and
-// silently break meeting-service's serve URL. Keep this on its own path
-// until meeting-service's functions are migrated here (if ever).
-@Controller('api/inngest-gateway')
+// `src/edge/routing/config/routes.json`) to meeting-service, which serves its
+// own Inngest app. In Railway, meeting-service registers with Inngest Cloud
+// at its own public domain (`INNGEST_SERVE_HOST`), and this app registers at
+// the gateway's public domain + `INNGEST_GATEWAY_SERVE_PATH`; both sync
+// themselves on boot (see `inngest-sync.ts`). Registering this controller at
+// `api/inngest` would shadow that proxy with the gateway's own app/signing key.
+@Controller(INNGEST_GATEWAY_SERVE_PATH)
 export class InngestController {
   private readonly logger = new Logger(InngestController.name);
   // `serve()`'s own type declaration returns `any` deliberately (see
@@ -39,6 +41,7 @@ export class InngestController {
     scheduleIconService: ScheduleIconService,
     launchService: ImplementationLaunchService,
     statusService: ImplementationStatusService,
+    granolaService: GranolaService,
   ) {
     this.handler = serve({
       client: inngest,
@@ -47,6 +50,7 @@ export class InngestController {
         createScheduleIconGenerateWorkflow({ scheduleIconService }),
         createImplementationLaunchWorkflow({ launchService }),
         createImplementationStatusPollWorkflow({ statusService }),
+        createGranolaImportWorkflow({ granolaService }),
         // Gateway also defines feedback-processing / recommendation-generation /
         // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,
         // but those need their own service dependencies wired in — out of scope

@@ -9,11 +9,11 @@ export class BillingMaintenanceService {
   constructor(private readonly billingService: BillingService) {}
 
   @Cron(CronExpression.EVERY_HOUR)
-  async applyDueBillingChanges(): Promise<void> {
+  async clearLegacyPendingBillingChanges(): Promise<void> {
     try {
-      await this.billingService.applyDueBillingMaintenance();
+      await this.billingService.clearLegacyPendingBillingChanges();
     } catch (error) {
-      this.logger.warn(`Failed to apply due billing changes: ${String(error)}`);
+      this.logger.warn(`Failed to clear legacy pending billing changes: ${String(error)}`);
     }
   }
 
@@ -23,8 +23,9 @@ export class BillingMaintenanceService {
   async reconcileStaleBillingRows(): Promise<void> {
     try {
       await this.billingService.reconcileAllStaleRows();
+      await this.billingService.syncAllSeatQuantities();
     } catch (error) {
-      this.logger.warn(`Failed to reconcile stale billing rows: ${String(error)}`);
+      this.logger.warn(`Failed to reconcile billing rows: ${String(error)}`);
     }
   }
 }

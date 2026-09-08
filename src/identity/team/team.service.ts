@@ -122,6 +122,7 @@ export class TeamService {
         expiresAt,
         inviterId,
       });
+      this.billingService.scheduleSeatQuantitySync(organizationId);
 
       await this.logActivity(
         inviterId,
@@ -169,6 +170,7 @@ export class TeamService {
       expiresAt,
       inviterId,
     });
+    this.billingService.scheduleSeatQuantitySync(organizationId);
 
     await this.logActivity(
       inviterId,
@@ -311,7 +313,7 @@ export class TeamService {
     );
 
     this.logger.log(`Invitation ${invitationId} revoked`);
-    await this.billingService.getStatus(organizationId);
+    this.billingService.scheduleSeatQuantitySync(organizationId);
   }
 
   async approveInvitation(
@@ -365,6 +367,7 @@ export class TeamService {
         approvedAt: new Date(),
       })
       .where(eq(invitation.id, invitationId));
+    this.billingService.scheduleSeatQuantitySync(organizationId);
 
     const [inviter] = await this.drizzle.db
       .select({ name: user.name })
@@ -435,7 +438,7 @@ export class TeamService {
     );
 
     this.logger.log(`Invitation request ${invitationId} rejected by ${actorId}`);
-    await this.billingService.getStatus(organizationId);
+    this.billingService.scheduleSeatQuantitySync(organizationId);
   }
 
   // ─── Organization Settings ─────────────────────────────────────────────
@@ -701,7 +704,7 @@ export class TeamService {
     });
 
     this.logger.log(`Member ${memberId} removed from org ${organizationId}`);
-    await this.billingService.getStatus(organizationId);
+    this.billingService.scheduleSeatQuantitySync(organizationId);
   }
 
   // ─── Integration Settings ──────────────────────────────────────────────

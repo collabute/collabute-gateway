@@ -119,6 +119,14 @@
       "env": {
         "jest": true
       }
+    },
+    {
+      // Jest moduleNameMapper bridges ESM-only packages through these CommonJS shims,
+      // which must use createRequire()/require() to load them.
+      "files": ["test/mocks/**/*.cjs"],
+      "rules": {
+        "@typescript-eslint/no-require-imports": "off"
+      }
     }
   ]
 }

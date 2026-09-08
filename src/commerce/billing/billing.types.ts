@@ -24,6 +24,8 @@ export interface BillingStatus {
   currentTier: BillingTier;
   billingInterval?: BillingInterval;
   currentPeriodEnd?: string;
+  seatQuantity?: number;
+  legacyPricing?: boolean;
   pendingTierChange?: BillingTierChange | null;
 }
 
@@ -47,6 +49,11 @@ export interface BillingEntitlement {
   billingTeamSize: number;
   acceptedMemberCount: number;
   pendingInviteCount: number;
+  seats?: {
+    purchased: number;
+    reserved: number;
+    minimum: number;
+  };
   usagePeriod: {
     periodStart: string;
     periodEnd: string;
@@ -144,19 +151,19 @@ const BILLING_TIER_ORDER: Record<BillingTier, number> = {
 };
 
 export function getBillingTierForTeamSize(teamSize: number): BillingTier {
-  if (teamSize >= 5) {
-    return 'big_teams';
-  }
-
-  if (teamSize >= 2) {
-    return 'small_teams';
-  }
-
-  return 'free';
+  return teamSize >= 2 ? 'small_teams' : 'free';
 }
 
-export function getFallbackPaidTierForTeamSize(teamSize: number): Exclude<BillingTier, 'free'> {
-  return teamSize >= 5 ? 'big_teams' : 'small_teams';
+export function getFallbackPaidTierForTeamSize(_teamSize: number): Exclude<BillingTier, 'free'> {
+  return 'small_teams';
+}
+
+export function getMinimumSeatQuantity(tier: BillingTier): number {
+  return tier === 'big_teams' ? 5 : 1;
+}
+
+export function getBillableSeatQuantity(tier: BillingTier, reservedSeats: number): number {
+  return Math.max(getMinimumSeatQuantity(tier), reservedSeats, 1);
 }
 
 export function compareBillingTiers(left: BillingTier, right: BillingTier): number {

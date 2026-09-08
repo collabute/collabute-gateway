@@ -1,3 +1,4 @@
+jest.mock('@/intelligence/retrieval/retrieval.service', () => ({ RetrievalService: class {} }));
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpProxyService } from './http-proxy.service';
 import { ConfigService } from '@/core/config/config.service';
@@ -7,6 +8,7 @@ import type { ProxyContext } from '../types';
 import type { Request, Response } from 'express';
 import { signInternalContext } from '../internal-context';
 import { EventEmitter } from 'node:events';
+import { DOCUMENT_CONTEXT_SERVICE } from '@/product/documents/documents.tokens';
 
 describe('HttpProxyService', () => {
   let service: HttpProxyService;
@@ -15,6 +17,7 @@ describe('HttpProxyService', () => {
   };
   let fetchMock: jest.Mock;
   let mockConfigService: { get: jest.Mock };
+  let augmentDocuments: jest.Mock;
 
   beforeEach(async () => {
     mockRouteRegistry = {
@@ -30,10 +33,12 @@ describe('HttpProxyService', () => {
     mockConfigService = {
       get: jest.fn(),
     };
+    augmentDocuments = jest.fn(async (_actor, body) => body);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         HttpProxyService,
+        { provide: DOCUMENT_CONTEXT_SERVICE, useValue: { augment: augmentDocuments } },
         {
           provide: ConfigService,
           useValue: mockConfigService,
@@ -120,8 +125,14 @@ describe('HttpProxyService', () => {
       get: jest.fn().mockReturnValue('api.collabute.test'),
     } as unknown as Request;
 
-    await service.proxyRequest({ request, response, requestId: 'req-sse-1' });
+    augmentDocuments.mockResolvedValueOnce({ parts: [{ type: 'text', text: 'Saved excerpts' }] });
+    await service.proxyRequest({ request, response, requestId: 'req-sse-1', userId: 'verified-user', organizationId: 'verified-org' });
 
+    expect(augmentDocuments).toHaveBeenCalledWith(
+      { userId: 'verified-user', organizationId: 'verified-org', role: undefined },
+      { message: 'Hello' },
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ parts: [{ type: 'text', text: 'Saved excerpts' }] });
     expect(writes.join('')).toContain('"type":"chunk"');
     expect(writes.join('')).toContain('"type":"error"');
     expect(response.end).toHaveBeenCalled();

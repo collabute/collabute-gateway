@@ -7,6 +7,7 @@ import { BillingService } from './billing.service';
 import { EntitlementCacheService } from './entitlement-cache.service';
 import {
   getBillingTierForTeamSize,
+  getMinimumSeatQuantity,
   getRequiredTierReason,
   isBillingTierSufficient,
   isPaymentBlockedStatus,
@@ -88,7 +89,13 @@ export class EntitlementService {
       );
     }
 
-    const requiredTier = getBillingTierForTeamSize(counts.billingTeamSize);
+    // Legacy Pro remains capped at its original five included seats.
+    const requiredTier =
+      billing.currentTier === 'free'
+        ? getBillingTierForTeamSize(counts.billingTeamSize)
+        : billing.legacyPricing && counts.billingTeamSize > 5
+          ? 'big_teams'
+          : billing.currentTier;
     const teamPlanRestricted = !isBillingTierSufficient(billing.currentTier, requiredTier);
     const paymentRestricted = isPaymentBlockedStatus(billing.status);
     const usageRestricted =
@@ -112,6 +119,16 @@ export class EntitlementService {
       billingTeamSize: counts.billingTeamSize,
       acceptedMemberCount: counts.acceptedMemberCount,
       pendingInviteCount: counts.pendingInviteCount,
+      seats: billing.legacyPricing
+        ? undefined
+        : {
+            purchased:
+              billing.currentTier === 'free'
+                ? 1
+                : (billing.seatQuantity ?? getMinimumSeatQuantity(billing.currentTier)),
+            reserved: counts.billingTeamSize,
+            minimum: getMinimumSeatQuantity(billing.currentTier),
+          },
       usagePeriod: {
         periodStart: usage.periodStart.toISOString(),
         periodEnd: usage.periodEnd.toISOString(),

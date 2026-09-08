@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
 import { DrizzleService } from '@/database/drizzle.service';

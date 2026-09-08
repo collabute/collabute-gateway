@@ -47,7 +47,7 @@ describe('TeamService — role change & removal notifications', () => {
   };
 
   const billingServiceMock = {
-    getStatus: jest.fn().mockResolvedValue(undefined),
+    scheduleSeatQuantitySync: jest.fn(),
   };
 
   const emailServiceMock = {
@@ -64,7 +64,6 @@ describe('TeamService — role change & removal notifications', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    billingServiceMock.getStatus.mockResolvedValue(undefined);
     emailServiceMock.sendTransactional.mockResolvedValue(undefined);
     workosMock.userManagement.updateOrganizationMembership.mockResolvedValue(undefined);
     workosMock.userManagement.deleteOrganizationMembership.mockResolvedValue(undefined);
@@ -212,6 +211,7 @@ describe('TeamService — role change & removal notifications', () => {
       expect(call.userId).toBe('target-user');
       expect(call.organizationId).toBe('org_1');
       expect(call.dedupeKey).toMatch(/^transactional:member-removed:member_1:/);
+      expect(billingServiceMock.scheduleSeatQuantitySync).toHaveBeenCalledWith('org_1');
     });
 
     it('does not fail the removal when the email send rejects', async () => {
@@ -284,7 +284,7 @@ describe('TeamService — role change & removal notifications', () => {
 
       expect(workosMock.userManagement.revokeInvitation).toHaveBeenCalledWith('invitation_1');
       expect(updateSetMock).toHaveBeenCalledWith({ status: 'revoked' });
-      expect(billingServiceMock.getStatus).toHaveBeenCalledWith('org_1');
+      expect(billingServiceMock.scheduleSeatQuantitySync).toHaveBeenCalledWith('org_1');
     });
 
     it('marks the local invitation revoked when WorkOS says the invite is not pending', async () => {

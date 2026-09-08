@@ -13,6 +13,7 @@ import { ConfigService } from './core/config/config.service';
 import { WebSocketProxyService } from './edge/proxy/services/websocket-proxy.service';
 import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './core/common/cors';
 import { safeRequestPath } from './core/common/utils/safe-request-path';
+import { INNGEST_GATEWAY_SERVE_PATH, syncInngestApp } from './jobs/inngest/inngest-sync';
 
 loadEnv();
 
@@ -138,6 +139,17 @@ async function bootstrap() {
   logger.log(`  - Meeting: ${meetingUrl}`);
   logger.log(`  - Task: ${taskUrl}`);
   logger.log(`  - Communication: ${communicationUrl}`);
+
+  // Fire-and-forget: a failed sync must never take the gateway down.
+  void syncInngestApp({
+    port,
+    servePath: INNGEST_GATEWAY_SERVE_PATH,
+    env: process.env,
+    logger: {
+      info: (message) => logger.log(message),
+      warn: (message) => logger.warn(message),
+    },
+  });
 }
 
 bootstrap().catch((error) => {
