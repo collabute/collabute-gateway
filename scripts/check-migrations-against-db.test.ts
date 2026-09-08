@@ -149,22 +149,20 @@ describe('analyzeMigrationState', () => {
 });
 
 describe('assertDirectMigrationConnection', () => {
+  const neonUrl = (host: string) => `postgresql://${host}/neondb`;
+
   it('rejects Neon pooler hosts', () => {
     expect(() =>
-      assertDirectMigrationConnection(
-        'postgresql://user:pw@ep-small-flower-amgat2lq-pooler.c-5.us-east-1.aws.neon.tech/neondb',
-      ),
+      assertDirectMigrationConnection(neonUrl('ep-example-pooler.c-5.us-east-1.aws.neon.tech')),
     ).toThrow(/direct database endpoint/);
   });
 
   it('accepts direct hosts', () => {
     expect(() =>
-      assertDirectMigrationConnection(
-        'postgresql://user:pw@ep-small-flower-amgat2lq.c-5.us-east-1.aws.neon.tech/neondb',
-      ),
+      assertDirectMigrationConnection(neonUrl('ep-example.c-5.us-east-1.aws.neon.tech')),
     ).not.toThrow();
     expect(() =>
-      assertDirectMigrationConnection('postgresql://postgres:postgres@localhost:5432/collabute'),
+      assertDirectMigrationConnection('postgresql://localhost:5432/collabute'),
     ).not.toThrow();
   });
 });
