@@ -39,6 +39,7 @@ export * from './posthog-mcp-oauth';
 export * from './mobile-auth-exchange';
 export * from './meeting-internal-shares';
 export * from './meeting-search-chunks';
+export * from './meeting-processing';
 export * from './feedback';
 export * from './feedback-integrations';
 export * from './product-insights';
