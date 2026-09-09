@@ -220,6 +220,19 @@ export const meetingCaptureTranscriptReindexEventStatusEnum = pgEnum(
   ['PENDING', 'LEASED', 'COMPLETED', 'DEAD_LETTER'],
 );
 
+export const meetingProcessingReasonEnum = pgEnum('MeetingProcessingReason', [
+  'MEETING_ENDED',
+  'TRANSCRIPT_REINDEX',
+  'RECOVERY',
+]);
+
+export const meetingProcessingOutboxStatusEnum = pgEnum('MeetingProcessingOutboxStatus', [
+  'PENDING',
+  'LEASED',
+  'COMPLETED',
+  'DEAD_LETTER',
+]);
+
 /**
  * Server-only authority material for a BOT ownership generation. The
  * capability itself is encrypted; this state only controls whether a worker
@@ -389,6 +402,9 @@ export type MeetingCaptureCommandStatus =
 
 export type MeetingCaptureTranscriptIngestionJobStatus =
   (typeof meetingCaptureTranscriptIngestionJobStatusEnum.enumValues)[number];
+export type MeetingProcessingReason = (typeof meetingProcessingReasonEnum.enumValues)[number];
+export type MeetingProcessingOutboxStatus =
+  (typeof meetingProcessingOutboxStatusEnum.enumValues)[number];
 export type MeetingCaptureCommandTargetKind =
   (typeof meetingCaptureCommandTargetKindEnum.enumValues)[number];
 export type MeetingCaptureCommandActorKind =
