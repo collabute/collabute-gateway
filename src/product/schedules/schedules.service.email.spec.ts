@@ -27,7 +27,7 @@ describe('SchedulesService.deliverRunEmail', () => {
       runId: 'run_1',
       status: 'completed',
       title: 'Schedule: Weekly digest',
-      description: 'x'.repeat(3000),
+      description: 'x'.repeat(4000),
     });
 
     expect(emailService.sendTransactional).toHaveBeenCalledTimes(1);
@@ -35,7 +35,7 @@ describe('SchedulesService.deliverRunEmail', () => {
     expect(call.transactionalKind).toBe('SCHEDULE_RUN');
     expect(call.dedupeKey).toBe('schedule-run-email:run_1:completed');
     expect(call.actionUrl).toBe('https://app.collabute.com/schedules/sched_1');
-    expect(call.description).toHaveLength(2000);
+    expect(call.description).toHaveLength(4000);
   });
 
   it('emits SCHEDULE_RUN_FAILED for failed runs', async () => {
