@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -17,9 +18,11 @@ import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.ut
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
 import {
   githubFullNamesFromAllowed,
+  isGithubRepoFullName,
   matchesAllowedGithubRepo,
   parseGithubReturnTarget,
   type GithubAppInfo,
+  type GithubBranchSummary,
   type GithubCallbackResult,
   type GithubConnectionStatus,
   type GithubEncryptedTokenPayload,
@@ -192,6 +195,51 @@ export class GithubAppService {
     const access = await this.getInstallationAccess(organizationId);
     if (!access) return [];
     return this.fetchInstallationRepos(access.token, access.allowedRepoIds);
+  }
+
+  async listBranches(
+    organizationId: string,
+    repoFullName: string,
+  ): Promise<GithubBranchSummary[]> {
+    const access = await this.getInstallationAccess(organizationId);
+    if (!access) {
+      throw new BadRequestException('GitHub App is not connected');
+    }
+
+    const fullName = repoFullName.trim();
+    if (!isGithubRepoFullName(fullName)) {
+      throw new BadRequestException('Use owner/name.');
+    }
+
+    if (
+      access.allowedRepoIds.length > 0 &&
+      !matchesAllowedGithubRepo({ fullName }, access.allowedRepoIds)
+    ) {
+      throw new ForbiddenException('This repository is not available to the GitHub App');
+    }
+
+    const [owner, repo] = fullName.split('/');
+    const items: GithubBranchSummary[] = [];
+    const seen = new Set<string>();
+    let page = 1;
+
+    while (page <= 20) {
+      const data = await this.githubFetch<Array<{ name?: string; protected?: boolean }>>(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches?per_page=100&page=${page}`,
+        access.token,
+      );
+      const rows = Array.isArray(data) ? data : [];
+      for (const row of rows) {
+        const name = typeof row.name === 'string' ? row.name.trim() : '';
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        items.push({ name, protected: row.protected === true });
+      }
+      if (rows.length < 100) break;
+      page += 1;
+    }
+
+    return items;
   }
 
   async disconnect(organizationId: string): Promise<void> {

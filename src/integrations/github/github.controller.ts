@@ -151,6 +151,20 @@ export class GithubController {
     return this.listRepos(user);
   }
 
+  @Get('branches')
+  @RequirePermissions(Permission.INTEGRATION_VIEW)
+  async listBranches(
+    @CurrentUser() user: RequestUser,
+    @Query('repo') repo?: string,
+  ) {
+    const organizationId = this.requireOrganization(user);
+    await this.assertCanUse(user, organizationId);
+    if (!repo?.trim()) {
+      throw new BadRequestException('repo is required');
+    }
+    return { items: await this.githubApp.listBranches(organizationId, repo) };
+  }
+
   @Post('disconnect')
   @RequirePermissions(Permission.INTEGRATION_DISCONNECT)
   async disconnect(@CurrentUser() user: RequestUser): Promise<{ success: true }> {
