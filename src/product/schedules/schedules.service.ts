@@ -196,7 +196,7 @@ export class SchedulesService {
         dto.status === 'failed' ? 'SCHEDULE_RUN_FAILED' : 'SCHEDULE_RUN',
       dedupeKey: `schedule-run-email:${dto.runId}:${dto.status}`,
       title: dto.title,
-      description: dto.description?.slice(0, 2000),
+      description: dto.description,
       actionUrl,
       metadata: {
         scheduleId: dto.scheduleId,

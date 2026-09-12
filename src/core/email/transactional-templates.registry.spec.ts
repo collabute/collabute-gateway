@@ -45,7 +45,7 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(html).toContain('updated to admin');
   });
 
-  it('SCHEDULE_RUN renders heading, description, and View schedule CTA', async () => {
+  it('SCHEDULE_RUN renders structured content and a Collabute CTA', async () => {
     const template = TRANSACTIONAL_TEMPLATES.SCHEDULE_RUN;
     expect(template).toBeDefined();
 
@@ -57,7 +57,8 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
         organizationId: 'org_1',
         transactionalKind: 'SCHEDULE_RUN',
         title: 'Schedule: Weekly digest',
-        description: 'Closed 5 Linear tickets this week.',
+        description:
+          '## Completed this week\n- **Closed 5 Linear tickets** across the active sprint.',
         actionUrl: 'https://app.collabute.com/schedules/sched_1',
       },
       'https://gateway.collabute.com/email-preferences?token=abc',
@@ -65,9 +66,11 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
 
     expect(subject).toBe('Schedule: Weekly digest');
     const html = await render(react);
-    expect(html).toContain('Closed 5 Linear tickets this week.');
+    expect(html).toContain('Completed this week');
+    expect(html).toContain('<strong>Closed 5 Linear tickets</strong>');
+    expect(html).not.toContain('## Completed this week');
     expect(html).toContain('https://app.collabute.com/schedules/sched_1');
-    expect(html).toContain('View schedule');
+    expect(html).toContain('View in Collabute');
   });
 
   it('SCHEDULE_RUN_FAILED uses the same template for failure alerts', async () => {
@@ -90,6 +93,7 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(subject).toBe('Schedule failed: Invoice reminder');
     const html = await render(react);
     expect(html).toContain('Slack integration disconnected.');
+    expect(html).toContain('Run failed');
   });
 
   it('has a MEMBER_REMOVED template', async () => {

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import type { EmailSendEventData } from './email-sender.worker';
+import { ScheduleRunEmail } from './templates/schedule-run';
 import { SimpleNotificationEmail } from './templates/simple-notification';
 
 export type TransactionalEmailKind =
@@ -29,15 +30,13 @@ const simpleTransactionalTemplate: TransactionalTemplate = (data, preferenceUrl)
   }),
 });
 
-// Schedule runs link back to the schedule detail, so they get a CTA unlike
-// the role/billing transactional kinds above.
-const scheduleRunTemplate: TransactionalTemplate = (data, preferenceUrl) => ({
+const scheduleRunTemplate = (failed: boolean): TransactionalTemplate => (data, preferenceUrl) => ({
   subject: data.title,
-  react: SimpleNotificationEmail({
+  react: ScheduleRunEmail({
     heading: data.title,
     description: data.description,
     actionUrl: data.actionUrl,
-    actionLabel: 'View schedule',
+    failed,
     preferenceUrl,
   }),
 });
@@ -51,8 +50,8 @@ export const TRANSACTIONAL_TEMPLATES: Partial<Record<TransactionalEmailKind, Tra
   SUBSCRIPTION_CHANGED: simpleTransactionalTemplate,
   PAYMENT_FAILED: simpleTransactionalTemplate,
   TRIAL_ENDING: simpleTransactionalTemplate,
-  SCHEDULE_RUN: scheduleRunTemplate,
-  SCHEDULE_RUN_FAILED: scheduleRunTemplate,
+  SCHEDULE_RUN: scheduleRunTemplate(false),
+  SCHEDULE_RUN_FAILED: scheduleRunTemplate(true),
   LIFECYCLE_NUDGE: (data, preferenceUrl) => ({
     subject: data.title,
     react: SimpleNotificationEmail({
