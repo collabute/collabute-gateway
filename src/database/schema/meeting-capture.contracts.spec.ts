@@ -9,6 +9,7 @@ import {
   nextCaptureCommandLease,
   nextCapturePolicyVersion,
   persistCaptureConsentAndSession,
+  requeueDeadLetteredCaptureCommand,
   resolveCaptureCommandReplay,
   reserveCaptureCommandActor,
   reserveCaptureCommandInTransaction,
@@ -415,6 +416,7 @@ describe('meeting capture command contracts', () => {
     ],
     ['RETRY', { kind: 'SESSION', sessionId: 'session_1' }, { reasonCode: 'PROVIDER_RETRY' }],
     ['REJOIN', { kind: 'SESSION', sessionId: 'session_1' }, { reasonCode: 'RECOVERY' }],
+    ['REJOIN', { kind: 'SESSION', sessionId: 'session_1' }, { reasonCode: 'AUTOMATIC_POLICY' }],
     [
       'DELETE_VENDOR_MEDIA',
       { kind: 'SESSION', sessionId: 'session_1' },
@@ -473,6 +475,25 @@ describe('meeting capture command contracts', () => {
         },
       }),
     ).toThrow('outside schema version 1');
+  });
+
+  it('accepts calendar automation and rejects unknown command reason codes', () => {
+    expect(() =>
+      assertCaptureCommandTarget({
+        type: 'REJOIN',
+        target: { kind: 'SESSION', sessionId: 'session_1' },
+        payloadVersion: 1,
+        payload: { reasonCode: 'AUTOMATIC_POLICY' },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertCaptureCommandTarget({
+        type: 'REJOIN',
+        target: { kind: 'SESSION', sessionId: 'session_1' },
+        payloadVersion: 1,
+        payload: { reasonCode: 'NOT_A_REASON' },
+      }),
+    ).toThrow('reason code is invalid');
   });
 
   it('leases only due work or exactly-expired processing and fences active leases', () => {
@@ -592,6 +613,31 @@ describe('meeting capture command contracts', () => {
         now,
       ),
     ).toThrow('stale');
+  });
+
+  it('requeues a processed dead-letter so the worker can lease it again', () => {
+    const now = new Date('2026-07-10T12:00:00.000Z');
+    const dead = {
+      status: 'DEAD_LETTERED' as const,
+      attemptCount: 10,
+      maxAttempts: 10,
+      leaseGeneration: 10,
+      leaseExpiresAt: null,
+      nextRunAt: null,
+      processedAt: now,
+      lastErrorCode: 'LEASE_EXHAUSTED',
+    };
+    expect(requeueDeadLetteredCaptureCommand(dead, now)).toEqual({
+      ...dead,
+      status: 'PENDING',
+      attemptCount: 0,
+      nextRunAt: now,
+      processedAt: null,
+      lastErrorCode: null,
+    });
+    expect(() =>
+      requeueDeadLetteredCaptureCommand({ ...dead, status: 'SUCCEEDED' }, now),
+    ).toThrow('dead-lettered');
   });
 
   it('uses only canned normalized error messages', () => {
