@@ -44,6 +44,17 @@ export interface GithubRepoSummary {
   updatedAt: string | null;
 }
 
+export interface GithubBranchSummary {
+  name: string;
+  protected: boolean;
+}
+
+export const GITHUB_REPO_FULL_NAME_PATTERN = /^[^/\s]+\/[^/\s]+$/;
+
+export function isGithubRepoFullName(value: string): boolean {
+  return GITHUB_REPO_FULL_NAME_PATTERN.test(value.trim());
+}
+
 export interface GithubConnectionStatus {
   isConnected: boolean;
   connected: boolean;

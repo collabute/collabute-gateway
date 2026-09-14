@@ -1,5 +1,6 @@
 import {
   githubFullNamesFromAllowed,
+  isGithubRepoFullName,
   matchesAllowedGithubRepo,
   parseGithubReturnTarget,
 } from './github.types';
@@ -14,6 +15,17 @@ describe('parseGithubReturnTarget', () => {
   it('rejects unknown targets', () => {
     expect(parseGithubReturnTarget('app')).toBeUndefined();
     expect(parseGithubReturnTarget(undefined)).toBeUndefined();
+  });
+});
+
+describe('isGithubRepoFullName', () => {
+  it('accepts owner/name', () => {
+    expect(isGithubRepoFullName('acme/web')).toBe(true);
+  });
+
+  it('rejects bare names', () => {
+    expect(isGithubRepoFullName('web')).toBe(false);
+    expect(isGithubRepoFullName('acme / web')).toBe(false);
   });
 });
 
