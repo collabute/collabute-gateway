@@ -16,6 +16,7 @@ import {
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { EmailService } from '@/core/email/email.service';
 import { computeNextRunAt } from './schedule-next-run';
+import { toCustomerFacingRunError } from './schedule-run-error';
 import type {
   CompleteScheduleRunDto,
   CreateScheduleDto,
@@ -672,7 +673,7 @@ export class SchedulesService {
       deadlineAt: row.deadlineAt?.toISOString() ?? null,
       output: row.output,
       steps: row.steps ?? [],
-      error: row.error,
+      error: toCustomerFacingRunError(row.error),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
