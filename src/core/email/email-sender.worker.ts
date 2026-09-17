@@ -7,6 +7,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { emailLog, users, type UserNotificationType } from '@/database/schema';
 import { isUniqueViolation } from '@/database/pg-error.util';
 import { signPreferenceToken } from './preference-token';
+import { formatEmailFromHeader } from './email-from';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
 import { DigestEmail } from './templates/digest-email';
 import type { TransactionalEmailKind } from './transactional-templates.registry';
@@ -32,7 +33,7 @@ export interface EmailSendEventData {
 export class EmailSenderWorker {
   private readonly logger = new Logger(EmailSenderWorker.name);
   private readonly resend: Resend | null;
-  private readonly fromAddress: string;
+  private readonly fromHeader: string;
   private preferenceSecretWarningLogged = false;
 
   constructor(
@@ -41,7 +42,10 @@ export class EmailSenderWorker {
   ) {
     const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
     this.resend = apiKey ? new Resend(apiKey) : null;
-    this.fromAddress = this.configService.get('EMAIL_FROM_ADDRESS');
+    this.fromHeader = formatEmailFromHeader(
+      this.configService.get('EMAIL_FROM_ADDRESS'),
+      this.configService.get('EMAIL_FROM_NAME'),
+    );
   }
 
   /**
@@ -91,7 +95,7 @@ export class EmailSenderWorker {
     const { subject, react } = this.buildEmail(data, preferenceUrl);
 
     const { data: sendData, error } = await this.resend.emails.send({
-      from: this.fromAddress,
+      from: this.fromHeader,
       to: recipient.email,
       subject,
       react,

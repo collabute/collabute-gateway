@@ -44,6 +44,7 @@ export const ConfigSchema = z
 
     // Transactional email (Resend send + preference-center links)
     EMAIL_FROM_ADDRESS: z.string().min(1).default('notifications@collabute.com'),
+    EMAIL_FROM_NAME: z.string().min(1).default('Collabute AI'),
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
 
     // Internal service authentication (for service-to-service calls)

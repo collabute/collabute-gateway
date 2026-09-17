@@ -1,4 +1,6 @@
 // Hand-converted from collabute-desktop's [data-theme="light"] block in src/renderer/index.css
+export const BRAND_NAME = 'Collabute AI';
+
 export const BRAND = {
   background: '#f6f7f9',
   foreground: '#0f172a',
