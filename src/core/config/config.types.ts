@@ -90,6 +90,8 @@ export const ConfigSchema = z
     OPENROUTER_API_KEY: z.string().min(1).optional(),
     // Vercel AI Gateway — ephemeral streaming transcription tokens and schedule icons
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+    // TypeSafe Jev — structured judgments (live coach trial). Optional; heuristic fallback if unset.
+    TYPESAFE_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
     // Shared secret PostHog Workflows send on lifecycle nudge webhooks.
