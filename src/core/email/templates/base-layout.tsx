@@ -11,7 +11,7 @@ import {
   Text,
 } from '@react-email/components';
 import type { ReactNode } from 'react';
-import { BRAND } from './brand-tokens';
+import { BRAND, BRAND_NAME } from './brand-tokens';
 
 export interface BaseLayoutProps {
   previewText: string;
@@ -55,7 +55,7 @@ export function BaseLayout({ previewText, heading, preferenceUrl, children }: Ba
               margin: '0 0 28px',
             }}
           >
-            <span style={{ color: BRAND.success, fontSize: '18px' }}>●</span> Collabute
+            <span style={{ color: BRAND.success, fontSize: '18px' }}>●</span> {BRAND_NAME}
           </Text>
           <Heading
             style={{

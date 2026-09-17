@@ -14,6 +14,7 @@ describe('BaseLayout', () => {
 
     expect(html).toContain('Your transcript is ready');
     expect(html).toContain('Body content goes here');
+    expect(html).toContain('Collabute AI');
     expect(html).toContain('https://gateway.collabute.com/email-preferences?token=abc');
   });
 
