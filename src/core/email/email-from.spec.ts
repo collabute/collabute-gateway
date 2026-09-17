@@ -24,4 +24,8 @@ describe('formatEmailFromHeader', () => {
       `${DEFAULT_EMAIL_FROM_NAME} <notifications@collabute.com>`,
     );
   });
+
+  it('returns the display name alone when the address is missing', () => {
+    expect(formatEmailFromHeader(undefined, undefined)).toBe(DEFAULT_EMAIL_FROM_NAME);
+  });
 });

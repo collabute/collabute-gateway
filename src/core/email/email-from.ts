@@ -7,11 +7,14 @@ const ANGLE_ADDR = /<([^>]+)>/;
  * the local-part — a bare `team@…` address renders as "team".
  */
 export function formatEmailFromHeader(
-  fromAddress: string,
-  fromName: string = DEFAULT_EMAIL_FROM_NAME,
+  fromAddress: string | undefined,
+  fromName: string | undefined = DEFAULT_EMAIL_FROM_NAME,
 ): string {
-  const name = fromName.trim() || DEFAULT_EMAIL_FROM_NAME;
-  const address = fromAddress.trim();
+  const name = fromName?.trim() || DEFAULT_EMAIL_FROM_NAME;
+  const address = fromAddress?.trim() ?? '';
+  if (!address) {
+    return name;
+  }
   const extracted = ANGLE_ADDR.exec(address)?.[1]?.trim();
   const email = extracted && extracted.includes('@') ? extracted : address;
   return `${name} <${email}>`;
