@@ -23,7 +23,7 @@ import { RepoBindingsService } from './repo-bindings.service';
   imports: [
     AgentProposalsModule,
     AgentTokensModule,
-    InboxModule,
+    forwardRef(() => InboxModule),
     CodingAgentsModule,
     forwardRef(() => GithubModule),
   ],
