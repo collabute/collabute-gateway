@@ -117,6 +117,29 @@ export class CodingAgentsService {
     return this.validateKey(provider, apiKey);
   }
 
+  async getConnection(organizationId: string, provider: CodingAgentProviderId) {
+    return this.findConnection(organizationId, provider);
+  }
+
+  async validateStoredKey(
+    organizationId: string,
+    provider: CodingAgentProviderId,
+  ): Promise<CodingAgentValidateResult> {
+    const row = await this.findConnection(organizationId, provider);
+    if (!row) {
+      return { valid: false, displayName: null, error: `No ${provider} connection` };
+    }
+
+    try {
+      const apiKey = this.tokenEncryption.decrypt(row.encryptedApiKey);
+      return this.validateKey(provider, apiKey);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : `Failed to decrypt ${provider} key`;
+      this.logger.warn({ code: 'CODING_AGENT_STORED_KEY_INVALID', provider, message });
+      return { valid: false, displayName: null, error: message };
+    }
+  }
+
   private async validateKey(
     provider: CodingAgentProviderId,
     apiKey: string,

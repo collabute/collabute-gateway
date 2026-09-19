@@ -1,5 +1,5 @@
-import { relations, type InferSelectModel } from 'drizzle-orm';
-import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { relations, sql, type InferSelectModel } from 'drizzle-orm';
+import { check, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { organization } from './auth';
 import type { CodingAgentProvider } from './coding-agent-connections';
 import { folders } from './folders';
@@ -8,6 +8,8 @@ import { createId } from './utils';
 /**
  * Maps an org (and optional Linear team / Jira project / folder) to a GitHub repo
  * and preferred coding-agent harness.
+ *
+ * Each organization has at most one binding for any given scope.
  */
 export const repoBindings = pgTable(
   'repo_bindings',
@@ -36,6 +38,24 @@ export const repoBindings = pgTable(
     index('repo_bindings_linear_team_idx').on(table.linearTeamId),
     index('repo_bindings_jira_project_idx').on(table.jiraProjectId),
     index('repo_bindings_folder_idx').on(table.folderId),
+    uniqueIndex('repo_bindings_org_default_uidx')
+      .on(table.organizationId)
+      .where(
+        sql`${table.linearTeamId} is null and ${table.jiraProjectId} is null and ${table.folderId} is null`,
+      ),
+    uniqueIndex('repo_bindings_org_linear_team_uidx')
+      .on(table.organizationId, table.linearTeamId)
+      .where(sql`${table.linearTeamId} is not null`),
+    uniqueIndex('repo_bindings_org_jira_project_uidx')
+      .on(table.organizationId, table.jiraProjectId)
+      .where(sql`${table.jiraProjectId} is not null`),
+    uniqueIndex('repo_bindings_org_folder_uidx')
+      .on(table.organizationId, table.folderId)
+      .where(sql`${table.folderId} is not null`),
+    check(
+      'repo_bindings_single_scope_check',
+      sql`num_nonnulls(${table.linearTeamId}, ${table.jiraProjectId}, ${table.folderId}) <= 1`,
+    ),
   ],
 );
 

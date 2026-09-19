@@ -2,11 +2,16 @@ import type { ImplementationRun } from '@/database/schema';
 import {
   applyGithubPrToRun,
   buildPrReadyComment,
+  isGithubWebhookBot,
   mergeTaskPrMetadata,
+  parseGithubIssueCommentPayload,
+  parseGithubPullRequestNumber,
   parseGithubPullRequestPayload,
+  parseGithubPullRequestReviewPayload,
   pickMatchingRun,
   resolvePolledStatus,
   sanitizeImplementationError,
+  truncateImplementationText,
 } from './implementation-close-loop';
 
 function run(overrides: Partial<ImplementationRun>): ImplementationRun {
@@ -17,6 +22,7 @@ function run(overrides: Partial<ImplementationRun>): ImplementationRun {
     proposalId: 'prop_1',
     provider: 'cursor',
     externalRunId: 'ext_1',
+    agentUrl: null,
     repoFullName: 'acme/web',
     promptSnapshot: 'Implement it',
     status: 'running',
@@ -30,7 +36,7 @@ function run(overrides: Partial<ImplementationRun>): ImplementationRun {
 }
 
 describe('implementation close-loop helpers', () => {
-  it('promotes to pr_ready once a PR URL appears', () => {
+  it('promotes to in_review once a PR URL appears', () => {
     const applied = resolvePolledStatus(run({ status: 'running' }), {
       status: 'awaiting_pr',
       prUrl: 'https://github.com/acme/web/pull/4',
@@ -38,7 +44,7 @@ describe('implementation close-loop helpers', () => {
     });
 
     expect(applied).toEqual({
-      status: 'pr_ready',
+      status: 'in_review',
       prUrl: 'https://github.com/acme/web/pull/4',
       branch: 'cursor/logout',
       error: null,
@@ -62,8 +68,8 @@ describe('implementation close-loop helpers', () => {
     });
   });
 
-  it('does not re-notify when the run is already pr_ready', () => {
-    const applied = resolvePolledStatus(
+  it('does not re-notify when the run is already pr_ready or in_review', () => {
+    const alreadyReady = resolvePolledStatus(
       run({
         status: 'pr_ready',
         prUrl: 'https://github.com/acme/web/pull/4',
@@ -72,7 +78,42 @@ describe('implementation close-loop helpers', () => {
       { status: 'running', prUrl: 'https://github.com/acme/web/pull/4' },
     );
 
-    expect(applied.status).toBe('pr_ready');
+    expect(alreadyReady.status).toBe('in_review');
+    expect(alreadyReady.becamePrReady).toBe(false);
+
+    const alreadyInReview = resolvePolledStatus(
+      run({
+        status: 'in_review',
+        prUrl: 'https://github.com/acme/web/pull/4',
+        branch: 'cursor/logout',
+      }),
+      { status: 'awaiting_pr', prUrl: 'https://github.com/acme/web/pull/4' },
+    );
+    expect(alreadyInReview.status).toBe('in_review');
+    expect(alreadyInReview.becamePrReady).toBe(false);
+  });
+
+  it('keeps changes_requested unless the vendor reports failed or cancelled', () => {
+    const applied = resolvePolledStatus(
+      run({
+        status: 'changes_requested',
+        prUrl: 'https://github.com/acme/web/pull/4',
+      }),
+      { status: 'pr_ready', prUrl: 'https://github.com/acme/web/pull/4' },
+    );
+    expect(applied.status).toBe('changes_requested');
+    expect(applied.becamePrReady).toBe(false);
+  });
+
+  it('never reopens a delivered run', () => {
+    const applied = resolvePolledStatus(
+      run({
+        status: 'delivered',
+        prUrl: 'https://github.com/acme/web/pull/4',
+      }),
+      { status: 'pr_ready', prUrl: 'https://github.com/acme/web/pull/4' },
+    );
+    expect(applied.status).toBe('delivered');
     expect(applied.becamePrReady).toBe(false);
   });
 
@@ -118,7 +159,7 @@ describe('implementation close-loop helpers', () => {
     ).toBeNull();
   });
 
-  it('matches a run by repo and branch, then by active repo', () => {
+  it('matches a run only by exact PR URL or branch', () => {
     const branchHit = run({ id: 'by_branch', branch: 'cursor/logout', status: 'awaiting_pr' });
     const other = run({ id: 'other', repoFullName: 'acme/other', status: 'running' });
     expect(
@@ -135,7 +176,7 @@ describe('implementation close-loop helpers', () => {
         branch: 'cursor/new',
         prUrl: 'https://github.com/acme/web/pull/9',
       })?.id,
-    ).toBe('active');
+    ).toBeUndefined();
 
     expect(
       pickMatchingRun(
@@ -160,7 +201,12 @@ describe('implementation close-loop helpers', () => {
             prUrl: 'https://github.com/acme/web/pull/4',
             branch: 'cursor/logout',
           }),
-          run({ id: 'follow_up', status: 'running', branch: 'cursor/logout', prUrl: null }),
+          run({
+            id: 'follow_up',
+            status: 'running',
+            branch: 'cursor/logout',
+            prUrl: 'https://github.com/acme/web/pull/4',
+          }),
         ],
         {
           repoFullName: 'acme/web',
@@ -169,6 +215,28 @@ describe('implementation close-loop helpers', () => {
         },
       )?.id,
     ).toBe('follow_up');
+
+    expect(
+      pickMatchingRun(
+        [
+          run({
+            id: 'delivered',
+            status: 'delivered',
+            prUrl: 'https://github.com/acme/web/pull/4',
+          }),
+          run({
+            id: 'active',
+            status: 'running',
+            prUrl: 'https://github.com/acme/web/pull/4',
+          }),
+        ],
+        {
+          repoFullName: 'acme/web',
+          branch: 'cursor/logout',
+          prUrl: 'https://github.com/acme/web/pull/4',
+        },
+      )?.id,
+    ).toBe('delivered');
   });
 
   it('applies a GitHub PR onto a running run', () => {
@@ -176,7 +244,7 @@ describe('implementation close-loop helpers', () => {
       prUrl: 'https://github.com/acme/web/pull/4',
       branch: 'cursor/logout',
     });
-    expect(applied.status).toBe('pr_ready');
+    expect(applied.status).toBe('in_review');
     expect(applied.becamePrReady).toBe(true);
   });
 
@@ -220,6 +288,91 @@ describe('implementation close-loop helpers', () => {
       implementationRunId: 'run_1',
       implementationBranch: 'cursor/logout',
     });
+  });
+
+  it('parses a pull-request issue_comment and skips bots', () => {
+    expect(
+      parseGithubIssueCommentPayload({
+        action: 'created',
+        installation: { id: 99 },
+        repository: { full_name: 'acme/web' },
+        issue: {
+          html_url: 'https://github.com/acme/web/issues/4',
+          pull_request: { html_url: 'https://github.com/acme/web/pull/4' },
+        },
+        comment: {
+          body: 'Please add a test',
+          user: { login: 'ada', type: 'User' },
+        },
+      }),
+    ).toEqual({
+      installationId: '99',
+      repoFullName: 'acme/web',
+      branch: null,
+      prUrl: 'https://github.com/acme/web/pull/4',
+      body: 'Please add a test',
+      userLogin: 'ada',
+      userType: 'User',
+    });
+
+    expect(
+      parseGithubIssueCommentPayload({
+        action: 'edited',
+        installation: { id: 99 },
+        repository: { full_name: 'acme/web' },
+        issue: { pull_request: { html_url: 'https://github.com/acme/web/pull/4' } },
+        comment: { body: 'edited', user: { login: 'ada', type: 'User' } },
+      }),
+    ).toBeNull();
+
+    expect(
+      isGithubWebhookBot({ userLogin: 'cursor[bot]', userType: 'Bot' }),
+    ).toBe(true);
+    expect(isGithubWebhookBot({ userLogin: 'ada', userType: 'User' })).toBe(false);
+  });
+
+  it('parses pull_request_review submitted with changes_requested', () => {
+    expect(
+      parseGithubPullRequestReviewPayload({
+        action: 'submitted',
+        installation: { id: 99 },
+        repository: { full_name: 'acme/web' },
+        pull_request: {
+          html_url: 'https://github.com/acme/web/pull/4',
+          head: { ref: 'cursor/logout' },
+        },
+        review: {
+          state: 'changes_requested',
+          body: 'Needs a test',
+          user: { login: 'ada', type: 'User' },
+        },
+      }),
+    ).toEqual({
+      installationId: '99',
+      repoFullName: 'acme/web',
+      branch: 'cursor/logout',
+      prUrl: 'https://github.com/acme/web/pull/4',
+      body: 'Needs a test',
+      userLogin: 'ada',
+      userType: 'User',
+    });
+
+    expect(
+      parseGithubPullRequestReviewPayload({
+        action: 'submitted',
+        installation: { id: 99 },
+        repository: { full_name: 'acme/web' },
+        pull_request: { html_url: 'https://github.com/acme/web/pull/4' },
+        review: { state: 'approved', body: 'lgtm', user: { login: 'ada', type: 'User' } },
+      }),
+    ).toBeNull();
+  });
+
+  it('parses a GitHub PR number and truncates review text', () => {
+    expect(parseGithubPullRequestNumber('https://github.com/acme/web/pull/4')).toBe(4);
+    expect(parseGithubPullRequestNumber('https://github.com/acme/web')).toBeNull();
+    expect(truncateImplementationText('  short  ', 8)).toBe('short');
+    expect(truncateImplementationText('hello world', 8)).toBe('hello w…');
   });
 
   it('redacts bearer and Collabute MCP tokens from launch errors', () => {

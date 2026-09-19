@@ -50,6 +50,14 @@ export class TemboAdapter implements CodingAgentAdapter {
     };
   }
 
+  async followUp(
+    apiKey: string,
+    _sessionAgentId: string,
+    input: LaunchCodingAgentInput,
+  ): Promise<LaunchCodingAgentResult> {
+    return this.launch(apiKey, input);
+  }
+
   async getStatus(apiKey: string, externalRunId: string): Promise<CodingAgentStatus> {
     const task = await this.request<TemboTask>(apiKey, `/task/${externalRunId}`, {
       method: 'GET',
@@ -62,8 +70,9 @@ export class TemboAdapter implements CodingAgentAdapter {
     };
   }
 
-  async cancel(apiKey: string, externalRunId: string): Promise<void> {
+  async cancel(apiKey: string, externalRunId: string): Promise<boolean> {
     await this.request(apiKey, `/task/${externalRunId}/cancel`, { method: 'POST' });
+    return true;
   }
 
   private async request<T>(

@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
-import { ConfigService } from '@/core/config/config.service';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
@@ -12,6 +11,7 @@ import {
   type CodingAgentProvider,
   type ImplementationRun,
 } from '@/database/schema';
+import { InboxService } from '@/product/inbox/inbox.service';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import {
   applyGithubPrToRun,
@@ -25,6 +25,10 @@ import {
   sanitizeImplementationError,
   type AppliedImplementationStatus,
 } from './implementation-close-loop';
+import {
+  IMPLEMENTATION_TRACKER_STATUS,
+  ImplementationTrackerService,
+} from './implementation-tracker.service';
 
 @Injectable()
 export class ImplementationStatusService {
@@ -34,7 +38,8 @@ export class ImplementationStatusService {
     private readonly drizzle: DrizzleService,
     private readonly adapters: CodingAgentAdapterRegistry,
     private readonly tokenEncryption: TokenEncryptionService,
-    private readonly config: ConfigService,
+    private readonly inbox: InboxService,
+    private readonly tracker: ImplementationTrackerService,
   ) {}
 
   async pollActiveRuns(): Promise<{ polled: number; becameReady: number }> {
@@ -150,13 +155,51 @@ export class ImplementationStatusService {
     const comment = buildPrReadyComment(run.prUrl, followUp);
 
     await Promise.allSettled([
-      this.commentOnTask(run, comment),
-      this.notifySlack(run.organizationId, proposal?.userId ?? null, comment),
+      this.tracker.notifyTracker(run, {
+        comment,
+        status: IMPLEMENTATION_TRACKER_STATUS.inReview,
+      }),
+      this.tracker.notifySlack(run.organizationId, proposal?.userId ?? null, comment),
+      this.notifyInbox(run, proposal?.userId ?? null, followUp, comment),
     ]);
   }
 
+  private async notifyInbox(
+    run: ImplementationRun & { prUrl: string },
+    userId: string | null,
+    followUp: boolean,
+    description: string,
+  ): Promise<void> {
+    if (!userId) return;
+
+    try {
+      const resolved = await this.tracker.resolveExternalTask(run);
+      await this.inbox.create({
+        userId,
+        organizationId: run.organizationId,
+        type: 'TASK_UPDATED',
+        category: 'TICKET_UPDATE',
+        sourceType: 'EXTERNAL_TASK',
+        sourceId: resolved?.id ?? run.taskId,
+        actionUrl: run.prUrl,
+        title: followUp
+          ? 'Follow-up implementation PR is ready'
+          : 'Implementation PR is ready',
+        description,
+        metadata: {
+          implementationRunId: run.id,
+          prUrl: run.prUrl,
+          provider: run.provider,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'inbox failed';
+      this.logger.warn(`Could not create inbox notification for ${run.id}: ${message}`);
+    }
+  }
+
   private async attachPrToTask(run: ImplementationRun & { prUrl: string }): Promise<void> {
-    const resolved = await this.resolveExternalTask(run);
+    const resolved = await this.tracker.resolveExternalTask(run);
     if (!resolved) return;
 
     await this.drizzle.db
@@ -169,96 +212,6 @@ export class ImplementationStatusService {
         }),
       })
       .where(eq(externalTasks.id, resolved.id));
-  }
-
-  private async commentOnTask(run: ImplementationRun, comment: string): Promise<void> {
-    const resolved = await this.resolveExternalTask(run);
-    if (!resolved) return;
-
-    const provider =
-      resolved.providerType === 'LINEAR' ? 'linear' : resolved.providerType === 'JIRA' ? 'jira' : null;
-    if (!provider) return;
-
-    await this.callInternalService(
-      'TASK_SERVICE_URL',
-      `/internal/${provider}/issues/${encodeURIComponent(resolved.externalId)}`,
-      run.organizationId,
-      { method: 'PATCH', body: { addComment: comment } },
-    );
-  }
-
-  private async resolveExternalTask(run: ImplementationRun): Promise<{
-    id: string;
-    providerType: string;
-    externalId: string;
-    providerMetadata: Record<string, unknown> | null;
-  } | null> {
-    const [resolved] = await this.drizzle.db
-      .select({
-        id: externalTasks.id,
-        providerType: externalTasks.providerType,
-        externalId: externalTasks.externalId,
-        providerMetadata: externalTasks.providerMetadata,
-      })
-      .from(externalTasks)
-      .where(
-        and(
-          eq(externalTasks.organizationId, run.organizationId),
-          or(
-            eq(externalTasks.id, run.taskId),
-            eq(externalTasks.externalId, run.taskId),
-            eq(externalTasks.externalKey, run.taskId),
-          )!,
-        ),
-      )
-      .limit(1);
-
-    return resolved ?? null;
-  }
-
-  private async notifySlack(
-    organizationId: string,
-    userId: string | null,
-    text: string,
-  ): Promise<void> {
-    if (!userId) return;
-    await this.callInternalService(
-      'COMMUNICATION_SERVICE_URL',
-      '/internal/slack/dm',
-      organizationId,
-      { method: 'POST', body: { userId, text } },
-    );
-  }
-
-  private async callInternalService(
-    urlKey: 'TASK_SERVICE_URL' | 'COMMUNICATION_SERVICE_URL',
-    path: string,
-    organizationId: string,
-    options: { method: 'POST' | 'PATCH'; body: Record<string, unknown> },
-  ): Promise<void> {
-    const baseUrl = this.config.get(urlKey);
-    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
-    if (!baseUrl || !internalKey) return;
-
-    try {
-      const response = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
-        method: options.method,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-internal-service-key': internalKey,
-          'x-organization-id': organizationId,
-        },
-        body: JSON.stringify(options.body),
-      });
-      if (!response.ok) {
-        this.logger.warn(
-          `${urlKey} ${options.method} ${path} failed: ${response.status}`,
-        );
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'request failed';
-      this.logger.warn(`${urlKey} ${options.method} ${path} error: ${message}`);
-    }
   }
 
   private async decryptConnectionKey(

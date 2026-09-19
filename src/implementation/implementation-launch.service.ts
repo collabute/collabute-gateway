@@ -18,6 +18,10 @@ import type { McpServerAttachment } from './adapters/adapter.types';
 import { ContextPackagerService } from './context-packager.service';
 import { githubRepoUrl } from './context-packager';
 import { sanitizeImplementationError } from './implementation-close-loop';
+import {
+  IMPLEMENTATION_TRACKER_STATUS,
+  ImplementationTrackerService,
+} from './implementation-tracker.service';
 import type { LaunchImplementationPayload } from './implementation.types';
 
 @Injectable()
@@ -30,6 +34,7 @@ export class ImplementationLaunchService {
     private readonly tokenEncryption: TokenEncryptionService,
     private readonly agentTokens: AgentTokensService,
     private readonly packager: ContextPackagerService,
+    private readonly tracker: ImplementationTrackerService,
   ) {}
 
   async launchApprovedProposal(input: {
@@ -66,24 +71,31 @@ export class ImplementationLaunchService {
 
     try {
       const apiKey = await this.decryptConnectionKey(input.organizationId, payload.provider);
-      const mcpServers =
-        payload.provider === 'cursor'
-          ? await this.mintMcpServers(proposal.userId, input.organizationId)
-          : undefined;
-      const launched = await this.adapters.get(payload.provider).launch(apiKey, {
+      const adapter = this.adapters.get(payload.provider);
+      const launchInput = {
         prompt: payload.prompt,
         repoUrl: githubRepoUrl(payload.repoFullName),
         baseBranch: payload.baseBranch,
         issueUrl: payload.issueUrl,
         prUrl: payload.prUrl,
-        mcpServers,
-      });
+      };
+      const launched =
+        payload.followUp && payload.sessionAgentId
+          ? await adapter.followUp(apiKey, payload.sessionAgentId, launchInput)
+          : await adapter.launch(apiKey, {
+              ...launchInput,
+              mcpServers:
+                payload.provider === 'cursor'
+                  ? await this.mintMcpServers(proposal.userId, input.organizationId)
+                  : undefined,
+            });
 
       await this.drizzle.db
         .update(implementationRuns)
         .set({
           status: 'running',
           externalRunId: launched.externalRunId,
+          agentUrl: launched.agentUrl ?? payload.agentUrl ?? null,
           error: null,
         })
         .where(eq(implementationRuns.id, run.id));
@@ -95,6 +107,16 @@ export class ImplementationLaunchService {
           executedAt: new Date(),
         })
         .where(eq(agentWriteProposals.id, proposal.id));
+
+      try {
+        await this.tracker.notifyTracker(run, {
+          status: IMPLEMENTATION_TRACKER_STATUS.inProgress,
+        });
+      } catch (trackerError) {
+        const trackerMessage =
+          trackerError instanceof Error ? trackerError.message : 'tracker failed';
+        this.logger.warn(`Tracker In Progress failed for ${run.id}: ${trackerMessage}`);
+      }
 
       return { runId: run.id };
     } catch (error) {
@@ -226,32 +248,26 @@ export class ImplementationLaunchService {
     const mcpUrl = this.packager.resolveMcpUrl();
     if (!mcpUrl) return undefined;
 
-    try {
-      const created = await this.agentTokens.createToken(userId, organizationId, {
-        name: `implementation ${new Date().toISOString()}`,
-        expiresInDays: 1,
-        scopes: [
-          'memory:read',
-          'meeting:read',
-          'linear:read',
-          'jira:read',
-          'github:read',
-          'write:propose',
-        ],
-      });
+    const created = await this.agentTokens.createToken(userId, organizationId, {
+      name: `implementation ${new Date().toISOString()}`,
+      expiresInDays: 1,
+      scopes: [
+        'memory:read',
+        'meeting:read',
+        'linear:read',
+        'jira:read',
+        'github:read',
+        'write:propose',
+      ],
+    });
 
-      return [
-        {
-          name: 'collabute',
-          url: mcpUrl,
-          headers: { Authorization: `Bearer ${created.token}` },
-        },
-      ];
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'unknown token error';
-      this.logger.warn(`Could not mint Collabute MCP token: ${reason}`);
-      return undefined;
-    }
+    return [
+      {
+        name: 'collabute',
+        url: mcpUrl,
+        headers: { Authorization: `Bearer ${created.token}` },
+      },
+    ];
   }
 }
 
@@ -279,6 +295,8 @@ export function parseLaunchPayload(payload: Record<string, unknown>): LaunchImpl
     meetingId: asString(payload.meetingId),
     prUrl: asString(payload.prUrl),
     followUp: payload.followUp === true,
+    sessionAgentId: asString(payload.sessionAgentId),
+    agentUrl: asString(payload.agentUrl),
   };
 }
 
@@ -288,5 +306,13 @@ function asString(value: unknown): string | null {
 
 function shouldSkipVendorLaunch(run: Pick<ImplementationRun, 'externalRunId' | 'status'>): boolean {
   if (run.externalRunId) return true;
-  return run.status === 'running' || run.status === 'awaiting_pr' || run.status === 'pr_ready' || run.status === 'cancelled';
+  return (
+    run.status === 'running' ||
+    run.status === 'awaiting_pr' ||
+    run.status === 'pr_ready' ||
+    run.status === 'in_review' ||
+    run.status === 'changes_requested' ||
+    run.status === 'delivered' ||
+    run.status === 'cancelled'
+  );
 }

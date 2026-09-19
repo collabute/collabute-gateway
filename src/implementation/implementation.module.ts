@@ -1,19 +1,33 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { AgentProposalsModule } from '@/agent/agent-proposals/agent-proposals.module';
 import { AgentTokensModule } from '@/agent/agent-tokens/agent-tokens.module';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
+import { CodingAgentsModule } from '@/integrations/coding-agents/coding-agents.module';
+import { GithubModule } from '@/integrations/github/github.module';
+import { InboxModule } from '@/product/inbox/inbox.module';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import { CursorAdapter } from './adapters/cursor.adapter';
 import { TemboAdapter } from './adapters/tembo.adapter';
 import { ContextPackagerService } from './context-packager.service';
 import { ImplementationController } from './implementation.controller';
 import { ImplementationLaunchService } from './implementation-launch.service';
+import { ImplementationPreflightService } from './implementation-preflight.service';
+import { ImplementationReviewService } from './implementation-review.service';
 import { ImplementationService } from './implementation.service';
 import { ImplementationStatusService } from './implementation-status.service';
+import { ImplementationTrackerService } from './implementation-tracker.service';
+import { RepoBindingsController } from './repo-bindings.controller';
+import { RepoBindingsService } from './repo-bindings.service';
 
 @Module({
-  imports: [AgentProposalsModule, AgentTokensModule],
-  controllers: [ImplementationController],
+  imports: [
+    AgentProposalsModule,
+    AgentTokensModule,
+    InboxModule,
+    CodingAgentsModule,
+    forwardRef(() => GithubModule),
+  ],
+  controllers: [ImplementationController, RepoBindingsController],
   providers: [
     TokenEncryptionService,
     ContextPackagerService,
@@ -22,8 +36,19 @@ import { ImplementationStatusService } from './implementation-status.service';
     CodingAgentAdapterRegistry,
     ImplementationService,
     ImplementationLaunchService,
+    ImplementationPreflightService,
+    ImplementationReviewService,
     ImplementationStatusService,
+    ImplementationTrackerService,
+    RepoBindingsService,
   ],
-  exports: [ImplementationLaunchService, ImplementationService, ImplementationStatusService],
+  exports: [
+    ImplementationLaunchService,
+    ImplementationService,
+    ImplementationReviewService,
+    ImplementationStatusService,
+    ContextPackagerService,
+    RepoBindingsService,
+  ],
 })
 export class ImplementationModule {}

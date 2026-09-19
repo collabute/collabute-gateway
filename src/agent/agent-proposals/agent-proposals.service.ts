@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   AGENT_WRITE_PROPOSAL_ACTION,
   AGENT_WRITE_PROPOSAL_PROVIDERS,
   agentWriteProposals,
+  implementationRuns,
   type AgentWriteProposalProvider,
 } from '@/database/schema';
 import type { McpAuthContext } from '@/agent/mcp/mcp.types';
@@ -84,7 +85,12 @@ export class AgentProposalsService {
 
   async approve(id: string, organizationId: string, approverUserId: string) {
     const [existing] = await this.drizzle.db
-      .select({ id: agentWriteProposals.id, status: agentWriteProposals.status })
+      .select({
+        id: agentWriteProposals.id,
+        status: agentWriteProposals.status,
+        actionType: agentWriteProposals.actionType,
+        payload: agentWriteProposals.payload,
+      })
       .from(agentWriteProposals)
       .where(
         and(eq(agentWriteProposals.id, id), eq(agentWriteProposals.organizationId, organizationId)),
@@ -94,6 +100,10 @@ export class AgentProposalsService {
     if (!existing) throw new NotFoundException(`Proposal ${id} not found`);
     if (existing.status !== 'pending') {
       throw new BadRequestException(`Proposal ${id} is already ${existing.status}`);
+    }
+
+    if (existing.actionType === AGENT_WRITE_PROPOSAL_ACTION.LAUNCH_IMPLEMENTATION) {
+      await this.assertImplementationCanLaunch(organizationId, existing.payload);
     }
 
     const [updated] = await this.drizzle.db
@@ -138,6 +148,54 @@ export class AgentProposalsService {
     }
 
     return updated;
+  }
+
+  private async assertImplementationCanLaunch(
+    organizationId: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
+    const sessionAgentId =
+      typeof payload.sessionAgentId === 'string' ? payload.sessionAgentId.trim() : '';
+    if (!taskId) return;
+
+    const deliveredTask = and(
+      eq(implementationRuns.taskId, taskId),
+      eq(implementationRuns.status, 'delivered'),
+    )!;
+    const blockingStatus = sessionAgentId
+      ? or(
+          deliveredTask,
+          and(
+            eq(implementationRuns.externalRunId, sessionAgentId),
+            inArray(implementationRuns.status, ['queued', 'running', 'awaiting_pr']),
+          ),
+        )!
+      : deliveredTask;
+
+    const [blockingRun] = await this.drizzle.db
+      .select({
+        status: implementationRuns.status,
+        taskId: implementationRuns.taskId,
+        externalRunId: implementationRuns.externalRunId,
+      })
+      .from(implementationRuns)
+      .where(
+        and(
+          eq(implementationRuns.organizationId, organizationId),
+          blockingStatus,
+        ),
+      )
+      .limit(1);
+
+    if (blockingRun?.status === 'delivered') {
+      throw new BadRequestException('This implementation has already been accepted');
+    }
+    if (blockingRun) {
+      throw new BadRequestException(
+        'Wait for the active coding-agent run to finish before approving this follow-up',
+      );
+    }
   }
 
   async reject(id: string, organizationId: string, rejectorUserId: string, reason?: string) {

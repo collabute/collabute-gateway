@@ -65,6 +65,7 @@ describe('task-to-pr schema', () => {
         'proposalId',
         'provider',
         'externalRunId',
+        'agentUrl',
         'repoFullName',
         'promptSnapshot',
         'status',
@@ -80,6 +81,9 @@ describe('task-to-pr schema', () => {
       'running',
       'awaiting_pr',
       'pr_ready',
+      'in_review',
+      'changes_requested',
+      'delivered',
       'failed',
       'cancelled',
     ]);

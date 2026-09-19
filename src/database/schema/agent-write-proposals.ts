@@ -1,5 +1,5 @@
-import { relations, type InferSelectModel } from 'drizzle-orm';
-import { index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { relations, sql, type InferSelectModel } from 'drizzle-orm';
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { organization, user } from './auth';
 import { createId } from './utils';
 
@@ -53,6 +53,11 @@ export const agentWriteProposals = pgTable(
     index('agent_write_proposals_user_idx').on(table.userId),
     index('agent_write_proposals_provider_idx').on(table.provider),
     index('agent_write_proposals_created_idx').on(table.createdAt),
+    uniqueIndex('agent_write_proposals_pending_implementation_task_uidx')
+      .on(table.organizationId, sql`(${table.payload}->>'taskId')`)
+      .where(
+        sql`${table.status} = 'pending' and ${table.provider} = 'coding_agent' and ${table.actionType} = 'launch_implementation'`,
+      ),
   ],
 );
 

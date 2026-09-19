@@ -17,6 +17,7 @@ export interface PackedMeetingContext {
   id: string;
   title: string | null;
   summary: string | null;
+  excerpts?: string[];
 }
 
 export interface RepoBindingHints {
@@ -124,6 +125,103 @@ export function resolveImplementationBaseBranch(input: {
   return null;
 }
 
+const ACCEPTANCE_HEADING_RE = /^#{1,6}\s*acceptance(?:\s+criteria)?\s*$/im;
+const NEXT_HEADING_RE = /\n#{1,6}\s+\S/;
+const NUMBERED_ITEM_RE = /^\s*\d+[.)]\s+(.+)$/;
+const BULLET_ITEM_RE = /^\s*[-*]\s+(?!\[[ xX]\])(.+)$/;
+const MAX_MEETING_EXCERPTS = 4;
+const MAX_MEETING_EXCERPT_CHARS = 2000;
+const MAX_MEETING_EXCERPT_CHUNK = 500;
+
+export function extractAcceptanceCriteria(description: string | null | undefined): string[] {
+  if (!description?.trim()) return [];
+
+  const text = description.replace(/\r\n/g, '\n');
+  const headingMatch = text.match(ACCEPTANCE_HEADING_RE);
+  if (headingMatch && headingMatch.index !== undefined) {
+    const after = text.slice(headingMatch.index + headingMatch[0].length);
+    const nextHeading = after.search(NEXT_HEADING_RE);
+    const section = (nextHeading >= 0 ? after.slice(0, nextHeading) : after).trim();
+    const fromHeading = parseCriteriaItems(section);
+    if (fromHeading.length) return fromHeading;
+  }
+
+  const checkboxes = [...text.matchAll(/^\s*[-*]\s+\[[ xX]\]\s+(.+)$/gm)]
+    .map((match) => match[1]?.trim() ?? '')
+    .filter(Boolean);
+  if (checkboxes.length) return checkboxes;
+
+  return extractTrailingNumberedList(text);
+}
+
+function parseCriteriaItems(section: string): string[] {
+  const items: string[] = [];
+  for (const line of section.split('\n')) {
+    const checkbox = line.match(/^\s*[-*]\s+\[[ xX]\]\s+(.+)$/);
+    if (checkbox?.[1]?.trim()) {
+      items.push(checkbox[1].trim());
+      continue;
+    }
+    const bullet = line.match(BULLET_ITEM_RE);
+    if (bullet?.[1]?.trim()) {
+      items.push(bullet[1].trim());
+      continue;
+    }
+    const numbered = line.match(NUMBERED_ITEM_RE);
+    if (numbered?.[1]?.trim()) {
+      items.push(numbered[1].trim());
+    }
+  }
+  return items;
+}
+
+function extractTrailingNumberedList(text: string): string[] {
+  const lines = text.trimEnd().split('\n');
+  const items: string[] = [];
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const numbered = lines[index].match(NUMBERED_ITEM_RE);
+    if (numbered?.[1]?.trim()) {
+      items.unshift(numbered[1].trim());
+      continue;
+    }
+    if (items.length && lines[index].trim() === '') continue;
+    break;
+  }
+  return items;
+}
+
+export function selectMeetingExcerpts(
+  chunks: Array<{ text: string; startTime?: number | null }>,
+  taskTitle: string,
+): string[] {
+  const sorted = [...chunks].sort(
+    (left, right) => (left.startTime ?? Number.POSITIVE_INFINITY) - (right.startTime ?? Number.POSITIVE_INFINITY),
+  );
+  const words = taskTitle.toLowerCase().match(/[A-Za-z0-9]{3,}/g) ?? [];
+  const matching = words.length
+    ? sorted.filter((chunk) => {
+        const haystack = chunk.text.toLowerCase();
+        return words.some((word) => haystack.includes(word));
+      })
+    : [];
+  const picked = (matching.length ? matching : sorted.slice(0, 2)).slice(0, MAX_MEETING_EXCERPTS);
+
+  const excerpts: string[] = [];
+  let used = 0;
+  for (const chunk of picked) {
+    const remaining = MAX_MEETING_EXCERPT_CHARS - used;
+    if (remaining <= 0) break;
+    const trimmed = chunk.text.trim();
+    if (!trimmed) continue;
+    const budget = Math.min(MAX_MEETING_EXCERPT_CHUNK, remaining);
+    const excerpt = trimmed.length > budget ? trimmed.slice(0, budget).trim() : trimmed;
+    if (!excerpt) continue;
+    excerpts.push(excerpt);
+    used += excerpt.length;
+  }
+  return excerpts;
+}
+
 export function buildImplementationPrompt(input: {
   task: ImplementationTaskSnapshot;
   repoFullName: string;
@@ -151,6 +249,18 @@ export function buildImplementationPrompt(input: {
     lines.push('', 'No additional task description was available. Use the title as the spec.');
   }
 
+  const acceptance = extractAcceptanceCriteria(input.task.description);
+  lines.push('', '## Acceptance criteria');
+  if (acceptance.length) {
+    for (const item of acceptance) {
+      lines.push(`- ${item}`);
+    }
+  } else {
+    lines.push(
+      'No acceptance criteria were specified. Treat the title as the spec and keep the change small.',
+    );
+  }
+
   if (input.meeting) {
     lines.push('', '## Meeting context');
     if (input.meeting.title) {
@@ -158,6 +268,12 @@ export function buildImplementationPrompt(input: {
     }
     if (input.meeting.summary?.trim()) {
       lines.push(input.meeting.summary.trim());
+    }
+    if (input.meeting.excerpts?.length) {
+      lines.push('', '## Meeting excerpts');
+      for (const excerpt of input.meeting.excerpts) {
+        lines.push(`- ${excerpt}`);
+      }
     }
   }
 

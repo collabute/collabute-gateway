@@ -1,8 +1,16 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
+import { isUniqueViolation } from '@/database/pg-error.util';
 import {
   INTERNAL_CONTEXT_HEADER,
   INTERNAL_CONTEXT_TTL_MS,
@@ -18,6 +26,7 @@ import {
   type CodingAgentProvider,
   type ImplementationRun,
 } from '@/database/schema';
+import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import { ContextPackagerService } from './context-packager.service';
 import type {
   CreateImplementationBody,
@@ -35,6 +44,8 @@ export class ImplementationService {
     private readonly drizzle: DrizzleService,
     private readonly packager: ContextPackagerService,
     private readonly proposals: AgentProposalsService,
+    private readonly adapters: CodingAgentAdapterRegistry,
+    private readonly tokenEncryption: TokenEncryptionService,
     private readonly config?: ConfigService,
   ) {}
 
@@ -71,15 +82,25 @@ export class ImplementationService {
       meetingId: packed.task.meetingId,
       prUrl: followUpRun?.prUrl ?? null,
       followUp: Boolean(followUpRun),
+      sessionAgentId: followUpRun?.externalRunId ?? null,
+      agentUrl: followUpRun?.agentUrl ?? null,
     } satisfies LaunchImplementationPayload;
 
-    const proposal = await this.proposals.create({
-      organizationId: input.organizationId,
-      userId: input.userId,
-      provider: 'coding_agent',
-      actionType: AGENT_WRITE_PROPOSAL_ACTION.LAUNCH_IMPLEMENTATION,
-      payload,
-    });
+    let proposal: Awaited<ReturnType<AgentProposalsService['create']>>;
+    try {
+      proposal = await this.proposals.create({
+        organizationId: input.organizationId,
+        userId: input.userId,
+        provider: 'coding_agent',
+        actionType: AGENT_WRITE_PROPOSAL_ACTION.LAUNCH_IMPLEMENTATION,
+        payload,
+      });
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      const existing = await this.findPendingProposal(input.organizationId, taskId);
+      if (existing) return existing;
+      throw error;
+    }
     if (!proposal) {
       throw new BadRequestException('Failed to create implementation proposal');
     }
@@ -193,20 +214,56 @@ export class ImplementationService {
       )
       .orderBy(desc(implementationRuns.createdAt));
 
-    return rows.map((row) => ({
-      id: row.id,
-      taskId: row.taskId,
-      proposalId: row.proposalId,
-      provider: row.provider,
-      status: row.status,
-      repoFullName: row.repoFullName,
-      branch: row.branch,
-      prUrl: row.prUrl,
-      externalRunId: row.externalRunId,
-      error: row.error,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    }));
+    return rows.map(toImplementationRunDto);
+  }
+
+  async getRun(organizationId: string, runId: string): Promise<ImplementationRunDto> {
+    return toImplementationRunDto(await this.requireRun(organizationId, runId));
+  }
+
+  async requireRun(organizationId: string, runId: string): Promise<ImplementationRun> {
+    return this.loadRun(organizationId, runId);
+  }
+
+  async cancelRun(input: {
+    organizationId: string;
+    userId: string;
+    runId: string;
+  }): Promise<ImplementationRunDto> {
+    const run = await this.loadRun(input.organizationId, input.runId);
+    if (
+      run.status === 'pr_ready' ||
+      run.status === 'in_review' ||
+      run.status === 'changes_requested' ||
+      run.status === 'delivered' ||
+      run.status === 'failed' ||
+      run.status === 'cancelled' ||
+      !run.externalRunId
+    ) {
+      throw new BadRequestException(
+        !run.externalRunId
+          ? 'That implementation run has no vendor session to cancel'
+          : `Cannot cancel a ${run.status} implementation run`,
+      );
+    }
+
+    const apiKey = await this.decryptConnectionKey(input.organizationId, run.provider);
+    const cancelled = await this.adapters.get(run.provider).cancel(apiKey, run.externalRunId);
+    if (!cancelled) {
+      throw new BadRequestException('The coding-agent session has no active run to cancel');
+    }
+
+    const [updated] = await this.drizzle.db
+      .update(implementationRuns)
+      .set({ status: 'cancelled', error: null })
+      .where(and(eq(implementationRuns.id, run.id), eq(implementationRuns.status, run.status)))
+      .returning();
+
+    if (!updated) {
+      throw new ConflictException('Implementation status changed before cancellation completed');
+    }
+
+    return toImplementationRunDto(updated);
   }
 
   async findPendingProposal(
@@ -338,6 +395,63 @@ export class ImplementationService {
     this.logger.debug(`Resolved implementation provider ${fallback.provider} for org`);
     return fallback.provider;
   }
+
+  private async loadRun(organizationId: string, runId: string): Promise<ImplementationRun> {
+    const [run] = await this.drizzle.db
+      .select()
+      .from(implementationRuns)
+      .where(
+        and(eq(implementationRuns.id, runId), eq(implementationRuns.organizationId, organizationId)),
+      )
+      .limit(1);
+
+    if (!run) {
+      throw new NotFoundException(`Implementation run ${runId} was not found`);
+    }
+
+    return run;
+  }
+
+  private async decryptConnectionKey(
+    organizationId: string,
+    provider: CodingAgentProvider,
+  ): Promise<string> {
+    const [connection] = await this.drizzle.db
+      .select()
+      .from(codingAgentConnections)
+      .where(
+        and(
+          eq(codingAgentConnections.organizationId, organizationId),
+          eq(codingAgentConnections.provider, provider),
+        ),
+      )
+      .orderBy(desc(codingAgentConnections.isDefault), desc(codingAgentConnections.updatedAt))
+      .limit(1);
+
+    if (!connection) {
+      throw new BadRequestException(`No ${provider} connection for this organization`);
+    }
+
+    return this.tokenEncryption.decrypt(connection.encryptedApiKey);
+  }
+}
+
+export function toImplementationRunDto(row: ImplementationRun): ImplementationRunDto {
+  return {
+    id: row.id,
+    taskId: row.taskId,
+    proposalId: row.proposalId,
+    provider: row.provider,
+    status: row.status,
+    repoFullName: row.repoFullName,
+    branch: row.branch,
+    prUrl: row.prUrl,
+    externalRunId: row.externalRunId,
+    agentUrl: row.agentUrl,
+    error: row.error,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 function toPendingProposalDto(proposal: AgentWriteProposal): ImplementationProposalDto | null {
