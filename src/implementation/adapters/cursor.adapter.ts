@@ -81,6 +81,7 @@ export class CursorAdapter implements CodingAgentAdapter {
     const extras = [
       input.issueUrl ? `Related issue: ${input.issueUrl}` : null,
       input.prUrl ? `Existing pull request: ${input.prUrl}` : null,
+      `Continue this Cursor agent session (${sessionAgentId}). Stay on the existing pull request.`,
     ].filter((line): line is string => Boolean(line));
     const prompt = extras.length > 0 ? `${input.prompt}\n\n${extras.join('\n')}` : input.prompt;
 

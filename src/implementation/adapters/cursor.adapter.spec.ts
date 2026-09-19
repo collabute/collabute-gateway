@@ -110,6 +110,8 @@ describe('CursorAdapter', () => {
       mcpServers?: unknown;
     };
     expect(body.prompt.text).toContain('Address review comments');
+    expect(body.prompt.text).toContain('Continue this Cursor agent session (bc-1).');
+    expect(body.prompt.text).toContain('https://github.com/acme/web/pull/4');
     expect(body.mcpServers).toBeUndefined();
   });
 
