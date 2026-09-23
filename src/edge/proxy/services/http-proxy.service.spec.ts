@@ -125,14 +125,28 @@ describe('HttpProxyService', () => {
       get: jest.fn().mockReturnValue('api.collabute.test'),
     } as unknown as Request;
 
-    augmentDocuments.mockResolvedValueOnce({ parts: [{ type: 'text', text: 'Saved excerpts' }] });
+    const augmented = {
+      message: 'Hello',
+      documents: [
+        {
+          id: 'doc_1',
+          name: 'Pricing',
+          label: 'Section 1',
+          index: 0,
+          content: 'Saved excerpt',
+          citationUrl: 'https://documents.collabute.com/doc_1?section=0',
+          origin: 'retrieved',
+        },
+      ],
+    };
+    augmentDocuments.mockResolvedValueOnce(augmented);
     await service.proxyRequest({ request, response, requestId: 'req-sse-1', userId: 'verified-user', organizationId: 'verified-org' });
 
     expect(augmentDocuments).toHaveBeenCalledWith(
       { userId: 'verified-user', organizationId: 'verified-org', role: undefined },
       { message: 'Hello' },
     );
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ parts: [{ type: 'text', text: 'Saved excerpts' }] });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(augmented);
     expect(writes.join('')).toContain('"type":"chunk"');
     expect(writes.join('')).toContain('"type":"error"');
     expect(response.end).toHaveBeenCalled();
