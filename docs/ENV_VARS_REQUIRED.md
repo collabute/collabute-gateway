@@ -104,7 +104,7 @@ These have defaults or are only needed for specific features:
 
 #### OpenRouter (optional - only if using AI features)
 - `OPENROUTER_API_KEY` - OpenRouter API key for all text-generation and embedding calls
-- Text generation is pinned to `openai/gpt-5.6-luna`
+- Text generation is pinned to `openai/gpt-6-luna`
 - Embeddings use `openai/text-embedding-3-large`
 
 #### Vercel AI Gateway (optional - voice tokens and schedule icons)
