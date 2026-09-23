@@ -166,7 +166,7 @@ No new environment variables required for schema.
 ```bash
 # Vercel AI Gateway (same as meeting-service)
 AI_GATEWAY_API_KEY=your-vercel-ai-gateway-key
-# Text generation is pinned to openai/gpt-5.6-luna
+# Text generation is pinned to openai/gpt-6-luna
 
 # Linear (existing)
 LINEAR_CLIENT_ID=your-linear-client-id

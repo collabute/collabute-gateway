@@ -225,7 +225,7 @@ Handles all meeting-related functionality including CRUD operations, real-time t
 
 - **Framework:** NestJS
 - **Transcription:** Deepgram Nova-3, Whisper (fallback)
-- **AI:** Vercel AI Gateway (`openai/gpt-5.6-luna`)
+- **AI:** Vercel AI Gateway (`openai/gpt-6-luna`)
 - **Storage:** AWS S3
 - **Real-time:** Socket.IO
 - **Background Jobs:** Inngest
@@ -283,7 +283,7 @@ src/
 ```
 Audio Stream → Deepgram Nova-3 → Redis (real-time) → PostgreSQL
                                                    ↓
-                                     AI Summary (GPT-5.6 Terra)
+                                     AI Summary (GPT-6 Luna)
 ```
 
 ### Meeting Lifecycle
@@ -346,7 +346,7 @@ Extracts actionable tasks from meeting transcripts using AI, integrates with Lin
 ### Tech Stack
 
 - **Framework:** NestJS
-- **AI:** Vercel AI Gateway (`openai/gpt-5.6-luna`)
+- **AI:** Vercel AI Gateway (`openai/gpt-6-luna`)
 - **Observability:** Langfuse
 - **Integration:** Linear API
 
@@ -382,7 +382,7 @@ src/
 
 ### AI Suggestion Generation
 
-The suggestion generator uses `openai/gpt-5.6-luna` through Vercel AI Gateway with structured output to extract tasks from meeting transcripts.
+The suggestion generator uses `openai/gpt-6-luna` through Vercel AI Gateway with structured output to extract tasks from meeting transcripts.
 
 #### Confidence Scoring
 
@@ -909,7 +909,7 @@ GET /healthz   # Kubernetes-style probe
 | **Database** | PostgreSQL, Drizzle ORM |
 | **Cache** | Redis |
 | **Auth** | WorkOS |
-| **AI** | Vercel AI Gateway (`openai/gpt-5.6-luna`), Deepgram |
+| **AI** | Vercel AI Gateway (`openai/gpt-6-luna`), Deepgram |
 | **Storage** | AWS S3 |
 | **Real-time** | Socket.IO |
 | **Jobs** | Inngest |
