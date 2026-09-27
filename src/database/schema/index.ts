@@ -29,6 +29,7 @@ export * from './summaries';
 export * from './user-notifications';
 export * from './notification-preferences';
 export * from './morning-briefings';
+export * from './meeting-prep-reports';
 export * from './proactive-decks';
 export * from './agent-preferences';
 export * from './agent-access-tokens';

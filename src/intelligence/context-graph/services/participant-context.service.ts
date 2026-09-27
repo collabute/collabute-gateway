@@ -73,6 +73,15 @@ export interface RelationshipContextResult {
   thin: boolean;
 }
 
+export interface OpenProblem {
+  kind: 'blocker' | 'decision_request';
+  id: string;
+  title: string;
+  detail: string;
+  sourceMeetingId: string | null;
+  sourceMeetingTitle: string | null;
+}
+
 interface PreparedParticipant {
   key: string;
   email: string; // normalized, '' when emailless
@@ -485,6 +494,92 @@ export class ParticipantContextService {
 
     const prefix = context.isInternalUser ? 'Internal teammate' : 'External contact';
     return `${prefix} — ${parts.join('; ')}.`;
+  }
+
+  /**
+   * Active blockers and open decision requests whose source meeting was
+   * attended by one of the given emails. Empty when the graph is unavailable.
+   */
+  async getOpenProblemsForAttendees(input: {
+    organizationId: string;
+    attendeeEmails: string[];
+  }): Promise<OpenProblem[]> {
+    const emails = [
+      ...new Set(
+        input.attendeeEmails
+          .map((email) => email.trim().toLowerCase())
+          .filter((email) => email.includes('@')),
+      ),
+    ];
+    if (emails.length === 0 || !this.graphDb.isAvailable()) {
+      return [];
+    }
+
+    try {
+      const [blockers, decisions] = await Promise.all([
+        this.graphDb.runQuery(
+          `
+          MATCH (b:BlockerSignal {organizationId: $orgId})
+          WHERE coalesce(b.status, 'ACTIVE') = 'ACTIVE'
+          MATCH (b)-[:BLOCKS]->(m:Meeting)
+          MATCH (p:Person)-[:ATTENDED]->(m)
+          WHERE toLower(coalesce(p.email, '')) IN $emails
+          RETURN DISTINCT
+            b.id AS id,
+            coalesce(b.title, 'Blocker') AS title,
+            coalesce(b.description, b.evidenceSnippet, '') AS detail,
+            m.id AS sourceMeetingId,
+            coalesce(m.title, '') AS sourceMeetingTitle
+          LIMIT 8
+          `,
+          { orgId: input.organizationId, emails },
+        ),
+        this.graphDb.runQuery(
+          `
+          MATCH (r:DecisionRequest {organizationId: $orgId})
+          WHERE coalesce(r.status, 'OPEN') = 'OPEN'
+          MATCH (r)-[:RAISED_IN]->(m:Meeting)
+          MATCH (p:Person)-[:ATTENDED]->(m)
+          WHERE toLower(coalesce(p.email, '')) IN $emails
+          RETURN DISTINCT
+            r.id AS id,
+            coalesce(r.title, 'Decision needed') AS title,
+            coalesce(r.question, r.description, r.title, '') AS detail,
+            m.id AS sourceMeetingId,
+            coalesce(m.title, '') AS sourceMeetingTitle
+          LIMIT 8
+          `,
+          { orgId: input.organizationId, emails },
+        ),
+      ]);
+
+      const mapRows = (
+        records: Array<{ toObject: () => Record<string, unknown> }>,
+        kind: OpenProblem['kind'],
+      ): OpenProblem[] =>
+        records.map((record) => {
+          const row = record.toObject();
+          return {
+            kind,
+            id: String(row.id ?? ''),
+            title: String(row.title ?? ''),
+            detail: String(row.detail ?? ''),
+            sourceMeetingId: row.sourceMeetingId ? String(row.sourceMeetingId) : null,
+            sourceMeetingTitle: row.sourceMeetingTitle ? String(row.sourceMeetingTitle) : null,
+          };
+        }).filter((problem) => problem.id.length > 0);
+
+      return [
+        ...mapRows(blockers.records, 'blocker'),
+        ...mapRows(decisions.records, 'decision_request'),
+      ];
+    } catch (error) {
+      this.logger.warn(
+        `Open-problem lookup failed for org=${input.organizationId}`,
+        error,
+      );
+      return [];
+    }
   }
 
   /** Safely convert a graph-driver integer (number | bigint | Integer) to a JS number. */
