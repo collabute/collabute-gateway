@@ -21,6 +21,7 @@ import { MemoryInjectorService } from './services/memory-injector.service';
 import { ContextPublisherService } from './services/context-publisher.service';
 import {
   ParticipantContextService,
+  type OpenProblem,
   type RelationshipContextResult,
   type UpsertParticipantsResult,
 } from './services/participant-context.service';
@@ -238,6 +239,11 @@ const relationshipContextSchema = z.object({
   organizationId: z.string().trim().min(1).max(160),
   meetingTitle: z.string().trim().max(500).optional(),
   participants: z.array(relationshipParticipantSchema).max(200),
+});
+
+const openProblemsSchema = z.object({
+  organizationId: z.string().trim().min(1).max(160),
+  attendeeEmails: z.array(z.string().trim().min(1).max(320)).max(200),
 });
 
 const agentMemorySchema = z.object({
@@ -933,5 +939,27 @@ export class InternalContextController {
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
+  }
+
+  /**
+   * POST /internal/context/open-problems
+   * Active blockers and open decision requests whose source meeting shares an
+   * attendee email with the upcoming event.
+   */
+  @Post('open-problems')
+  @Public()
+  async getOpenProblems(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ): Promise<{ problems: OpenProblem[] }> {
+    this.validateInternalKey(internalKey);
+
+    const parsed = openProblemsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    const problems = await this.participantContext.getOpenProblemsForAttendees(parsed.data);
+    return { problems };
   }
 }
