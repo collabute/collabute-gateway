@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import { ConfigService } from '@/core/config/config.service';
-import { EmailService } from '@/core/email/email.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { user, organization, member, account, invitation, createId } from '@/database/schema';
 import { isUniqueViolation } from '@/database/pg-error.util';
@@ -50,7 +50,7 @@ export class JITProvisioningService {
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
     private readonly resendAudience: ResendAudienceService,
-    private readonly emailService: EmailService,
+    private readonly moduleRef: ModuleRef,
   ) {
     this.apiKey = this.configService.get('WORKOS_API_KEY');
   }
@@ -209,7 +209,11 @@ export class JITProvisioningService {
     name: string | null,
   ): Promise<void> {
     try {
-      await this.emailService.notifyNewRegistration({
+      // Loaded on demand. A static EmailModule import here cycles through
+      // Inngest and leaves SessionModule undefined while Nest is booting.
+      const { EmailService } = await import('../../../core/email/email.service');
+      const emailService = this.moduleRef.get(EmailService, { strict: false });
+      await emailService.notifyNewRegistration({
         userId,
         email,
         name,
