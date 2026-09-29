@@ -78,8 +78,53 @@ describe('CursorAdapter', () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
       autoCreatePR: boolean;
       prompt: { text: string };
+      repos: Array<{ url: string; prUrl?: string; startingRef?: string }>;
     };
     expect(body.autoCreatePR).toBe(false);
+    expect(body.repos[0]?.prUrl).toBe('https://github.com/acme/web/pull/4');
     expect(body.prompt.text).toContain('https://github.com/acme/web/pull/4');
+  });
+
+  it('followUp posts to the existing agent and returns the same agent id', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ id: 'run-9', status: 'CREATING' }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const adapter = new CursorAdapter();
+    const result = await adapter.followUp('key_1', 'bc-1', {
+      prompt: 'Address review comments',
+      repoUrl: 'https://github.com/acme/web',
+      baseBranch: 'cursor/logout',
+      prUrl: 'https://github.com/acme/web/pull/4',
+    });
+
+    expect(result).toEqual({ externalRunId: 'bc-1' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.cursor.com/v1/agents/bc-1/runs',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+      prompt: { text: string };
+      mcpServers?: unknown;
+    };
+    expect(body.prompt.text).toContain('Address review comments');
+    expect(body.prompt.text).toContain('Continue this Cursor agent session (bc-1).');
+    expect(body.prompt.text).toContain('https://github.com/acme/web/pull/4');
+    expect(body.mcpServers).toBeUndefined();
+  });
+
+  it('reports that no cancellation occurred when the agent has no latest run', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ id: 'bc-1', status: 'FINISHED' }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const adapter = new CursorAdapter();
+
+    await expect(adapter.cancel('key_1', 'bc-1')).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

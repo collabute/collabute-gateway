@@ -12,6 +12,15 @@ export const PR_MATCH_RUN_STATUSES: ImplementationRunStatus[] = [
   'running',
   'awaiting_pr',
   'pr_ready',
+  'in_review',
+  'changes_requested',
+  'delivered',
+];
+
+export const REVIEWABLE_RUN_STATUSES: ImplementationRunStatus[] = [
+  'pr_ready',
+  'in_review',
+  'changes_requested',
 ];
 
 export interface GithubPullRequestMatch {
@@ -37,9 +46,37 @@ export function resolvePolledStatus(
   const branch = polled.branch?.trim() || run.branch;
   const error = polled.error?.trim() || null;
 
-  if (run.status === 'pr_ready' && polled.status !== 'failed' && polled.status !== 'cancelled') {
+  if (run.status === 'delivered') {
     return {
-      status: 'pr_ready',
+      status: 'delivered',
+      prUrl,
+      branch,
+      error: null,
+      becamePrReady: false,
+    };
+  }
+
+  if (
+    (run.status === 'pr_ready' || run.status === 'in_review') &&
+    polled.status !== 'failed' &&
+    polled.status !== 'cancelled'
+  ) {
+    return {
+      status: 'in_review',
+      prUrl,
+      branch,
+      error: null,
+      becamePrReady: false,
+    };
+  }
+
+  if (
+    run.status === 'changes_requested' &&
+    polled.status !== 'failed' &&
+    polled.status !== 'cancelled'
+  ) {
+    return {
+      status: 'changes_requested',
       prUrl,
       branch,
       error: null,
@@ -59,11 +96,11 @@ export function resolvePolledStatus(
 
   if (prUrl && polled.status !== 'queued' && polled.status !== 'running') {
     return {
-      status: 'pr_ready',
+      status: 'in_review',
       prUrl,
       branch,
       error: null,
-      becamePrReady: run.status !== 'pr_ready',
+      becamePrReady: run.status !== 'pr_ready' && run.status !== 'in_review',
     };
   }
 
@@ -87,7 +124,7 @@ export function applyGithubPrToRun(
   const stillInFlight = run.status === 'queued' || run.status === 'running';
 
   // Follow-up runs copy the existing PR URL. A later synchronize/push must not
-  // mark the run pr_ready while the coding agent is still working.
+  // mark the run in_review while the coding agent is still working.
   if (sameKnownPr && stillInFlight) {
     return {
       status: run.status,
@@ -149,22 +186,93 @@ export function pickMatchingRun(
   const inRepo = runs.filter((run) => run.repoFullName.toLowerCase() === repo);
   if (inRepo.length === 0) return undefined;
 
-  const active = inRepo.filter((run) => POLLABLE_RUN_STATUSES.includes(run.status));
-  const pool = active.length > 0 ? active : inRepo;
-
-  const prUrlMatch = pool.find((run) => run.prUrl && run.prUrl === match.prUrl);
-  if (prUrlMatch) return prUrlMatch;
+  const prUrlMatches = inRepo.filter((run) => run.prUrl === match.prUrl);
+  const deliveredPr = prUrlMatches.find((run) => run.status === 'delivered');
+  if (deliveredPr) return deliveredPr;
+  const activePr = prUrlMatches.find((run) => POLLABLE_RUN_STATUSES.includes(run.status));
+  if (activePr) return activePr;
+  if (prUrlMatches[0]) return prUrlMatches[0];
 
   const branch = match.branch?.toLowerCase();
   if (branch) {
-    const branchMatch = pool.find((run) => run.branch?.toLowerCase() === branch);
-    if (branchMatch) return branchMatch;
+    const branchMatches = inRepo.filter((run) => run.branch?.toLowerCase() === branch);
+    const activeBranch = branchMatches.find((run) =>
+      POLLABLE_RUN_STATUSES.includes(run.status),
+    );
+    if (activeBranch) return activeBranch;
+    return branchMatches[0];
   }
 
-  // One active run on this repo is an identity, not a guess. Multiple active
-  // runs must wait for a PR URL or feature-branch match.
-  if (active.length === 1) return active[0];
   return undefined;
+}
+
+export interface GithubReviewCommentMatch {
+  installationId: string;
+  repoFullName: string;
+  branch: string | null;
+  prUrl: string;
+  body: string;
+  userLogin: string;
+  userType: string;
+}
+
+export function parseGithubIssueCommentPayload(
+  payload: Record<string, unknown>,
+): GithubReviewCommentMatch | null {
+  const action = typeof payload.action === 'string' ? payload.action : '';
+  if (action !== 'created') return null;
+
+  const issue = asRecord(payload.issue);
+  const pullRequest = asRecord(issue?.pull_request);
+  if (!issue || !pullRequest) return null;
+
+  return parseGithubReviewActor(payload, {
+    prUrl:
+      asNonEmptyString(pullRequest.html_url) ??
+      asNonEmptyString(issue.html_url)?.replace('/issues/', '/pull/') ??
+      null,
+    branch: null,
+    bodySource: asRecord(payload.comment),
+  });
+}
+
+export function parseGithubPullRequestReviewPayload(
+  payload: Record<string, unknown>,
+): GithubReviewCommentMatch | null {
+  const action = typeof payload.action === 'string' ? payload.action : '';
+  if (action !== 'submitted') return null;
+
+  const review = asRecord(payload.review);
+  const state = typeof review?.state === 'string' ? review.state.toLowerCase() : '';
+  if (state !== 'changes_requested') return null;
+
+  const pullRequest = asRecord(payload.pull_request);
+  const head = asRecord(pullRequest?.head);
+
+  return parseGithubReviewActor(payload, {
+    prUrl: asNonEmptyString(pullRequest?.html_url),
+    branch: asNonEmptyString(head?.ref),
+    bodySource: review,
+  });
+}
+
+export function isGithubWebhookBot(
+  user: Pick<GithubReviewCommentMatch, 'userLogin' | 'userType'>,
+): boolean {
+  return user.userType.toUpperCase() === 'BOT' || user.userLogin.toLowerCase().endsWith('[bot]');
+}
+
+export function parseGithubPullRequestNumber(prUrl: string): number | null {
+  const match = /github\.com\/[^/]+\/[^/]+\/pull\/(\d+)/i.exec(prUrl);
+  if (!match) return null;
+  const prNumber = Number(match[1]);
+  return Number.isInteger(prNumber) && prNumber > 0 ? prNumber : null;
+}
+
+export function truncateImplementationText(value: string, max: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= max) return trimmed;
+  return `${trimmed.slice(0, Math.max(0, max - 1))}…`;
 }
 
 export function buildPrReadyComment(prUrl: string, followUp: boolean): string {
@@ -182,6 +290,36 @@ export function mergeTaskPrMetadata(
     prUrl: input.prUrl,
     implementationRunId: input.runId,
     ...(input.branch ? { implementationBranch: input.branch } : {}),
+  };
+}
+
+function parseGithubReviewActor(
+  payload: Record<string, unknown>,
+  input: {
+    prUrl: string | null;
+    branch: string | null;
+    bodySource: Record<string, unknown> | null;
+  },
+): GithubReviewCommentMatch | null {
+  const installation = asRecord(payload.installation);
+  const repository = asRecord(payload.repository);
+  const user = asRecord(input.bodySource?.user);
+  const installationId = asId(installation?.id);
+  const repoFullName = asNonEmptyString(repository?.full_name);
+  const userLogin = asNonEmptyString(user?.login);
+  const userType = typeof user?.type === 'string' ? user.type : '';
+  const body = typeof input.bodySource?.body === 'string' ? input.bodySource.body : '';
+
+  if (!installationId || !repoFullName || !input.prUrl || !userLogin) return null;
+
+  return {
+    installationId,
+    repoFullName,
+    branch: input.branch,
+    prUrl: input.prUrl,
+    body,
+    userLogin,
+    userType,
   };
 }
 

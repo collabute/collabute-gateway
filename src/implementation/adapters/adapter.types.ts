@@ -30,6 +30,11 @@ export interface CodingAgentStatus {
 export interface CodingAgentAdapter {
   readonly provider: CodingAgentProvider;
   launch(apiKey: string, input: LaunchCodingAgentInput): Promise<LaunchCodingAgentResult>;
+  followUp(
+    apiKey: string,
+    sessionAgentId: string,
+    input: LaunchCodingAgentInput,
+  ): Promise<LaunchCodingAgentResult>;
   getStatus(apiKey: string, externalRunId: string): Promise<CodingAgentStatus>;
-  cancel(apiKey: string, externalRunId: string): Promise<void>;
+  cancel(apiKey: string, externalRunId: string): Promise<boolean>;
 }

@@ -15,6 +15,7 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { DrizzleService } from '@/database/drizzle.service';
 import { githubInstallations, organization } from '@/database/schema';
 import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
+import { ImplementationReviewService } from '@/implementation/implementation-review.service';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
 import {
   githubFullNamesFromAllowed,
@@ -77,6 +78,8 @@ export class GithubAppService {
     private readonly tokenEncryption: TokenEncryptionService,
     @Inject(forwardRef(() => ImplementationStatusService))
     private readonly implementationStatus: ImplementationStatusService,
+    @Inject(forwardRef(() => ImplementationReviewService))
+    private readonly implementationReview: ImplementationReviewService,
   ) {
     this.appId = (this.configService.get('GITHUB_APP_ID') ?? '').trim();
     this.clientId = (this.configService.get('GITHUB_APP_CLIENT_ID') ?? '').trim();
@@ -282,8 +285,71 @@ export class GithubAppService {
     }
 
     if (event === 'issue_comment') {
+      await this.implementationReview.handleGithubIssueComment(payload);
       return;
     }
+
+    if (event === 'pull_request_review') {
+      await this.implementationReview.handleGithubPullRequestReview(payload);
+    }
+  }
+
+  async getPullRequest(
+    organizationId: string,
+    repoFullName: string,
+    prNumber: number,
+  ): Promise<{
+    title: string | null;
+    body: string | null;
+    changedFiles: number | null;
+    additions: number | null;
+    deletions: number | null;
+    headSha: string | null;
+    headBranch: string | null;
+  }> {
+    const parsed = this.splitRepoFullName(repoFullName);
+    const data = await this.githubRequest<{
+      title?: unknown;
+      body?: unknown;
+      changed_files?: unknown;
+      additions?: unknown;
+      deletions?: unknown;
+      head?: { sha?: unknown; ref?: unknown };
+    }>(
+      organizationId,
+      `/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/pulls/${prNumber}`,
+    );
+
+    return {
+      title: asOptionalString(data.title),
+      body: asOptionalString(data.body),
+      changedFiles: asOptionalNumber(data.changed_files),
+      additions: asOptionalNumber(data.additions),
+      deletions: asOptionalNumber(data.deletions),
+      headSha: asOptionalString(data.head?.sha),
+      headBranch: asOptionalString(data.head?.ref),
+    };
+  }
+
+  async listCheckRuns(
+    organizationId: string,
+    repoFullName: string,
+    ref: string,
+  ): Promise<Array<{ name: string; conclusion: string | null }>> {
+    const parsed = this.splitRepoFullName(repoFullName);
+    const data = await this.githubRequest<{
+      check_runs?: Array<{ name?: unknown; conclusion?: unknown }>;
+    }>(
+      organizationId,
+      `/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/commits/${encodeURIComponent(ref)}/check-runs`,
+    );
+
+    return (data.check_runs ?? [])
+      .map((check) => ({
+        name: typeof check.name === 'string' ? check.name.trim() : '',
+        conclusion: typeof check.conclusion === 'string' ? check.conclusion : null,
+      }))
+      .filter((check) => check.name.length > 0);
   }
 
   private async persistInstallation(input: {
@@ -701,4 +767,20 @@ export class GithubAppService {
   private normalizePem(value: string): string {
     return value.replace(/\\n/g, '\n').trim();
   }
+
+  private splitRepoFullName(repoFullName: string): { owner: string; repo: string } {
+    const [owner, repo] = repoFullName.trim().split('/');
+    if (!owner || !repo) {
+      throw new BadRequestException('Use owner/name.');
+    }
+    return { owner, repo };
+  }
+}
+
+function asOptionalString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
+function asOptionalNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

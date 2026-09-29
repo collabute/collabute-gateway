@@ -10,6 +10,9 @@ export const IMPLEMENTATION_RUN_STATUSES = [
   'running',
   'awaiting_pr',
   'pr_ready',
+  'in_review',
+  'changes_requested',
+  'delivered',
   'failed',
   'cancelled',
 ] as const;
@@ -34,6 +37,7 @@ export const implementationRuns = pgTable(
       .references(() => agentWriteProposals.id, { onDelete: 'cascade' }),
     provider: text('provider').$type<CodingAgentProvider>().notNull(),
     externalRunId: text('external_run_id'),
+    agentUrl: text('agent_url'),
     repoFullName: text('repo_full_name').notNull(),
     promptSnapshot: text('prompt_snapshot').notNull(),
     status: text('status').$type<ImplementationRunStatus>().notNull().default('queued'),

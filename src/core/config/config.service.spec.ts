@@ -119,16 +119,21 @@ describe('ConfigService', () => {
     expect(typeof service.get('BACKEND_TIMEOUT')).toBe('number');
   });
 
-  it('defaults EMAIL_FROM_ADDRESS when not set', () => {
+  it('defaults EMAIL_FROM_ADDRESS and EMAIL_FROM_NAME when not set', () => {
     process.env.DATABASE_URL = 'postgresql://localhost/test';
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
     process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
     process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    process.env.WORKOS_ACTIONS_SECRET = 'actions-secret';
+    process.env.ENCRYPTION_KEY = 'b'.repeat(32);
+    delete process.env.EMAIL_FROM_ADDRESS;
+    delete process.env.EMAIL_FROM_NAME;
 
     const service = new ConfigService();
 
     expect(service.get('EMAIL_FROM_ADDRESS')).toBe('notifications@collabute.com');
+    expect(service.get('EMAIL_FROM_NAME')).toBe('Collabute AI');
   });
 
   it('rejects an EMAIL_PREFERENCE_TOKEN_SECRET shorter than 32 characters', () => {

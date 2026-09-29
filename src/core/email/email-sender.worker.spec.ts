@@ -62,6 +62,7 @@ describe('EmailSenderWorker', () => {
             get: jest.fn((key: string) => {
               if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
               if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
               return undefined;
@@ -94,13 +95,52 @@ describe('EmailSenderWorker', () => {
 
     expect(sendMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        from: 'notifications@collabute.com',
+        from: 'Collabute AI <notifications@collabute.com>',
         to: 'user@example.com',
         subject: expect.stringContaining('Weekly sync'),
       }),
     );
     expect(updateSetMock).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
+    );
+  });
+
+  it('sends from "Collabute AI" even when EMAIL_FROM_ADDRESS is a bare team@ address', async () => {
+    const usersRow = { email: 'user@example.com', name: 'Test User' };
+    const db = {
+      insert: jest.fn(),
+      update: jest.fn().mockReturnValue({ set: updateSetMock }),
+      select: jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([usersRow]) }),
+        }),
+      }),
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        EmailSenderWorker,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'RESEND_API_KEY') return 're_test';
+              if (key === 'EMAIL_FROM_ADDRESS') return 'team@collabute.com';
+              if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
+              if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
+              if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
+              return undefined;
+            }),
+          },
+        },
+        { provide: DrizzleService, useValue: { db } },
+      ],
+    }).compile();
+    const teamAddressWorker = module.get(EmailSenderWorker);
+
+    await teamAddressWorker.renderAndSend(baseNotificationData, 'log_1');
+
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({ from: 'Collabute AI <team@collabute.com>' }),
     );
   });
 
@@ -216,6 +256,7 @@ describe('EmailSenderWorker', () => {
             get: jest.fn((key: string) => {
               if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               // EMAIL_PREFERENCE_TOKEN_SECRET intentionally left unset
               if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
               return undefined;
@@ -285,6 +326,7 @@ describe('EmailSenderWorker — transactional emails', () => {
             get: jest.fn((key: string) => {
               if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
+              if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
               if (key === 'BACKEND_URL') return 'https://gateway.collabute.com';
               return undefined;

@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { and, eq, or } from 'drizzle-orm';
+import { and, asc, eq, or } from 'drizzle-orm';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   externalTasks,
   meetings,
+  meetingSearchChunks,
   meetingSummaries,
   repoBindings,
   tasks,
@@ -18,6 +19,7 @@ import {
   buildImplementationPrompt,
   normalizeRepoFullName,
   resolveImplementationBaseBranch,
+  selectMeetingExcerpts,
   selectRepoBinding,
   type ImplementationTaskSnapshot,
   type PackedMeetingContext,
@@ -90,7 +92,7 @@ export class ContextPackagerService {
       throw new BadRequestException(MISSING_BRANCH_MESSAGE);
     }
     const meeting = task.meetingId
-      ? await this.loadMeetingContext(input.organizationId, task.meetingId)
+      ? await this.loadMeetingContext(input.organizationId, task.meetingId, task.title)
       : null;
     const memoryAddendum = await this.loadMemoryAddendum({
       userId: input.userId,
@@ -139,10 +141,7 @@ export class ContextPackagerService {
     return null;
   }
 
-  private async loadTask(
-    organizationId: string,
-    taskId: string,
-  ): Promise<ImplementationTaskSnapshot> {
+  async loadTask(organizationId: string, taskId: string): Promise<ImplementationTaskSnapshot> {
     const [external] = await this.drizzle.db
       .select()
       .from(externalTasks)
@@ -212,6 +211,7 @@ export class ContextPackagerService {
   private async loadMeetingContext(
     organizationId: string,
     meetingId: string,
+    taskTitle: string,
   ): Promise<PackedMeetingContext | null> {
     try {
       const [meeting] = await this.drizzle.db
@@ -236,10 +236,28 @@ export class ContextPackagerService {
             .limit(1)
         : [undefined];
 
+      const chunks = await this.drizzle.db
+        .select({
+          text: meetingSearchChunks.text,
+          startTime: meetingSearchChunks.startTime,
+        })
+        .from(meetingSearchChunks)
+        .where(
+          and(
+            eq(meetingSearchChunks.meetingId, meetingId),
+            eq(meetingSearchChunks.organizationId, organizationId),
+            eq(meetingSearchChunks.source, 'transcript'),
+          ),
+        )
+        .orderBy(asc(meetingSearchChunks.startTime));
+
+      const excerpts = selectMeetingExcerpts(chunks, taskTitle);
+
       return {
         id: meeting.id,
         title: meeting.title,
         summary: summary?.summary ?? null,
+        ...(excerpts.length ? { excerpts } : {}),
       };
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'unknown meeting error';

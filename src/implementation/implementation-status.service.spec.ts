@@ -1,4 +1,5 @@
 import { ImplementationStatusService } from './implementation-status.service';
+import { ImplementationTrackerService } from './implementation-tracker.service';
 
 describe('ImplementationStatusService', () => {
   const originalFetch = global.fetch;
@@ -16,6 +17,7 @@ describe('ImplementationStatusService', () => {
       proposalId: 'prop_1',
       provider: 'cursor' as const,
       externalRunId: 'ext_1',
+      agentUrl: null,
       repoFullName: 'acme/web',
       promptSnapshot: 'Implement it',
       status: 'running' as const,
@@ -75,7 +77,7 @@ describe('ImplementationStatusService', () => {
               }),
             }),
           })
-          .mockReturnValueOnce({
+          .mockReturnValue({
             from: jest.fn().mockReturnValue({
               where: jest.fn().mockReturnValue({
                 limit: jest.fn().mockResolvedValue([
@@ -95,7 +97,16 @@ describe('ImplementationStatusService', () => {
 
     const fetchMock = jest.fn().mockResolvedValue({ ok: true });
     global.fetch = fetchMock as unknown as typeof fetch;
+    const inboxCreate = jest.fn().mockResolvedValue({ notification: { id: 'notif_1' } });
 
+    const config = {
+      get: jest.fn((key: string) => {
+        if (key === 'TASK_SERVICE_URL') return 'http://task.test';
+        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://comm.test';
+        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
+        return undefined;
+      }),
+    };
     const service = new ImplementationStatusService(
       drizzle as never,
       {
@@ -108,14 +119,8 @@ describe('ImplementationStatusService', () => {
         }),
       } as never,
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
-      {
-        get: jest.fn((key: string) => {
-          if (key === 'TASK_SERVICE_URL') return 'http://task.test';
-          if (key === 'COMMUNICATION_SERVICE_URL') return 'http://comm.test';
-          if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
-          return undefined;
-        }),
-      } as never,
+      { create: inboxCreate } as never,
+      new ImplementationTrackerService(drizzle as never, config as never),
     );
 
     const result = await service.pollActiveRuns();
@@ -131,8 +136,11 @@ describe('ImplementationStatusService', () => {
         implementationBranch: 'cursor/logout',
       },
     });
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://task.test/internal/linear/issues/lin_1',
+    const linearCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes('/internal/linear/issues/lin_1'),
+    );
+    expect(linearCall).toBeDefined();
+    expect(linearCall?.[1]).toEqual(
       expect.objectContaining({
         method: 'PATCH',
         headers: expect.objectContaining({
@@ -141,6 +149,10 @@ describe('ImplementationStatusService', () => {
         }),
       }),
     );
+    expect(JSON.parse(String(linearCall?.[1]?.body))).toEqual({
+      addComment: expect.stringContaining('https://github.com/acme/web/pull/4'),
+      status: 'In Review',
+    });
     expect(fetchMock).toHaveBeenCalledWith(
       'http://comm.test/internal/slack/dm',
       expect.objectContaining({
@@ -155,6 +167,23 @@ describe('ImplementationStatusService', () => {
     };
     expect(slackBody.userId).toBe('user_1');
     expect(slackBody.text).toContain('https://github.com/acme/web/pull/4');
+    expect(inboxCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user_1',
+        organizationId: 'org_1',
+        type: 'TASK_UPDATED',
+        category: 'TICKET_UPDATE',
+        sourceType: 'EXTERNAL_TASK',
+        sourceId: 'ext_task_1',
+        actionUrl: 'https://github.com/acme/web/pull/4',
+        title: 'Implementation PR is ready',
+        metadata: {
+          implementationRunId: 'run_1',
+          prUrl: 'https://github.com/acme/web/pull/4',
+          provider: 'cursor',
+        },
+      }),
+    );
   });
 
   it('updates a matching run from a GitHub pull_request webhook', async () => {
@@ -165,6 +194,7 @@ describe('ImplementationStatusService', () => {
       proposalId: 'prop_1',
       provider: 'cursor' as const,
       externalRunId: 'ext_1',
+      agentUrl: null,
       repoFullName: 'acme/web',
       promptSnapshot: 'Implement it',
       status: 'awaiting_pr' as const,
@@ -215,7 +245,7 @@ describe('ImplementationStatusService', () => {
               }),
             }),
           })
-          .mockReturnValueOnce({
+          .mockReturnValue({
             from: jest.fn().mockReturnValue({
               where: jest.fn().mockReturnValue({
                 limit: jest.fn().mockResolvedValue([]),
@@ -228,18 +258,21 @@ describe('ImplementationStatusService', () => {
 
     const fetchMock = jest.fn().mockResolvedValue({ ok: true });
     global.fetch = fetchMock as unknown as typeof fetch;
+    const inboxCreate = jest.fn().mockResolvedValue({ notification: { id: 'notif_1' } });
 
+    const config = {
+      get: jest.fn((key: string) => {
+        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://comm.test';
+        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
+        return undefined;
+      }),
+    };
     const service = new ImplementationStatusService(
       drizzle as never,
       { get: jest.fn() } as never,
       { decrypt: jest.fn() } as never,
-      {
-        get: jest.fn((key: string) => {
-          if (key === 'COMMUNICATION_SERVICE_URL') return 'http://comm.test';
-          if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
-          return undefined;
-        }),
-      } as never,
+      { create: inboxCreate } as never,
+      new ImplementationTrackerService(drizzle as never, config as never),
     );
 
     await service.handleGithubPullRequest({
@@ -256,6 +289,16 @@ describe('ImplementationStatusService', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://comm.test/internal/slack/dm',
       expect.objectContaining({ method: 'POST' }),
+    );
+    expect(inboxCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'TASK_UPDATED',
+        category: 'TICKET_UPDATE',
+        sourceType: 'EXTERNAL_TASK',
+        sourceId: 'task_1',
+        actionUrl: 'https://github.com/acme/web/pull/4',
+        title: 'Implementation PR is ready',
+      }),
     );
   });
 });

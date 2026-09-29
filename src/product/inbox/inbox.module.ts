@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { InboxController } from './inbox.controller';
 import { InboxService } from './inbox.service';
 import { PushProducerModule } from '@/product/push-producer/push-producer.module';
@@ -9,7 +9,9 @@ import { EmailModule } from '@/core/email/email.module';
 import { PreferenceController } from '@/core/email/preference.controller';
 
 @Module({
-  imports: [PushProducerModule, EmailModule],
+  // EmailModule → InngestModule → ImplementationModule → InboxModule.
+  // An eager EmailModule import is undefined on that path and crashes cron on boot.
+  imports: [PushProducerModule, forwardRef(() => EmailModule)],
   controllers: [InboxController, NotificationPreferencesController, PreferenceController],
   providers: [InboxService, NotificationPreferencesService, NotificationDigestService],
   exports: [InboxService, NotificationPreferencesService],

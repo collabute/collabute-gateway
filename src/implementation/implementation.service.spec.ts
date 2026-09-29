@@ -16,6 +16,8 @@ describe('ImplementationService.createProposal', () => {
         }),
       } as never,
       { create } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
     );
 
     const result = await service.createProposal({
@@ -50,6 +52,8 @@ describe('ImplementationService.createProposal', () => {
         ),
       } as never,
       { create: jest.fn() } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
     );
 
     await expect(
@@ -82,6 +86,8 @@ describe('ImplementationService.createProposal', () => {
                 branch: 'cursor/logout',
                 provider: 'cursor',
                 prUrl: 'https://github.com/acme/web/pull/4',
+                externalRunId: 'bc-1',
+                agentUrl: 'https://cursor.com/agents/bc-1',
               },
             ]),
           }),
@@ -104,6 +110,8 @@ describe('ImplementationService.createProposal', () => {
       } as never,
       { pack } as never,
       { create } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
     );
 
     const result = await service.createProposal({
@@ -127,6 +135,8 @@ describe('ImplementationService.createProposal', () => {
           followUp: true,
           prUrl: 'https://github.com/acme/web/pull/4',
           baseBranch: 'cursor/logout',
+          sessionAgentId: 'bc-1',
+          agentUrl: 'https://cursor.com/agents/bc-1',
         }),
       }),
     );
@@ -180,6 +190,8 @@ describe('ImplementationService.createProposal', () => {
       } as never,
       { pack: jest.fn() } as never,
       { create: jest.fn() } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
     );
 
     await expect(service.listForTask('org_1', 'ENG-1')).resolves.toEqual({
@@ -216,6 +228,8 @@ describe('ImplementationService.createProposal', () => {
       { db: {} } as never,
       { pack } as never,
       { create } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
       {
         get: (key: string) => {
           if (key === 'TASK_SERVICE_URL') return 'http://task.test';
@@ -250,6 +264,8 @@ describe('ImplementationService.createProposal', () => {
       { db: {} } as never,
       { pack: jest.fn() } as never,
       { create: jest.fn() } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
     );
 
     await expect(
@@ -257,6 +273,139 @@ describe('ImplementationService.createProposal', () => {
         organizationId: 'org_1',
         userId: 'user_1',
       }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('ImplementationService.cancelRun', () => {
+  const running = {
+    id: 'run_1',
+    organizationId: 'org_1',
+    taskId: 'task_1',
+    proposalId: 'prop_1',
+    provider: 'cursor' as const,
+    status: 'running' as const,
+    repoFullName: 'acme/web',
+    branch: 'cursor/logout',
+    prUrl: null,
+    externalRunId: 'bc-1',
+    agentUrl: 'https://cursor.com/agents/bc-1',
+    error: null,
+    createdAt: new Date('2026-01-01'),
+    updatedAt: new Date('2026-01-01'),
+    promptSnapshot: 'Implement logout',
+  };
+
+  it('cancels the vendor session and returns the cancelled run', async () => {
+    const cancel = jest.fn().mockResolvedValue(true);
+    const decrypt = jest.fn().mockReturnValue('api-key');
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest
+            .fn()
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  limit: jest.fn().mockResolvedValue([running]),
+                }),
+              }),
+            })
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockResolvedValue([{ encryptedApiKey: 'enc' }]),
+                  }),
+                }),
+              }),
+            }),
+          update: jest.fn().mockReturnValue({
+            set: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({
+                returning: jest.fn().mockResolvedValue([{ ...running, status: 'cancelled' }]),
+              }),
+            }),
+          }),
+        },
+      } as never,
+      { pack: jest.fn() } as never,
+      { create: jest.fn() } as never,
+      { get: () => ({ cancel }) } as never,
+      { decrypt } as never,
+    );
+
+    await expect(
+      service.cancelRun({ organizationId: 'org_1', userId: 'user_1', runId: 'run_1' }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        id: 'run_1',
+        status: 'cancelled',
+        agentUrl: 'https://cursor.com/agents/bc-1',
+      }),
+    );
+    expect(cancel).toHaveBeenCalledWith('api-key', 'bc-1');
+  });
+
+  it('does not mark the run cancelled when the vendor has no active run', async () => {
+    const update = jest.fn();
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest
+            .fn()
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  limit: jest.fn().mockResolvedValue([running]),
+                }),
+              }),
+            })
+            .mockReturnValueOnce({
+              from: jest.fn().mockReturnValue({
+                where: jest.fn().mockReturnValue({
+                  orderBy: jest.fn().mockReturnValue({
+                    limit: jest.fn().mockResolvedValue([{ encryptedApiKey: 'encrypted' }]),
+                  }),
+                }),
+              }),
+            }),
+          update,
+        },
+      } as never,
+      { pack: jest.fn() } as never,
+      { create: jest.fn() } as never,
+      { get: () => ({ cancel: jest.fn().mockResolvedValue(false) }) } as never,
+      { decrypt: jest.fn().mockReturnValue('api-key') } as never,
+    );
+
+    await expect(
+      service.cancelRun({ organizationId: 'org_1', userId: 'user_1', runId: 'run_1' }),
+    ).rejects.toThrow('no active run');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('rejects cancel when the run is already terminal or has no vendor id', async () => {
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest.fn().mockReturnValue({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({
+                limit: jest.fn().mockResolvedValue([{ ...running, status: 'pr_ready' }]),
+              }),
+            }),
+          }),
+        },
+      } as never,
+      { pack: jest.fn() } as never,
+      { create: jest.fn() } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
+    );
+
+    await expect(
+      service.cancelRun({ organizationId: 'org_1', userId: 'user_1', runId: 'run_1' }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

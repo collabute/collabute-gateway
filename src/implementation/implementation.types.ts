@@ -32,6 +32,56 @@ export const createImplementationBodySchema = z
 
 export type CreateImplementationBody = z.infer<typeof createImplementationBodySchema>;
 
+export const preflightImplementationBodySchema = z.object({
+  provider: CodingAgentProviderSchema.optional(),
+  repo: z.string().trim().min(1),
+  branch: z.string().trim().min(1),
+});
+
+export type PreflightImplementationBody = z.infer<typeof preflightImplementationBodySchema>;
+
+export const reviewImplementationBodySchema = z.object({
+  action: z.enum(['accept', 'request_changes']),
+  note: z.string().trim().min(1).optional(),
+});
+
+export type ReviewImplementationBody = z.infer<typeof reviewImplementationBodySchema>;
+
+export interface ImplementationReviewCheckDto {
+  name: string;
+  conclusion: string | null;
+}
+
+export interface ImplementationReviewDto {
+  runId: string;
+  status: ImplementationRunStatus;
+  prUrl: string | null;
+  agentUrl: string | null;
+  repoFullName: string;
+  branch: string | null;
+  available: boolean;
+  unavailableReason: string | null;
+  title: string | null;
+  summary: string | null;
+  filesChanged: number | null;
+  additions: number | null;
+  deletions: number | null;
+  ci: ImplementationReviewCheckDto[];
+}
+
+export interface ImplementationReviewActionDto {
+  run: ImplementationRunDto;
+  proposal: ImplementationProposalDto | null;
+}
+
+export interface ImplementationPreflightDto {
+  ok: boolean;
+  provider: CodingAgentProvider | null;
+  repoFullName: string;
+  branch: string;
+  errors: string[];
+}
+
 export interface LaunchImplementationPayload {
   taskId: string;
   provider: CodingAgentProvider;
@@ -42,6 +92,8 @@ export interface LaunchImplementationPayload {
   meetingId?: string | null;
   prUrl?: string | null;
   followUp?: boolean;
+  sessionAgentId?: string | null;
+  agentUrl?: string | null;
 }
 
 export interface ImplementationProposalDto {
@@ -70,6 +122,7 @@ export interface ImplementationRunDto {
   branch: string | null;
   prUrl: string | null;
   externalRunId: string | null;
+  agentUrl: string | null;
   error: string | null;
   createdAt: string;
   updatedAt: string;

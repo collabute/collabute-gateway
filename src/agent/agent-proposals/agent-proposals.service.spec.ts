@@ -92,4 +92,49 @@ describe('AgentProposalsService.approve', () => {
       }),
     );
   });
+
+  it('blocks follow-up approval while the same agent session is active', async () => {
+    const update = jest.fn();
+    const select = jest
+      .fn()
+      .mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'prop_1',
+                status: 'pending',
+                actionType: 'launch_implementation',
+                payload: {
+                  taskId: 'task_1',
+                  sessionAgentId: 'bc-1',
+                },
+              },
+            ]),
+          }),
+        }),
+      })
+      .mockReturnValueOnce({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockReturnValue({
+            limit: jest.fn().mockResolvedValue([
+              {
+                status: 'running',
+                taskId: 'task_1',
+                externalRunId: 'bc-1',
+              },
+            ]),
+          }),
+        }),
+      });
+    const service = new AgentProposalsService(
+      { db: { select, update } } as never,
+      { emitImplementationLaunchRequested: jest.fn() } as never,
+    );
+
+    await expect(service.approve('prop_1', 'org_1', 'user_1')).rejects.toThrow(
+      'Wait for the active coding-agent run',
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
 });

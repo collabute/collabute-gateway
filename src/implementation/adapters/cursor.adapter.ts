@@ -42,7 +42,9 @@ export class CursorAdapter implements CodingAgentAdapter {
 
     const body: Record<string, unknown> = {
       prompt: { text: prompt },
-      repos: [{ url: input.repoUrl, startingRef: input.baseBranch }],
+      repos: input.prUrl
+        ? [{ url: input.repoUrl, prUrl: input.prUrl }]
+        : [{ url: input.repoUrl, startingRef: input.baseBranch }],
       autoCreatePR: !input.prUrl,
     };
 
@@ -71,6 +73,26 @@ export class CursorAdapter implements CodingAgentAdapter {
     };
   }
 
+  async followUp(
+    apiKey: string,
+    sessionAgentId: string,
+    input: LaunchCodingAgentInput,
+  ): Promise<LaunchCodingAgentResult> {
+    const extras = [
+      input.issueUrl ? `Related issue: ${input.issueUrl}` : null,
+      input.prUrl ? `Existing pull request: ${input.prUrl}` : null,
+      `Continue this Cursor agent session (${sessionAgentId}). Stay on the existing pull request.`,
+    ].filter((line): line is string => Boolean(line));
+    const prompt = extras.length > 0 ? `${input.prompt}\n\n${extras.join('\n')}` : input.prompt;
+
+    await this.request<CursorRunResponse>(apiKey, `/agents/${sessionAgentId}/runs`, {
+      method: 'POST',
+      body: { prompt: { text: prompt } },
+    });
+
+    return { externalRunId: sessionAgentId };
+  }
+
   async getStatus(apiKey: string, externalRunId: string): Promise<CodingAgentStatus> {
     const agent = await this.request<CursorAgentResponse>(apiKey, `/agents/${externalRunId}`, {
       method: 'GET',
@@ -93,19 +115,20 @@ export class CursorAdapter implements CodingAgentAdapter {
     };
   }
 
-  async cancel(apiKey: string, externalRunId: string): Promise<void> {
+  async cancel(apiKey: string, externalRunId: string): Promise<boolean> {
     const agent = await this.request<CursorAgentResponse>(apiKey, `/agents/${externalRunId}`, {
       method: 'GET',
     });
 
     if (!agent.latestRunId) {
       this.logger.warn(`Cursor agent ${externalRunId} has no active run to cancel`);
-      return;
+      return false;
     }
 
     await this.request(apiKey, `/agents/${externalRunId}/runs/${agent.latestRunId}/cancel`, {
       method: 'POST',
     });
+    return true;
   }
 
   private async request<T>(

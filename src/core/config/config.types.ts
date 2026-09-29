@@ -44,6 +44,7 @@ export const ConfigSchema = z
 
     // Transactional email (Resend send + preference-center links)
     EMAIL_FROM_ADDRESS: z.string().min(1).default('notifications@collabute.com'),
+    EMAIL_FROM_NAME: z.string().min(1).default('Collabute AI'),
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
 
     // Internal service authentication (for service-to-service calls)
@@ -90,6 +91,8 @@ export const ConfigSchema = z
     OPENROUTER_API_KEY: z.string().min(1).optional(),
     // Vercel AI Gateway — ephemeral streaming transcription tokens and schedule icons
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+    // TypeSafe Jev — structured judgments (live coach trial). Optional; heuristic fallback if unset.
+    TYPESAFE_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
     // Shared secret PostHog Workflows send on lifecycle nudge webhooks.
