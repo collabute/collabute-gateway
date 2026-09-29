@@ -27,6 +27,8 @@ export interface EmailSendEventData {
   sourceId?: string;
   metadata?: Record<string, unknown>;
   items?: { title: string; description?: string | null }[];
+  /** Overrides the user lookup. Used for internal alerts that must not go to the user. */
+  to?: string;
 }
 
 @Injectable()
@@ -85,18 +87,20 @@ export class EmailSenderWorker {
       return;
     }
 
-    const recipient = await this.resolveRecipient(data.userId);
-    if (!recipient) {
+    const recipientEmail = data.to ?? (await this.resolveRecipient(data.userId))?.email;
+    if (!recipientEmail) {
       await this.updateLog(logId, 'FAILED', { error: 'Recipient user not found' });
       return;
     }
 
-    const preferenceUrl = await this.buildPreferenceUrl(data.userId);
+    // Internal alerts carry an explicit recipient. Do not mint a preference
+    // token for the new user and put it in that inbox.
+    const preferenceUrl = data.to ? undefined : await this.buildPreferenceUrl(data.userId);
     const { subject, react } = this.buildEmail(data, preferenceUrl);
 
     const { data: sendData, error } = await this.resend.emails.send({
       from: this.fromHeader,
-      to: recipient.email,
+      to: recipientEmail,
       subject,
       react,
     });

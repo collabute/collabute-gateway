@@ -6,6 +6,7 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
       'LIFECYCLE_NUDGE',
       'MEMBER_REMOVED',
+      'NEW_USER_REGISTERED',
       'PAYMENT_FAILED',
       'ROLE_CHANGED',
       'SCHEDULE_RUN',

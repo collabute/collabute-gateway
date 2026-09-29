@@ -129,11 +129,13 @@ describe('ConfigService', () => {
     process.env.ENCRYPTION_KEY = 'b'.repeat(32);
     delete process.env.EMAIL_FROM_ADDRESS;
     delete process.env.EMAIL_FROM_NAME;
+    delete process.env.SIGNUP_NOTIFY_EMAIL;
 
     const service = new ConfigService();
 
     expect(service.get('EMAIL_FROM_ADDRESS')).toBe('notifications@collabute.com');
     expect(service.get('EMAIL_FROM_NAME')).toBe('Collabute AI');
+    expect(service.get('SIGNUP_NOTIFY_EMAIL')).toBe('behrooz@collabute.com');
   });
 
   it('rejects an EMAIL_PREFERENCE_TOKEN_SECRET shorter than 32 characters', () => {
