@@ -87,4 +87,26 @@ export class EmailService {
       },
     });
   }
+
+  async notifyNewRegistration(input: {
+    userId: string;
+    email: string;
+    name: string | null;
+    notifyEmail: string;
+  }): Promise<void> {
+    const displayName = input.name?.trim() || 'A new user';
+
+    await this.inngestService.send({
+      name: EMAIL_SEND_EVENT,
+      data: {
+        kind: 'transactional',
+        transactionalKind: 'NEW_USER_REGISTERED',
+        dedupeKey: `signup:${input.userId}`,
+        userId: input.userId,
+        to: input.notifyEmail,
+        title: 'New user registered',
+        description: `${displayName} (${input.email}) just registered on Collabute.`,
+      },
+    });
+  }
 }

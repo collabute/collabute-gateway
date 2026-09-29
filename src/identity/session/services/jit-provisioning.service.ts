@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
+import { EmailService } from '@/core/email/email.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { user, organization, member, account, invitation, createId } from '@/database/schema';
 import { isUniqueViolation } from '@/database/pg-error.util';
@@ -49,6 +50,7 @@ export class JITProvisioningService {
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
     private readonly resendAudience: ResendAudienceService,
+    private readonly emailService: EmailService,
   ) {
     this.apiKey = this.configService.get('WORKOS_API_KEY');
   }
@@ -153,6 +155,7 @@ export class JITProvisioningService {
         emailVerified: true,
       });
       await this.syncResendUser(email, name, 'jit_provisioning');
+      await this.notifyNewRegistration(userId, email, name);
       return userId;
     } catch (error) {
       // 23505 = unique_violation. User table unique constraints: email, referral_code.
@@ -197,6 +200,23 @@ export class JITProvisioningService {
       await this.resendAudience.syncUser({ email, name, source });
     } catch (error) {
       this.logger.warn(`Resend audience sync failed for ${email}: ${error}`);
+    }
+  }
+
+  private async notifyNewRegistration(
+    userId: string,
+    email: string,
+    name: string | null,
+  ): Promise<void> {
+    try {
+      await this.emailService.notifyNewRegistration({
+        userId,
+        email,
+        name,
+        notifyEmail: this.configService.get('SIGNUP_NOTIFY_EMAIL'),
+      });
+    } catch (error) {
+      this.logger.warn(`Signup notification failed for ${email}: ${error}`);
     }
   }
 

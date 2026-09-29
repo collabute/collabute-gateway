@@ -372,6 +372,33 @@ describe('EmailSenderWorker — transactional emails', () => {
     }
   });
 
+  it('sends a new-user alert to the override inbox without a preference link', async () => {
+    await worker.renderAndSend(
+      {
+        kind: 'transactional',
+        dedupeKey: 'signup:user_1',
+        userId: 'user_1',
+        transactionalKind: 'NEW_USER_REGISTERED',
+        to: 'behrooz@collabute.com',
+        title: 'New user registered',
+        description: 'Ada Lovelace (ada@example.com) just registered on Collabute.',
+      },
+      'log_1',
+    );
+
+    const sent = sendMock.mock.calls[0][0] as {
+      to: string;
+      subject: string;
+      react: ReactElement & { props: { preferenceUrl?: string } };
+    };
+    expect(sent.to).toBe('behrooz@collabute.com');
+    expect(sent.subject).toBe('New user registered');
+    expect(sent.react.props.preferenceUrl).toBeUndefined();
+    expect(JSON.stringify(sent.react)).toContain(
+      'Ada Lovelace (ada@example.com) just registered on Collabute.',
+    );
+  });
+
   it('throws when no transactional template is registered for the given kind (a real bug, not a silent skip)', async () => {
     // All 5 TransactionalEmailKind values are registered as of Task 4;
     // temporarily unregister one to exercise the missing-template guard,
