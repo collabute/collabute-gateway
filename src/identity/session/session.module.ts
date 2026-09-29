@@ -1,4 +1,4 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { SessionExtractionService } from './services/session-extraction.service';
 import { WorkOSSessionValidatorService } from './services/workos-session-validator.service';
 import { SessionEnricherService } from './services/session-enricher.service';
@@ -7,13 +7,11 @@ import { JITProvisioningService } from './services/jit-provisioning.service';
 import { SESSION_VALIDATOR, SESSION_ENRICHER } from './interfaces/session-validator.interface';
 import { DatabaseModule } from '@/database/database.module';
 import { ConfigModule } from '@/core/config/config.module';
-import { EmailModule } from '@/core/email/email.module';
 import { ResendModule } from '@/integrations/resend/resend.module';
 import { CaptureSessionProvenanceService } from './services/capture-session-provenance.service';
 
 @Module({
-  // EmailModule → InngestModule → GranolaModule → SessionModule.
-  imports: [ConfigModule, DatabaseModule, ResendModule, forwardRef(() => EmailModule)],
+  imports: [ConfigModule, DatabaseModule, ResendModule],
   providers: [
     SessionExtractionService,
     JITProvisioningService,

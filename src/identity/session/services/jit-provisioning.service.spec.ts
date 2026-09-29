@@ -33,7 +33,7 @@ describe('JITProvisioningService profile synchronization', () => {
       { get: jest.fn().mockReturnValue('workos-api-key') } as never,
       drizzle as never,
       { syncUser: jest.fn() } as never,
-      { notifyNewRegistration: jest.fn() } as never,
+      { get: jest.fn() } as never,
     );
 
     await service.provisionUser(
@@ -68,7 +68,7 @@ describe('JITProvisioningService profile synchronization', () => {
       { get: jest.fn().mockReturnValue('workos-api-key') } as never,
       drizzle as never,
       { syncUser: jest.fn() } as never,
-      { notifyNewRegistration: jest.fn() } as never,
+      { get: jest.fn() } as never,
     );
 
     await service.provisionUser('user-1', 'behrooz@collabute.com', 'Behrooz Evans', null);
@@ -100,7 +100,7 @@ describe('JITProvisioningService profile synchronization', () => {
       { get: jest.fn().mockReturnValue('workos-api-key') } as never,
       drizzle as never,
       { syncUser: jest.fn() } as never,
-      { notifyNewRegistration: jest.fn() } as never,
+      { get: jest.fn() } as never,
     );
 
     await service.provisionUser('user-1', 'zara@example.com', 'Zara', null, 'org-1');
@@ -131,7 +131,7 @@ describe('JITProvisioningService profile synchronization', () => {
       config as never,
       drizzle as never,
       { syncUser: jest.fn().mockResolvedValue(undefined) } as never,
-      { notifyNewRegistration } as never,
+      { get: jest.fn().mockReturnValue({ notifyNewRegistration }) } as never,
     );
 
     await service.provisionUser('user-new', 'ada@example.com', 'Ada Lovelace', null);
