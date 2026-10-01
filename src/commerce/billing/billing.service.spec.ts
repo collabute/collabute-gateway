@@ -12,15 +12,27 @@ jest.mock('@workos-inc/node', () => ({
 
 const subscriptionsRetrieve = jest.fn();
 const subscriptionsUpdate = jest.fn();
+const subscriptionsList = jest.fn();
 const checkoutSessionsCreate = jest.fn();
+const customersRetrieve = jest.fn();
+const customersSearch = jest.fn();
+const portalSessionsCreate = jest.fn();
 jest.mock('stripe', () =>
   jest.fn().mockImplementation(() => ({
     subscriptions: {
       retrieve: subscriptionsRetrieve,
       update: subscriptionsUpdate,
+      list: subscriptionsList,
+    },
+    customers: {
+      retrieve: customersRetrieve,
+      search: customersSearch,
     },
     checkout: {
       sessions: { create: checkoutSessionsCreate },
+    },
+    billingPortal: {
+      sessions: { create: portalSessionsCreate },
     },
   })),
 );
@@ -181,6 +193,45 @@ describe('BillingService — Stripe off the request path', () => {
     await service.getStatus('org-ok');
 
     expect(subscriptionsRetrieve).not.toHaveBeenCalled();
+  });
+
+  it('opens the billing portal for the migrated customer when stored Stripe ids are gone', async () => {
+    selectResult.rows = [
+      {
+        ...paidButFreeRow,
+        organizationId: 'org_01M1KNPS5VQJP412046JC70BGC',
+        stripeCustomerId: 'cus_old',
+        stripeSubscriptionId: 'sub_old',
+        status: 'trialing',
+        currentTier: 'small_teams',
+      },
+    ];
+    customersRetrieve.mockRejectedValue({
+      code: 'resource_missing',
+      message: "No such customer: 'cus_old'",
+    });
+    customersSearch.mockResolvedValue({ data: [{ id: 'cus_new' }] });
+    subscriptionsRetrieve.mockRejectedValue({
+      code: 'resource_missing',
+      param: 'id',
+      message: "No such subscription: 'sub_old'",
+    });
+    subscriptionsList.mockResolvedValue({ data: [] });
+    portalSessionsCreate.mockResolvedValue({
+      url: 'https://billing.stripe.com/p/session_123',
+    });
+
+    const result = await service.createPortalSession('org_01M1KNPS5VQJP412046JC70BGC', {
+      returnUrl: 'collabute://billing/success',
+      billingInterval: 'monthly',
+    });
+
+    expect(result).toEqual({ url: 'https://billing.stripe.com/p/session_123' });
+    expect(portalSessionsCreate).toHaveBeenCalledWith({
+      customer: 'cus_new',
+      return_url: 'https://collabute.ai/app/settings?tab=billing',
+    });
+    expect(drizzleServiceMock.db.update).toHaveBeenCalled();
   });
 
   it('returns an active billing row when the auxiliary team-count lookup fails', async () => {
