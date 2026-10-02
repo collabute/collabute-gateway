@@ -1,0 +1,2 @@
+ALTER TABLE "startup_grant_applications" ADD COLUMN IF NOT EXISTS "status" text DEFAULT 'pending' NOT NULL;--> statement-breakpoint
+ALTER TABLE "startup_grant_applications" ADD COLUMN IF NOT EXISTS "decided_at" timestamp with time zone;
