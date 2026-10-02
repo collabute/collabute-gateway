@@ -12,6 +12,8 @@ export const startupGrantApplications = pgTable(
     email: text('email').notNull(),
     company: text('company').notNull(),
     site: text('site').notNull(),
+    status: text('status').notNull().default('pending'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

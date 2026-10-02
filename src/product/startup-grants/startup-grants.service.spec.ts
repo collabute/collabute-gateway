@@ -1,4 +1,4 @@
-import { ServiceUnavailableException } from '@nestjs/common';
+import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@/core/config/config.service';
 import type { DrizzleService } from '@/database/drizzle.service';
 import { StartupGrantsService } from './startup-grants.service';
@@ -97,5 +97,103 @@ describe('StartupGrantsService', () => {
       ServiceUnavailableException,
     );
     expect(insertValues).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('StartupGrantsService decisions', () => {
+  const pending = {
+    id: 'app_1',
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    company: 'Analytical Engines',
+    site: 'analytical.example',
+    status: 'pending',
+    decidedAt: null,
+    createdAt: new Date('2026-10-02T00:00:00.000Z'),
+  };
+
+  function buildService(row: typeof pending | undefined) {
+    const updateReturning = jest.fn().mockResolvedValue(row ? [{ ...row, status: 'approved' }] : []);
+    const drizzle = {
+      db: {
+        select: jest.fn(() => ({
+          from: jest.fn(() => ({
+            where: jest.fn(() => ({
+              limit: jest.fn().mockResolvedValue(row ? [row] : []),
+            })),
+          })),
+        })),
+        update: jest.fn(() => ({
+          set: jest.fn(() => ({
+            where: jest.fn(() => ({
+              returning: updateReturning,
+            })),
+          })),
+        })),
+      },
+    };
+    const configService = {
+      get: (key: string) =>
+        ({
+          RESEND_API_KEY: 're_test',
+          EMAIL_FROM_ADDRESS: 'notifications@collabute.com',
+          EMAIL_FROM_NAME: 'Collabute AI',
+        })[key],
+    };
+
+    return {
+      service: new StartupGrantsService(
+        drizzle as unknown as DrizzleService,
+        configService as unknown as ConfigService,
+      ),
+      updateReturning,
+    };
+  }
+
+  beforeEach(() => {
+    mockSend.mockReset();
+    mockSend.mockResolvedValue({ data: { id: 'email_2' }, error: null });
+  });
+
+  it('emails the applicant and stores an approval', async () => {
+    const { service, updateReturning } = buildService(pending);
+
+    await service.decideApplication('app_1', 'approved');
+
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'ada@example.com',
+        subject: 'Analytical Engines received the $10,000 startup credit',
+      }),
+    );
+    expect(updateReturning).toHaveBeenCalled();
+  });
+
+  it('does not email again when the same decision is already stored', async () => {
+    const { service, updateReturning } = buildService({ ...pending, status: 'approved' });
+
+    await service.decideApplication('app_1', 'approved');
+
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(updateReturning).not.toHaveBeenCalled();
+  });
+
+  it('leaves the application pending when the decision email fails', async () => {
+    mockSend.mockResolvedValue({ data: null, error: { message: 'blocked' } });
+    const { service, updateReturning } = buildService(pending);
+
+    await expect(service.decideApplication('app_1', 'rejected')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(updateReturning).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown application', async () => {
+    const { service } = buildService(undefined);
+
+    await expect(service.decideApplication('missing', 'approved')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(mockSend).not.toHaveBeenCalled();
   });
 });
