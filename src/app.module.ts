@@ -46,6 +46,7 @@ import { EarlyBirdModule } from './product/early-bird/early-bird.module';
 import { PushTokensModule } from './product/push-tokens/push-tokens.module';
 import { PushProducerModule } from './product/push-producer/push-producer.module';
 import { WebsiteSignupsModule } from './product/website-signups/website-signups.module';
+import { StartupGrantsModule } from './product/startup-grants/startup-grants.module';
 import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
 import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
@@ -106,6 +107,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     McpModule, // MCP transport and capability registry for external AI agents
     EarlyBirdModule, // Public landing capture for Windows early access
     WebsiteSignupsModule, // Public website download signup capture
+    StartupGrantsModule, // Public startup grant applications from the landing page
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
     InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway
