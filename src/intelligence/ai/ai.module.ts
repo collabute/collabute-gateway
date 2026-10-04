@@ -14,7 +14,7 @@ import { DictationQuotaController } from './dictation-quota.controller';
 import { DictationQuotaService } from './dictation-quota.service';
 
 @Module({
-  imports: [ConfigModule, BillingModule, forwardRef(() => ContextGraphModule)],
+  imports: [ConfigModule, forwardRef(() => BillingModule), forwardRef(() => ContextGraphModule)],
   controllers: [VoiceTokenController, DictationRouteController, DictationQuotaController],
   providers: [
     VercelAiService,
