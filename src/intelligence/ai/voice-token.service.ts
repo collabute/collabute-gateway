@@ -2,7 +2,7 @@ import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { createGateway } from '@ai-sdk/gateway';
 import { ConfigService } from '@/core/config/config.service';
 
-export const VOICE_TRANSCRIPTION_MODEL = 'openai/gpt-realtime-whisper' as const;
+export const VOICE_TRANSCRIPTION_MODEL = 'microsoft/mai-transcribe-2-streaming' as const;
 const VOICE_TOKEN_TTL_SECONDS = 300;
 
 export interface VoiceTranscriptionTokenResponse {

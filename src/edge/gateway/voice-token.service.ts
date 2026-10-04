@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-export const VOICE_TRANSCRIPTION_MODEL = 'openai/gpt-realtime-whisper' as const;
+export const VOICE_TRANSCRIPTION_MODEL = 'microsoft/mai-transcribe-2-streaming' as const;
 
 @Injectable()
 export class VoiceTokenService {
