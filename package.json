@@ -57,7 +57,8 @@
     "local": "pnpm run local:images && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
     "local:clean": "pnpm run local:images && docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
     "typecheck": "tsc --noEmit --incremental false -p tsconfig.json",
-    "db:check": "bash scripts/check-migration-drift.sh"
+    "db:check": "bash scripts/check-migration-drift.sh",
+    "muse:seed-reviewer": "tsx scripts/muse-connector/seed-reviewer-tenant.ts"
   },
   "dependencies": {
     "@ai-sdk/gateway": "4.0.59",

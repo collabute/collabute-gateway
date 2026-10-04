@@ -54,8 +54,13 @@ describe('TeamService — role change & removal notifications', () => {
     sendTransactional: jest.fn().mockResolvedValue(undefined),
   };
 
+  const workosMembershipPage = (rows: Array<{ id: string; organizationId: string }>) => ({
+    autoPagination: jest.fn().mockResolvedValue(rows),
+  });
+
   const workosMock = {
     userManagement: {
+      listOrganizationMemberships: jest.fn(),
       updateOrganizationMembership: jest.fn().mockResolvedValue(undefined),
       deleteOrganizationMembership: jest.fn().mockResolvedValue(undefined),
       revokeInvitation: jest.fn().mockResolvedValue(undefined),
@@ -65,6 +70,9 @@ describe('TeamService — role change & removal notifications', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     emailServiceMock.sendTransactional.mockResolvedValue(undefined);
+    workosMock.userManagement.listOrganizationMemberships.mockResolvedValue(
+      workosMembershipPage([{ id: 'om_target', organizationId: 'org_1' }]),
+    );
     workosMock.userManagement.updateOrganizationMembership.mockResolvedValue(undefined);
     workosMock.userManagement.deleteOrganizationMembership.mockResolvedValue(undefined);
     workosMock.userManagement.revokeInvitation.mockResolvedValue(undefined);
@@ -123,6 +131,10 @@ describe('TeamService — role change & removal notifications', () => {
       expect(call.dedupeKey).toMatch(/^transactional:role-changed:member_1:/);
       expect(call.dedupeKey).toContain(':admin:');
       expect(call.title).toContain('admin');
+      expect(workosMock.userManagement.updateOrganizationMembership).toHaveBeenCalledWith(
+        'om_target',
+        { roleSlug: 'admin' },
+      );
     });
 
     it('gives a promote-then-revert within the same minute distinct dedupe keys (includes the new role)', async () => {
@@ -212,6 +224,70 @@ describe('TeamService — role change & removal notifications', () => {
       expect(call.organizationId).toBe('org_1');
       expect(call.dedupeKey).toMatch(/^transactional:member-removed:member_1:/);
       expect(billingServiceMock.scheduleSeatQuantitySync).toHaveBeenCalledWith('org_1');
+      expect(workosMock.userManagement.deleteOrganizationMembership).toHaveBeenCalledWith(
+        'om_target',
+      );
+      expect(workosMock.userManagement.deleteOrganizationMembership).not.toHaveBeenCalledWith(
+        'member_1',
+      );
+    });
+
+    it('keeps the local member when WorkOS deletion fails', async () => {
+      const targetMemberRow = {
+        id: 'member_1',
+        userId: 'target-user',
+        role: 'member',
+      };
+      const actorRow = { role: 'owner' };
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([targetMemberRow]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]));
+      workosMock.userManagement.deleteOrganizationMembership.mockRejectedValueOnce(
+        new Error('workos unavailable'),
+      );
+
+      await expect(service.removeMember('actor-user', 'org_1', 'member_1')).rejects.toThrow(
+        'workos unavailable',
+      );
+
+      expect(deleteMock).not.toHaveBeenCalled();
+      expect(billingServiceMock.scheduleSeatQuantitySync).not.toHaveBeenCalled();
+    });
+
+    it('deletes the linked WorkOS membership when the local user id is not the WorkOS user id', async () => {
+      const targetMemberRow = {
+        id: 'member_1',
+        userId: 'local-user',
+        role: 'member',
+      };
+      const actorRow = { role: 'owner' };
+
+      selectMock
+        .mockReturnValueOnce(selectWithLimit([targetMemberRow]))
+        .mockReturnValueOnce(selectWithLimit([actorRow]))
+        .mockReturnValueOnce(selectWithoutLimit([{ accountId: 'user_workos' }]));
+      workosMock.userManagement.listOrganizationMemberships
+        .mockResolvedValueOnce(workosMembershipPage([]))
+        .mockResolvedValueOnce(
+          workosMembershipPage([{ id: 'om_linked', organizationId: 'org_1' }]),
+        );
+
+      await service.removeMember('actor-user', 'org_1', 'member_1');
+
+      expect(workosMock.userManagement.listOrganizationMemberships).toHaveBeenNthCalledWith(1, {
+        userId: 'local-user',
+        organizationId: 'org_1',
+        statuses: ['active', 'inactive', 'pending'],
+      });
+      expect(workosMock.userManagement.listOrganizationMemberships).toHaveBeenNthCalledWith(2, {
+        userId: 'user_workos',
+        organizationId: 'org_1',
+        statuses: ['active', 'inactive', 'pending'],
+      });
+      expect(workosMock.userManagement.deleteOrganizationMembership).toHaveBeenCalledWith(
+        'om_linked',
+      );
     });
 
     it('does not fail the removal when the email send rejects', async () => {

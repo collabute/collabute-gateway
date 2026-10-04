@@ -141,6 +141,16 @@ export const organizationBillingRelations = relations(organizationBilling, ({ on
   }),
 }));
 
+export const userDictationUsage = pgTable('user_dictation_usage', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  wordsUsed: integer('words_used').notNull().default(0),
+  periodStart: timestamp('period_start', { withTimezone: true }).notNull(),
+  periodEnd: timestamp('period_end', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const organizationUsageCountersRelations = relations(
   organizationUsageCounters,
   ({ one }) => ({
