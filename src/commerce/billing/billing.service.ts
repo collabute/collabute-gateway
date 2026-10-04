@@ -255,19 +255,30 @@ export class BillingService {
   ): Promise<{ url: string }> {
     const billing = await this.requireBillingRow(organizationId);
     const stripe = this.getStripe();
+    const returnUrl = this.resolvePortalReturnUrl(options.returnUrl);
+    const stripeCustomerId = await this.resolveCurrentStripeCustomerId(billing);
 
-    if (!billing.stripeCustomerId || !billing.stripeSubscriptionId) {
+    if (!stripeCustomerId) {
       throw new ForbiddenException('No billing customer found. Subscribe first.');
     }
 
-    if (!options.targetTier && !options.billingInterval) {
-      return this.createGenericPortalSession(billing.stripeCustomerId, options.returnUrl);
+    if (stripeCustomerId !== billing.stripeCustomerId) {
+      await this.rememberStripeCustomerId(organizationId, stripeCustomerId);
+      billing.stripeCustomerId = stripeCustomerId;
     }
 
-    const subscription = await stripe.subscriptions.retrieve(billing.stripeSubscriptionId);
+    const subscription = await this.resolvePortalSubscription(
+      billing.stripeSubscriptionId,
+      stripeCustomerId,
+    );
+
+    if (!subscription || (!options.targetTier && !options.billingInterval)) {
+      return this.createGenericPortalSession(stripeCustomerId, returnUrl);
+    }
+
     const item = this.getPrimarySubscriptionItem(subscription);
     if (!item) {
-      return this.createGenericPortalSession(billing.stripeCustomerId, options.returnUrl);
+      return this.createGenericPortalSession(stripeCustomerId, returnUrl);
     }
 
     const currentPlan = this.getPlanForSubscription(subscription);
@@ -279,7 +290,7 @@ export class BillingService {
       'monthly';
 
     if (!targetTier || targetTier === 'free') {
-      return this.createGenericPortalSession(billing.stripeCustomerId, options.returnUrl);
+      return this.createGenericPortalSession(stripeCustomerId, returnUrl);
     }
 
     const targetPriceId = this.requirePriceId(targetTier, targetInterval);
@@ -287,18 +298,18 @@ export class BillingService {
     const seatQuantity = getBillableSeatQuantity(targetTier, counts.billingTeamSize);
     if (item.price?.id === targetPriceId) {
       this.scheduleSeatQuantitySync(organizationId);
-      return this.createGenericPortalSession(billing.stripeCustomerId, options.returnUrl);
+      return this.createGenericPortalSession(stripeCustomerId, returnUrl);
     }
 
     try {
       const session = await stripe.billingPortal.sessions.create({
-        customer: billing.stripeCustomerId,
-        return_url: options.returnUrl,
+        customer: stripeCustomerId,
+        return_url: returnUrl,
         flow_data: {
           type: 'subscription_update_confirm',
           after_completion: {
             type: 'redirect',
-            redirect: { return_url: options.returnUrl ?? 'collabute://billing/success' },
+            redirect: { return_url: returnUrl },
           },
           subscription_update_confirm: {
             subscription: subscription.id,
@@ -312,7 +323,7 @@ export class BillingService {
       this.logger.warn(
         `Failed to create subscription update portal flow for org ${organizationId}: ${String(error)}`,
       );
-      return this.createGenericPortalSession(billing.stripeCustomerId, options.returnUrl);
+      return this.createGenericPortalSession(stripeCustomerId, returnUrl);
     }
   }
 
@@ -805,10 +816,122 @@ export class BillingService {
   ): Promise<{ url: string }> {
     const session = await this.getStripe().billingPortal.sessions.create({
       customer: stripeCustomerId,
-      return_url: returnUrl,
+      return_url: this.resolvePortalReturnUrl(returnUrl),
     });
 
     return { url: session.url };
+  }
+
+  private resolvePortalReturnUrl(returnUrl?: string): string {
+    if (returnUrl && /^https?:\/\//i.test(returnUrl)) {
+      return returnUrl;
+    }
+
+    const landingUrl = this.configService.get('LANDING_URL');
+    const origin =
+      typeof landingUrl === 'string' && landingUrl.length > 0
+        ? landingUrl.replace(/\/$/, '')
+        : 'https://collabute.ai';
+    return `${origin}/app/settings?tab=billing`;
+  }
+
+  /**
+   * Billing rows copied from the previous Stripe account still store that
+   * account's customer id. The live key cannot see those ids, so fall back
+   * to the customer migrated onto the current account.
+   */
+  private async resolveCurrentStripeCustomerId(
+    billing: OrganizationBilling,
+  ): Promise<string | null> {
+    if (billing.stripeCustomerId) {
+      const existingCustomerId = await this.retrieveCustomerIdOrNull(billing.stripeCustomerId);
+      if (existingCustomerId) {
+        return existingCustomerId;
+      }
+    }
+
+    return this.findCustomerIdByOrganization(billing.organizationId);
+  }
+
+  private async retrieveCustomerIdOrNull(customerId: string): Promise<string | null> {
+    try {
+      const customer = await this.getStripe().customers.retrieve(customerId);
+      if ('deleted' in customer && customer.deleted) {
+        return null;
+      }
+      return customer.id;
+    } catch (error) {
+      if (this.isMissingStripeCustomerError(error)) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  private async findCustomerIdByOrganization(organizationId: string): Promise<string | null> {
+    if (!/^org_[A-Za-z0-9]+$/.test(organizationId)) {
+      return null;
+    }
+
+    try {
+      const result = await this.getStripe().customers.search({
+        query: `metadata['organizationId']:'${organizationId}'`,
+        limit: 1,
+      });
+      return result.data[0]?.id ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to search Stripe customers for org ${organizationId}: ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  private async resolvePortalSubscription(
+    subscriptionId: string | null,
+    customerId: string,
+  ): Promise<Stripe.Subscription | null> {
+    if (subscriptionId) {
+      try {
+        return await this.getStripe().subscriptions.retrieve(subscriptionId);
+      } catch (error) {
+        if (!this.isMissingStripeSubscriptionError(error)) {
+          throw error;
+        }
+        this.logger.warn(`Stored subscription ${subscriptionId} was not found in Stripe`);
+      }
+    }
+
+    try {
+      const listed = await this.getStripe().subscriptions.list({
+        customer: customerId,
+        status: 'all',
+        limit: 10,
+      });
+      const liveStatuses = new Set<Stripe.Subscription.Status>([
+        'trialing',
+        'active',
+        'past_due',
+        'unpaid',
+        'paused',
+      ]);
+      return listed.data.find((subscription) => liveStatuses.has(subscription.status)) ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to list subscriptions for customer ${customerId}: ${String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  private async rememberStripeCustomerId(
+    organizationId: string,
+    stripeCustomerId: string,
+  ): Promise<void> {
+    await this.drizzle.db
+      .update(organizationBilling)
+      .set({ stripeCustomerId, updatedAt: new Date() })
+      .where(eq(organizationBilling.organizationId, organizationId));
   }
 
   private async ensureStripeCustomerId(
@@ -1038,6 +1161,19 @@ export class BillingService {
     for (const row of rows) {
       this.scheduleSeatQuantitySync(row.organizationId);
     }
+  }
+
+  private isMissingStripeCustomerError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') {
+      return false;
+    }
+
+    const maybeStripeError = error as { code?: unknown; message?: unknown };
+    return (
+      maybeStripeError.code === 'resource_missing' &&
+      typeof maybeStripeError.message === 'string' &&
+      maybeStripeError.message.includes('No such customer')
+    );
   }
 
   private isMissingStripeSubscriptionError(error: unknown): boolean {
