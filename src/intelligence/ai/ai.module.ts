@@ -8,11 +8,14 @@ import { VoiceTokenService } from './voice-token.service';
 import { DictationRouteController } from './dictation-route.controller';
 import { DictationRouteService } from './dictation-route.service';
 import { ContextGraphModule } from '@/intelligence/context-graph/context-graph.module';
+import { BillingModule } from '@/commerce/billing/billing.module';
 import { ConfigModule } from '@/core/config/config.module';
+import { DictationQuotaController } from './dictation-quota.controller';
+import { DictationQuotaService } from './dictation-quota.service';
 
 @Module({
-  imports: [ConfigModule, forwardRef(() => ContextGraphModule)],
-  controllers: [VoiceTokenController, DictationRouteController],
+  imports: [ConfigModule, BillingModule, forwardRef(() => ContextGraphModule)],
+  controllers: [VoiceTokenController, DictationRouteController, DictationQuotaController],
   providers: [
     VercelAiService,
     FeedbackAiService,
@@ -20,6 +23,7 @@ import { ConfigModule } from '@/core/config/config.module';
     PosthogAnalyticsService,
     VoiceTokenService,
     DictationRouteService,
+    DictationQuotaService,
   ],
   exports: [
     VercelAiService,

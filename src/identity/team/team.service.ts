@@ -9,7 +9,7 @@ import {
 import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
-import { user, member, invitation } from '@/database/schema';
+import { account, user, member, invitation } from '@/database/schema';
 import {
   organizationSettings,
   organizationIntegrationSettings,
@@ -587,13 +587,18 @@ export class TeamService {
 
     const oldRole = targetMember.role;
 
-    // Update in WorkOS
-    try {
-      await this.workos.userManagement.updateOrganizationMembership(memberId, {
+    const membershipIds = await this.resolveWorkosOrganizationMembershipIds(
+      targetMember.userId,
+      organizationId,
+    );
+    if (membershipIds.length === 0) {
+      throw new BadRequestException('WorkOS membership was not found for this member');
+    }
+
+    for (const membershipId of membershipIds) {
+      await this.workos.userManagement.updateOrganizationMembership(membershipId, {
         roleSlug: newRole,
       });
-    } catch {
-      this.logger.warn(`Failed to update role in WorkOS for member ${memberId}`);
     }
 
     // Update locally
@@ -671,12 +676,9 @@ export class TeamService {
       throw new ForbiddenException('Cannot remove a user with equal or higher role');
     }
 
-    // Remove from WorkOS
-    try {
-      await this.workos.userManagement.deleteOrganizationMembership(memberId);
-    } catch {
-      this.logger.warn(`Failed to remove member ${memberId} from WorkOS`);
-    }
+    // Local member ids are not WorkOS membership ids. Resolve om_… first and
+    // refuse the local delete when WorkOS still has the membership.
+    await this.deleteWorkosOrganizationAccess(targetMember.userId, organizationId);
 
     // Fire-and-forget notification email. Captured BEFORE the local delete
     // below removes the member row (a post-delete lookup would return
@@ -824,6 +826,84 @@ export class TeamService {
 
   // ─── Private Helpers ───────────────────────────────────────────────────
 
+  /**
+   * WorkOS organization membership ids (om_…) are not stored on the local
+   * member row. The local user id is usually the WorkOS user id; email-linked
+   * users keep the WorkOS id on the account row instead.
+   */
+  private async resolveWorkosOrganizationMembershipIds(
+    localUserId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const directIds = await this.listWorkosMembershipIds(localUserId, organizationId);
+    if (directIds.length > 0) {
+      return directIds;
+    }
+
+    const linkedUserIds = await this.listLinkedWorkosUserIds(localUserId);
+    const membershipIds = new Set<string>();
+    for (const workosUserId of linkedUserIds) {
+      for (const membershipId of await this.listWorkosMembershipIds(workosUserId, organizationId)) {
+        membershipIds.add(membershipId);
+      }
+    }
+    return [...membershipIds];
+  }
+
+  private async listLinkedWorkosUserIds(localUserId: string): Promise<string[]> {
+    const links = await this.drizzle.db
+      .select({ accountId: account.accountId })
+      .from(account)
+      .where(and(eq(account.providerId, 'workos'), eq(account.userId, localUserId)));
+
+    return links
+      .map((link) => link.accountId)
+      .filter((workosUserId) => workosUserId.length > 0 && workosUserId !== localUserId);
+  }
+
+  private async listWorkosMembershipIds(
+    workosUserId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    try {
+      const page = await this.workos.userManagement.listOrganizationMemberships({
+        userId: workosUserId,
+        organizationId,
+        statuses: ['active', 'inactive', 'pending'],
+      });
+      const rows = await page.autoPagination();
+      return rows
+        .filter((row) => row.organizationId === organizationId)
+        .map((row) => row.id);
+    } catch (error) {
+      if (isWorkOsResourceMissing(error)) {
+        return [];
+      }
+      throw error;
+    }
+  }
+
+  private async deleteWorkosOrganizationAccess(
+    localUserId: string,
+    organizationId: string,
+  ): Promise<void> {
+    const membershipIds = await this.resolveWorkosOrganizationMembershipIds(
+      localUserId,
+      organizationId,
+    );
+
+    for (const membershipId of membershipIds) {
+      try {
+        await this.workos.userManagement.deleteOrganizationMembership(membershipId);
+      } catch (error) {
+        if (isWorkOsResourceMissing(error)) {
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
   private async logActivity(
     actorId: string,
     organizationId: string,
@@ -841,6 +921,20 @@ export class TeamService {
       metadata: metadata ?? {},
     });
   }
+}
+
+function isWorkOsResourceMissing(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const status = 'status' in error ? error.status : undefined;
+  const code = 'code' in error ? error.code : undefined;
+  if (status === 404 || code === 'entity_not_found') {
+    return true;
+  }
+
+  return error instanceof Error && error.message.toLowerCase().includes('not found');
 }
 
 function isWorkOsInviteAlreadyClosed(error: unknown): boolean {
