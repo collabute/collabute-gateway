@@ -1,3 +1,7 @@
+packages:
+  - "."
+  - vendor/braces
+
 allowBuilds:
   '@google/genai': true
   '@nestjs/core': true
@@ -24,8 +28,8 @@ overrides:
   '@opentelemetry/core': ^2.8.0
   esbuild: '>=0.28.1'
   js-yaml: 4.3.2
-  # CVE-2026-93687. npm braces stops at 3.0.3; this copy adds the depth guard.
-  braces: "file:vendor/braces"
+  # CVE-2026-93687. npm braces stops at 3.0.3; this copy is the depth-guarded 3.0.4.
+  braces: workspace:*
   ip-address: 10.7.1
   'undici@>=7.28.0 <7.29.1': 7.29.1
   qs: 6.16.0
