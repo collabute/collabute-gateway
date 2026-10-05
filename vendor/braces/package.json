@@ -1,0 +1,10 @@
+{
+  "name": "braces",
+  "version": "3.0.4",
+  "description": "Private depth-guard patch of braces 3.0.3 for CVE-2026-93687. Drop the pnpm override when upstream publishes a fixed release.",
+  "license": "MIT",
+  "main": "index.js",
+  "dependencies": {
+    "fill-range": "^7.1.1"
+  }
+}
