@@ -85,7 +85,6 @@
     "drizzle-orm": "^0.45.2",
     "express": "^5.2.1",
     "helmet": "^8.3.0",
-    "http-proxy-middleware": "^2.0.9",
     "inngest": "^3.54.1",
     "ioredis": "^5.10.1",
     "jose": "^5.10.0",
