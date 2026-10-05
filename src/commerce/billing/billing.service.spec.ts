@@ -285,6 +285,7 @@ describe('BillingService — Stripe off the request path', () => {
         'owner@collabute.com',
         'Collabute',
         { targetTier, billingInterval: 'monthly' },
+        'user_1',
       );
 
       expect(checkoutSessionsCreate).toHaveBeenCalledWith(
@@ -295,6 +296,9 @@ describe('BillingService — Stripe off the request path', () => {
           ],
           subscription_data: expect.objectContaining({
             trial_period_days: 14,
+          }),
+          metadata: expect.objectContaining({
+            dubCustomerExternalId: 'user_1',
           }),
         }),
       );
