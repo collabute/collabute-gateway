@@ -237,8 +237,10 @@ export class MicrosoftOAuthService {
       await db
         .update(microsoftOAuthTokens)
         .set({
-          accessToken: tokens.access_token,
-          ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
+          accessToken: this.tokenEncryption.encrypt(tokens.access_token),
+          ...(tokens.refresh_token && {
+            refreshToken: this.tokenEncryption.encrypt(tokens.refresh_token),
+          }),
           expiresAt,
           scopes: tokens.scope,
           ...(email && { email }),
@@ -253,8 +255,8 @@ export class MicrosoftOAuthService {
 
     await db.insert(microsoftOAuthTokens).values({
       userId,
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token,
+      accessToken: this.tokenEncryption.encrypt(tokens.access_token),
+      refreshToken: this.tokenEncryption.encrypt(tokens.refresh_token),
       expiresAt,
       scopes: tokens.scope,
       email,
@@ -273,7 +275,7 @@ export class MicrosoftOAuthService {
     if (!record) return null;
 
     const isExpired = record.expiresAt.getTime() < Date.now() + 5 * 60 * 1000;
-    if (!isExpired) return record.accessToken;
+    if (!isExpired) return this.tokenEncryption.decryptStored(record.accessToken);
 
     try {
       const response = await fetch(this.tokenUrl, {
@@ -284,7 +286,7 @@ export class MicrosoftOAuthService {
         body: new URLSearchParams({
           client_id: this.clientId,
           client_secret: this.clientSecret,
-          refresh_token: record.refreshToken,
+          refresh_token: this.tokenEncryption.decryptStored(record.refreshToken),
           grant_type: 'refresh_token',
           scope: this.scopes.join(' '),
         }),
@@ -305,8 +307,10 @@ export class MicrosoftOAuthService {
       await this.drizzle.db
         .update(microsoftOAuthTokens)
         .set({
-          accessToken: tokens.access_token,
-          ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
+          accessToken: this.tokenEncryption.encrypt(tokens.access_token),
+          ...(tokens.refresh_token && {
+            refreshToken: this.tokenEncryption.encrypt(tokens.refresh_token),
+          }),
           expiresAt: new Date(Date.now() + tokens.expires_in * 1000),
           ...(tokens.scope ? { scopes: tokens.scope } : {}),
         })

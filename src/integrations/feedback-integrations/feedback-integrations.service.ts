@@ -3,6 +3,7 @@ import { eq, and } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { feedbackIntegrations } from '@/database/schema';
 import { ConfigService } from '@/core/config/config.service';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { createId } from '@/database/schema';
 import type { FeedbackProviderType } from '@/database/schema/feedback-integrations';
 import type {
@@ -24,6 +25,7 @@ export class FeedbackIntegrationsService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly tokenEncryption: TokenEncryptionService,
   ) {}
 
   /**
@@ -88,8 +90,8 @@ export class FeedbackIntegrationsService {
       .insert(feedbackIntegrations)
       .values({
         providerType: pendingAuth.provider as FeedbackProviderType,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        accessToken: this.tokenEncryption.encrypt(tokens.accessToken),
+        refreshToken: tokens.refreshToken ? this.tokenEncryption.encrypt(tokens.refreshToken) : null,
         tokenExpiresAt: tokens.expiresAt,
         syncStatus: 'active',
         displayName: `${pendingAuth.provider} Integration`,
@@ -213,9 +215,7 @@ export class FeedbackIntegrationsService {
       return null;
     }
 
-    // Decrypt the token if needed (assuming tokens are encrypted at rest)
-    // For now, return as-is if no encryption service is available
-    return integration.accessToken;
+    return this.tokenEncryption.decryptStored(integration.accessToken);
   }
 
   /**
