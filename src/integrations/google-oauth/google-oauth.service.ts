@@ -3,6 +3,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { googleOAuthTokens, type GoogleOAuthToken } from '@/database/schema';
 import { IntegrationNotificationService } from '@/integrations/shared/integration-notification.service';
 
@@ -71,6 +72,7 @@ export class GoogleOAuthService {
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
     private readonly integrationNotifications: IntegrationNotificationService,
+    private readonly tokenEncryption: TokenEncryptionService,
   ) {
     this.desktopClient = {
       clientId: this.config.get('GOOGLE_CLIENT_ID') ?? '',
@@ -341,8 +343,10 @@ export class GoogleOAuthService {
       await db
         .update(googleOAuthTokens)
         .set({
-          accessToken: tokens.access_token,
-          ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
+          accessToken: this.tokenEncryption.encrypt(tokens.access_token),
+          ...(tokens.refresh_token && {
+            refreshToken: this.tokenEncryption.encrypt(tokens.refresh_token),
+          }),
           expiresAt,
           scopes: tokens.scope,
           clientKind,
@@ -359,8 +363,8 @@ export class GoogleOAuthService {
 
       await db.insert(googleOAuthTokens).values({
         userId,
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
+        accessToken: this.tokenEncryption.encrypt(tokens.access_token),
+        refreshToken: this.tokenEncryption.encrypt(tokens.refresh_token),
         expiresAt,
         scopes: tokens.scope,
         clientKind,
@@ -393,7 +397,7 @@ export class GoogleOAuthService {
     const isExpired = record.expiresAt.getTime() < Date.now() + 5 * 60 * 1000;
 
     if (!isExpired) {
-      return record.accessToken;
+      return this.tokenEncryption.decryptStored(record.accessToken);
     }
 
     // Refresh the token
@@ -409,7 +413,7 @@ export class GoogleOAuthService {
         body: new URLSearchParams({
           client_id: client.clientId,
           client_secret: client.clientSecret,
-          refresh_token: record.refreshToken,
+          refresh_token: this.tokenEncryption.decryptStored(record.refreshToken),
           grant_type: 'refresh_token',
         }),
       });
@@ -434,7 +438,7 @@ export class GoogleOAuthService {
       await db
         .update(googleOAuthTokens)
         .set({
-          accessToken: tokens.access_token,
+          accessToken: this.tokenEncryption.encrypt(tokens.access_token),
           expiresAt,
           ...(tokens.scope ? { scopes: tokens.scope } : {}),
         })
