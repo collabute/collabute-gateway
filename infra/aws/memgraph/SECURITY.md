@@ -86,10 +86,34 @@ Static IPs change if you:
 | Port | Purpose |
 |------|---------|
 | 7687 | Bolt (gateway — **required**) |
-| 7444 | Memgraph monitoring (optional; same allowlist) |
+| 7444 | Memgraph monitoring. No longer published by the container; the allowlist rule can be removed. |
 
 ## Do not
 
 - Leave `0.0.0.0/0` on Bolt in production
 - Whitelist only one of DEV/PROD IP sets (environments use different regions/IPs)
 - Rely on dynamic Railway egress without static IPs enabled
+
+## Bolt TLS
+
+Bolt traffic crosses the public internet, so it is encrypted with a certificate
+signed by a private CA and pinned in the gateway.
+
+1. Merge and deploy the gateway release that reads `GRAPH_DB_CA_CERT`. Without
+   the variable, the gateway still connects in plaintext, so this deploy is safe.
+2. On the instance (SSM Session Manager or EC2 Instance Connect):
+   `sudo bash enable-tls.sh <elastic-ip>`. It restarts Memgraph with TLS, checks
+   the certificate against the IP, and prints the CA certificate as base64.
+   From this point plaintext clients cannot connect.
+3. Immediately set `GRAPH_DB_CA_CERT` to that value on `collabute-gateway` and
+   `collabute-cron` in the same Railway environment. Railway redeploys both.
+4. Expect `Memgraph connected successfully (bolt://..., TLS on)` in the gateway logs.
+
+`GRAPH_DB_URI` stays `bolt://<elastic-ip>:7687`; the driver turns TLS on from the
+CA variable. The CA key is deleted after signing, so rotating the certificate
+means re-running the script and updating `GRAPH_DB_CA_CERT`. The server
+certificate is valid for 825 days.
+
+Rollback: `sudo bash enable-tls.sh <elastic-ip> --disable`, then remove
+`GRAPH_DB_CA_CERT` from both services.
+

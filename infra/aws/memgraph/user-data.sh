@@ -44,17 +44,26 @@ MG_PASSWORD="$(aws ssm get-parameter --name "$SSM_PARAM" --with-decryption --que
 docker pull memgraph/memgraph-mage:3.9.0
 docker rm -f memgraph 2>/dev/null || true
 
+# Keep Bolt TLS on if enable-tls.sh has already issued a certificate on this volume.
+TLS_FLAGS=()
+if [ -f /data/memgraph/tls/server.crt ] && [ -f /data/memgraph/tls/server.key ]; then
+  TLS_FLAGS=(
+    --bolt-cert-file=/var/lib/memgraph/tls/server.crt
+    --bolt-key-file=/var/lib/memgraph/tls/server.key
+  )
+fi
+
 docker run -d \
   --name memgraph \
   --restart unless-stopped \
   -p 7687:7687 \
-  -p 7444:7444 \
   -v /data/memgraph:/var/lib/memgraph \
   -e MEMGRAPH_USER=gateway \
   -e MEMGRAPH_PASSWORD="$MG_PASSWORD" \
   memgraph/memgraph-mage:3.9.0 \
   --bolt-address=0.0.0.0 \
   --storage-snapshot-interval-sec=300 \
-  --storage-snapshot-on-exit=true
+  --storage-snapshot-on-exit=true \
+  "${TLS_FLAGS[@]}"
 
 echo "Memgraph ${ENV_NAME} ready on port 7687"

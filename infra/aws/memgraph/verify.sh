@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Verify Memgraph Bolt connectivity for dev/prod AWS instances.
+# With Bolt TLS on, point MEMGRAPH_CA_CERT_FILE at the CA printed by enable-tls.sh.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,7 +27,11 @@ check_env() {
   cd "$GATEWAY_DIR"
   pnpm exec tsx -e "
     import neo4j from 'neo4j-driver';
-    const driver = neo4j.driver('${uri}', neo4j.auth.basic('${username}', '${password}'));
+    const caFile = process.env.MEMGRAPH_CA_CERT_FILE;
+    const tls = caFile
+      ? { encrypted: 'ENCRYPTION_ON', trust: 'TRUST_CUSTOM_CA_SIGNED_CERTIFICATES', trustedCertificates: [caFile] }
+      : {};
+    const driver = neo4j.driver('${uri}', neo4j.auth.basic('${username}', '${password}'), tls);
     const session = driver.session();
     try {
       const r = await session.run('RETURN 1 AS ok');
