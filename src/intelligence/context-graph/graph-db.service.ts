@@ -1,6 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { ConfigService } from '@/core/config/config.service';
 import neo4j, {
+  Config as DriverConfig,
   Driver,
   Integer,
   ManagedTransaction,
@@ -17,6 +21,7 @@ interface GraphDbConfig {
   uri: string;
   username?: string;
   password?: string;
+  caCert?: string;
 }
 
 interface ConstraintSpec {
@@ -202,10 +207,13 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
         maxConnectionPoolSize: 50,
         connectionAcquisitionTimeout: 30000,
         connectionTimeout: 30000,
+        ...this.tlsOptions(config.caCert),
       });
 
       await this.driver.verifyConnectivity();
-      this.logger.log(`Memgraph connected successfully (${config.uri})`);
+      this.logger.log(
+        `Memgraph connected successfully (${config.uri}, TLS ${config.caCert ? 'on' : 'off'})`,
+      );
 
       await this.initializeSchema();
     } catch (error) {
@@ -291,6 +299,28 @@ export class GraphDbService implements OnModuleInit, OnModuleDestroy {
       uri,
       username: this.nonEmpty(this.configService.get('GRAPH_DB_USERNAME')),
       password: this.nonEmpty(this.configService.get('GRAPH_DB_PASSWORD')),
+      caCert: this.nonEmpty(this.configService.get('GRAPH_DB_CA_CERT')),
+    };
+  }
+
+  /**
+   * Bolt TLS that trusts only the CA in GRAPH_DB_CA_CERT. The driver verifies the
+   * certificate chain and that the certificate names the host in GRAPH_DB_URI.
+   */
+  private tlsOptions(caCert: string | undefined): Partial<DriverConfig> {
+    if (!caCert) return {};
+
+    const pem = caCert.includes('-----BEGIN')
+      ? caCert.replace(/\\n/g, '\n')
+      : Buffer.from(caCert, 'base64').toString('utf8');
+    // The driver only accepts trusted certificates as file paths.
+    const caPath = join(tmpdir(), 'collabute-memgraph-ca.pem');
+    writeFileSync(caPath, pem, { mode: 0o600 });
+
+    return {
+      encrypted: 'ENCRYPTION_ON',
+      trust: 'TRUST_CUSTOM_CA_SIGNED_CERTIFICATES',
+      trustedCertificates: [caPath],
     };
   }
 
