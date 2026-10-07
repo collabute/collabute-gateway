@@ -22,6 +22,7 @@ describe('MicrosoftOAuthService', () => {
     const tokenEncryption = {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
+      decryptStored: jest.fn((value: string) => value),
     };
     const notifications = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
@@ -139,6 +140,7 @@ describe('MicrosoftOAuthService', () => {
     const tokenEncryptionMock = {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
+      decryptStored: jest.fn((value: string) => value),
     };
     const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
@@ -176,6 +178,7 @@ describe('MicrosoftOAuthService', () => {
     const tokenEncryptionMock = {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
+      decryptStored: jest.fn((value: string) => value),
     };
     const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
@@ -206,6 +209,7 @@ describe('MicrosoftOAuthService', () => {
     const tokenEncryptionMock = {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
+      decryptStored: jest.fn((value: string) => value),
     };
     const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
@@ -236,6 +240,7 @@ describe('MicrosoftOAuthService', () => {
     const tokenEncryptionMock = {
       decrypt: jest.fn(() => 'code-verifier'),
       encrypt: jest.fn((value: string) => value),
+      decryptStored: jest.fn((value: string) => value),
     };
     const notificationsMock = { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() };
     const service = new MicrosoftOAuthService(
