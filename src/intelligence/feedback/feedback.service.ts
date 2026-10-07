@@ -6,7 +6,7 @@ import { FeedbackAiService } from '@/intelligence/ai/feedback-ai.service';
 import { FileStorageService } from '@/core/storage/file-storage.service';
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { ContextPublisherService } from '@/intelligence/context-graph/services/context-publisher.service';
-import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
+import { GraphDbService, graphInt } from '@/intelligence/context-graph/graph-db.service';
 import type {
   UploadFeedbackInput,
   SyncFeedbackInput,
@@ -488,8 +488,8 @@ export class FeedbackService {
         {
           embedding: queryEmbedding,
           orgId: organizationId,
-          k,
-          limit,
+          k: graphInt(k),
+          limit: graphInt(limit),
           ...(options.sourceType != null && { sourceType: options.sourceType }),
         },
       );
