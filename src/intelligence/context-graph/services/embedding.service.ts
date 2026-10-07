@@ -10,6 +10,8 @@ import { createOpenRouterClient } from '@/intelligence/ai/openrouter-provider';
 const EMBEDDING_DIMENSIONS = 1536;
 const MAX_BATCH_SIZE = 20;
 const CACHE_PREFIX = 'emb:';
+/** Cached vectors derive from customer content, so Redis must not hold them indefinitely. */
+const EMBEDDING_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 
 @Injectable()
 export class EmbeddingService {
@@ -90,7 +92,7 @@ export class EmbeddingService {
           const originalIndex = uncachedIndices[i];
           results[originalIndex] = embedding;
 
-          // Cache permanently (same text = same embedding)
+          // Cache for EMBEDDING_CACHE_TTL_SECONDS (same text = same embedding)
           void this.cacheEmbedding(texts[originalIndex], embedding);
         }
       } catch (error) {
@@ -138,8 +140,7 @@ export class EmbeddingService {
     if (!this.redis.isAvailable()) return;
 
     try {
-      // No TTL — permanent cache (same text always produces same embedding)
-      await this.redis.setJSON(this.cacheKey(text), embedding);
+      await this.redis.setJSON(this.cacheKey(text), embedding, EMBEDDING_CACHE_TTL_SECONDS);
     } catch (error) {
       this.logger.debug('Failed to cache embedding', error);
     }
