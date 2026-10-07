@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -28,6 +30,12 @@ import {
 } from '@/database/schema';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import { ContextPackagerService } from './context-packager.service';
+import {
+  codingAgentLabel,
+  isRejectedKeyError,
+  markConnectionKeyRejected,
+  rejectedKeyMessage,
+} from './coding-agent-key-health';
 import type {
   CreateImplementationBody,
   ImplementationListDto,
@@ -57,15 +65,19 @@ export class ImplementationService {
       ? await this.resolveFollowUpRun(input.organizationId, taskId, input.runId)
       : null;
 
+    // A follow-up continues the same agent session on the same PR. Another
+    // vendor can't resume that session, and another repo or branch isn't the
+    // same PR, so those come from the run, not the request.
     const packed = await this.packager.pack({
       organizationId: input.organizationId,
       userId: input.userId,
       taskId,
-      repo: input.repo ?? followUpRun?.repoFullName,
-      branch: input.branch ?? followUpRun?.branch ?? undefined,
-      provider: input.provider ?? followUpRun?.provider,
+      repo: followUpRun ? followUpRun.repoFullName : input.repo,
+      branch: followUpRun ? (followUpRun.branch ?? input.branch) : input.branch,
+      provider: followUpRun ? followUpRun.provider : input.provider,
       prUrl: followUpRun?.prUrl,
     });
+    const instructions = followUpRun ? input.prompt?.trim() : undefined;
 
     const provider = await this.resolveProvider({
       organizationId: input.organizationId,
@@ -77,7 +89,9 @@ export class ImplementationService {
       provider,
       repoFullName: packed.repoFullName,
       baseBranch: packed.baseBranch,
-      prompt: packed.prompt,
+      prompt: instructions
+        ? `${packed.prompt}\n\n## What to change\n${instructions}`
+        : packed.prompt,
       issueUrl: packed.task.externalUrl,
       meetingId: packed.task.meetingId,
       prUrl: followUpRun?.prUrl ?? null,
@@ -85,6 +99,8 @@ export class ImplementationService {
       sessionAgentId: followUpRun?.externalRunId ?? null,
       agentUrl: followUpRun?.agentUrl ?? null,
     } satisfies LaunchImplementationPayload;
+
+    await this.supersedePendingProposals(input.organizationId, taskId, input.userId);
 
     let proposal: Awaited<ReturnType<AgentProposalsService['create']>>;
     try {
@@ -231,26 +247,38 @@ export class ImplementationService {
     runId: string;
   }): Promise<ImplementationRunDto> {
     const run = await this.loadRun(input.organizationId, input.runId);
-    if (
-      run.status === 'pr_ready' ||
-      run.status === 'in_review' ||
-      run.status === 'changes_requested' ||
-      run.status === 'delivered' ||
-      run.status === 'failed' ||
-      run.status === 'cancelled' ||
-      !run.externalRunId
-    ) {
-      throw new BadRequestException(
-        !run.externalRunId
-          ? 'That implementation run has no vendor session to cancel'
-          : `Cannot cancel a ${run.status} implementation run`,
+    const agent = codingAgentLabel(run.provider);
+    // 409: the run's state rules out stopping it. Clients show these as-is.
+    if (run.status === 'failed' || run.status === 'cancelled' || run.status === 'delivered') {
+      throw new ConflictException('This run has already ended.');
+    }
+    if (run.status !== 'queued' && run.status !== 'running' && run.status !== 'awaiting_pr') {
+      throw new ConflictException(`${agent} had already finished this run, so there was nothing to stop.`);
+    }
+    if (!run.externalRunId) {
+      throw new ConflictException(
+        `This run hasn't reached ${agent} yet. Try again in a moment.`,
       );
     }
 
     const apiKey = await this.decryptConnectionKey(input.organizationId, run.provider);
-    const cancelled = await this.adapters.get(run.provider).cancel(apiKey, run.externalRunId);
+    let cancelled: boolean;
+    try {
+      cancelled = await this.adapters.get(run.provider).cancel(apiKey, run.externalRunId);
+    } catch (error) {
+      if (isRejectedKeyError(error)) {
+        await markConnectionKeyRejected(this.drizzle, input.organizationId, run.provider);
+        throw new BadRequestException(rejectedKeyMessage(run.provider));
+      }
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      // 424, not 502: the gateway hides 5xx messages, and this one is useful.
+      throw new HttpException(
+        { code: 'CODING_AGENT_ERROR', message: `${agent} couldn't stop the run: ${detail}` },
+        HttpStatus.FAILED_DEPENDENCY,
+      );
+    }
     if (!cancelled) {
-      throw new BadRequestException('The coding-agent session has no active run to cancel');
+      throw new ConflictException(`${agent} had already finished this run, so there was nothing to stop.`);
     }
 
     const [updated] = await this.drizzle.db
@@ -292,6 +320,41 @@ export class ImplementationService {
       .limit(1);
 
     return proposal ? toPendingProposalDto(proposal) : null;
+  }
+
+  /**
+   * An explicit new request replaces a pending proposal nobody approved.
+   * Returning the stale one instead would silently drop the new repo,
+   * branch, agent, or instructions.
+   */
+  async supersedePendingProposals(
+    organizationId: string,
+    taskId: string,
+    userId: string,
+  ): Promise<void> {
+    const taskIds = await this.expandTaskIds(organizationId, taskId);
+    const taskIdMatch = or(
+      ...taskIds.map((id) => sql`${agentWriteProposals.payload}->>'taskId' = ${id}`),
+    );
+    if (!taskIdMatch) return;
+
+    await this.drizzle.db
+      .update(agentWriteProposals)
+      .set({
+        status: 'rejected',
+        rejectedBy: userId,
+        rejectedAt: new Date(),
+        reason: 'Replaced by a newer implementation request',
+      })
+      .where(
+        and(
+          eq(agentWriteProposals.organizationId, organizationId),
+          eq(agentWriteProposals.status, 'pending'),
+          eq(agentWriteProposals.provider, 'coding_agent'),
+          eq(agentWriteProposals.actionType, AGENT_WRITE_PROPOSAL_ACTION.LAUNCH_IMPLEMENTATION),
+          taskIdMatch,
+        ),
+      );
   }
 
   private async resolveFollowUpRun(
@@ -429,7 +492,9 @@ export class ImplementationService {
       .limit(1);
 
     if (!connection) {
-      throw new BadRequestException(`No ${provider} connection for this organization`);
+      throw new BadRequestException(
+        `${codingAgentLabel(provider)} isn't connected. Connect it in Integrations.`,
+      );
     }
 
     return this.tokenEncryption.decrypt(connection.encryptedApiKey);

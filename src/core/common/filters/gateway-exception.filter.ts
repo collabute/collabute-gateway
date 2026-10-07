@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { ZodError } from 'zod';
 import { safeRequestPath } from '../utils/safe-request-path';
 
 interface ErrorResponse {
@@ -34,8 +35,13 @@ export class GatewayExceptionFilter implements ExceptionFilter {
 
     response.setHeader('x-request-id', requestId);
 
+    // A schema.parse() that throws is bad input, not a server fault.
     const status =
-      exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
+      exception instanceof HttpException
+        ? exception.getStatus()
+        : exception instanceof ZodError
+          ? HttpStatus.BAD_REQUEST
+          : HttpStatus.INTERNAL_SERVER_ERROR;
 
     if (exception instanceof HttpException) {
       const exceptionResponse = exception.getResponse();
@@ -92,9 +98,11 @@ export class GatewayExceptionFilter implements ExceptionFilter {
         const message =
           typeof response.message === 'string'
             ? response.message
-            : typeof nestedError?.message === 'string'
-              ? nestedError.message
-              : exception.message;
+            : Array.isArray(response.message)
+              ? describeIssues(response.message)
+              : typeof nestedError?.message === 'string'
+                ? nestedError.message
+                : exception.message;
 
         return {
           code:
@@ -116,6 +124,10 @@ export class GatewayExceptionFilter implements ExceptionFilter {
         code: this.getErrorCode(status),
         message: this.sanitizeMessage(status, exception.message),
       };
+    }
+
+    if (exception instanceof ZodError) {
+      return { code: this.getErrorCode(status), message: describeIssues(exception.issues) };
     }
 
     if (exception instanceof Error) {
@@ -192,4 +204,23 @@ export class GatewayExceptionFilter implements ExceptionFilter {
 
     return false;
   }
+}
+
+/**
+ * `new BadRequestException(zodResult.error.errors)` puts an issue array in
+ * `message`; Nest would otherwise report "Bad Request Exception". Turn the
+ * issues into one readable sentence, e.g. "displayName: String must contain
+ * at most 80 character(s)".
+ */
+function describeIssues(issues: unknown[]): string {
+  const parts = issues.flatMap((issue) => {
+    if (typeof issue === 'string') return issue.trim() ? [issue.trim()] : [];
+    if (!issue || typeof issue !== 'object') return [];
+    const record = issue as { message?: unknown; path?: unknown };
+    const text = typeof record.message === 'string' ? record.message.trim() : '';
+    if (!text) return [];
+    const path = Array.isArray(record.path) ? record.path.join('.') : '';
+    return [path ? `${path}: ${text}` : text];
+  });
+  return parts.length > 0 ? parts.slice(0, 5).join('; ') : 'The request is invalid.';
 }

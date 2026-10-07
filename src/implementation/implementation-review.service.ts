@@ -220,6 +220,9 @@ export class ImplementationReviewService {
       userId,
       promptNote: trimmedNote || (prUrl ? `Address review comments on ${prUrl}` : 'Address review comments'),
       pack: true,
+      // The user just wrote this note; don't hand back an older pending
+      // proposal that doesn't include it.
+      replacePending: true,
     });
 
     return { run: toImplementationRunDto(updated), proposal };
@@ -306,7 +309,15 @@ export class ImplementationReviewService {
     userId: string;
     promptNote: string;
     pack: boolean;
+    replacePending?: boolean;
   }): Promise<ImplementationProposalDto | null> {
+    if (input.replacePending) {
+      await this.implementations.supersedePendingProposals(
+        input.run.organizationId,
+        input.run.taskId,
+        input.userId,
+      );
+    }
     const existing = await this.implementations.findPendingProposal(
       input.run.organizationId,
       input.run.taskId,
