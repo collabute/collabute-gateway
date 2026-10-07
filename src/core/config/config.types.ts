@@ -86,6 +86,9 @@ export const ConfigSchema = z
     GRAPH_DB_URI: z.string().optional(),
     GRAPH_DB_USERNAME: z.string().optional(),
     GRAPH_DB_PASSWORD: z.string().optional(),
+    // PEM (or base64 PEM) of the CA that signed the Memgraph server certificate.
+    // When set, Bolt uses TLS and only trusts that CA. GRAPH_DB_URI stays bolt://.
+    GRAPH_DB_CA_CERT: z.string().optional(),
 
     // OpenRouter (all text-generation and embedding model access)
     OPENROUTER_API_KEY: z.string().min(1).optional(),
