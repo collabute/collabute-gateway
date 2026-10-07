@@ -54,6 +54,11 @@ export class CodingAgentsService {
     input: { apiKey: string; displayName?: string; isDefault?: boolean },
   ): Promise<CodingAgentConnectionStatus> {
     const validation = await this.validateKey(provider, input.apiKey);
+    // Reject before writing: a mistyped replacement must not clobber a working key.
+    if (!validation.valid) {
+      throw new BadRequestException(validation.error ?? `Invalid ${provider} API key`);
+    }
+
     const encryptedApiKey = this.tokenEncryption.encrypt(input.apiKey);
     const displayName = input.displayName ?? validation.displayName ?? this.defaultDisplayName(provider);
     const isDefault = input.isDefault ?? false;
@@ -70,8 +75,8 @@ export class CodingAgentsService {
         .set({
           encryptedApiKey,
           displayName,
-          validatedAt: validation.valid ? now : null,
-          lastError: validation.error,
+          validatedAt: now,
+          lastError: null,
           isDefault: isDefault || existing.isDefault,
           updatedAt: now,
         })
@@ -82,14 +87,10 @@ export class CodingAgentsService {
         provider,
         encryptedApiKey,
         displayName,
-        validatedAt: validation.valid ? now : null,
-        lastError: validation.error,
+        validatedAt: now,
+        lastError: null,
         isDefault,
       });
-    }
-
-    if (!validation.valid) {
-      throw new BadRequestException(validation.error ?? `Invalid ${provider} API key`);
     }
 
     return this.getStatus(organizationId, provider);
