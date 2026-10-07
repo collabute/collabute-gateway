@@ -11,7 +11,7 @@ import {
 } from './coding-agents.types';
 
 const CURSOR_ME_URL = 'https://api.cursor.com/v1/me';
-const TEMBO_SESSION_LIST_URL = `${TEMBO_API_BASE}/session/list`;
+const TEMBO_SESSION_LIST_URL = `${TEMBO_API_BASE}/v1/sessions?limit=1`;
 
 const disconnected = (provider: CodingAgentProviderId): CodingAgentConnectionStatus => ({
   connected: false,
@@ -54,6 +54,11 @@ export class CodingAgentsService {
     input: { apiKey: string; displayName?: string; isDefault?: boolean },
   ): Promise<CodingAgentConnectionStatus> {
     const validation = await this.validateKey(provider, input.apiKey);
+    // Reject before writing: a mistyped replacement must not clobber a working key.
+    if (!validation.valid) {
+      throw new BadRequestException(validation.error ?? `Invalid ${provider} API key`);
+    }
+
     const encryptedApiKey = this.tokenEncryption.encrypt(input.apiKey);
     const displayName = input.displayName ?? validation.displayName ?? this.defaultDisplayName(provider);
     const isDefault = input.isDefault ?? false;
@@ -70,8 +75,8 @@ export class CodingAgentsService {
         .set({
           encryptedApiKey,
           displayName,
-          validatedAt: validation.valid ? now : null,
-          lastError: validation.error,
+          validatedAt: now,
+          lastError: null,
           isDefault: isDefault || existing.isDefault,
           updatedAt: now,
         })
@@ -82,14 +87,10 @@ export class CodingAgentsService {
         provider,
         encryptedApiKey,
         displayName,
-        validatedAt: validation.valid ? now : null,
-        lastError: validation.error,
+        validatedAt: now,
+        lastError: null,
         isDefault,
       });
-    }
-
-    if (!validation.valid) {
-      throw new BadRequestException(validation.error ?? `Invalid ${provider} API key`);
     }
 
     return this.getStatus(organizationId, provider);
@@ -165,18 +166,12 @@ export class CodingAgentsService {
     });
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (!response.ok) {
-      return {
-        valid: false,
-        displayName: null,
-        error: `Cursor rejected this API key (${response.status})`,
-      };
+      return { valid: false, displayName: null, error: rejectionMessage('Cursor', response.status) };
     }
 
-    const name =
-      this.readString(payload, ['name', 'userName', 'email']) ??
-      this.readNestedName(payload) ??
-      'Cursor';
-    return { valid: true, displayName: name, error: null };
+    // /v1/me returns the key owner's email, or only the key name for team keys.
+    const owner = this.readString(payload, ['userEmail', 'apiKeyName']);
+    return { valid: true, displayName: owner ? `Cursor (${owner})` : 'Cursor', error: null };
   }
 
   private async validateTembo(apiKey: string): Promise<CodingAgentValidateResult> {
@@ -187,11 +182,7 @@ export class CodingAgentsService {
       },
     });
     if (!response.ok) {
-      return {
-        valid: false,
-        displayName: null,
-        error: `Tembo rejected this API key (${response.status})`,
-      };
+      return { valid: false, displayName: null, error: rejectionMessage('Tembo', response.status) };
     }
     return { valid: true, displayName: 'Tembo', error: null };
   }
@@ -233,10 +224,11 @@ export class CodingAgentsService {
     }
     return null;
   }
+}
 
-  private readNestedName(payload: Record<string, unknown>): string | null {
-    const user = payload.user;
-    if (!user || typeof user !== 'object') return null;
-    return this.readString(user as Record<string, unknown>, ['name', 'email']);
+function rejectionMessage(vendor: string, status: number): string {
+  if (status === 401 || status === 403) {
+    return `${vendor} rejected this API key (${status})`;
   }
+  return `Could not verify the ${vendor} API key: ${vendor} returned ${status}. Try again shortly.`;
 }

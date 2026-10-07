@@ -38,9 +38,16 @@ export interface AppliedImplementationStatus {
   becamePrReady: boolean;
 }
 
+/**
+ * How long a run may sit in awaiting_pr after the agent finished before we
+ * conclude no PR is coming (the agent made no changes, or PR creation failed).
+ */
+export const NO_PR_GRACE_MS = 15 * 60 * 1000;
+
 export function resolvePolledStatus(
-  run: Pick<ImplementationRun, 'status' | 'prUrl' | 'branch'>,
+  run: Pick<ImplementationRun, 'status' | 'prUrl' | 'branch'> & { updatedAt?: Date },
   polled: CodingAgentStatus,
+  now: Date = new Date(),
 ): AppliedImplementationStatus {
   const prUrl = polled.prUrl?.trim() || run.prUrl;
   const branch = polled.branch?.trim() || run.branch;
@@ -101,6 +108,24 @@ export function resolvePolledStatus(
       branch,
       error: null,
       becamePrReady: run.status !== 'pr_ready' && run.status !== 'in_review',
+    };
+  }
+
+  if (
+    polled.status === 'awaiting_pr' &&
+    run.status === 'awaiting_pr' &&
+    run.updatedAt &&
+    now.getTime() - run.updatedAt.getTime() >= NO_PR_GRACE_MS
+  ) {
+    const summary = polled.summary?.trim();
+    return {
+      status: 'failed',
+      prUrl,
+      branch,
+      error: summary
+        ? `The coding agent finished without opening a pull request. It said: ${summary}`
+        : 'The coding agent finished without opening a pull request.',
+      becamePrReady: false,
     };
   }
 
