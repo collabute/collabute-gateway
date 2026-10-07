@@ -16,6 +16,12 @@ import {
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import type { McpServerAttachment } from './adapters/adapter.types';
 import { ContextPackagerService } from './context-packager.service';
+import {
+  codingAgentLabel,
+  isRejectedKeyError,
+  markConnectionKeyRejected,
+  rejectedKeyMessage,
+} from './coding-agent-key-health';
 import { githubRepoUrl } from './context-packager';
 import { sanitizeImplementationError } from './implementation-close-loop';
 import {
@@ -119,8 +125,15 @@ export class ImplementationLaunchService {
 
       return { runId: run.id };
     } catch (error) {
+      if (isRejectedKeyError(error)) {
+        await markConnectionKeyRejected(this.drizzle, input.organizationId, payload.provider);
+      }
       const message = sanitizeImplementationError(
-        error instanceof Error ? error.message : 'Implementation launch failed',
+        isRejectedKeyError(error)
+          ? rejectedKeyMessage(payload.provider)
+          : error instanceof Error
+            ? error.message
+            : 'Implementation launch failed',
       );
       this.logger.error(`Launch failed for proposal ${proposal.id}: ${message}`);
       await this.drizzle.db
@@ -234,7 +247,7 @@ export class ImplementationLaunchService {
       .limit(1);
 
     if (!connection) {
-      throw new Error(`No ${provider} connection for this organization`);
+      throw new Error(`${codingAgentLabel(provider)} isn't connected. Connect it in Integrations.`);
     }
 
     return this.tokenEncryption.decrypt(connection.encryptedApiKey);

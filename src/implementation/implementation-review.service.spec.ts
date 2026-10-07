@@ -135,6 +135,7 @@ describe('ImplementationReviewService', () => {
   });
 
   it('request_changes creates a pending follow-up proposal and does not launch', async () => {
+    const supersedePendingProposals = jest.fn().mockResolvedValue(undefined);
     const inReview = run();
     const requested = { ...inReview, status: 'changes_requested' as const };
     const create = jest.fn().mockResolvedValue({ id: 'prop_2', status: 'pending' });
@@ -157,6 +158,7 @@ describe('ImplementationReviewService', () => {
       {
         requireRun: jest.fn().mockResolvedValue(inReview),
         findPendingProposal: jest.fn().mockResolvedValue(null),
+        supersedePendingProposals,
       } as never,
       { create } as never,
       { pack } as never,
@@ -194,6 +196,8 @@ describe('ImplementationReviewService', () => {
         }),
       }),
     );
+    // The note must not be dropped in favor of an older pending proposal.
+    expect(supersedePendingProposals).toHaveBeenCalledWith('org_1', 'task_1', 'user_1');
     expect(notifyTracker).toHaveBeenCalledWith(
       requested,
       expect.objectContaining({
