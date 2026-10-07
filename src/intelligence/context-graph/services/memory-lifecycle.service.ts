@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { GraphDbService } from '../graph-db.service';
+import { GraphDbService, graphInt } from '../graph-db.service';
 import { EmbeddingService } from './embedding.service';
 import type { MemoryTier } from '../interfaces';
 
@@ -296,7 +296,7 @@ export class MemoryLifecycleService {
         RETURN n.id AS id, content
         LIMIT $limit
         `,
-        { limit: EMBEDDING_REFRESH_LIMIT },
+        { limit: graphInt(EMBEDDING_REFRESH_LIMIT) },
       );
 
       const pending = result.records

@@ -1,6 +1,11 @@
+import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { GoogleOAuthService } from './google-oauth.service';
 
 describe('GoogleOAuthService', () => {
+  const passthroughTokenEncryption = {
+    encrypt: (value: string) => value,
+    decryptStored: (value: string) => value,
+  };
   const drizzleMock = { db: {} };
   const configMock = {
     get: jest.fn((key: string) => {
@@ -21,6 +26,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
 
     const { url } = service.getAuthUrl('user_123', 'http://127.0.0.1:3000/callback');
@@ -46,6 +52,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
     const { url, state } = service.getMobileAuthUrl('user_123');
     const params = new URL(url).searchParams;
@@ -91,6 +98,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
     const { url, state } = service.getHostedAuthUrl('user_123', 'web', 'org_123');
 
@@ -132,6 +140,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -185,6 +194,7 @@ describe('GoogleOAuthService', () => {
       } as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
@@ -238,6 +248,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
 
     jest.spyOn(service, 'getAccessToken').mockResolvedValue('access-token');
@@ -274,6 +285,7 @@ describe('GoogleOAuthService', () => {
       { db: { select: selectMock } } as never,
       configMock as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
 
     await expect(service.isConnected('user_123')).resolves.toEqual({
@@ -296,6 +308,7 @@ describe('GoogleOAuthService', () => {
         }),
       } as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
 
     const fetchMock = jest.fn().mockResolvedValue({
@@ -351,6 +364,7 @@ describe('GoogleOAuthService', () => {
         }),
       } as never,
       { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      passthroughTokenEncryption as never,
     );
 
     const fetchMock = jest.fn().mockResolvedValue({
@@ -399,6 +413,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       notificationsMock as never,
+      passthroughTokenEncryption as never,
     );
 
     await service.saveTokens('user_1', {
@@ -431,6 +446,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       notificationsMock as never,
+      passthroughTokenEncryption as never,
     );
 
     await service.saveTokens('user_1', {
@@ -455,6 +471,7 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       notificationsMock as never,
+      passthroughTokenEncryption as never,
     );
     const serviceInternals = service as unknown as {
       cleanupMeetingServiceData: () => Promise<void>;
@@ -479,10 +496,56 @@ describe('GoogleOAuthService', () => {
       drizzleMock as never,
       configMock as never,
       notificationsMock as never,
+      passthroughTokenEncryption as never,
     );
 
     const result = await service.listConnectedUserIds();
 
     expect(result).toEqual(['user_1', 'user_2']);
+  });
+
+  it('stores tokens encrypted and reads both encrypted and legacy plaintext rows', async () => {
+    const encryption = new TokenEncryptionService({
+      get: () => '0123456789abcdef0123456789abcdef',
+    } as never);
+    const inserted: Array<Record<string, unknown>> = [];
+    const stored: Array<Record<string, unknown>> = [];
+    const db = {
+      select: jest.fn(() => ({
+        from: jest.fn(() => ({
+          where: jest.fn(() => ({ limit: jest.fn(async () => stored.splice(0, 1)) })),
+        })),
+      })),
+      insert: jest.fn(() => ({
+        values: jest.fn(async (values: Record<string, unknown>) => {
+          inserted.push(values);
+        }),
+      })),
+    };
+    const service = new GoogleOAuthService(
+      { db } as never,
+      configMock as never,
+      { notifyConnected: jest.fn(), notifyDisconnected: jest.fn() } as never,
+      encryption as never,
+    );
+
+    await service.saveTokens('user_123', {
+      access_token: 'ya29.fresh',
+      refresh_token: '1//refresh',
+      expires_in: 3600,
+      token_type: 'Bearer',
+      scope: 'scope',
+    });
+
+    expect(inserted[0].accessToken).not.toBe('ya29.fresh');
+    expect(encryption.decrypt(inserted[0].accessToken as string)).toBe('ya29.fresh');
+    expect(encryption.decrypt(inserted[0].refreshToken as string)).toBe('1//refresh');
+
+    const valid = new Date(Date.now() + 3600_000);
+    stored.push({ ...inserted[0], expiresAt: valid });
+    await expect(service.getAccessToken('user_123')).resolves.toBe('ya29.fresh');
+
+    stored.push({ accessToken: 'ya29.legacy', refreshToken: '1//legacy', expiresAt: valid });
+    await expect(service.getAccessToken('user_123')).resolves.toBe('ya29.legacy');
   });
 });
