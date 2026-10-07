@@ -7,16 +7,36 @@ import type {
   LaunchCodingAgentResult,
 } from './adapter.types';
 import { TEMBO_API_BASE } from '@/integrations/coding-agents/coding-agents.types';
-import { parseJsonResponse } from './parse-json-response';
+import { buildLaunchPrompt } from './launch-prompt';
+import { parseJsonResponse, toCodingAgentApiError } from './parse-json-response';
 
-interface TemboTask {
+interface TemboRepository {
   id?: string;
-  status?: string;
-  title?: string;
+  name?: string;
+  owner?: string | null;
   url?: string;
-  prUrl?: string;
-  pullRequestUrl?: string;
-  branch?: string;
+}
+
+interface TemboPullRequest {
+  url?: string;
+  status?: string;
+  sourceBranch?: string | null;
+  createdAt?: string;
+}
+
+export interface TemboSession {
+  id?: string;
+  htmlUrl?: string;
+  branchName?: string | null;
+  state?: {
+    current?: string;
+    isQueued?: boolean;
+    isCancelled?: boolean;
+    isCompleted?: boolean;
+    isFailed?: boolean;
+    inProgress?: boolean;
+  };
+  artifacts?: Array<{ type?: string; pullRequests?: TemboPullRequest[] }>;
 }
 
 @Injectable()
@@ -24,55 +44,92 @@ export class TemboAdapter implements CodingAgentAdapter {
   readonly provider = 'tembo' as const;
 
   async launch(apiKey: string, input: LaunchCodingAgentInput): Promise<LaunchCodingAgentResult> {
-    const extras = [
-      input.issueUrl ? `Related issue: ${input.issueUrl}` : null,
-      input.prUrl ? `Existing pull request: ${input.prUrl}` : null,
-    ].filter((line): line is string => Boolean(line));
-    const prompt = extras.length > 0 ? `${input.prompt}\n\n${extras.join('\n')}` : input.prompt;
+    const repositoryId = await this.resolveRepositoryId(apiKey, input.repoUrl);
 
-    const created = await this.request<TemboTask>(apiKey, '/task/create', {
+    const created = await this.request<TemboSession>(apiKey, '/v1/sessions', {
       method: 'POST',
       body: {
-        prompt,
-        repositories: [input.repoUrl],
-        branch: input.baseBranch,
+        description: buildLaunchPrompt(input),
+        codeRepositoryIds: [repositoryId],
+        baseBranch: input.baseBranch,
         queueRightAway: true,
       },
     });
 
     if (!created.id) {
-      throw new Error('Tembo launch did not return a task id');
+      throw new Error('Tembo launch did not return a session id');
     }
 
     return {
       externalRunId: created.id,
-      agentUrl: created.url,
+      agentUrl: created.htmlUrl,
     };
   }
 
   async followUp(
     apiKey: string,
-    _sessionAgentId: string,
+    sessionAgentId: string,
     input: LaunchCodingAgentInput,
   ): Promise<LaunchCodingAgentResult> {
-    return this.launch(apiKey, input);
+    // Continue the same session so Tembo pushes to the PR it already opened.
+    await this.request(apiKey, '/v1/messages', {
+      method: 'POST',
+      body: {
+        sessionId: sessionAgentId,
+        content: buildLaunchPrompt(input, ['Stay on the existing pull request.']),
+      },
+    });
+    return { externalRunId: sessionAgentId };
   }
 
   async getStatus(apiKey: string, externalRunId: string): Promise<CodingAgentStatus> {
-    const task = await this.request<TemboTask>(apiKey, `/task/${externalRunId}`, {
+    const session = await this.request<TemboSession>(apiKey, `/v1/sessions/${externalRunId}`, {
       method: 'GET',
     });
 
+    const status = mapTemboStatus(session.state);
+    const pr = pickTemboPullRequest(session);
     return {
-      status: mapTemboStatus(task.status),
-      prUrl: task.prUrl ?? task.pullRequestUrl,
-      branch: task.branch,
+      status,
+      prUrl: pr?.url,
+      branch: pr?.sourceBranch ?? session.branchName ?? undefined,
+      error: status === 'failed' ? 'The Tembo session failed.' : undefined,
     };
   }
 
   async cancel(apiKey: string, externalRunId: string): Promise<boolean> {
-    await this.request(apiKey, `/task/${externalRunId}/cancel`, { method: 'POST' });
+    await this.request(apiKey, `/v1/sessions/${externalRunId}/stop`, { method: 'POST' });
     return true;
+  }
+
+  /** Tembo sessions take Tembo repository ids, not GitHub URLs. */
+  private async resolveRepositoryId(apiKey: string, repoUrl: string): Promise<string> {
+    const target = repoKey(repoUrl);
+    let cursor: string | null = null;
+
+    for (let page = 0; page < 20; page += 1) {
+      const query = new URLSearchParams({ limit: '100' });
+      if (cursor) query.set('cursor', cursor);
+      const listed = await this.request<{ items?: TemboRepository[]; nextCursor?: string | null }>(
+        apiKey,
+        `/v1/repositories?${query.toString()}`,
+        { method: 'GET' },
+      );
+
+      const match = listed.items?.find(
+        (repo) =>
+          (repo.url && repoKey(repo.url) === target) ||
+          (repo.owner && repo.name && `${repo.owner}/${repo.name}`.toLowerCase() === target),
+      );
+      if (match?.id) return match.id;
+
+      cursor = listed.nextCursor ?? null;
+      if (!cursor) break;
+    }
+
+    throw new Error(
+      `Tembo does not have access to ${target}. Enable the repository in Tembo, then try again.`,
+    );
   }
 
   private async request<T>(
@@ -82,9 +139,10 @@ export class TemboAdapter implements CodingAgentAdapter {
   ): Promise<T> {
     const response = await fetch(`${TEMBO_API_BASE}${path}`, {
       method: options.method,
+      // Only declare JSON when sending it; bodyless POSTs (stop) carry none.
       headers: {
         Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
@@ -92,39 +150,50 @@ export class TemboAdapter implements CodingAgentAdapter {
     const parsed = await parseJsonResponse<T>(response);
 
     if (!response.ok) {
-      const message =
-        (parsed as { error?: string; message?: string }).error ??
-        (parsed as { message?: string }).message ??
-        `Tembo API ${response.status}`;
-      throw new Error(message);
+      throw toCodingAgentApiError('Tembo', response.status, parsed);
     }
 
     return parsed;
   }
 }
 
-export function mapTemboStatus(status?: string): ImplementationRunStatus {
-  switch ((status ?? '').toLowerCase()) {
+export function mapTemboStatus(state?: TemboSession['state']): ImplementationRunStatus {
+  switch (state?.current) {
     case 'queued':
-    case 'pending':
       return 'queued';
-    case 'in_progress':
-    case 'running':
-    case 'open':
+    case 'inProgress':
       return 'running';
-    case 'awaiting_pr':
-    case 'pr_ready':
     case 'completed':
-    case 'done':
-    case 'success':
       return 'awaiting_pr';
     case 'failed':
-    case 'error':
       return 'failed';
     case 'cancelled':
-    case 'canceled':
       return 'cancelled';
-    default:
-      return 'running';
   }
+
+  if (state?.isCancelled) return 'cancelled';
+  if (state?.isFailed) return 'failed';
+  if (state?.isCompleted) return 'awaiting_pr';
+  if (state?.isQueued) return 'queued';
+  return 'running';
+}
+
+/** Latest open PR from the session's PullRequest artifacts. */
+function pickTemboPullRequest(session: TemboSession): TemboPullRequest | null {
+  const pullRequests = (session.artifacts ?? [])
+    .flatMap((artifact) => artifact.pullRequests ?? [])
+    .filter((pr) => pr.url?.trim())
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  return pullRequests.find((pr) => pr.status !== 'closed') ?? pullRequests[0] ?? null;
+}
+
+/** `owner/name`, lowercased, from a GitHub URL with or without scheme. */
+function repoKey(url: string): string {
+  return url
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^(www\.)?github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
 }

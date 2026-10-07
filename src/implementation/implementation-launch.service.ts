@@ -78,17 +78,16 @@ export class ImplementationLaunchService {
         baseBranch: payload.baseBranch,
         issueUrl: payload.issueUrl,
         prUrl: payload.prUrl,
+        // Follow-ups get a fresh token too: the launch token expires after a day.
+        mcpServers:
+          payload.provider === 'cursor'
+            ? await this.mintMcpServers(proposal.userId, input.organizationId)
+            : undefined,
       };
       const launched =
         payload.followUp && payload.sessionAgentId
           ? await adapter.followUp(apiKey, payload.sessionAgentId, launchInput)
-          : await adapter.launch(apiKey, {
-              ...launchInput,
-              mcpServers:
-                payload.provider === 'cursor'
-                  ? await this.mintMcpServers(proposal.userId, input.organizationId)
-                  : undefined,
-            });
+          : await adapter.launch(apiKey, launchInput);
 
       await this.drizzle.db
         .update(implementationRuns)

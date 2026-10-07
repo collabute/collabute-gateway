@@ -52,6 +52,24 @@ describe('implementation close-loop helpers', () => {
     });
   });
 
+  it('fails a run whose agent finished without a PR after the grace period', () => {
+    const finishedAt = new Date('2026-10-07T10:00:00.000Z');
+    const stuck = run({ status: 'awaiting_pr', branch: null, updatedAt: finishedAt });
+    const polled = { status: 'awaiting_pr' as const, summary: 'No changes were needed.' };
+
+    expect(
+      resolvePolledStatus(stuck, polled, new Date('2026-10-07T10:05:00.000Z')).status,
+    ).toBe('awaiting_pr');
+    expect(resolvePolledStatus(stuck, polled, new Date('2026-10-07T10:16:00.000Z'))).toEqual({
+      status: 'failed',
+      prUrl: null,
+      branch: null,
+      error:
+        'The coding agent finished without opening a pull request. It said: No changes were needed.',
+      becamePrReady: false,
+    });
+  });
+
   it('keeps a discovered PR URL without promoting while the agent is still running', () => {
     const applied = resolvePolledStatus(run({ status: 'running' }), {
       status: 'running',
