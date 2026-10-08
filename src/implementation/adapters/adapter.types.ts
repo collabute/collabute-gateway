@@ -25,6 +25,8 @@ export interface CodingAgentStatus {
   prUrl?: string;
   branch?: string;
   error?: string;
+  /** The agent's final reply, when the vendor reports one. */
+  summary?: string;
 }
 
 export interface CodingAgentAdapter {

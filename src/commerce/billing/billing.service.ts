@@ -196,6 +196,7 @@ export class BillingService {
     userEmail: string,
     organizationName: string,
     input: CreateCheckoutDto,
+    customerExternalId: string,
   ): Promise<{ url: string }> {
     const parsed = createCheckoutSchema.parse(input);
     const existingBilling = await this.getReconciledBillingRow(organizationId);
@@ -234,11 +235,14 @@ export class BillingService {
       },
       success_url: 'collabute://billing/success?session_id={CHECKOUT_SESSION_ID}',
       cancel_url: 'collabute://billing/cancel',
-      metadata: this.buildSubscriptionMetadata(
-        organizationId,
-        parsed.targetTier,
-        parsed.billingInterval,
-      ),
+      metadata: {
+        ...this.buildSubscriptionMetadata(
+          organizationId,
+          parsed.targetTier,
+          parsed.billingInterval,
+        ),
+        dubCustomerExternalId: customerExternalId,
+      },
     };
     const session = await stripe.checkout.sessions.create(checkoutParams);
 

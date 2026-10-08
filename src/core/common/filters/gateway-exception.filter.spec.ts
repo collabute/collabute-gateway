@@ -1,6 +1,7 @@
 import { GatewayExceptionFilter } from './gateway-exception.filter';
 import { HttpException, HttpStatus, NotFoundException, BadRequestException } from '@nestjs/common';
 import type { ArgumentsHost } from '@nestjs/common';
+import { z } from 'zod';
 
 describe('GatewayExceptionFilter', () => {
   let filter: GatewayExceptionFilter;
@@ -79,6 +80,34 @@ describe('GatewayExceptionFilter', () => {
       timestamp: expect.any(String),
       path: '/api/test',
     });
+  });
+
+  it('turns a zod issue list into a readable message', () => {
+    const parsed = z.object({ displayName: z.string().max(3) }).safeParse({ displayName: 'Cursor' });
+    if (parsed.success) throw new Error('expected a validation failure');
+
+    filter.catch(new BadRequestException(parsed.error.errors), createMockHost());
+
+    expect(mockResponse.status).toHaveBeenCalledWith(400);
+    const body = mockResponse.json.mock.calls[0][0] as { error: { message: string } };
+    expect(body.error.message).toMatch(/^displayName: /);
+    expect(body.error.message).not.toBe('Bad Request Exception');
+  });
+
+  it('treats a thrown ZodError as bad input, not a server error', () => {
+    let error: unknown;
+    try {
+      z.object({ apiKey: z.string().min(1) }).parse({ apiKey: '' });
+    } catch (caught) {
+      error = caught;
+    }
+
+    filter.catch(error, createMockHost());
+
+    expect(mockResponse.status).toHaveBeenCalledWith(400);
+    const body = mockResponse.json.mock.calls[0][0] as { error: { code: string; message: string } };
+    expect(body.error.code).toBe('BAD_REQUEST');
+    expect(body.error.message).toMatch(/^apiKey: /);
   });
 
   it('should handle generic Error as internal server error', () => {

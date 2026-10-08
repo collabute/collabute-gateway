@@ -191,3 +191,33 @@ describe('EmailService.sendTransactional', () => {
     });
   });
 });
+
+describe('EmailService.notifyNewRegistration', () => {
+  it('emits an internal signup alert addressed to the notify inbox', async () => {
+    const sendMock = jest.fn().mockResolvedValue(undefined);
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [EmailService, { provide: InngestService, useValue: { send: sendMock } }],
+    }).compile();
+    const service = module.get(EmailService);
+
+    await service.notifyNewRegistration({
+      userId: 'user_1',
+      email: 'ada@example.com',
+      name: 'Ada Lovelace',
+      notifyEmail: 'behrooz@collabute.com',
+    });
+
+    expect(sendMock).toHaveBeenCalledWith({
+      name: 'notification/email.send',
+      data: {
+        kind: 'transactional',
+        transactionalKind: 'NEW_USER_REGISTERED',
+        dedupeKey: 'signup:user_1',
+        userId: 'user_1',
+        to: 'behrooz@collabute.com',
+        title: 'New user registered',
+        description: 'Ada Lovelace (ada@example.com) just registered on Collabute.',
+      },
+    });
+  });
+});

@@ -13,6 +13,7 @@ import {
 } from '@/database/schema';
 import { InboxService } from '@/product/inbox/inbox.service';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
+import { isRejectedKeyError, markConnectionKeyRejected } from './coding-agent-key-health';
 import {
   applyGithubPrToRun,
   buildPrReadyComment,
@@ -54,6 +55,11 @@ export class ImplementationStatusService {
         const applied = await this.pollRun(run);
         if (applied?.becamePrReady) becameReady += 1;
       } catch (error) {
+        if (isRejectedKeyError(error)) {
+          await markConnectionKeyRejected(this.drizzle, run.organizationId, run.provider).catch(
+            () => undefined,
+          );
+        }
         const message = sanitizeImplementationError(
           error instanceof Error ? error.message : 'poll failed',
         );

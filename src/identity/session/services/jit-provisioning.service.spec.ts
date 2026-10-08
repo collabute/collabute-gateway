@@ -33,6 +33,7 @@ describe('JITProvisioningService profile synchronization', () => {
       { get: jest.fn().mockReturnValue('workos-api-key') } as never,
       drizzle as never,
       { syncUser: jest.fn() } as never,
+      { get: jest.fn() } as never,
     );
 
     await service.provisionUser(
@@ -67,6 +68,7 @@ describe('JITProvisioningService profile synchronization', () => {
       { get: jest.fn().mockReturnValue('workos-api-key') } as never,
       drizzle as never,
       { syncUser: jest.fn() } as never,
+      { get: jest.fn() } as never,
     );
 
     await service.provisionUser('user-1', 'behrooz@collabute.com', 'Behrooz Evans', null);
@@ -98,11 +100,47 @@ describe('JITProvisioningService profile synchronization', () => {
       { get: jest.fn().mockReturnValue('workos-api-key') } as never,
       drizzle as never,
       { syncUser: jest.fn() } as never,
+      { get: jest.fn() } as never,
     );
 
     await service.provisionUser('user-1', 'zara@example.com', 'Zara', null, 'org-1');
 
     expect(updateSet).toHaveBeenCalledWith({ status: 'accepted' });
     expect(updateWhere).toHaveBeenCalledTimes(1);
+  });
+
+  it('emails the signup inbox only when a new user row is created', async () => {
+    const notifyNewRegistration = jest.fn().mockResolvedValue(undefined);
+    const drizzle = {
+      db: {
+        select: jest
+          .fn()
+          .mockReturnValueOnce(selectLimit([]))
+          .mockReturnValueOnce(selectLimit([])),
+        insert: jest.fn().mockReturnValue({
+          values: jest.fn().mockResolvedValue(undefined),
+        }),
+      },
+    };
+    const config = {
+      get: jest.fn((key: string) =>
+        key === 'SIGNUP_NOTIFY_EMAIL' ? 'behrooz@collabute.com' : 'workos-api-key',
+      ),
+    };
+    const service = new JITProvisioningService(
+      config as never,
+      drizzle as never,
+      { syncUser: jest.fn().mockResolvedValue(undefined) } as never,
+      { get: jest.fn().mockReturnValue({ notifyNewRegistration }) } as never,
+    );
+
+    await service.provisionUser('user-new', 'ada@example.com', 'Ada Lovelace', null);
+
+    expect(notifyNewRegistration).toHaveBeenCalledWith({
+      userId: 'user-new',
+      email: 'ada@example.com',
+      name: 'Ada Lovelace',
+      notifyEmail: 'behrooz@collabute.com',
+    });
   });
 });
