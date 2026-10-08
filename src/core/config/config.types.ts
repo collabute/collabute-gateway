@@ -46,6 +46,8 @@ export const ConfigSchema = z
     EMAIL_FROM_ADDRESS: z.string().min(1).default('notifications@collabute.com'),
     EMAIL_FROM_NAME: z.string().min(1).default('Collabute AI'),
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
+    // Internal inbox notified once when a platform user is created.
+    SIGNUP_NOTIFY_EMAIL: z.string().email().default('behrooz@collabute.com'),
 
     // Internal service authentication (for service-to-service calls)
     INTERNAL_SERVICE_KEY: z.string().min(32).optional(),

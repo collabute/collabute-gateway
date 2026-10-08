@@ -1,7 +1,19 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { ImplementationService } from './implementation.service';
 
 describe('ImplementationService.createProposal', () => {
+  let supersede: jest.SpyInstance;
+
+  beforeEach(() => {
+    supersede = jest
+      .spyOn(ImplementationService.prototype, 'supersedePendingProposals')
+      .mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    supersede.mockRestore();
+  });
+
   it('does not auto-approve and creates a launch_implementation proposal', async () => {
     const create = jest.fn().mockResolvedValue({ id: 'prop_1', status: 'pending' });
     const service = new ImplementationService(
@@ -277,6 +289,86 @@ describe('ImplementationService.createProposal', () => {
   });
 });
 
+describe('ImplementationService.createProposal for follow-ups', () => {
+  it('keeps the original agent, repo, and branch and adds the instructions', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'prop_3', status: 'pending' });
+    const pack = jest.fn().mockResolvedValue({
+      task: { id: 'task_1', externalUrl: null, meetingId: null },
+      repoFullName: 'acme/web',
+      baseBranch: 'cursor/logout',
+      preferredProvider: 'cursor',
+      prompt: 'Implement logout',
+    });
+    const followUpSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          orderBy: jest.fn().mockReturnValue({
+            limit: jest.fn().mockResolvedValue([
+              {
+                id: 'run_1',
+                repoFullName: 'acme/web',
+                branch: 'cursor/logout',
+                provider: 'cursor',
+                prUrl: 'https://github.com/acme/web/pull/4',
+                externalRunId: 'bc-1',
+                agentUrl: 'https://cursor.com/agents/bc-1',
+              },
+            ]),
+          }),
+        }),
+      }),
+    };
+    const expandSelect = {
+      from: jest.fn().mockReturnValue({
+        where: jest.fn().mockReturnValue({
+          limit: jest.fn().mockResolvedValue([{ id: 'task_1', externalId: null, externalKey: null }]),
+        }),
+      }),
+    };
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest.fn().mockReturnValueOnce(expandSelect).mockReturnValueOnce(followUpSelect),
+        },
+      } as never,
+      { pack } as never,
+      { create } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
+    );
+    const supersede = jest
+      .spyOn(service, 'supersedePendingProposals')
+      .mockResolvedValue(undefined);
+
+    await service.createProposal({
+      taskId: 'task_1',
+      followUp: true,
+      provider: 'tembo',
+      repo: 'acme/other',
+      branch: 'main',
+      prompt: 'Also clear the session cookie.',
+      organizationId: 'org_1',
+      userId: 'user_1',
+    });
+
+    // Tembo can't resume a Cursor session, and another repo isn't the same PR.
+    expect(pack).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'cursor', repo: 'acme/web', branch: 'cursor/logout' }),
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          provider: 'cursor',
+          sessionAgentId: 'bc-1',
+          prompt: 'Implement logout\n\n## What to change\nAlso clear the session cookie.',
+        }),
+      }),
+    );
+    // The new request replaces any pending one the user never approved.
+    expect(supersede).toHaveBeenCalledWith('org_1', 'task_1', 'user_1');
+  });
+});
+
 describe('ImplementationService.cancelRun', () => {
   const running = {
     id: 'run_1',
@@ -381,7 +473,7 @@ describe('ImplementationService.cancelRun', () => {
 
     await expect(
       service.cancelRun({ organizationId: 'org_1', userId: 'user_1', runId: 'run_1' }),
-    ).rejects.toThrow('no active run');
+    ).rejects.toThrow('had already finished this run');
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -406,7 +498,7 @@ describe('ImplementationService.cancelRun', () => {
 
     await expect(
       service.cancelRun({ organizationId: 'org_1', userId: 'user_1', runId: 'run_1' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });
 

@@ -240,7 +240,8 @@ export function buildImplementationPrompt(input: {
   if (input.task.externalKey) {
     lines.push(`Task key: ${input.task.externalKey}`);
   }
-  if (input.task.externalUrl) {
+  // Collabute-native tasks carry a collabute:// link the vendor agent cannot open.
+  if (input.task.externalUrl && /^https?:\/\//i.test(input.task.externalUrl)) {
     lines.push(`Issue URL: ${input.task.externalUrl}`);
   }
   if (input.task.description?.trim()) {

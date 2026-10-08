@@ -214,7 +214,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       } as never,
       { get: () => ({ launch, followUp }) } as never,
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
-      { createToken: jest.fn() } as never,
+      { createToken: jest.fn().mockResolvedValue({ token: 'clbt_pat_fresh' }) } as never,
       { resolveMcpUrl: jest.fn().mockReturnValue('https://api.collabute.ai/api/mcp') } as never,
       silentTracker as never,
     );
@@ -232,6 +232,13 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       expect.objectContaining({
         prompt: 'Address review comments',
         prUrl: 'https://github.com/acme/web/pull/4',
+        mcpServers: [
+          {
+            name: 'collabute',
+            url: 'https://api.collabute.ai/api/mcp',
+            headers: { Authorization: 'Bearer clbt_pat_fresh' },
+          },
+        ],
       }),
     );
     expect(launch).not.toHaveBeenCalled();
