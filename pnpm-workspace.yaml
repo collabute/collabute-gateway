@@ -30,6 +30,8 @@ overrides:
   js-yaml: 4.3.2
   # CVE-2026-93687. npm braces stops at 3.0.3; this copy is the depth-guarded 3.0.4.
   braces: workspace:*
+  # CVE-2026-97058: npm has no release after 1.1.3. This build clamps number precision.
+  sprintf-js: "file:vendor/sprintf-js-1.1.4.tgz"
   ip-address: 10.7.1
   'undici@>=7.28.0 <7.29.1': 7.29.1
   qs: 6.16.0
