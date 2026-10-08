@@ -101,13 +101,34 @@ export class MemoryInjectorService {
       }
 
       return await this.withAiBehaviorPreferences(
-        { ...result, memories, userContext: null },
+        { ...this.appendAgentMemories(result, memories), memories, userContext: null },
         request,
       );
     } catch (error) {
       this.logger.error(`Memory injection failed for intent=${intentType}`, error);
       return this.emptyResponse();
     }
+  }
+
+  private appendAgentMemories(
+    result: MemoryInjectionResponse,
+    memories: AgentMemory[],
+  ): MemoryInjectionResponse {
+    if (memories.length === 0) return result;
+
+    const lines = memories
+      .slice(0, 12)
+      .map((memory) => `- ${memory.content.trim()}`)
+      .filter((line) => line !== '-');
+    if (lines.length === 0) return result;
+
+    const block = `Remembered about this user:\n${lines.join('\n')}`;
+    return {
+      ...result,
+      systemPromptAddendum: result.systemPromptAddendum
+        ? `${result.systemPromptAddendum}\n\n${block}`
+        : block,
+    };
   }
 
   private async withAiBehaviorPreferences(
