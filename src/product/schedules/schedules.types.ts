@@ -91,6 +91,10 @@ export const deliverScheduleEmailSchema = z.object({
   status: z.enum(['completed', 'failed']),
   title: z.string().min(1).max(300),
   description: z.string().max(4000).optional(),
+  // Optional so older meeting-service builds keep working.
+  scheduleName: z.string().min(1).max(200).optional(),
+  timezone: z.string().min(1).max(80).optional(),
+  recurring: z.boolean().optional(),
 });
 
 export type CreateScheduleDto = z.infer<typeof createScheduleSchema>;
