@@ -5,7 +5,7 @@ import {
   externalTasks,
   implementationRuns,
   meetingDetectedActions,
-  meetingShares,
+  meetingShareEvents,
   meetings,
   schedules,
   slackSuggestions,
@@ -345,20 +345,20 @@ export class MeetingTrailService {
       sentAbout(teamsSuggestions),
       this.drizzle.db
         .select({
-          channel: meetingShares.channel,
-          targetLabel: meetingShares.targetLabel,
-          url: meetingShares.url,
-          createdAt: meetingShares.createdAt,
+          channel: meetingShareEvents.channel,
+          targetLabel: meetingShareEvents.targetLabel,
+          url: meetingShareEvents.url,
+          createdAt: meetingShareEvents.createdAt,
         })
-        .from(meetingShares)
+        .from(meetingShareEvents)
         .where(
           and(
-            eq(meetingShares.organizationId, organizationId),
-            eq(meetingShares.meetingId, meetingId),
-            inArray(meetingShares.channel, ['slack', 'teams']),
+            eq(meetingShareEvents.organizationId, organizationId),
+            eq(meetingShareEvents.meetingId, meetingId),
+            inArray(meetingShareEvents.channel, ['slack', 'teams']),
           ),
         )
-        .orderBy(desc(meetingShares.createdAt))
+        .orderBy(desc(meetingShareEvents.createdAt))
         .limit(MESSAGE_LIMIT),
     ]);
 

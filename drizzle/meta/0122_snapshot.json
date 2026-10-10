@@ -13479,8 +13479,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.meeting_shares": {
-      "name": "meeting_shares",
+    "public.meeting_share_events": {
+      "name": "meeting_share_events",
       "schema": "",
       "columns": {
         "id": {
@@ -13540,8 +13540,8 @@
         }
       },
       "indexes": {
-        "meeting_shares_org_meeting_idx": {
-          "name": "meeting_shares_org_meeting_idx",
+        "meeting_share_events_org_meeting_idx": {
+          "name": "meeting_share_events_org_meeting_idx",
           "columns": [
             {
               "expression": "organization_id",
@@ -13563,9 +13563,9 @@
         }
       },
       "foreignKeys": {
-        "meeting_shares_meeting_id_meetings_id_fk": {
-          "name": "meeting_shares_meeting_id_meetings_id_fk",
-          "tableFrom": "meeting_shares",
+        "meeting_share_events_meeting_id_meetings_id_fk": {
+          "name": "meeting_share_events_meeting_id_meetings_id_fk",
+          "tableFrom": "meeting_share_events",
           "columnsFrom": [
             "meeting_id"
           ],
@@ -13576,9 +13576,9 @@
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
-        "meeting_shares_shared_by_user_id_user_id_fk": {
-          "name": "meeting_shares_shared_by_user_id_user_id_fk",
-          "tableFrom": "meeting_shares",
+        "meeting_share_events_shared_by_user_id_user_id_fk": {
+          "name": "meeting_share_events_shared_by_user_id_user_id_fk",
+          "tableFrom": "meeting_share_events",
           "columnsFrom": [
             "shared_by_user_id"
           ],

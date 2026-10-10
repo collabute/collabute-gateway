@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS "meeting_shares" (
+CREATE TABLE IF NOT EXISTS "meeting_share_events" (
 	"id" text PRIMARY KEY NOT NULL,
 	"meeting_id" text NOT NULL,
 	"organization_id" text NOT NULL,
@@ -30,10 +30,10 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_constraint
-    WHERE conname = 'meeting_shares_meeting_id_meetings_id_fk'
+    WHERE conname = 'meeting_share_events_meeting_id_meetings_id_fk'
   ) THEN
-    ALTER TABLE "meeting_shares"
-      ADD CONSTRAINT "meeting_shares_meeting_id_meetings_id_fk"
+    ALTER TABLE "meeting_share_events"
+      ADD CONSTRAINT "meeting_share_events_meeting_id_meetings_id_fk"
       FOREIGN KEY ("meeting_id") REFERENCES "public"."meetings"("id") ON DELETE cascade ON UPDATE no action;
   END IF;
 END $$;--> statement-breakpoint
@@ -42,13 +42,13 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_constraint
-    WHERE conname = 'meeting_shares_shared_by_user_id_user_id_fk'
+    WHERE conname = 'meeting_share_events_shared_by_user_id_user_id_fk'
   ) THEN
-    ALTER TABLE "meeting_shares"
-      ADD CONSTRAINT "meeting_shares_shared_by_user_id_user_id_fk"
+    ALTER TABLE "meeting_share_events"
+      ADD CONSTRAINT "meeting_share_events_shared_by_user_id_user_id_fk"
       FOREIGN KEY ("shared_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
   END IF;
 END $$;--> statement-breakpoint
-CREATE INDEX IF NOT EXISTS "meeting_shares_org_meeting_idx" ON "meeting_shares" USING btree ("organization_id","meeting_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "meeting_share_events_org_meeting_idx" ON "meeting_share_events" USING btree ("organization_id","meeting_id");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "external_tasks_org_source_meeting_idx" ON "external_tasks" USING btree ("organization_id","source_meeting_id");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "implementation_runs_pr_url_idx" ON "implementation_runs" USING btree ("pr_url");

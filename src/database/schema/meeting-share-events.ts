@@ -4,17 +4,20 @@ import { users } from './auth';
 import { meetings } from './meetings';
 import { createId } from './utils';
 
-/** Every place a meeting can be sent. v1 records Slack and Teams. */
+/** Every place a meeting can be sent from Collabute. */
 export const MEETING_SHARE_CHANNELS = ['slack', 'teams', 'email', 'link'] as const;
 export type MeetingShareChannel = (typeof MEETING_SHARE_CHANNELS)[number];
 
 /**
- * A meeting summary sent outside Collabute by a person (Share to Slack, Share
- * to Teams, and later email and copied links). Feeds the meeting trail.
+ * A meeting summary a person sent outside Collabute (Share to Slack, Share to
+ * Teams, a Gmail draft). Feeds the meeting trail.
+ *
+ * Not to be confused with meeting_shares, meeting-service's share-link table
+ * (tokens and content snapshots), which the trail reads for copied links.
  * Proactive follow-up messages live in slack_suggestions / teams_suggestions.
  */
-export const meetingShares = pgTable(
-  'meeting_shares',
+export const meetingShareEvents = pgTable(
+  'meeting_share_events',
   {
     id: text('id').primaryKey().$defaultFn(createId),
     meetingId: text('meeting_id')
@@ -33,22 +36,22 @@ export const meetingShares = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    orgMeetingIdx: index('meeting_shares_org_meeting_idx').on(
+    orgMeetingIdx: index('meeting_share_events_org_meeting_idx').on(
       table.organizationId,
       table.meetingId,
     ),
   }),
 );
 
-export const meetingSharesRelations = relations(meetingShares, ({ one }) => ({
+export const meetingShareEventsRelations = relations(meetingShareEvents, ({ one }) => ({
   meeting: one(meetings, {
-    fields: [meetingShares.meetingId],
+    fields: [meetingShareEvents.meetingId],
     references: [meetings.id],
   }),
   sharedBy: one(users, {
-    fields: [meetingShares.sharedByUserId],
+    fields: [meetingShareEvents.sharedByUserId],
     references: [users.id],
   }),
 }));
 
-export type MeetingShare = InferSelectModel<typeof meetingShares>;
+export type MeetingShareEvent = InferSelectModel<typeof meetingShareEvents>;
