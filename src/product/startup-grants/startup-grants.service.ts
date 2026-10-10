@@ -11,6 +11,12 @@ import type { CreateStartupGrantInput } from './startup-grants.types';
 
 const NOTIFY_EMAIL = 'team@collabute.com';
 
+/** Blank answers are stored as null rather than empty strings. */
+function optionalText(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+}
+
 @Injectable()
 export class StartupGrantsService {
   private readonly logger = new Logger(StartupGrantsService.name);
@@ -36,12 +42,21 @@ export class StartupGrantsService {
     const email = input.email.trim().toLowerCase();
     const company = input.company.trim();
     const site = input.site.trim();
+    const details = {
+      role: optionalText(input.role),
+      teamSize: optionalText(input.teamSize),
+      stage: optionalText(input.stage),
+      backer: optionalText(input.backer),
+      useCase: optionalText(input.useCase),
+      source: optionalText(input.source),
+    };
 
     await this.drizzle.db.insert(startupGrantApplications).values({
       name,
       email,
       company,
       site,
+      ...details,
     });
 
     const from = formatEmailFromHeader(
@@ -60,8 +75,17 @@ export class StartupGrantsService {
           '',
           `Name: ${name}`,
           `Email: ${email}`,
+          `Role: ${details.role ?? '-'}`,
+          '',
           `Company: ${company}`,
           `Site: ${site}`,
+          `Team size: ${details.teamSize ?? '-'}`,
+          `Stage: ${details.stage ?? '-'}`,
+          `Accelerator or lead investor: ${details.backer ?? '-'}`,
+          `Heard about us: ${details.source ?? '-'}`,
+          '',
+          'What they will use Collabute for:',
+          details.useCase ?? '-',
         ].join('\n'),
       });
       if (error) {
