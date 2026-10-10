@@ -38,6 +38,8 @@ export interface DetectedActionResultJson {
   channelId?: string | null;
   messageTs?: string | null;
   messageUrl?: string | null;
+  /** Who the message went to: "#launch", "Maya Ross". */
+  messageTarget?: string | null;
   scheduleId?: string | null;
   calendarEventId?: string | null;
   noteId?: string | null;
