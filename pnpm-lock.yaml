@@ -30,6 +30,7 @@ overrides:
   cookie: ^0.7.0
   browserslist: 4.28.9
   tinypool: 2.1.2
+  handlebars: 4.7.10
   proxy-addr: 2.0.8
   '@modelcontextprotocol/sdk': 1.31.0
   fast-copy: 3.1.0
