@@ -1,4 +1,4 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   index,
   integer,
@@ -8,6 +8,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import {
   taskProviderTypeEnum,
@@ -116,6 +117,10 @@ export const externalTasks = pgTable(
       table.organizationId,
       table.sourceMeetingId,
     ),
+    // One ticket per meeting smart action, even if two dispatches race.
+    orgSourceActionUnique: uniqueIndex('external_tasks_org_source_action_unique')
+      .on(table.organizationId, table.sourceActionId)
+      .where(sql`${table.sourceActionId} is not null`),
   }),
 );
 

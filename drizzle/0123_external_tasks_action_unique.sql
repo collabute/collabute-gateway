@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX IF NOT EXISTS "external_tasks_org_source_action_unique" ON "external_tasks" USING btree ("organization_id","source_action_id") WHERE "external_tasks"."source_action_id" is not null;
