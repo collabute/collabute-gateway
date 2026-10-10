@@ -16,6 +16,7 @@ import { ImplementationReviewService } from './implementation-review.service';
 import { ImplementationService } from './implementation.service';
 import { ImplementationStatusService } from './implementation-status.service';
 import { ImplementationTrackerService } from './implementation-tracker.service';
+import { PullRequestTrackerService } from './pull-request-tracker.service';
 import { RepoBindingsController } from './repo-bindings.controller';
 import { RepoBindingsService } from './repo-bindings.service';
 
@@ -40,6 +41,7 @@ import { RepoBindingsService } from './repo-bindings.service';
     ImplementationReviewService,
     ImplementationStatusService,
     ImplementationTrackerService,
+    PullRequestTrackerService,
     RepoBindingsService,
   ],
   exports: [
@@ -47,6 +49,7 @@ import { RepoBindingsService } from './repo-bindings.service';
     ImplementationService,
     ImplementationReviewService,
     ImplementationStatusService,
+    PullRequestTrackerService,
     ContextPackagerService,
     RepoBindingsService,
   ],
