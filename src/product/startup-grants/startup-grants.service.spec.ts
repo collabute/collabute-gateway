@@ -71,6 +71,12 @@ describe('StartupGrantsService', () => {
       email: 'ada@example.com',
       company: 'Analytical Engines',
       site: 'analytical.example',
+      role: null,
+      teamSize: null,
+      stage: null,
+      backer: null,
+      useCase: null,
+      source: null,
     });
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -79,6 +85,36 @@ describe('StartupGrantsService', () => {
         subject: '[Collabute] Startup grant - Ada Lovelace',
       }),
     );
+  });
+
+  it('stores the application details and includes them in the team email', async () => {
+    await service.createApplication({
+      ...application,
+      role: 'Founder / CEO',
+      teamSize: '1–5',
+      stage: 'Pre-seed',
+      backer: '  Antler  ',
+      useCase: 'Keep decisions from standups attached to Linear tickets.',
+      source: '',
+    });
+
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'Founder / CEO',
+        teamSize: '1–5',
+        stage: 'Pre-seed',
+        backer: 'Antler',
+        useCase: 'Keep decisions from standups attached to Linear tickets.',
+        source: null,
+      }),
+    );
+    const [message] = mockSend.mock.calls[0] as [{ text: string }];
+    const text = message.text;
+    expect(text).toContain('Role: Founder / CEO');
+    expect(text).toContain('Stage: Pre-seed');
+    expect(text).toContain('Accelerator or lead investor: Antler');
+    expect(text).toContain('Keep decisions from standups attached to Linear tickets.');
+    expect(text).toContain('Heard about us: -');
   });
 
   it('does not store an application when email is not configured', async () => {
