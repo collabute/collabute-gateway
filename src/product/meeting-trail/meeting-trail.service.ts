@@ -13,6 +13,7 @@ import {
   transcriptionSegments,
   transcriptions,
   type ImplementationRun,
+  type MeetingShareChannel,
 } from '@/database/schema';
 import { PULL_REQUEST_FRESH_MS } from '@/implementation/pull-request-snapshot';
 import { PullRequestTrackerService } from '@/implementation/pull-request-tracker.service';
@@ -35,12 +36,20 @@ import {
   slackMessageUrl,
 } from './meeting-trail.sources';
 import type { MeetingTrailResponse } from './meeting-trail.types';
+import { meetingShareLinksReadModel } from './meeting-share-links.read-model';
 import { taskSuggestionsReadModel } from './task-suggestions.read-model';
 
 /** Opening a meeting shouldn't wait on GitHub for longer than this. */
 const PULL_REQUEST_REFRESH_BUDGET_MS = 2_500;
 /** Proactive messages and shares listed per channel. */
 const MESSAGE_LIMIT = 50;
+
+const SHARE_FALLBACK_TARGET: Record<MeetingShareChannel, string> = {
+  slack: 'Slack',
+  teams: 'Teams',
+  email: 'Email',
+  link: 'Link',
+};
 
 interface TrailRequest {
   meetingId: string;
@@ -314,7 +323,25 @@ export class MeetingTrailService {
     }
   }
 
-  /** Proactive follow-ups sent to Slack or Teams, and summaries people shared. */
+  /**
+   * Notes that someone sent the meeting somewhere the server can't see, such
+   * as a Gmail draft opened from the app. Slack and Teams shares are
+   * recorded by communication-service when they're sent.
+   */
+  async recordShareEvent(
+    request: TrailRequest & { channel: 'email'; target: string },
+  ): Promise<void> {
+    await this.assertMeetingAccess(request);
+    await this.drizzle.db.insert(meetingShareEvents).values({
+      meetingId: request.meetingId,
+      organizationId: request.organizationId,
+      sharedByUserId: request.user.id,
+      channel: request.channel,
+      targetLabel: request.target.trim(),
+    });
+  }
+
+  /** Proactive follow-ups, summaries people shared, and share links they made. */
   private async loadMeetingMessages(
     organizationId: string,
     meetingId: string,
@@ -340,7 +367,7 @@ export class MeetingTrailService {
         .orderBy(desc(table.actedAt))
         .limit(MESSAGE_LIMIT);
 
-    const [slack, teams, shares] = await Promise.all([
+    const [slack, teams, shares, links] = await Promise.all([
       sentAbout(slackSuggestions),
       sentAbout(teamsSuggestions),
       this.drizzle.db
@@ -355,10 +382,24 @@ export class MeetingTrailService {
           and(
             eq(meetingShareEvents.organizationId, organizationId),
             eq(meetingShareEvents.meetingId, meetingId),
-            inArray(meetingShareEvents.channel, ['slack', 'teams']),
+            inArray(meetingShareEvents.channel, ['slack', 'teams', 'email']),
           ),
         )
         .orderBy(desc(meetingShareEvents.createdAt))
+        .limit(MESSAGE_LIMIT),
+      this.drizzle.db
+        .select({
+          accessMode: meetingShareLinksReadModel.accessMode,
+          createdAt: meetingShareLinksReadModel.createdAt,
+        })
+        .from(meetingShareLinksReadModel)
+        .where(
+          and(
+            eq(meetingShareLinksReadModel.organizationId, organizationId),
+            eq(meetingShareLinksReadModel.meetingId, meetingId),
+          ),
+        )
+        .orderBy(desc(meetingShareLinksReadModel.createdAt))
         .limit(MESSAGE_LIMIT),
     ]);
 
@@ -384,9 +425,17 @@ export class MeetingTrailService {
       ),
       ...shares.map(
         (row): TrailMessageInput => ({
-          channel: row.channel === 'teams' ? 'teams' : 'slack',
-          target: row.targetLabel?.trim() || (row.channel === 'teams' ? 'Teams' : 'Slack'),
+          channel: row.channel,
+          target: row.targetLabel?.trim() || SHARE_FALLBACK_TARGET[row.channel],
           url: row.url,
+          at: row.createdAt,
+        }),
+      ),
+      ...links.map(
+        (row): TrailMessageInput => ({
+          channel: 'link',
+          target: row.accessMode === 'public' ? 'Public link' : 'Private link',
+          url: null,
           at: row.createdAt,
         }),
       ),

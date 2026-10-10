@@ -1,5 +1,6 @@
 import type {
   MeetingTrailAgentRunStep,
+  MeetingTrailMessageChannel,
   MeetingTrailMessageStep,
   MeetingTrailOrigin,
   MeetingTrailOriginKind,
@@ -85,7 +86,7 @@ export interface TrailRunInput {
 }
 
 export interface TrailMessageInput {
-  channel: 'slack' | 'teams';
+  channel: MeetingTrailMessageChannel;
   target: string;
   url: string | null;
   at: Date;

@@ -2,6 +2,7 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import {
   externalTasks,
   implementationRuns,
+  meetingShareEvents,
   meetings,
   slackSuggestions,
   transcriptionSegments,
@@ -9,6 +10,7 @@ import {
 } from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
 import { MeetingTrailService } from './meeting-trail.service';
+import { meetingShareLinksReadModel } from './meeting-share-links.read-model';
 import { taskSuggestionsReadModel } from './task-suggestions.read-model';
 
 const user = { id: 'user_1' } as RequestUser;
@@ -16,7 +18,7 @@ const request = { meetingId: 'meeting_1', organizationId: 'org_1', user };
 const at = (time: string) => new Date(`2026-10-07T${time}Z`);
 
 /** A query builder that answers every chained call with the rows for its table. */
-function fakeDrizzle(rowsByTable: Map<unknown, unknown[]>) {
+function fakeDrizzle(rowsByTable: Map<unknown, unknown[]>, inserted: unknown[] = []) {
   const query = (table: unknown) => {
     const builder: Record<string, unknown> = {};
     for (const method of ['where', 'limit', 'orderBy', 'innerJoin']) {
@@ -26,7 +28,12 @@ function fakeDrizzle(rowsByTable: Map<unknown, unknown[]>) {
       Promise.resolve(rowsByTable.get(table) ?? []).then(resolve, reject);
     return builder;
   };
-  return { db: { select: () => ({ from: query }) } };
+  return {
+    db: {
+      select: () => ({ from: query }),
+      insert: () => ({ values: async (values: unknown) => void inserted.push(values) }),
+    },
+  };
 }
 
 const ticketRow = {
@@ -69,6 +76,7 @@ function service(options: {
   accessible?: boolean | null;
   graph?: { available: boolean; decisions?: Record<string, unknown>[]; fails?: boolean };
   refreshRuns?: (runs: ImplementationRun[]) => Promise<ImplementationRun[]>;
+  inserted?: unknown[];
 }) {
   const rows = new Map<unknown, unknown[]>([
     [
@@ -102,6 +110,11 @@ function service(options: {
       ],
     ],
     [transcriptionSegments, [{ id: 'seg_9', name: 'Behrooz Evans' }]],
+    [
+      meetingShareEvents,
+      [{ channel: 'email', targetLabel: 'dana@acme.com', url: null, createdAt: at('09:40:00') }],
+    ],
+    [meetingShareLinksReadModel, [{ accessMode: 'private', createdAt: at('09:45:00') }]],
   ]);
 
   const graph = options.graph ?? { available: false };
@@ -117,7 +130,7 @@ function service(options: {
   const pullRequests = { refreshRuns: options.refreshRuns ?? (async (runs) => runs) };
 
   return new MeetingTrailService(
-    fakeDrizzle(rows) as never,
+    fakeDrizzle(rows, options.inserted) as never,
     graphDb as never,
     pullRequests as never,
   );
@@ -173,6 +186,21 @@ describe('MeetingTrailService', () => {
         target: '#launch',
         url: 'https://slack.com/archives/C42/p1696512345123456',
       },
+      {
+        type: 'message',
+        at: '2026-10-07T09:40:00.000Z',
+        channel: 'email',
+        target: 'dana@acme.com',
+        url: null,
+      },
+      // A share link counts as a copied link; its token is never read.
+      {
+        type: 'message',
+        at: '2026-10-07T09:45:00.000Z',
+        channel: 'link',
+        target: 'Private link',
+        url: null,
+      },
     ]);
   });
 
@@ -211,5 +239,35 @@ describe('MeetingTrailService', () => {
 
     const trail = await slow.getTrail(request);
     expect(trail.threads[0].steps.at(-1)).toMatchObject({ type: 'pull_request', state: 'open' });
+  });
+
+  it('records a Gmail draft opened from the app', async () => {
+    const inserted: unknown[] = [];
+    await service({ accessible: true, inserted }).recordShareEvent({
+      ...request,
+      channel: 'email',
+      target: '  dana@acme.com ',
+    });
+    expect(inserted).toEqual([
+      {
+        meetingId: 'meeting_1',
+        organizationId: 'org_1',
+        sharedByUserId: 'user_1',
+        channel: 'email',
+        targetLabel: 'dana@acme.com',
+      },
+    ]);
+  });
+
+  it('will not record a share on a meeting the user cannot see', async () => {
+    const inserted: unknown[] = [];
+    await expect(
+      service({ accessible: false, inserted }).recordShareEvent({
+        ...request,
+        channel: 'email',
+        target: 'dana@acme.com',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(inserted).toEqual([]);
   });
 });

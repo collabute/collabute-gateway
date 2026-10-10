@@ -39,11 +39,14 @@ export interface MeetingTrailTicketStep {
   assignee: string | null;
 }
 
+/** Where something about the meeting was sent. */
+export type MeetingTrailMessageChannel = 'slack' | 'teams' | 'email' | 'link';
+
 export interface MeetingTrailMessageStep {
   type: 'message';
   at: string;
-  channel: 'slack' | 'teams';
-  /** "#launch", "Sara Chen". */
+  channel: MeetingTrailMessageChannel;
+  /** "#launch", "Sara Chen", "dana@acme.com", "Private link". */
   target: string;
   url: string | null;
 }
