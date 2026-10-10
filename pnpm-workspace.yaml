@@ -40,6 +40,8 @@ overrides:
   # GHSA-jggr-w7fw-pc2j (fast-copy), GHSA-qqmp-wf37-98f9 (OpenTelemetry instrumentations,
   # fixed in the auto-instrumentations-node 0.80.0 bundle that inngest accepts).
   tinypool: 2.1.2
+  # GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f, GHSA-xw65-4hp5-5hc7: handlebars via ts-jest (dev only).
+  handlebars: 4.7.10
   proxy-addr: 2.0.8
   '@modelcontextprotocol/sdk': 1.31.0
   fast-copy: 3.1.0
