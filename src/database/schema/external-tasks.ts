@@ -1,5 +1,14 @@
 import { relations } from 'drizzle-orm';
-import { index, integer, jsonb, pgTable, text, timestamp, unique } from 'drizzle-orm/pg-core';
+import {
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  real,
+  text,
+  timestamp,
+  unique,
+} from 'drizzle-orm/pg-core';
 import {
   taskProviderTypeEnum,
   normalizedTaskStatusEnum,
@@ -62,6 +71,15 @@ export const externalTasks = pgTable(
     // Link to internal task (if created from Collabute meeting)
     internalTaskId: text('internal_task_id'),
 
+    // Where Collabute created this task from, for the meeting trail. Set when a
+    // follow-up (task suggestion) or a detected meeting action creates the task.
+    sourceMeetingId: text('source_meeting_id'),
+    sourceSuggestionId: text('source_suggestion_id'),
+    sourceActionId: text('source_action_id'),
+    sourceSegmentId: text('source_segment_id'),
+    // Seconds from the start of the meeting.
+    sourceStartTime: real('source_start_time'),
+
     // Provider timestamps
     externalCreatedAt: timestamp('external_created_at', { withTimezone: true }),
     externalUpdatedAt: timestamp('external_updated_at', { withTimezone: true }),
@@ -93,6 +111,10 @@ export const externalTasks = pgTable(
     orgProjectIdx: index('external_tasks_org_project_idx').on(
       table.organizationId,
       table.projectId,
+    ),
+    orgSourceMeetingIdx: index('external_tasks_org_source_meeting_idx').on(
+      table.organizationId,
+      table.sourceMeetingId,
     ),
   }),
 );
