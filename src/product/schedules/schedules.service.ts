@@ -12,6 +12,7 @@ import {
   type ScheduleDeadlineSpec,
   type ScheduleRecord,
   type ScheduleRunRecord,
+  users,
 } from '@/database/schema';
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { EmailService } from '@/core/email/email.service';
@@ -190,18 +191,26 @@ export class SchedulesService {
       ? `${appBase.replace(/\/$/, '')}/schedules/${dto.scheduleId}`
       : undefined;
 
+    const failed = dto.status === 'failed';
+
     await this.emailService.sendTransactional({
       userId: dto.userId,
       organizationId: dto.organizationId,
-      transactionalKind:
-        dto.status === 'failed' ? 'SCHEDULE_RUN_FAILED' : 'SCHEDULE_RUN',
+      transactionalKind: failed ? 'SCHEDULE_RUN_FAILED' : 'SCHEDULE_RUN',
       dedupeKey: `schedule-run-email:${dto.runId}:${dto.status}`,
       title: dto.title,
-      description: dto.description,
+      // Failure text from the worker is an ops diagnostic; never email it raw.
+      description: failed
+        ? (toCustomerFacingRunError(dto.description) ?? undefined)
+        : dto.description,
       actionUrl,
       metadata: {
         scheduleId: dto.scheduleId,
         runId: dto.runId,
+        scheduleName: dto.scheduleName,
+        timezone: dto.timezone,
+        recurring: dto.recurring,
+        sentAt: new Date().toISOString(),
       },
     });
   }
@@ -228,6 +237,7 @@ export class SchedulesService {
   async getRunInternal(runId: string): Promise<{
     run: ScheduleRunResponse;
     schedule: ScheduleResponse;
+    user: { name: string | null };
   }> {
     const [run] = await this.drizzle.db
       .select()
@@ -249,9 +259,17 @@ export class SchedulesService {
       throw new NotFoundException('Schedule not found');
     }
 
+    // The headless agent addresses the reader by name.
+    const [owner] = await this.drizzle.db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, schedule.userId))
+      .limit(1);
+
     return {
       run: this.formatRun(run),
       schedule: this.formatSchedule(schedule),
+      user: { name: owner?.name ?? null },
     };
   }
 

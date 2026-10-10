@@ -3,7 +3,7 @@ import {
   Container,
   Head,
   Heading,
-  Hr,
+  Img,
   Html,
   Link,
   Preview,
@@ -11,79 +11,134 @@ import {
   Text,
 } from '@react-email/components';
 import type { ReactNode } from 'react';
-import { BRAND, BRAND_NAME } from './brand-tokens';
+import { BRAND, BRAND_ASSETS, BRAND_FONTS, BRAND_NAME, BRAND_URL } from './brand-tokens';
 
 export interface BaseLayoutProps {
   previewText: string;
-  heading: string;
+  heading: ReactNode;
+  // Small kicker above the heading, e.g. what the email is and when.
+  eyebrow?: string;
+  // Full-bleed image across the top of the card.
+  hero?: { src: string; alt: string };
   // Omitted when EMAIL_PREFERENCE_TOKEN_SECRET isn't configured -- the
   // footer link is dropped rather than rendering a broken/unsigned URL.
   preferenceUrl?: string;
   children: ReactNode;
 }
 
-export function BaseLayout({ previewText, heading, preferenceUrl, children }: BaseLayoutProps) {
+export function BaseLayout({
+  previewText,
+  heading,
+  eyebrow,
+  hero,
+  preferenceUrl,
+  children,
+}: BaseLayoutProps) {
   return (
     <Html>
-      <Head />
+      <Head>
+        <link href={BRAND_FONTS.href} rel="stylesheet" />
+      </Head>
       <Preview>{previewText}</Preview>
       <Body
         style={{
-          backgroundColor: '#f1f5f9',
-          fontFamily: 'Helvetica, Arial, sans-serif',
+          backgroundColor: BRAND.background,
+          fontFamily: BRAND_FONTS.sans,
           margin: 0,
-          padding: '40px 12px',
+          padding: '32px 12px 40px',
         }}
       >
-        <Container
-          style={{
-            backgroundColor: '#ffffff',
-            border: `1px solid ${BRAND.border}`,
-            borderRadius: '16px',
-            boxShadow: '0 8px 30px rgba(15, 23, 42, 0.06)',
-            margin: '0 auto',
-            maxWidth: '560px',
-            padding: '36px',
-          }}
-        >
+        <Container style={{ margin: '0 auto', maxWidth: '560px' }}>
           <Text
             style={{
               color: BRAND.foreground,
-              fontSize: '15px',
-              fontWeight: 700,
+              fontSize: '16px',
+              fontWeight: 500,
               letterSpacing: '-0.01em',
-              margin: '0 0 28px',
+              lineHeight: '24px',
+              margin: '0 0 18px 4px',
             }}
           >
-            <span style={{ color: BRAND.success, fontSize: '18px' }}>●</span> {BRAND_NAME}
+            <Img
+              src={BRAND_ASSETS.logo}
+              alt=""
+              width="24"
+              height="24"
+              style={{ display: 'inline-block', marginRight: '9px', verticalAlign: 'middle' }}
+            />
+            <span style={{ verticalAlign: 'middle' }}>{BRAND_NAME}</span>
           </Text>
-          <Heading
+
+          <Section
             style={{
-              color: BRAND.foreground,
-              fontSize: '26px',
-              letterSpacing: '-0.025em',
-              lineHeight: '1.25',
-              margin: '0 0 22px',
+              backgroundColor: BRAND.surface,
+              border: `1px solid ${BRAND.border}`,
+              borderRadius: '20px',
+              overflow: 'hidden',
             }}
           >
-            {heading}
-          </Heading>
-          <Section>{children}</Section>
-          {preferenceUrl ? (
-            <>
-              <Hr style={{ borderColor: BRAND.border, margin: '32px 0 20px' }} />
-              <Text style={{ color: BRAND.muted, fontSize: '12px', lineHeight: '1.6', margin: 0 }}>
-                Manage which emails you get from Collabute in your{' '}
-                <Link
-                  href={preferenceUrl}
-                  style={{ color: BRAND.muted, textDecoration: 'underline' }}
+            {hero ? (
+              <Img
+                src={hero.src}
+                alt={hero.alt}
+                width="560"
+                style={{ display: 'block', height: 'auto', width: '100%' }}
+              />
+            ) : null}
+            <Section style={{ padding: hero ? '28px 32px 36px' : '36px 32px' }}>
+              {eyebrow ? (
+                <Text
+                  style={{
+                    color: BRAND.muted,
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    letterSpacing: '0.14em',
+                    lineHeight: '16px',
+                    margin: '0 0 12px',
+                    textTransform: 'uppercase',
+                  }}
                 >
-                  notification preferences
+                  {eyebrow}
+                </Text>
+              ) : null}
+              <Heading
+                style={{
+                  color: BRAND.foreground,
+                  fontFamily: BRAND_FONTS.display,
+                  fontSize: '32px',
+                  fontWeight: 400,
+                  letterSpacing: '-0.028em',
+                  lineHeight: '1.1',
+                  margin: '0 0 22px',
+                }}
+              >
+                {heading}
+              </Heading>
+              {children}
+            </Section>
+          </Section>
+
+          <Text
+            style={{
+              color: BRAND.muted,
+              fontSize: '12px',
+              lineHeight: '1.6',
+              margin: '22px 0 0',
+              textAlign: 'center',
+            }}
+          >
+            {preferenceUrl ? (
+              <>
+                <Link href={preferenceUrl} style={{ color: BRAND.muted, textDecoration: 'underline' }}>
+                  Notification preferences
                 </Link>
-                .
-              </Text>
-            </>
-          ) : null}
+                {' · '}
+              </>
+            ) : null}
+            <Link href={BRAND_URL} style={{ color: BRAND.muted, textDecoration: 'none' }}>
+              collabute.ai
+            </Link>
+          </Text>
         </Container>
       </Body>
     </Html>
