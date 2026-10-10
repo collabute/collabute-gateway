@@ -1,39 +1,55 @@
 import { render } from '@react-email/render';
-import { ScheduleRunEmail } from './schedule-run';
+import { ScheduleRunEmail, scheduleRunSubject } from './schedule-run';
 
 describe('ScheduleRunEmail', () => {
-  it('renders Markdown output as structured email content', async () => {
+  it('renders the agent headline as a letter, without status chrome', async () => {
     const html = await render(
       ScheduleRunEmail({
-        heading: 'Schedule: Daily organizational attention brief',
+        heading: 'Two things need you before Monday',
+        scheduleName: 'Daily brief',
+        timezone: 'America/Los_Angeles',
+        sentAt: '2026-10-10T16:00:00.000Z',
         description: [
-          '# Daily organizational attention brief',
-          '**For Behrooz — September 12, 2026**',
+          'Morning, Behrooz. **Maya is blocked on the pricing page** until you sign off.',
           '',
-          '## Highest-priority attention',
-          '- **No unowned work identified.** The backlog is healthy.',
-          '',
-          '## Decisions or follow-ups',
-          'No blockers were surfaced.',
+          '## Worth a look',
+          '- **Onboarding revamp** has no owner since Tuesday.',
+          '- See [the thread](https://linear.app/collabute/issue/COL-1).',
         ].join('\n'),
         actionUrl: 'https://app.collabute.com/schedules/sched_1',
       }),
     );
 
-    expect(html).toContain('Daily organizational attention brief');
-    expect(html).toContain('<strong>For Behrooz — September 12, 2026</strong>');
-    expect(html).toContain('Highest-priority attention');
-    expect(html).toContain('No unowned work identified.');
-    expect(html).toContain('Brief ready');
-    expect(html).toContain('View in Collabute');
-    expect(html).not.toContain('## Highest-priority attention');
-    expect(html).not.toContain('# Daily organizational attention brief');
+    expect(html).toContain('Two things need you before Monday');
+    expect(html).toContain('Daily brief · Saturday, October 10');
+    expect(html).toContain('<strong>Maya is blocked on the pricing page</strong>');
+    expect(html).toContain('href="https://linear.app/collabute/issue/COL-1"');
+    expect(html).toContain('Open in Collabute');
+    expect(html).not.toContain('Brief ready');
+    expect(html).not.toContain('## Worth a look');
+  });
+
+  it('sets the turn of the headline in italic, like the landing hero', async () => {
+    const html = await render(
+      ScheduleRunEmail({ heading: 'Quiet Saturday — nothing is slipping', description: 'Morning.' }),
+    );
+
+    expect(html).toContain('Quiet Saturday<br/><em');
+    expect(html).toContain('nothing is slipping</em>');
+    expect(html).toContain('https://collabute.ai/assets/about-hero.jpg');
+  });
+
+  it('drops the legacy "Schedule:" prefix from subjects', () => {
+    expect(scheduleRunSubject({ heading: 'Schedule: Daily brief' })).toBe('Daily brief');
+    expect(scheduleRunSubject({ heading: 'Quiet day, nothing is slipping' })).toBe(
+      'Quiet day, nothing is slipping',
+    );
   });
 
   it('escapes HTML embedded in schedule output', async () => {
     const html = await render(
       ScheduleRunEmail({
-        heading: 'Schedule: Daily brief',
+        heading: 'Daily brief',
         description: '<script>alert("unsafe")</script>',
       }),
     );
@@ -42,16 +58,20 @@ describe('ScheduleRunEmail', () => {
     expect(html).not.toContain('<script>');
   });
 
-  it('renders failed runs with a failure state and fallback copy', async () => {
+  it('explains failed recurring runs without leaking internals', async () => {
     const html = await render(
       ScheduleRunEmail({
         heading: 'Schedule failed: Daily brief',
+        scheduleName: 'Daily brief',
+        description: "This run didn't finish. Try running it again.",
+        recurring: true,
         failed: true,
       }),
     );
 
-    expect(html).toContain('Daily brief');
-    expect(html).toContain('Run failed');
-    expect(html).toContain('did not complete');
+    expect(
+      scheduleRunSubject({ heading: 'Schedule failed: Daily brief', failed: true, scheduleName: 'Daily brief' }),
+    ).toBe('“Daily brief” didn’t come through this time');
+    expect(html).toContain('try again at the next scheduled time');
   });
 });
