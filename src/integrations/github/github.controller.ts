@@ -59,7 +59,9 @@ export class GithubController {
     };
   }
 
-  @Get('oauth/callback')
+  // GitHub sends users to the app's registered callback URL, which has been
+  // configured both with and without /oauth. Answer on both.
+  @Get(['oauth/callback', 'callback'])
   @Public()
   async callback(
     @Query() query: Record<string, string | undefined>,
