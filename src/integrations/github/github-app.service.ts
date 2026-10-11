@@ -16,6 +16,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { githubInstallations, organization } from '@/database/schema';
 import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
 import { ImplementationReviewService } from '@/implementation/implementation-review.service';
+import { PullRequestTrackerService } from '@/implementation/pull-request-tracker.service';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
 import {
   githubFullNamesFromAllowed,
@@ -80,6 +81,8 @@ export class GithubAppService {
     private readonly implementationStatus: ImplementationStatusService,
     @Inject(forwardRef(() => ImplementationReviewService))
     private readonly implementationReview: ImplementationReviewService,
+    @Inject(forwardRef(() => PullRequestTrackerService))
+    private readonly pullRequestTracker: PullRequestTrackerService,
   ) {
     this.appId = (this.configService.get('GITHUB_APP_ID') ?? '').trim();
     this.clientId = (this.configService.get('GITHUB_APP_CLIENT_ID') ?? '').trim();
@@ -280,7 +283,17 @@ export class GithubAppService {
     }
 
     if (event === 'pull_request') {
-      await this.implementationStatus.handleGithubPullRequest(payload);
+      // The review flow and the PR snapshot (merge state for the meeting trail)
+      // are independent; one failing must not skip the other. Rethrow so
+      // GitHub redelivers.
+      const results = await Promise.allSettled([
+        this.implementationStatus.handleGithubPullRequest(payload),
+        this.pullRequestTracker.recordWebhook(payload),
+      ]);
+      const failed = results.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (failed) throw failed.reason;
       return;
     }
 
@@ -299,6 +312,10 @@ export class GithubAppService {
     repoFullName: string,
     prNumber: number,
   ): Promise<{
+    number: number | null;
+    state: string | null;
+    merged: boolean | null;
+    mergedAt: string | null;
     title: string | null;
     body: string | null;
     changedFiles: number | null;
@@ -309,6 +326,10 @@ export class GithubAppService {
   }> {
     const parsed = this.splitRepoFullName(repoFullName);
     const data = await this.githubRequest<{
+      number?: unknown;
+      state?: unknown;
+      merged?: unknown;
+      merged_at?: unknown;
       title?: unknown;
       body?: unknown;
       changed_files?: unknown;
@@ -321,6 +342,10 @@ export class GithubAppService {
     );
 
     return {
+      number: asOptionalNumber(data.number),
+      state: asOptionalString(data.state),
+      merged: typeof data.merged === 'boolean' ? data.merged : null,
+      mergedAt: asOptionalString(data.merged_at),
       title: asOptionalString(data.title),
       body: asOptionalString(data.body),
       changedFiles: asOptionalNumber(data.changed_files),

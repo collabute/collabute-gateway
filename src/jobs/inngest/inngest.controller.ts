@@ -5,6 +5,7 @@ import { Public } from '@/core/common/decorators/public.decorator';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
 import { ImplementationLaunchService } from '@/implementation/implementation-launch.service';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
+import { PullRequestTrackerService } from '@/implementation/pull-request-tracker.service';
 import { GranolaService } from '@/integrations/granola/granola.service';
 import { ScheduleIconService } from '@/product/schedules/schedule-icon.service';
 import { inngest } from './inngest.client';
@@ -42,6 +43,7 @@ export class InngestController {
     launchService: ImplementationLaunchService,
     statusService: ImplementationStatusService,
     granolaService: GranolaService,
+    pullRequests: PullRequestTrackerService,
   ) {
     this.handler = serve({
       client: inngest,
@@ -49,7 +51,7 @@ export class InngestController {
         createEmailSendWorkflow({ sender }),
         createScheduleIconGenerateWorkflow({ scheduleIconService }),
         createImplementationLaunchWorkflow({ launchService }),
-        createImplementationStatusPollWorkflow({ statusService }),
+        createImplementationStatusPollWorkflow({ statusService, pullRequests }),
         createGranolaImportWorkflow({ granolaService }),
         // Gateway also defines feedback-processing / recommendation-generation /
         // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,

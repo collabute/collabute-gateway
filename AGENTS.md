@@ -121,3 +121,9 @@ pnpm run build          # Build for production
 pnpm run db:generate    # Generate migration SQL from schema changes
 pnpm exec drizzle-kit studio # Open Drizzle Studio
 ```
+
+## Testing
+
+**Agents must NOT run Jest locally — not the full suite, not a single file, not in watch mode.** That means no `pnpm test`, `pnpm test:*`, `npx jest`, or `pnpm exec jest`. Jest starts one worker per CPU core at about 1.4 GB each and exhausts the machine's memory.
+
+To check a change locally, use `pnpm typecheck`, `pnpm lint`, and `pnpm build`, then read the CI results on the PR. Gateway CI currently runs `pnpm run typecheck` only, not Jest.

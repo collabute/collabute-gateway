@@ -1,0 +1,65 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+} from '@nestjs/common';
+import { z } from 'zod';
+import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
+import type { RequestUser } from '@/identity/session/types';
+import { Permission } from '@/identity/permissions/permissions.constants';
+import { RequirePermissions } from '@/identity/permissions/permissions.guard';
+import { MeetingTrailService } from './meeting-trail.service';
+import type { MeetingTrailResponse } from './meeting-trail.types';
+
+const shareEventSchema = z.object({
+  // Slack and Teams shares are recorded server-side when they're sent; only
+  // shares the server can't see come from the app.
+  channel: z.literal('email'),
+  target: z.string().trim().min(1).max(320),
+});
+
+/**
+ * Served by the gateway rather than proxied to meeting-service: the trail
+ * needs the memory graph and GitHub, which live here.
+ */
+@Controller('api/meetings')
+export class MeetingTrailController {
+  constructor(private readonly meetingTrail: MeetingTrailService) {}
+
+  @Get(':meetingId/trail')
+  @RequirePermissions(Permission.MEETING_VIEW)
+  @Header('Cache-Control', 'no-store')
+  async getTrail(
+    @CurrentUser() user: RequestUser,
+    @Param('meetingId') meetingId: string,
+  ): Promise<MeetingTrailResponse> {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) throw new ForbiddenException('Organization membership required');
+
+    return this.meetingTrail.getTrail({ meetingId, organizationId, user });
+  }
+
+  @Post(':meetingId/share-events')
+  @RequirePermissions(Permission.MEETING_VIEW)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async recordShareEvent(
+    @CurrentUser() user: RequestUser,
+    @Param('meetingId') meetingId: string,
+    @Body() body: unknown,
+  ): Promise<void> {
+    const organizationId = user.activeOrganizationId;
+    if (!organizationId) throw new ForbiddenException('Organization membership required');
+
+    const parsed = shareEventSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+
+    await this.meetingTrail.recordShareEvent({ meetingId, organizationId, user, ...parsed.data });
+  }
+}

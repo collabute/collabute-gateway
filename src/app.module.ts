@@ -15,6 +15,7 @@ import { AuthModule } from './identity/auth/auth.module';
 import { WidgetsModule } from './product/widgets/widgets.module';
 import { FoldersModule } from './product/folders/folders.module';
 import { SchedulesModule } from './product/schedules/schedules.module';
+import { MeetingTrailModule } from './product/meeting-trail/meeting-trail.module';
 import { GoogleOAuthModule } from './integrations/google-oauth/google-oauth.module';
 import { GmailOAuthModule } from './integrations/gmail-oauth/gmail-oauth.module';
 import { MicrosoftOAuthModule } from './integrations/microsoft-oauth/microsoft-oauth.module';
@@ -107,6 +108,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     ImplementationModule, // Cursor/Tembo task→PR dispatch via write proposals
+    MeetingTrailModule, // GET /api/meetings/:id/trail, served here ahead of the meetings proxy
     McpModule, // MCP transport and capability registry for external AI agents
     EarlyBirdModule, // Public landing capture for Windows early access
     WebsiteSignupsModule, // Public website download signup capture
