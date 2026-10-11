@@ -19,3 +19,6 @@ coverage
 
 # Local git worktrees
 .worktrees/
+
+# Graphify knowledge graph (rebuilt by git hooks)
+graphify-out/
