@@ -8,6 +8,7 @@ export const createFolderSchema = z.object({
     .regex(/^#[0-9A-Fa-f]{6}$/)
     .default('#3B82F6'),
   icon: z.string().max(50).optional(),
+  instructions: z.string().max(4000).optional(),
 });
 
 export type CreateFolderDto = z.infer<typeof createFolderSchema>;
@@ -22,6 +23,7 @@ export const updateFolderSchema = z.object({
   icon: z.string().max(50).nullable().optional(),
   sortOrder: z.number().int().min(0).optional(),
   pinned: z.boolean().optional(),
+  instructions: z.string().max(4000).nullable().optional(),
 });
 
 export type UpdateFolderDto = z.infer<typeof updateFolderSchema>;
@@ -61,9 +63,16 @@ export interface FolderResponse {
   icon: string | null;
   sortOrder: number;
   pinned: boolean;
+  instructions: string | null;
   counts: FolderCounts;
   createdAt: string;
   updatedAt: string;
+}
+
+// A folder's guidance for the chat agent
+export interface FolderInstructions {
+  name: string;
+  instructions: string;
 }
 
 // List folders response

@@ -1,3 +1,5 @@
+import { FoldersService } from '@/product/folders/folders.service';
+import type { FolderInstructions } from '@/product/folders/folders.types';
 import {
   Body,
   Controller,
@@ -300,6 +302,7 @@ export class InternalContextController {
     private readonly participantContext: ParticipantContextService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningWriter,
+    private readonly folders: FoldersService,
   ) {}
 
   private validateInternalKey(internalKey: string | undefined): void {
@@ -559,6 +562,30 @@ export class InternalContextController {
    * Inject organizational memory based on intent type.
    * Returns pre-formatted system prompt addendum + structured context.
    */
+  /**
+   * The user's folder instructions for what a chat is about. Chat backends add
+   * them to the agent's prompt so it follows the guidance set on the folder.
+   */
+  @Post('folder-instructions')
+  @Public()
+  async getFolderInstructions(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: { userId?: string; meetingId?: string; taskId?: string; eventId?: string },
+  ): Promise<{ folders: FolderInstructions[] }> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.userId) {
+      throw new HttpException('userId is required', HttpStatus.BAD_REQUEST);
+    }
+
+    const folders = await this.folders.getInstructionsForItems(body.userId, {
+      meetingIds: body.meetingId ? [body.meetingId] : [],
+      taskIds: body.taskId ? [body.taskId] : [],
+      eventIds: body.eventId ? [body.eventId] : [],
+    });
+    return { folders };
+  }
+
   @Post('memory')
   @Public()
   async getMemory(

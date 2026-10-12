@@ -18,12 +18,18 @@ import { BehaviorLearningService } from './services/behavior-learning.service';
 import { BehaviorEventsController } from './behavior-events.controller';
 import { BEHAVIOR_LEARNING_SERVICE } from './interfaces/behavior-learning.interface';
 import { AgentPreferencesModule } from '@/agent/agent-preferences/agent-preferences.module';
+import { FoldersModule } from '@/product/folders/folders.module';
 import { AgentMemoryService } from './services/agent-memory.service';
 import { CompanyBrainService } from './services/company-brain.service';
 
 @Global()
 @Module({
-  imports: [ScheduleModule.forRoot(), forwardRef(() => AiModule), AgentPreferencesModule],
+  imports: [
+    ScheduleModule.forRoot(),
+    forwardRef(() => AiModule),
+    AgentPreferencesModule,
+    FoldersModule,
+  ],
   controllers: [InternalContextController, BehaviorEventsController],
   providers: [
     GraphDbService,
