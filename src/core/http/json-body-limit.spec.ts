@@ -8,6 +8,12 @@ describe('jsonBodyLimitFor', () => {
     expect(jsonBodyLimitFor('/api/chat?retry=1')).toBe('50mb');
   });
 
+  it('allows browser agent tool results up to the meeting-service limit', () => {
+    expect(jsonBodyLimitFor('/api/chat/client-tool-result')).toBe('1mb');
+    expect(jsonBodyLimitFor('/api/chat/client-tool-result?retry=1')).toBe('1mb');
+    expect(jsonBodyLimitFor('/api/chat/client-tool-result/extra')).toBe('100kb');
+  });
+
   it('allows high-quality audio chunks on the real public route', () => {
     expect(jsonBodyLimitFor('/api/meetings/meeting-1/audio/chunks')).toBe('20mb');
     expect(jsonBodyLimitFor('/api/meetings/meeting-1/audio/chunks?retry=1')).toBe('20mb');
