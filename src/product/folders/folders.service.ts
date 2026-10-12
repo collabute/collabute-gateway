@@ -22,6 +22,7 @@ import type {
   FolderTaskContent,
   FolderEventContent,
   FolderContentItem,
+  FolderInstructions,
 } from './folders.types';
 
 @Injectable()
@@ -52,6 +53,7 @@ export class FoldersService {
           name: dto.name,
           color: dto.color,
           icon: dto.icon ?? null,
+          instructions: dto.instructions?.trim() || null,
           sortOrder: nextSortOrder,
           userId,
           organizationId,
@@ -82,6 +84,7 @@ export class FoldersService {
         icon: folders.icon,
         sortOrder: folders.sortOrder,
         pinned: folders.pinned,
+        instructions: folders.instructions,
         createdAt: folders.createdAt,
         updatedAt: folders.updatedAt,
         meetingCount: sql<number>`COUNT(DISTINCT ${folderMeetings.meetingId})`.mapWith(Number),
@@ -107,6 +110,7 @@ export class FoldersService {
           icon: f.icon,
           sortOrder: f.sortOrder,
           pinned: f.pinned,
+          instructions: f.instructions,
           createdAt: f.createdAt,
           updatedAt: f.updatedAt,
         },
@@ -162,6 +166,9 @@ export class FoldersService {
           ...(dto.icon !== undefined && { icon: dto.icon }),
           ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
           ...(dto.pinned !== undefined && { pinned: dto.pinned }),
+          ...(dto.instructions !== undefined && {
+            instructions: dto.instructions?.trim() || null,
+          }),
         })
         .where(eq(folders.id, folderId))
         .returning();
@@ -380,6 +387,61 @@ export class FoldersService {
     return folderIds;
   }
 
+  /**
+   * The user's folder instructions that apply to these items: one entry per
+   * folder holding any of them, skipping folders without instructions.
+   */
+  async getInstructionsForItems(
+    userId: string,
+    items: { meetingIds?: string[]; taskIds?: string[]; eventIds?: string[] },
+  ): Promise<FolderInstructions[]> {
+    const db = this.drizzle.db;
+    const meetingIds = [...new Set(items.meetingIds?.filter(Boolean) ?? [])];
+    const taskIds = [...new Set(items.taskIds?.filter(Boolean) ?? [])];
+    const eventIds = [...new Set(items.eventIds?.filter(Boolean) ?? [])];
+    if (meetingIds.length + taskIds.length + eventIds.length === 0) return [];
+
+    const folderIds = new Set<string>();
+    const collect = (rows: { folderId: string }[]) =>
+      rows.forEach((row) => folderIds.add(row.folderId));
+
+    if (meetingIds.length > 0) {
+      collect(
+        await db
+          .select({ folderId: folderMeetings.folderId })
+          .from(folderMeetings)
+          .where(inArray(folderMeetings.meetingId, meetingIds)),
+      );
+    }
+    if (taskIds.length > 0) {
+      collect(
+        await db
+          .select({ folderId: folderTasks.folderId })
+          .from(folderTasks)
+          .where(inArray(folderTasks.taskId, taskIds)),
+      );
+    }
+    if (eventIds.length > 0) {
+      collect(
+        await db
+          .select({ folderId: folderCalendarEvents.folderId })
+          .from(folderCalendarEvents)
+          .where(inArray(folderCalendarEvents.calendarEventId, eventIds)),
+      );
+    }
+    if (folderIds.size === 0) return [];
+
+    const rows = await db
+      .select({ name: folders.name, instructions: folders.instructions })
+      .from(folders)
+      .where(and(eq(folders.userId, userId), inArray(folders.id, [...folderIds])))
+      .orderBy(desc(folders.pinned), folders.sortOrder);
+
+    return rows
+      .filter((row): row is FolderInstructions => Boolean(row.instructions?.trim()))
+      .map((row) => ({ name: row.name, instructions: row.instructions.trim() }));
+  }
+
   async getFolderItems(folderId: string, userId: string): Promise<GetFolderItemsResponse> {
     const db = this.drizzle.db;
 
@@ -528,6 +590,7 @@ export class FoldersService {
       icon: string | null;
       sortOrder: number;
       pinned: boolean;
+      instructions: string | null;
       createdAt: Date;
       updatedAt: Date;
     },
@@ -540,6 +603,7 @@ export class FoldersService {
       icon: folder.icon,
       sortOrder: folder.sortOrder,
       pinned: folder.pinned,
+      instructions: folder.instructions,
       counts,
       createdAt: folder.createdAt.toISOString(),
       updatedAt: folder.updatedAt.toISOString(),

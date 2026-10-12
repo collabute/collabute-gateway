@@ -19,6 +19,8 @@ export const folders = pgTable(
     icon: text('icon'),
     sortOrder: integer('sort_order').notNull().default(0),
     pinned: boolean('pinned').notNull().default(false),
+    /** Guidance the chat agent follows for anything in this folder. */
+    instructions: text('instructions'),
 
     userId: text('user_id').notNull(),
     organizationId: text('organization_id').notNull(),
