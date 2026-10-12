@@ -1,0 +1,1 @@
+ALTER TABLE "folders" ADD COLUMN IF NOT EXISTS "pinned" boolean DEFAULT false NOT NULL;

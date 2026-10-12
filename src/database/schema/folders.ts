@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, index, unique, integer } from 'drizzle-orm/pg-core';
+import { pgTable, text, timestamp, index, unique, integer, boolean } from 'drizzle-orm/pg-core';
 import { relations, type InferSelectModel } from 'drizzle-orm';
 import { createId } from './utils';
 import { user, organization } from './auth';
@@ -18,6 +18,7 @@ export const folders = pgTable(
     color: text('color').notNull().default('#3B82F6'),
     icon: text('icon'),
     sortOrder: integer('sort_order').notNull().default(0),
+    pinned: boolean('pinned').notNull().default(false),
 
     userId: text('user_id').notNull(),
     organizationId: text('organization_id').notNull(),

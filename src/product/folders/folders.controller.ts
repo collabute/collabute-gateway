@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Put,
   Delete,
   Body,
   Param,
@@ -18,8 +19,10 @@ import {
   createFolderSchema,
   updateFolderSchema,
   addItemsToFolderSchema,
+  reorderFoldersSchema,
   type CreateFolderDto,
   type UpdateFolderDto,
+  type ReorderFoldersDto,
   type AddItemsToFolderDto,
 } from './folders.types';
 
@@ -45,6 +48,17 @@ export class FoldersController {
   @Get()
   async listFolders(@CurrentUser() user: RequestUser) {
     const folders = await this.foldersService.listFolders(user.id);
+    return { folders };
+  }
+
+  @Put('order')
+  async reorderFolders(@CurrentUser() user: RequestUser, @Body() body: ReorderFoldersDto) {
+    const parsed = reorderFoldersSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+
+    const folders = await this.foldersService.reorderFolders(user.id, parsed.data);
     return { folders };
   }
 

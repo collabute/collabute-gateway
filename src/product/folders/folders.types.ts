@@ -21,9 +21,17 @@ export const updateFolderSchema = z.object({
     .optional(),
   icon: z.string().max(50).nullable().optional(),
   sortOrder: z.number().int().min(0).optional(),
+  pinned: z.boolean().optional(),
 });
 
 export type UpdateFolderDto = z.infer<typeof updateFolderSchema>;
+
+// Reorder folders request: every id in display order
+export const reorderFoldersSchema = z.object({
+  folderIds: z.array(z.string().min(1)).min(1).max(500),
+});
+
+export type ReorderFoldersDto = z.infer<typeof reorderFoldersSchema>;
 
 // Add items to folder request
 export const folderItemSchema = z.object({
@@ -52,6 +60,7 @@ export interface FolderResponse {
   color: string;
   icon: string | null;
   sortOrder: number;
+  pinned: boolean;
   counts: FolderCounts;
   createdAt: string;
   updatedAt: string;
