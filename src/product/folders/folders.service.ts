@@ -1,5 +1,5 @@
 import { Injectable, Logger, NotFoundException, ConflictException } from '@nestjs/common';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, desc, inArray } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   folders,
@@ -13,6 +13,7 @@ import {
 import type {
   CreateFolderDto,
   UpdateFolderDto,
+  ReorderFoldersDto,
   FolderItem,
   FolderResponse,
   FolderCounts,
@@ -80,6 +81,7 @@ export class FoldersService {
         color: folders.color,
         icon: folders.icon,
         sortOrder: folders.sortOrder,
+        pinned: folders.pinned,
         createdAt: folders.createdAt,
         updatedAt: folders.updatedAt,
         meetingCount: sql<number>`COUNT(DISTINCT ${folderMeetings.meetingId})`.mapWith(Number),
@@ -94,7 +96,7 @@ export class FoldersService {
       .leftJoin(folderCalendarEvents, eq(folderCalendarEvents.folderId, folders.id))
       .where(eq(folders.userId, userId))
       .groupBy(folders.id)
-      .orderBy(folders.sortOrder);
+      .orderBy(desc(folders.pinned), folders.sortOrder);
 
     return foldersWithCounts.map((f) =>
       this.formatFolderResponse(
@@ -104,6 +106,7 @@ export class FoldersService {
           color: f.color,
           icon: f.icon,
           sortOrder: f.sortOrder,
+          pinned: f.pinned,
           createdAt: f.createdAt,
           updatedAt: f.updatedAt,
         },
@@ -158,6 +161,7 @@ export class FoldersService {
           ...(dto.color !== undefined && { color: dto.color }),
           ...(dto.icon !== undefined && { icon: dto.icon }),
           ...(dto.sortOrder !== undefined && { sortOrder: dto.sortOrder }),
+          ...(dto.pinned !== undefined && { pinned: dto.pinned }),
         })
         .where(eq(folders.id, folderId))
         .returning();
@@ -173,6 +177,32 @@ export class FoldersService {
       }
       throw error;
     }
+  }
+
+  /** Saves a new display order: each folder's sortOrder becomes its index in the list. */
+  async reorderFolders(userId: string, dto: ReorderFoldersDto): Promise<FolderResponse[]> {
+    const db = this.drizzle.db;
+    const folderIds = [...new Set(dto.folderIds)];
+
+    const owned = await db
+      .select({ id: folders.id })
+      .from(folders)
+      .where(and(eq(folders.userId, userId), inArray(folders.id, folderIds)));
+
+    if (owned.length !== folderIds.length) {
+      throw new NotFoundException('Folder not found');
+    }
+
+    await db.transaction(async (tx) => {
+      for (const [index, id] of folderIds.entries()) {
+        await tx
+          .update(folders)
+          .set({ sortOrder: index })
+          .where(and(eq(folders.id, id), eq(folders.userId, userId)));
+      }
+    });
+
+    return this.listFolders(userId);
   }
 
   async deleteFolder(folderId: string, userId: string): Promise<void> {
@@ -497,6 +527,7 @@ export class FoldersService {
       color: string;
       icon: string | null;
       sortOrder: number;
+      pinned: boolean;
       createdAt: Date;
       updatedAt: Date;
     },
@@ -508,6 +539,7 @@ export class FoldersService {
       color: folder.color,
       icon: folder.icon,
       sortOrder: folder.sortOrder,
+      pinned: folder.pinned,
       counts,
       createdAt: folder.createdAt.toISOString(),
       updatedAt: folder.updatedAt.toISOString(),
