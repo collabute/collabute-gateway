@@ -9,6 +9,7 @@ export * from './external-task-comments';
 export * from './task-conversations';
 export * from './task-list-conversations';
 export * from './home-chat';
+export * from './chat-artifacts';
 export * from './folders';
 export * from './google-oauth';
 export * from './gmail-oauth';

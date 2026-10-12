@@ -51,10 +51,21 @@ export interface HomeChatAssistantConfirmationReceiptDisplayPart {
   retryable: boolean;
 }
 
+/** A file the agent created with createArtifact; content is fetched on demand. */
+export interface HomeChatGeneratedArtifactDisplayPart {
+  type: 'generated_artifact';
+  artifactId: string;
+  kind: 'html' | 'pdf' | 'docx' | 'image';
+  title: string;
+  version: number;
+  mimeType: string;
+}
+
 export type HomeChatDisplayPart =
   | HomeChatPastedTextDisplayPart
   | HomeChatAssistantConfirmationDisplayPart
-  | HomeChatAssistantConfirmationReceiptDisplayPart;
+  | HomeChatAssistantConfirmationReceiptDisplayPart
+  | HomeChatGeneratedArtifactDisplayPart;
 
 /**
  * Homepage AI chat sessions (last 3 retained per user).
