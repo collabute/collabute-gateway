@@ -1,6 +1,8 @@
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { Resend } from 'resend';
+import Stripe from 'stripe';
 import { ConfigService } from '@/core/config/config.service';
 import { formatEmailFromHeader } from '@/core/email/email-from';
 import { StartupGrantDecisionEmail } from '@/core/email/templates/startup-grant-decision';
@@ -10,6 +12,18 @@ import { startupGrantDecisionMessage, type GrantDecision } from './startup-grant
 import type { CreateStartupGrantInput } from './startup-grants.types';
 
 const NOTIFY_EMAIL = 'team@collabute.com';
+/** Live Stripe coupon: 100% off for 12 months. Each approved startup gets its own code for it. */
+const GRANT_COUPON_ID = 'startup-grant-12mo';
+const GRANT_CODE_VALID_DAYS = 365;
+
+/** A readable, single-use code such as MOONLIST-7K3Q9A. */
+export function grantPromotionCode(company: string, suffix: string): string {
+  const prefix = company
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+  return `${prefix || 'STARTUP'}-${suffix}`;
+}
 
 /** Blank answers are stored as null rather than empty strings. */
 function optionalText(value: string | undefined): string | null {
@@ -117,11 +131,15 @@ export class StartupGrantsService {
       return existing;
     }
 
+    const promotionCode =
+      decision === 'approved' ? await this.createGrantPromotionCode(existing) : undefined;
+
     await this.sendDecision({
       name: existing.name,
       email: existing.email,
       company: existing.company,
       decision,
+      promotionCode,
     });
 
     const [updated] = await this.drizzle.db
@@ -137,11 +155,39 @@ export class StartupGrantsService {
     return updated;
   }
 
+  private async createGrantPromotionCode(application: {
+    id: string;
+    company: string;
+  }): Promise<string> {
+    const secretKey = this.configService.get('STRIPE_SECRET_KEY')?.trim();
+    if (!secretKey) {
+      throw new ServiceUnavailableException('The grant code could not be created.');
+    }
+
+    const stripe = new Stripe(secretKey, { apiVersion: '2025-08-27.basil' });
+    const suffix = randomBytes(3).toString('hex').toUpperCase();
+    try {
+      const promotion = await stripe.promotionCodes.create({
+        coupon: GRANT_COUPON_ID,
+        code: grantPromotionCode(application.company, suffix),
+        max_redemptions: 1,
+        expires_at: Math.floor(Date.now() / 1000) + GRANT_CODE_VALID_DAYS * 24 * 60 * 60,
+        metadata: { startup_grant_application_id: application.id },
+      });
+      return promotion.code;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown Stripe error';
+      this.logger.error(`Startup grant promotion code failed: ${message}`);
+      throw new ServiceUnavailableException('The grant code could not be created.');
+    }
+  }
+
   private async sendDecision(input: {
     name: string;
     email: string;
     company: string;
     decision: GrantDecision;
+    promotionCode?: string;
   }) {
     const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
     if (!apiKey) {

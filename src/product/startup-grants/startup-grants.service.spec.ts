@@ -1,13 +1,21 @@
 import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@/core/config/config.service';
 import type { DrizzleService } from '@/database/drizzle.service';
-import { StartupGrantsService } from './startup-grants.service';
+import { grantPromotionCode, StartupGrantsService } from './startup-grants.service';
 
 const mockSend = jest.fn();
+const mockCreatePromotionCode = jest.fn();
 
 jest.mock('resend', () => ({
   Resend: jest.fn().mockImplementation(() => ({
     emails: { send: (...args: unknown[]) => mockSend(...args) },
+  })),
+}));
+
+jest.mock('stripe', () => ({
+  __esModule: true,
+  default: jest.fn().mockImplementation(() => ({
+    promotionCodes: { create: (...args: unknown[]) => mockCreatePromotionCode(...args) },
   })),
 }));
 
@@ -174,6 +182,7 @@ describe('StartupGrantsService decisions', () => {
           RESEND_API_KEY: 're_test',
           EMAIL_FROM_ADDRESS: 'notifications@collabute.com',
           EMAIL_FROM_NAME: 'Collabute AI',
+          STRIPE_SECRET_KEY: 'sk_test',
         })[key],
     };
 
@@ -189,20 +198,48 @@ describe('StartupGrantsService decisions', () => {
   beforeEach(() => {
     mockSend.mockReset();
     mockSend.mockResolvedValue({ data: { id: 'email_2' }, error: null });
+    mockCreatePromotionCode.mockReset();
+    mockCreatePromotionCode.mockResolvedValue({ code: 'ANALYTICALEN-1A2B3C' });
   });
 
-  it('emails the applicant and stores an approval', async () => {
+  it('creates a grant code, emails the applicant, and stores an approval', async () => {
     const { service, updateReturning } = buildService(pending);
 
     await service.decideApplication('app_1', 'approved');
 
+    expect(mockCreatePromotionCode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coupon: 'startup-grant-12mo',
+        max_redemptions: 1,
+        metadata: { startup_grant_application_id: 'app_1' },
+      }),
+    );
     expect(mockSend).toHaveBeenCalledWith(
       expect.objectContaining({
         to: 'ada@example.com',
-        subject: 'Analytical Engines received the $10,000 startup credit',
+        subject: 'Congratulations! Analytical Engines gets 12 months of Collabute free',
       }),
     );
     expect(updateReturning).toHaveBeenCalled();
+  });
+
+  it('does not email an approval when the grant code cannot be created', async () => {
+    mockCreatePromotionCode.mockRejectedValue(new Error('coupon missing'));
+    const { service, updateReturning } = buildService(pending);
+
+    await expect(service.decideApplication('app_1', 'approved')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(updateReturning).not.toHaveBeenCalled();
+  });
+
+  it('does not create a grant code for a rejection', async () => {
+    const { service } = buildService(pending);
+
+    await service.decideApplication('app_1', 'rejected');
+
+    expect(mockCreatePromotionCode).not.toHaveBeenCalled();
   });
 
   it('does not email again when the same decision is already stored', async () => {
@@ -231,5 +268,16 @@ describe('StartupGrantsService decisions', () => {
       NotFoundException,
     );
     expect(mockSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('grantPromotionCode', () => {
+  it('builds a readable code from the company name', () => {
+    expect(grantPromotionCode('Analytical Engines, Inc.', '1A2B3C')).toBe('ANALYTICALEN-1A2B3C');
+    expect(grantPromotionCode('Moonlist', '9F00AA')).toBe('MOONLIST-9F00AA');
+  });
+
+  it('falls back when the company name has no letters or digits', () => {
+    expect(grantPromotionCode('!!!', '9F00AA')).toBe('STARTUP-9F00AA');
   });
 });
