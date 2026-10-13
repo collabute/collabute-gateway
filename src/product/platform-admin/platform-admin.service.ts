@@ -1,15 +1,25 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { count, desc, eq, gte, sql } from 'drizzle-orm';
+import { count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import Stripe from 'stripe';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { startupGrantApplications } from '@/database/schema';
 import { member, organization, session, user } from '@/database/schema/auth';
 import { organizationBilling } from '@/database/schema/billing';
-import { fillWeeklySignups, summarizeMoney } from './platform-admin.summary';
+import {
+  fillWeeklySignups,
+  moneyFromStripeSubscription,
+  summarizeMoney,
+  summarizeStripeMoney,
+  type BillingSnapshot,
+  type MoneySummary,
+  type MoneyWorkspace,
+} from './platform-admin.summary';
 
 const PEOPLE_LIMIT = 500;
 const ACTIVITY_LIMIT = 40;
 const APPLICATION_LIMIT = 200;
+const STRIPE_SUBSCRIPTION_LIMIT = 1_000;
 
 interface WorkOsUserPage {
   data?: unknown[];
@@ -19,11 +29,15 @@ interface WorkOsUserPage {
 @Injectable()
 export class PlatformAdminService {
   private readonly logger = new Logger(PlatformAdminService.name);
+  private readonly stripe: Stripe | null;
 
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    const secretKey = this.configService.get('STRIPE_SECRET_KEY')?.trim();
+    this.stripe = secretKey ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' }) : null;
+  }
 
   async overview(now = new Date()) {
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -85,6 +99,8 @@ export class PlatformAdminService {
           interval: organizationBilling.billingInterval,
           seats: organizationBilling.seatQuantity,
           status: organizationBilling.status,
+          stripeCustomerId: organizationBilling.stripeCustomerId,
+          stripeSubscriptionId: organizationBilling.stripeSubscriptionId,
         })
         .from(organizationBilling)
         .innerJoin(organization, eq(organization.id, organizationBilling.organizationId)),
@@ -159,7 +175,7 @@ export class PlatformAdminService {
         })),
         records,
       },
-      money: summarizeMoney(billingRows),
+      money: await this.summarizeMoney(billingRows),
       trend: fillWeeklySignups(
         trendRows.map((row) => ({ week: row.week, count: Number(row.count) })),
         now,
@@ -185,6 +201,95 @@ export class PlatformAdminService {
         userAgent: entry.userAgent ? entry.userAgent.slice(0, 120) : null,
       })),
     };
+  }
+
+  /**
+   * Money comes from the Stripe account the gateway bills with, not from
+   * organization_billing, which can keep stale rows after an account move.
+   */
+  private async summarizeMoney(
+    billingRows: Array<
+      BillingSnapshot & { stripeCustomerId: string | null; stripeSubscriptionId: string | null }
+    >,
+  ): Promise<MoneySummary> {
+    if (!this.stripe) return summarizeMoney(billingRows);
+
+    try {
+      const subscriptions = await this.listLiveSubscriptions(this.stripe);
+      const bySubscription = new Map(
+        billingRows.flatMap((row) =>
+          row.stripeSubscriptionId ? [[row.stripeSubscriptionId, row] as const] : [],
+        ),
+      );
+      const byCustomer = new Map(
+        billingRows.flatMap((row) =>
+          row.stripeCustomerId ? [[row.stripeCustomerId, row] as const] : [],
+        ),
+      );
+
+      const organizationIds = subscriptions.map((subscription) => {
+        const customerId =
+          typeof subscription.customer === 'string'
+            ? subscription.customer
+            : subscription.customer.id;
+        return (
+          subscription.metadata?.organizationId ||
+          bySubscription.get(subscription.id)?.organizationId ||
+          byCustomer.get(customerId)?.organizationId ||
+          null
+        );
+      });
+      const names = await this.organizationNames(
+        organizationIds.filter((id): id is string => id !== null),
+      );
+
+      const businessPriceIds = new Set(
+        [
+          this.configService.get('STRIPE_BUSINESS_MONTHLY_PRICE_ID'),
+          this.configService.get('STRIPE_BUSINESS_ANNUAL_PRICE_ID'),
+        ].filter((id): id is string => Boolean(id)),
+      );
+      const now = new Date();
+
+      const workspaces = subscriptions.flatMap((subscription, index): MoneyWorkspace[] => {
+        const organizationId = organizationIds[index];
+        const workspace = moneyFromStripeSubscription(subscription, {
+          id: organizationId ?? subscription.id,
+          name:
+            (organizationId ? names.get(organizationId) : undefined) ??
+            customerLabel(subscription.customer),
+          businessPriceIds,
+          now,
+        });
+        return workspace ? [workspace] : [];
+      });
+
+      return summarizeStripeMoney(workspaces);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown Stripe error';
+      this.logger.warn(`Stripe money summary failed, using billing rows: ${message}`);
+      return summarizeMoney(billingRows);
+    }
+  }
+
+  private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {
+    const pages = await Promise.all(
+      (['active', 'trialing'] as const).map((status) =>
+        stripe.subscriptions
+          .list({ status, limit: 100, expand: ['data.customer', 'data.discounts'] })
+          .autoPagingToArray({ limit: STRIPE_SUBSCRIPTION_LIMIT }),
+      ),
+    );
+    return pages.flat();
+  }
+
+  private async organizationNames(ids: string[]): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.drizzle.db
+      .select({ id: organization.id, name: organization.name })
+      .from(organization)
+      .where(inArray(organization.id, [...new Set(ids)]));
+    return new Map(rows.map((row) => [row.id, row.name]));
   }
 
   private async countWorkOsUsers(): Promise<number | null> {
@@ -219,4 +324,10 @@ export class PlatformAdminService {
       return null;
     }
   }
+}
+
+function customerLabel(customer: Stripe.Subscription['customer']): string {
+  if (typeof customer === 'string') return customer;
+  if (customer.deleted) return customer.id;
+  return customer.name || customer.email || customer.id;
 }
