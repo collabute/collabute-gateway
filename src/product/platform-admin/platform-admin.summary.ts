@@ -1,4 +1,4 @@
-import { isPaidStatus } from '@/commerce/billing/billing-status';
+import type Stripe from 'stripe';
 import {
   getMinimumSeatQuantity,
   normalizeBillingTier,
@@ -19,6 +19,8 @@ export interface BillingSnapshot {
   status: string | null;
 }
 
+export type MoneyStatus = 'paying' | 'trial' | 'comped';
+
 export interface MoneyWorkspace {
   id: string;
   name: string;
@@ -26,10 +28,13 @@ export interface MoneyWorkspace {
   interval: 'monthly' | 'annual';
   seats: number;
   monthlyCents: number;
+  status: MoneyStatus;
 }
 
 export interface MoneySummary {
+  source: 'stripe' | 'database';
   payingWorkspaces: number;
+  trialingWorkspaces: number;
   seats: number;
   monthlyCents: number;
   tiers: Array<{
@@ -46,31 +51,54 @@ const TIER_LABEL = {
   big_teams: 'Business',
 } as const;
 
+const STATUS_ORDER: Record<MoneyStatus, number> = { paying: 0, trial: 1, comped: 2 };
+
+/**
+ * Database fallback for when Stripe can't be reached. Only `active` rows count
+ * as paying: `trialing` grants access but hasn't been charged yet.
+ */
 export function summarizeMoney(rows: BillingSnapshot[]): MoneySummary {
   const workspaces: MoneyWorkspace[] = [];
 
   for (const row of rows) {
-    if (!isPaidStatus(row.status)) continue;
+    if (row.status !== 'active' && row.status !== 'trialing') continue;
     const tier = normalizeBillingTier(row.tier);
     if (!tier || tier === 'free') continue;
 
     const interval = row.interval === 'annual' ? 'annual' : 'monthly';
     const seats = Math.max(row.seats ?? 0, getMinimumSeatQuantity(tier));
-    const monthlyCents = MONTHLY_CENTS[tier][interval] * seats;
     workspaces.push({
       id: row.organizationId,
       name: row.organizationName,
       tier: TIER_LABEL[tier],
       interval,
       seats,
-      monthlyCents,
+      monthlyCents: MONTHLY_CENTS[tier][interval] * seats,
+      status: row.status === 'active' ? 'paying' : 'trial',
     });
   }
 
-  workspaces.sort((left, right) => right.monthlyCents - left.monthlyCents);
+  return summarizeWorkspaces(workspaces, 'database');
+}
+
+/** Builds the money summary from the subscriptions Stripe actually holds. */
+export function summarizeStripeMoney(workspaces: MoneyWorkspace[]): MoneySummary {
+  return summarizeWorkspaces(workspaces, 'stripe');
+}
+
+function summarizeWorkspaces(
+  workspaces: MoneyWorkspace[],
+  source: MoneySummary['source'],
+): MoneySummary {
+  const sorted = [...workspaces].sort(
+    (left, right) =>
+      STATUS_ORDER[left.status] - STATUS_ORDER[right.status] ||
+      right.monthlyCents - left.monthlyCents,
+  );
+  const paying = sorted.filter((workspace) => workspace.status === 'paying');
 
   const tiers = (['Pro', 'Business'] as const).map((label) => {
-    const matching = workspaces.filter((workspace) => workspace.tier === label);
+    const matching = paying.filter((workspace) => workspace.tier === label);
     return {
       tier: label,
       workspaces: matching.length,
@@ -80,12 +108,96 @@ export function summarizeMoney(rows: BillingSnapshot[]): MoneySummary {
   });
 
   return {
-    payingWorkspaces: workspaces.length,
-    seats: workspaces.reduce((sum, workspace) => sum + workspace.seats, 0),
-    monthlyCents: workspaces.reduce((sum, workspace) => sum + workspace.monthlyCents, 0),
+    source,
+    payingWorkspaces: paying.length,
+    trialingWorkspaces: sorted.filter((workspace) => workspace.status === 'trial').length,
+    seats: paying.reduce((sum, workspace) => sum + workspace.seats, 0),
+    monthlyCents: paying.reduce((sum, workspace) => sum + workspace.monthlyCents, 0),
     tiers,
-    workspaces,
+    workspaces: sorted,
   };
+}
+
+/**
+ * Reads plan, seats and monthly value from a Stripe subscription. Annual prices
+ * are spread over 12 months, and current discounts are applied, so a 100% coupon
+ * reads as comped rather than paying.
+ */
+export function moneyFromStripeSubscription(
+  subscription: Stripe.Subscription,
+  options: { id: string; name: string; businessPriceIds: Set<string>; now: Date },
+): MoneyWorkspace | null {
+  if (subscription.status !== 'active' && subscription.status !== 'trialing') return null;
+
+  let tier: MoneyWorkspace['tier'] = 'Pro';
+  let interval: MoneyWorkspace['interval'] = 'monthly';
+  let seats = 0;
+  let grossCents = 0;
+
+  for (const item of subscription.items.data) {
+    const price = item.price;
+    const quantity = item.quantity ?? 1;
+    const months =
+      price.recurring?.interval === 'year'
+        ? 12 * (price.recurring.interval_count ?? 1)
+        : price.recurring?.interval === 'month'
+          ? price.recurring.interval_count ?? 1
+          : 1;
+
+    if (options.businessPriceIds.has(price.id) || price.lookup_key?.includes('business')) {
+      tier = 'Business';
+    }
+    if (price.recurring?.interval === 'year') interval = 'annual';
+    seats += quantity;
+    grossCents += ((price.unit_amount ?? 0) * quantity) / months;
+  }
+
+  const monthlyCents = Math.max(
+    0,
+    Math.round(applyDiscounts(grossCents, activeDiscounts(subscription, options.now), interval)),
+  );
+
+  return {
+    id: options.id,
+    name: options.name,
+    tier,
+    interval,
+    seats,
+    monthlyCents,
+    status: subscription.status === 'trialing' ? 'trial' : monthlyCents > 0 ? 'paying' : 'comped',
+  };
+}
+
+function activeDiscounts(subscription: Stripe.Subscription, now: Date): Stripe.Discount[] {
+  const own = subscription.discounts.filter(
+    (discount): discount is Stripe.Discount => typeof discount !== 'string',
+  );
+  const customer = subscription.customer;
+  const inherited =
+    own.length === 0 && typeof customer !== 'string' && !customer.deleted && customer.discount
+      ? [customer.discount]
+      : [];
+
+  return [...own, ...inherited].filter(
+    (discount) => discount.end === null || discount.end * 1000 > now.getTime(),
+  );
+}
+
+function applyDiscounts(
+  monthlyCents: number,
+  discounts: Stripe.Discount[],
+  interval: MoneyWorkspace['interval'],
+): number {
+  let total = monthlyCents;
+  for (const discount of discounts) {
+    const coupon = discount.coupon;
+    if (coupon.percent_off) {
+      total *= 1 - coupon.percent_off / 100;
+    } else if (coupon.amount_off) {
+      total -= interval === 'annual' ? coupon.amount_off / 12 : coupon.amount_off;
+    }
+  }
+  return total;
 }
 
 export interface SignupWeek {
