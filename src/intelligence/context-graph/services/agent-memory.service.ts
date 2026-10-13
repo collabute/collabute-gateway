@@ -55,6 +55,86 @@ export class AgentMemoryService {
     return count;
   }
 
+  /**
+   * Forget everything the graph learned from one chat: the memories extracted
+   * from it, its AI traces and tool calls (which hold tool arguments and
+   * results), and its document selection. Scoped to the chat's owner.
+   */
+  async forgetConversation(request: {
+    userId: string;
+    organizationId: string;
+    conversationId: string;
+  }): Promise<{ memories: number; traces: number }> {
+    if (!this.graphDb.isAvailable()) {
+      throw new Error('Graph database unavailable');
+    }
+
+    const params = {
+      userId: request.userId,
+      orgId: request.organizationId,
+      conversationId: request.conversationId,
+    };
+
+    const memoryResult = await this.graphDb.runWriteQuery(
+      `
+      MATCH (memory:AgentMemory {
+        userId: $userId,
+        organizationId: $orgId,
+        conversationId: $conversationId
+      })
+      WITH collect(memory) AS memories
+      FOREACH (memory IN memories | DETACH DELETE memory)
+      RETURN size(memories) AS deleted
+      `,
+      params,
+    );
+
+    const traceResult = await this.graphDb.runWriteQuery(
+      `
+      MATCH (trace:AITrace {
+        userId: $userId,
+        organizationId: $orgId,
+        conversationId: $conversationId
+      })
+      OPTIONAL MATCH (trace)-[:CALLED]->(toolCall:ToolCall)
+      WITH collect(DISTINCT trace) AS traces, collect(DISTINCT toolCall) AS toolCalls
+      FOREACH (toolCall IN toolCalls | DETACH DELETE toolCall)
+      FOREACH (trace IN traces | DETACH DELETE trace)
+      RETURN size(traces) AS deleted
+      `,
+      params,
+    );
+
+    await this.graphDb.runWriteQuery(
+      `
+      MATCH (conversation:Conversation {id: $conversationId, organizationId: $orgId})
+      WHERE NOT (conversation)<-[:PART_OF]-(:AITrace)
+      DETACH DELETE conversation
+      `,
+      params,
+    );
+
+    await this.graphDb.runWriteQuery(
+      `
+      MATCH (context:DocumentChatContext {id: $contextId})
+      DETACH DELETE context
+      `,
+      { contextId: `${request.organizationId}:${request.userId}:${request.conversationId}` },
+    );
+
+    const memories = this.toCount(memoryResult.records[0]?.get('deleted'));
+    const traces = this.toCount(traceResult.records[0]?.get('deleted'));
+    this.logger.log(
+      `Forgot conversation for user ${request.userId}: ${memories} memories, ${traces} traces`,
+    );
+    return { memories, traces };
+  }
+
+  private toCount(value: unknown): number {
+    const maybeInt = value as { toNumber?: () => number } | null | undefined;
+    return typeof maybeInt?.toNumber === 'function' ? maybeInt.toNumber() : Number(value ?? 0);
+  }
+
   async getForUser(userId: string, organizationId: string, limit = 50): Promise<AgentMemory[]> {
     if (!this.graphDb.isAvailable()) return [];
 

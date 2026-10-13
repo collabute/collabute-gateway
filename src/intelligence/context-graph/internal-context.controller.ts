@@ -268,6 +268,12 @@ const agentMemoryStoreSchema = z.object({
   memories: z.array(agentMemorySchema).min(1).max(8),
 });
 
+const forgetConversationSchema = z.object({
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  conversationId: z.string().trim().min(1).max(200),
+});
+
 const evaluateTrustSchema = z.object({
   userId: z.string().trim().min(1).max(160),
   organizationId: z.string().trim().min(1).max(160),
@@ -648,6 +654,30 @@ export class InternalContextController {
 
     const stored = await this.agentMemory.store(parsed.data);
     return { success: true, stored };
+  }
+
+  /** Forget everything the graph holds from one chat the user deleted. */
+  @Post('memory/forget-conversation')
+  @Public()
+  async forgetConversation(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ): Promise<{ success: true; memories: number; traces: number }> {
+    this.validateInternalKey(internalKey);
+
+    const parsed = forgetConversationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const result = await this.agentMemory.forgetConversation(parsed.data);
+      return { success: true, ...result };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to forget conversation: ${message}`);
+      throw new HttpException('Failed to forget conversation', HttpStatus.SERVICE_UNAVAILABLE);
+    }
   }
 
   /** Store or replace one approved, organization-scoped company-brain source. */
