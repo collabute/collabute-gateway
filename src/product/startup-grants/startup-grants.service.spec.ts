@@ -1,7 +1,13 @@
-import { NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  ConflictException,
+  GoneException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { BillingService } from '@/commerce/billing/billing.service';
 import type { ConfigService } from '@/core/config/config.service';
 import type { DrizzleService } from '@/database/drizzle.service';
-import { grantPromotionCode, StartupGrantsService } from './startup-grants.service';
+import { grantPromotionCode, hashClaimToken, StartupGrantsService } from './startup-grants.service';
 
 const mockSend = jest.fn();
 const mockCreatePromotionCode = jest.fn();
@@ -56,6 +62,7 @@ describe('StartupGrantsService', () => {
     service = new StartupGrantsService(
       drizzle as unknown as DrizzleService,
       configService as unknown as ConfigService,
+      {} as BillingService,
     );
   });
 
@@ -158,6 +165,11 @@ describe('StartupGrantsService decisions', () => {
 
   function buildService(row: typeof pending | undefined) {
     const updateReturning = jest.fn().mockResolvedValue(row ? [{ ...row, status: 'approved' }] : []);
+    const updateSet = jest.fn(() => ({
+      where: jest.fn(() => ({
+        returning: updateReturning,
+      })),
+    }));
     const drizzle = {
       db: {
         select: jest.fn(() => ({
@@ -167,13 +179,7 @@ describe('StartupGrantsService decisions', () => {
             })),
           })),
         })),
-        update: jest.fn(() => ({
-          set: jest.fn(() => ({
-            where: jest.fn(() => ({
-              returning: updateReturning,
-            })),
-          })),
-        })),
+        update: jest.fn(() => ({ set: updateSet })),
       },
     };
     const configService = {
@@ -183,6 +189,7 @@ describe('StartupGrantsService decisions', () => {
           EMAIL_FROM_ADDRESS: 'notifications@collabute.com',
           EMAIL_FROM_NAME: 'Collabute AI',
           STRIPE_SECRET_KEY: 'sk_test',
+          LANDING_URL: 'https://collabute.ai',
         })[key],
     };
 
@@ -190,8 +197,10 @@ describe('StartupGrantsService decisions', () => {
       service: new StartupGrantsService(
         drizzle as unknown as DrizzleService,
         configService as unknown as ConfigService,
+        {} as BillingService,
       ),
       updateReturning,
+      updateSet,
     };
   }
 
@@ -199,11 +208,11 @@ describe('StartupGrantsService decisions', () => {
     mockSend.mockReset();
     mockSend.mockResolvedValue({ data: { id: 'email_2' }, error: null });
     mockCreatePromotionCode.mockReset();
-    mockCreatePromotionCode.mockResolvedValue({ code: 'ANALYTICALEN-1A2B3C' });
+    mockCreatePromotionCode.mockResolvedValue({ id: 'promo_1', code: 'ANALYTICALEN-1A2B3C' });
   });
 
   it('creates a grant code, emails the applicant, and stores an approval', async () => {
-    const { service, updateReturning } = buildService(pending);
+    const { service, updateReturning, updateSet } = buildService(pending);
 
     await service.decideApplication('app_1', 'approved');
 
@@ -218,6 +227,14 @@ describe('StartupGrantsService decisions', () => {
       expect.objectContaining({
         to: 'ada@example.com',
         subject: 'Congratulations! Analytical Engines gets 12 months of Collabute free',
+      }),
+    );
+    expect(updateSet).toHaveBeenCalledWith(
+      expect.objectContaining({
+        promotionCodeId: 'promo_1',
+        promotionCode: 'ANALYTICALEN-1A2B3C',
+        claimTokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        claimExpiresAt: expect.any(Date),
       }),
     );
     expect(updateReturning).toHaveBeenCalled();
@@ -279,5 +296,100 @@ describe('grantPromotionCode', () => {
 
   it('falls back when the company name has no letters or digits', () => {
     expect(grantPromotionCode('!!!', '9F00AA')).toBe('STARTUP-9F00AA');
+  });
+});
+
+describe('StartupGrantsService claims', () => {
+  const token = 'claim-token-claim-token-claim-token';
+  const approved = {
+    id: 'app_1',
+    company: 'Analytical Engines',
+    status: 'approved',
+    promotionCodeId: 'promo_1',
+    claimTokenHash: hashClaimToken(token),
+    claimExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    claimedOrganizationId: null as string | null,
+  };
+
+  function buildService(selects: unknown[][], claimed: unknown[] = [{ id: 'app_1' }]) {
+    const select = jest.fn();
+    for (const rows of selects) {
+      select.mockImplementationOnce(() => ({
+        from: () => ({ where: () => ({ limit: jest.fn().mockResolvedValue(rows) }) }),
+      }));
+    }
+    const updateSet = jest.fn(() => ({
+      where: () => ({ returning: jest.fn().mockResolvedValue(claimed) }),
+    }));
+    const billing = { applyStartupGrantToSubscription: jest.fn().mockResolvedValue(false) };
+
+    return {
+      service: new StartupGrantsService(
+        { db: { select, update: jest.fn(() => ({ set: updateSet })) } } as unknown as DrizzleService,
+        { get: () => undefined } as unknown as ConfigService,
+        billing as unknown as BillingService,
+      ),
+      updateSet,
+      billing,
+    };
+  }
+
+  it('attaches the grant to the workspace and applies it to billing', async () => {
+    const { service, updateSet, billing } = buildService([[approved], []]);
+
+    await expect(service.claimGrant('user_1', 'org_1', token)).resolves.toEqual({
+      company: 'Analytical Engines',
+      appliedToSubscription: false,
+    });
+    expect(updateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ claimedOrganizationId: 'org_1', claimedByUserId: 'user_1' }),
+    );
+    expect(billing.applyStartupGrantToSubscription).toHaveBeenCalledWith('org_1');
+  });
+
+  it('succeeds again for the workspace that already claimed it', async () => {
+    const { service, updateSet } = buildService([[{ ...approved, claimedOrganizationId: 'org_1' }]]);
+
+    await service.claimGrant('user_1', 'org_1', token);
+
+    expect(updateSet).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown link', async () => {
+    const { service } = buildService([[]]);
+
+    await expect(service.claimGrant('user_1', 'org_1', token)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('rejects a grant another workspace already claimed', async () => {
+    const { service } = buildService([[{ ...approved, claimedOrganizationId: 'org_2' }]]);
+
+    await expect(service.claimGrant('user_1', 'org_1', token)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('rejects an expired link', async () => {
+    const { service } = buildService([[{ ...approved, claimExpiresAt: new Date(Date.now() - 1000) }]]);
+
+    await expect(service.claimGrant('user_1', 'org_1', token)).rejects.toBeInstanceOf(GoneException);
+  });
+
+  it('rejects a second grant for the same workspace', async () => {
+    const { service } = buildService([[approved], [{ id: 'app_2' }]]);
+
+    await expect(service.claimGrant('user_1', 'org_1', token)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
+  it('rejects a claim that lost a race to another workspace', async () => {
+    const { service } = buildService([[approved], []], []);
+
+    await expect(service.claimGrant('user_1', 'org_1', token)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 });

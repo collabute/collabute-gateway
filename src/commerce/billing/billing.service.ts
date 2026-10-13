@@ -12,7 +12,14 @@ import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
-import { invitation, member, organizationBilling, user, type OrganizationBilling } from '@/database/schema';
+import {
+  invitation,
+  member,
+  organizationBilling,
+  startupGrantApplications,
+  user,
+  type OrganizationBilling,
+} from '@/database/schema';
 import { isPaidStatus } from './billing-status';
 import { EntitlementCacheService } from './entitlement-cache.service';
 import { EmailService } from '@/core/email/email.service';
@@ -219,14 +226,21 @@ export class BillingService {
       existingBilling?.stripeCustomerId ?? null,
     );
 
+    // A claimed startup grant is applied for them, and they skip the trial: it would
+    // only use up part of the 12 free months. Stripe allows discounts or promotion
+    // code entry on a session, not both.
+    const grantPromotionCodeId = await this.findStartupGrantPromotionCodeId(organizationId);
+
     const checkoutParams: ManagedCheckoutSessionCreateParams = {
       mode: 'subscription',
       customer: stripeCustomerId,
-      allow_promotion_codes: true,
+      ...(grantPromotionCodeId
+        ? { discounts: [{ promotion_code: grantPromotionCodeId }] }
+        : { allow_promotion_codes: true }),
       managed_payments: { enabled: true },
       line_items: [{ price: priceId, quantity: seatQuantity }],
       subscription_data: {
-        trial_period_days: TRIAL_DAYS,
+        ...(grantPromotionCodeId ? {} : { trial_period_days: TRIAL_DAYS }),
         metadata: this.buildSubscriptionMetadata(
           organizationId,
           parsed.targetTier,
@@ -376,6 +390,57 @@ export class BillingService {
           this.scheduleSeatQuantitySync(organizationId);
         }
       });
+  }
+
+  /**
+   * Applies a claimed startup grant to the workspace's current subscription. Returns
+   * false when there is no paid subscription yet (checkout applies it instead) or the
+   * grant's code has already been used.
+   */
+  async applyStartupGrantToSubscription(organizationId: string): Promise<boolean> {
+    const billing = await this.getBillingRow(organizationId);
+    if (!billing?.stripeSubscriptionId || !isPaidStatus(billing.status)) {
+      return false;
+    }
+
+    const promotionCodeId = await this.findStartupGrantPromotionCodeId(organizationId);
+    if (!promotionCodeId) {
+      return false;
+    }
+
+    const updated = await this.getStripe().subscriptions.update(billing.stripeSubscriptionId, {
+      discounts: [{ promotion_code: promotionCodeId }],
+    });
+    const customerId =
+      typeof updated.customer === 'string' ? updated.customer : billing.stripeCustomerId;
+    await this.upsertFromSubscription(organizationId, customerId, updated, billing);
+    this.logger.log(`Applied startup grant ${promotionCodeId} to org ${organizationId}`);
+    return true;
+  }
+
+  /** The workspace's claimed startup grant code, if Stripe will still accept it. */
+  private async findStartupGrantPromotionCodeId(organizationId: string): Promise<string | null> {
+    const [grant] = await this.drizzle.db
+      .select({ promotionCodeId: startupGrantApplications.promotionCodeId })
+      .from(startupGrantApplications)
+      .where(eq(startupGrantApplications.claimedOrganizationId, organizationId))
+      .limit(1);
+    if (!grant?.promotionCodeId) {
+      return null;
+    }
+
+    try {
+      const promotion = await this.getStripe().promotionCodes.retrieve(grant.promotionCodeId);
+      const usedUp =
+        promotion.max_redemptions !== null &&
+        promotion.times_redeemed >= promotion.max_redemptions;
+      return promotion.active && !usedUp ? promotion.id : null;
+    } catch (error) {
+      this.logger.warn(
+        `Startup grant code ${grant.promotionCodeId} for org ${organizationId} could not be read: ${(error as Error).message}`,
+      );
+      return null;
+    }
   }
 
   async syncSubscriptionSeatQuantity(organizationId: string): Promise<void> {

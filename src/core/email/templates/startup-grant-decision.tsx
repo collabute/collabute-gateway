@@ -1,5 +1,14 @@
 import { Fragment } from 'react';
-import { Body, Container, Head, Heading, Html, Preview, Text } from '@react-email/components';
+import {
+  Body,
+  Button,
+  Container,
+  Head,
+  Heading,
+  Html,
+  Preview,
+  Text,
+} from '@react-email/components';
 import {
   startupGrantDecisionMessage,
   type GrantDecision,
@@ -14,13 +23,28 @@ export function StartupGrantDecisionEmail({
   company,
   decision,
   promotionCode,
+  claimUrl,
 }: {
   name: string;
   company: string;
   decision: GrantDecision;
   promotionCode?: string;
+  claimUrl?: string;
 }) {
-  const message = startupGrantDecisionMessage({ name, company, decision, promotionCode });
+  const message = startupGrantDecisionMessage({
+    name,
+    company,
+    decision,
+    promotionCode,
+    claimUrl,
+  });
+  const noteStyle = {
+    color: muted,
+    fontFamily: 'Helvetica, Arial, sans-serif',
+    fontSize: '14px',
+    lineHeight: '1.55',
+    margin: '0 0 16px',
+  };
 
   return (
     <Html>
@@ -72,22 +96,48 @@ export function StartupGrantDecisionEmail({
               >
                 {paragraph}
               </Text>
+              {index === 0 && message.claim ? (
+                <>
+                  <Button
+                    href={message.claim.url}
+                    style={{
+                      backgroundColor: ink,
+                      borderRadius: '999px',
+                      color: black,
+                      display: 'inline-block',
+                      fontFamily: 'Helvetica, Arial, sans-serif',
+                      fontSize: '15px',
+                      fontWeight: 600,
+                      margin: '12px 0 16px',
+                      padding: '14px 24px',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    {message.claim.label}
+                  </Button>
+                  <Text style={noteStyle}>{message.claim.note}</Text>
+                </>
+              ) : null}
               {index === 0 && message.code ? (
-                <Text
-                  style={{
-                    border: '1px solid rgba(239, 232, 242, 0.24)',
-                    borderRadius: '8px',
-                    color: ink,
-                    fontFamily: 'Menlo, Consolas, monospace',
-                    fontSize: '22px',
-                    letterSpacing: '0.12em',
-                    margin: '24px 0',
-                    padding: '16px 20px',
-                    textAlign: 'center',
-                  }}
-                >
-                  {message.code}
-                </Text>
+                <>
+                  {message.claim ? <Text style={noteStyle}>{message.code.note}</Text> : null}
+                  <Text
+                    style={{
+                      border: '1px solid rgba(239, 232, 242, 0.24)',
+                      borderRadius: '8px',
+                      color: ink,
+                      fontFamily: 'Menlo, Consolas, monospace',
+                      fontSize: '22px',
+                      letterSpacing: '0.12em',
+                      margin: message.claim ? '0 0 24px' : '24px 0',
+                      padding: '16px 20px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {message.code.value}
+                  </Text>
+                  {message.claim ? null : <Text style={noteStyle}>{message.code.note}</Text>}
+                </>
               ) : null}
             </Fragment>
           ))}

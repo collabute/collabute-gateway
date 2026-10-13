@@ -1,7 +1,30 @@
 import { startupGrantDecisionMessage } from './startup-grant-decision';
 
 describe('startupGrantDecisionMessage', () => {
-  it('congratulates an approved company and shows its code', () => {
+  it('congratulates an approved company with a claim link and its code', () => {
+    const message = startupGrantDecisionMessage({
+      name: 'Ada Lovelace',
+      company: 'Analytical Engines',
+      decision: 'approved',
+      promotionCode: 'ANALYTICALEN-1A2B3C',
+      claimUrl: 'https://collabute.ai/startups/claim?token=abc',
+    });
+
+    expect(message.subject).toBe('Congratulations! Analytical Engines gets 12 months of Collabute free');
+    expect(message.heading).toBe('Congratulations, Ada!');
+    expect(message.paragraphs[0]).toContain('12 months of Collabute');
+    expect(message.claim).toEqual(
+      expect.objectContaining({
+        label: 'Activate your grant',
+        url: 'https://collabute.ai/startups/claim?token=abc',
+      }),
+    );
+    expect(message.code?.value).toBe('ANALYTICALEN-1A2B3C');
+    expect(message.code?.note).toContain('also enter this code at checkout');
+    expect(message.signoff).toEqual(['Cheering you on,', 'The Collabute team']);
+  });
+
+  it('explains the code on its own when there is no claim link', () => {
     const message = startupGrantDecisionMessage({
       name: 'Ada Lovelace',
       company: 'Analytical Engines',
@@ -9,12 +32,8 @@ describe('startupGrantDecisionMessage', () => {
       promotionCode: 'ANALYTICALEN-1A2B3C',
     });
 
-    expect(message.subject).toBe('Congratulations! Analytical Engines gets 12 months of Collabute free');
-    expect(message.heading).toBe('Congratulations, Ada!');
-    expect(message.paragraphs[0]).toContain('12 months of Collabute');
-    expect(message.code).toBe('ANALYTICALEN-1A2B3C');
-    expect(message.paragraphs[1]).toContain('at checkout');
-    expect(message.signoff).toEqual(['Cheering you on,', 'The Collabute team']);
+    expect(message.claim).toBeUndefined();
+    expect(message.code?.note).toContain('Enter this code at checkout');
   });
 
   it('tells a rejected company the grant was not awarded', () => {

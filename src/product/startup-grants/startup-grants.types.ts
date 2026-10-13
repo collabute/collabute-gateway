@@ -15,3 +15,7 @@ export const createStartupGrantSchema = z.object({
 });
 
 export type CreateStartupGrantInput = z.infer<typeof createStartupGrantSchema>;
+
+export const claimStartupGrantSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+});
