@@ -1,20 +1,19 @@
 import { startupGrantDecisionMessage } from './startup-grant-decision';
 
 describe('startupGrantDecisionMessage', () => {
-  it('tells an approved company they received the credit', () => {
+  it('congratulates an approved company and shows its code', () => {
     const message = startupGrantDecisionMessage({
       name: 'Ada Lovelace',
       company: 'Analytical Engines',
       decision: 'approved',
+      promotionCode: 'ANALYTICALEN-1A2B3C',
     });
 
-    expect(message.subject).toBe(
-      'Congratulations! Analytical Engines received the $10,000 startup credit',
-    );
+    expect(message.subject).toBe('Congratulations! Analytical Engines gets 12 months of Collabute free');
     expect(message.heading).toBe('Congratulations, Ada!');
-    expect(message.paragraphs[0]).toContain('Analytical Engines');
-    expect(message.paragraphs[0]).toContain('received the $10,000 startup credit');
-    expect(message.paragraphs[1]).toContain('18 months');
+    expect(message.paragraphs[0]).toContain('12 months of Collabute');
+    expect(message.code).toBe('ANALYTICALEN-1A2B3C');
+    expect(message.paragraphs[1]).toContain('at checkout');
     expect(message.signoff).toEqual(['Cheering you on,', 'The Collabute team']);
   });
 
