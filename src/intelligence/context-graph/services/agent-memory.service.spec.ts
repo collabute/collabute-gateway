@@ -65,4 +65,54 @@ describe('AgentMemoryService', () => {
     );
     expect(graphDb.runWriteQuery).not.toHaveBeenCalled();
   });
+
+  it('forgets only the owner\'s memories, traces, and document context for one chat', async () => {
+    const runWriteQuery = jest.fn().mockResolvedValue({
+      records: [{ get: jest.fn(() => ({ toNumber: () => 2 })) }],
+    });
+    const graphDb = {
+      isAvailable: jest.fn(() => true),
+      runWriteQuery,
+    } as unknown as GraphDbService;
+    const service = new AgentMemoryService(graphDb);
+
+    await expect(
+      service.forgetConversation({
+        userId: 'user_1',
+        organizationId: 'org_1',
+        conversationId: 'conv_1',
+      }),
+    ).resolves.toEqual({ memories: 2, traces: 2 });
+
+    const scoped = { userId: 'user_1', orgId: 'org_1', conversationId: 'conv_1' };
+    expect(runWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining('MATCH (memory:AgentMemory {'),
+      scoped,
+    );
+    expect(runWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining('MATCH (trace:AITrace {'),
+      scoped,
+    );
+    expect(runWriteQuery).toHaveBeenCalledWith(
+      expect.stringContaining('MATCH (context:DocumentChatContext {id: $contextId})'),
+      { contextId: 'org_1:user_1:conv_1' },
+    );
+  });
+
+  it('refuses to report a chat as forgotten when the graph is down', async () => {
+    const graphDb = {
+      isAvailable: jest.fn(() => false),
+      runWriteQuery: jest.fn(),
+    } as unknown as GraphDbService;
+    const service = new AgentMemoryService(graphDb);
+
+    await expect(
+      service.forgetConversation({
+        userId: 'user_1',
+        organizationId: 'org_1',
+        conversationId: 'conv_1',
+      }),
+    ).rejects.toThrow('Graph database unavailable');
+    expect(graphDb.runWriteQuery).not.toHaveBeenCalled();
+  });
 });
