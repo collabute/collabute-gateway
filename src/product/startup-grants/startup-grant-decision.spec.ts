@@ -8,11 +8,14 @@ describe('startupGrantDecisionMessage', () => {
       decision: 'approved',
     });
 
-    expect(message.subject).toBe('Analytical Engines received the $10,000 startup credit');
-    expect(message.paragraphs[0]).toContain('Ada Lovelace');
+    expect(message.subject).toBe(
+      'Congratulations! Analytical Engines received the $10,000 startup credit',
+    );
+    expect(message.heading).toBe('Congratulations, Ada!');
     expect(message.paragraphs[0]).toContain('Analytical Engines');
     expect(message.paragraphs[0]).toContain('received the $10,000 startup credit');
     expect(message.paragraphs[1]).toContain('18 months');
+    expect(message.signoff).toEqual(['Cheering you on,', 'The Collabute team']);
   });
 
   it('tells a rejected company the grant was not awarded', () => {

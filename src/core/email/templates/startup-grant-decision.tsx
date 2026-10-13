@@ -5,6 +5,7 @@ import {
 } from '@/product/startup-grants/startup-grant-decision';
 
 const ink = '#efe8f2';
+const muted = 'rgba(239, 232, 242, 0.72)';
 const black = '#0d0d0d';
 
 export function StartupGrantDecisionEmail({
@@ -55,28 +56,35 @@ export function StartupGrantDecisionEmail({
           >
             {message.heading}
           </Heading>
-          <Text
-            style={{
-              color: ink,
-              fontFamily: 'Helvetica, Arial, sans-serif',
-              fontSize: '16px',
-              lineHeight: '1.55',
-              margin: '0 0 16px',
-            }}
-          >
-            {message.paragraphs[0]}
-          </Text>
-          <Text
-            style={{
-              color: 'rgba(239, 232, 242, 0.72)',
-              fontFamily: 'Helvetica, Arial, sans-serif',
-              fontSize: '16px',
-              lineHeight: '1.55',
-              margin: 0,
-            }}
-          >
-            {message.paragraphs[1]}
-          </Text>
+          {message.paragraphs.map((paragraph, index) => (
+            <Text
+              key={index}
+              style={{
+                color: index === 0 ? ink : muted,
+                fontFamily: 'Helvetica, Arial, sans-serif',
+                fontSize: '16px',
+                lineHeight: '1.55',
+                margin: index === message.paragraphs.length - 1 ? 0 : '0 0 16px',
+              }}
+            >
+              {paragraph}
+            </Text>
+          ))}
+          {message.signoff ? (
+            <Text
+              style={{
+                color: ink,
+                fontFamily: 'Helvetica, Arial, sans-serif',
+                fontSize: '16px',
+                lineHeight: '1.55',
+                margin: '32px 0 0',
+              }}
+            >
+              {message.signoff[0]}
+              <br />
+              {message.signoff[1]}
+            </Text>
+          ) : null}
         </Container>
       </Body>
     </Html>
