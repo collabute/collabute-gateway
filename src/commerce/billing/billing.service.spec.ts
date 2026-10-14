@@ -14,6 +14,8 @@ const subscriptionsRetrieve = jest.fn();
 const subscriptionsUpdate = jest.fn();
 const subscriptionsList = jest.fn();
 const checkoutSessionsCreate = jest.fn();
+const checkoutSessionsList = jest.fn();
+const checkoutSessionsExpire = jest.fn();
 const customersRetrieve = jest.fn();
 const customersSearch = jest.fn();
 const portalSessionsCreate = jest.fn();
@@ -29,7 +31,11 @@ jest.mock('stripe', () =>
       search: customersSearch,
     },
     checkout: {
-      sessions: { create: checkoutSessionsCreate },
+      sessions: {
+        create: checkoutSessionsCreate,
+        list: checkoutSessionsList,
+        expire: checkoutSessionsExpire,
+      },
     },
     billingPortal: {
       sessions: { create: portalSessionsCreate },
@@ -136,6 +142,8 @@ describe('BillingService — Stripe off the request path', () => {
     selectResult.rows = [paidButFreeRow];
     emailServiceMock.sendTransactional.mockResolvedValue(undefined);
     checkoutSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe.test/session' });
+    checkoutSessionsList.mockResolvedValue({ data: [] });
+    checkoutSessionsExpire.mockResolvedValue({});
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -304,6 +312,53 @@ describe('BillingService — Stripe off the request path', () => {
       );
     },
   );
+
+  it('applies a claimed startup grant without a trial or a card, and frees abandoned checkouts', async () => {
+    selectResult.rows = [
+      {
+        ...paidButFreeRow,
+        stripeSubscriptionId: null,
+        status: 'canceled',
+      },
+    ];
+    jest.spyOn(service, 'getReservedTeamCounts').mockResolvedValue({
+      acceptedMemberCount: 1,
+      pendingInviteCount: 0,
+      billingTeamSize: 1,
+    });
+    jest
+      .spyOn(
+        service as unknown as { findStartupGrantPromotionCodeId: (id: string) => Promise<string | null> },
+        'findStartupGrantPromotionCodeId',
+      )
+      .mockResolvedValue('promo_grant');
+    checkoutSessionsList.mockResolvedValue({ data: [{ id: 'cs_abandoned' }] });
+
+    await service.createCheckoutSession(
+      'org-checkout',
+      'owner@collabute.com',
+      'Collabute',
+      { targetTier: 'small_teams', billingInterval: 'monthly' },
+      'user_1',
+    );
+
+    expect(checkoutSessionsList).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'cus_1', status: 'open' }),
+    );
+    expect(checkoutSessionsExpire).toHaveBeenCalledWith('cs_abandoned');
+    expect(checkoutSessionsExpire.mock.invocationCallOrder[0]).toBeLessThan(
+      checkoutSessionsCreate.mock.invocationCallOrder[0],
+    );
+    const params = checkoutSessionsCreate.mock.calls[0][0];
+    expect(params).toEqual(
+      expect.objectContaining({
+        discounts: [{ promotion_code: 'promo_grant' }],
+        payment_method_collection: 'if_required',
+      }),
+    );
+    expect(params).not.toHaveProperty('allow_promotion_codes');
+    expect(params.subscription_data).not.toHaveProperty('trial_period_days');
+  });
 
   it('synchronizes recognized per-seat subscription quantities', async () => {
     selectResult.rows = [
