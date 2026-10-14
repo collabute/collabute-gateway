@@ -226,16 +226,24 @@ export class BillingService {
       existingBilling?.stripeCustomerId ?? null,
     );
 
+    // An open session holds its promotion code's single redemption until it expires,
+    // 24 hours later. Starting over replaces any checkout they abandoned.
+    await this.expireOpenCheckoutSessions(stripeCustomerId);
+
     // A claimed startup grant is applied for them, and they skip the trial: it would
     // only use up part of the 12 free months. Stripe allows discounts or promotion
-    // code entry on a session, not both.
+    // code entry on a session, not both. Nothing is due for a year, so we don't ask
+    // for a card: card mandates (India's e-mandates, for one) can fail on $0 setups.
     const grantPromotionCodeId = await this.findStartupGrantPromotionCodeId(organizationId);
 
     const checkoutParams: ManagedCheckoutSessionCreateParams = {
       mode: 'subscription',
       customer: stripeCustomerId,
       ...(grantPromotionCodeId
-        ? { discounts: [{ promotion_code: grantPromotionCodeId }] }
+        ? {
+            discounts: [{ promotion_code: grantPromotionCodeId }],
+            payment_method_collection: 'if_required' as const,
+          }
         : { allow_promotion_codes: true }),
       managed_payments: { enabled: true },
       line_items: [{ price: priceId, quantity: seatQuantity }],
@@ -416,6 +424,24 @@ export class BillingService {
     await this.upsertFromSubscription(organizationId, customerId, updated, billing);
     this.logger.log(`Applied startup grant ${promotionCodeId} to org ${organizationId}`);
     return true;
+  }
+
+  private async expireOpenCheckoutSessions(customerId: string): Promise<void> {
+    const stripe = this.getStripe();
+    try {
+      const open = await stripe.checkout.sessions.list({
+        customer: customerId,
+        status: 'open',
+        limit: 20,
+      });
+      for (const session of open.data) {
+        await stripe.checkout.sessions.expire(session.id);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not expire open checkout sessions for ${customerId}: ${(error as Error).message}`,
+      );
+    }
   }
 
   /** The workspace's claimed startup grant code, if Stripe will still accept it. */
