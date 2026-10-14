@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { AgentTokensService } from '@/agent/agent-tokens/agent-tokens.service';
 import type { McpAuthContext } from './mcp.types';
 import { McpRateLimitService } from './mcp-rate-limit.service';
 import { McpOAuthService } from './mcp-oauth.service';
@@ -19,6 +20,7 @@ export class McpAuthGuard implements CanActivate {
   constructor(
     private readonly rateLimiter: McpRateLimitService,
     private readonly oauthService: McpOAuthService,
+    private readonly agentTokens: AgentTokensService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -45,7 +47,9 @@ export class McpAuthGuard implements CanActivate {
       });
     }
 
-    const auth = await this.authenticateOAuth(token, response);
+    const auth = token.startsWith('clbt_pat_')
+      ? await this.authenticateApiKey(token, response)
+      : await this.authenticateOAuth(token, response);
     this.rateLimiter.assertWithinLimit(auth.tokenId);
     request.mcpAuth = {
       tokenId: auth.tokenId,
@@ -57,6 +61,37 @@ export class McpAuthGuard implements CanActivate {
     };
 
     return true;
+  }
+
+  /** API keys, including the short-lived ones minted for coding agents at launch. */
+  private async authenticateApiKey(
+    token: string,
+    response: { setHeader: (name: string, value: string) => void },
+  ): Promise<McpAuthContext> {
+    try {
+      const auth = await this.agentTokens.authenticateToken(token);
+      if (!(await this.oauthService.isActiveMember(auth.userId, auth.organizationId))) {
+        throw new UnauthorizedException('User is no longer a member of this organization');
+      }
+      return {
+        tokenId: `pat_${auth.tokenId}`,
+        userId: auth.userId,
+        organizationId: auth.organizationId,
+        scopes: auth.scopes,
+        authFlow: 'api_key',
+      };
+    } catch (error) {
+      this.logger.debug(
+        `MCP API key authentication failed: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+      response.setHeader('WWW-Authenticate', this.oauthService.getBearerAuthenticateHeader());
+      throw new UnauthorizedException({
+        error: 'invalid_token',
+        error_description: 'Invalid, expired or revoked API key.',
+      });
+    }
   }
 
   private async authenticateOAuth(

@@ -4,6 +4,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import { BillingService } from '@/commerce/billing/billing.service';
 import { EmailService } from '@/core/email/email.service';
+import { AgentAccessService } from '@/agent/agent-access/agent-access.service';
 
 // Minimal chainable query-builder mocks. Each helper returns a *fresh* object
 // per select() call so a test can queue up distinct results (via
@@ -54,6 +55,10 @@ describe('TeamService — role change & removal notifications', () => {
     sendTransactional: jest.fn().mockResolvedValue(undefined),
   };
 
+  const agentAccessMock = {
+    revokeAllForMember: jest.fn().mockResolvedValue(undefined),
+  };
+
   const workosMembershipPage = (rows: Array<{ id: string; organizationId: string }>) => ({
     autoPagination: jest.fn().mockResolvedValue(rows),
   });
@@ -87,6 +92,7 @@ describe('TeamService — role change & removal notifications', () => {
         },
         { provide: BillingService, useValue: billingServiceMock },
         { provide: EmailService, useValue: emailServiceMock },
+        { provide: AgentAccessService, useValue: agentAccessMock },
       ],
     }).compile();
 
@@ -224,6 +230,7 @@ describe('TeamService — role change & removal notifications', () => {
       expect(call.organizationId).toBe('org_1');
       expect(call.dedupeKey).toMatch(/^transactional:member-removed:member_1:/);
       expect(billingServiceMock.scheduleSeatQuantitySync).toHaveBeenCalledWith('org_1');
+      expect(agentAccessMock.revokeAllForMember).toHaveBeenCalledWith('target-user', 'org_1');
       expect(workosMock.userManagement.deleteOrganizationMembership).toHaveBeenCalledWith(
         'om_target',
       );
@@ -252,6 +259,7 @@ describe('TeamService — role change & removal notifications', () => {
       );
 
       expect(deleteMock).not.toHaveBeenCalled();
+      expect(agentAccessMock.revokeAllForMember).not.toHaveBeenCalled();
       expect(billingServiceMock.scheduleSeatQuantitySync).not.toHaveBeenCalled();
     });
 

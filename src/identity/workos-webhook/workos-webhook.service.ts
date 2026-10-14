@@ -7,6 +7,7 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { invitation, member } from '@/database/schema';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { BillingService } from '@/commerce/billing/billing.service';
+import { AgentAccessService } from '@/agent/agent-access/agent-access.service';
 
 interface WorkosWebhookEvent {
   id: string;
@@ -33,6 +34,7 @@ export class WorkosWebhookService {
     private readonly drizzle: DrizzleService,
     private readonly jitProvisioning: JITProvisioningService,
     private readonly billingService: BillingService,
+    private readonly agentAccess: AgentAccessService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
     this.webhookSecret = this.configService.get('WORKOS_WEBHOOK_SECRET');
@@ -183,6 +185,7 @@ export class WorkosWebhookService {
           eq(member.userId, userId),
         ),
       );
+    await this.agentAccess.revokeAllForMember(userId, organizationId);
     this.billingService.scheduleSeatQuantitySync(organizationId);
   }
 

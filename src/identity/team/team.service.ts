@@ -29,6 +29,7 @@ import type {
 import { RoleValue, isRoleAtLeast } from '@/identity/permissions/permissions.constants';
 import { BillingService } from '@/commerce/billing/billing.service';
 import { EmailService } from '@/core/email/email.service';
+import { AgentAccessService } from '@/agent/agent-access/agent-access.service';
 
 @Injectable()
 export class TeamService {
@@ -40,6 +41,7 @@ export class TeamService {
     private readonly configService: ConfigService,
     private readonly billingService: BillingService,
     private readonly emailService: EmailService,
+    private readonly agentAccess: AgentAccessService,
   ) {
     this.workos = new WorkOS(this.configService.get('WORKOS_API_KEY'));
   }
@@ -698,6 +700,7 @@ export class TeamService {
 
     // Remove locally
     await this.drizzle.db.delete(member).where(eq(member.id, memberId));
+    await this.agentAccess.revokeAllForMember(targetMember.userId, organizationId);
 
     // Log activity
     await this.logActivity(actorId, organizationId, 'member:removed', 'member', memberId, {

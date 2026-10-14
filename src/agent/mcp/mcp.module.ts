@@ -8,6 +8,7 @@ import { PosthogMcpModule } from '@/integrations/posthog-mcp';
 import { NotionModule } from '@/integrations/notion';
 import { MicrosoftOAuthModule } from '@/integrations/microsoft-oauth/microsoft-oauth.module';
 import { GmailOAuthModule } from '@/integrations/gmail-oauth/gmail-oauth.module';
+import { AgentTokensModule } from '@/agent/agent-tokens/agent-tokens.module';
 import { AgentProposalsModule } from '@/agent/agent-proposals/agent-proposals.module';
 import { ImplementationModule } from '@/implementation/implementation.module';
 import { McpController } from './mcp.controller';
@@ -34,6 +35,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     NotionModule,
     MicrosoftOAuthModule,
     GmailOAuthModule,
+    AgentTokensModule,
     AgentProposalsModule,
     ImplementationModule,
     AiModule,

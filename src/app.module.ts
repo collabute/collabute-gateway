@@ -41,6 +41,7 @@ import { PosthogMcpModule } from './integrations/posthog-mcp';
 import { NotionModule } from './integrations/notion';
 import { GranolaModule } from './integrations/granola';
 import { AgentTokensModule } from './agent/agent-tokens/agent-tokens.module';
+import { AgentAccessModule } from './agent/agent-access/agent-access.module';
 import { McpModule } from './agent/mcp/mcp.module';
 import { AgentProposalsModule } from './agent/agent-proposals/agent-proposals.module';
 import { ImplementationModule } from './implementation/implementation.module';
@@ -106,6 +107,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     NotionModule, // Notion OAuth + REST tools for AI agents
     GranolaModule, // Granola BYO API key / CSV import into company brain
     AgentTokensModule, // Personal access token management for external AI agent clients
+    AgentAccessModule, // List and revoke MCP connections; revoke agent access on member removal
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
     ImplementationModule, // Cursor/Tembo task→PR dispatch via write proposals
     MeetingTrailModule, // GET /api/meetings/:id/trail, served here ahead of the meetings proxy
