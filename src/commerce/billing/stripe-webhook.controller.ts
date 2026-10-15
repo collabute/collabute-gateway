@@ -12,6 +12,7 @@ import type { Request } from 'express';
 import { Public } from '@/core/common/decorators/public.decorator';
 import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
+import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
 import { BillingService } from './billing.service';
 import Stripe from 'stripe';
 
@@ -28,6 +29,7 @@ export class StripeWebhookController {
   constructor(
     private readonly configService: ConfigService,
     private readonly billingService: BillingService,
+    private readonly affiliatesService: AffiliatesService,
   ) {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
@@ -131,6 +133,31 @@ export class StripeWebhookController {
           break;
         }
         await this.billingService.handlePaymentFailed(invoice);
+        break;
+      }
+      case 'invoice.paid': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
+        const invoice = event.data.object as Stripe.Invoice;
+        if (typeof invoice.id !== 'string') {
+          this.logger.warn('invoice.paid missing invoice id');
+          break;
+        }
+        const organizationId = await this.billingService.handleInvoicePaid(invoice);
+        await this.affiliatesService.recordInvoicePaid(invoice, organizationId);
+        break;
+      }
+      case 'charge.refunded': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
+        const charge = event.data.object as Stripe.Charge;
+        await this.affiliatesService.recordChargeReversal(charge, charge.amount_refunded);
+        break;
+      }
+      case 'charge.dispute.closed': {
+        this.logger.log(`Handling Stripe webhook event: ${event.type}`);
+        const dispute = event.data.object as Stripe.Dispute;
+        if (dispute.status === 'lost') {
+          await this.affiliatesService.recordDisputeLost(dispute);
+        }
         break;
       }
       case 'customer.subscription.trial_will_end': {

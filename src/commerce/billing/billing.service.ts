@@ -13,9 +13,12 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
 import {
+  creditAccount,
+  creditTransaction,
   invitation,
   member,
   organizationBilling,
+  referral,
   startupGrantApplications,
   user,
   type OrganizationBilling,
@@ -203,7 +206,6 @@ export class BillingService {
     userEmail: string,
     organizationName: string,
     input: CreateCheckoutDto,
-    customerExternalId: string,
   ): Promise<{ url: string }> {
     const parsed = createCheckoutSchema.parse(input);
     const existingBilling = await this.getReconciledBillingRow(organizationId);
@@ -225,6 +227,12 @@ export class BillingService {
       organizationName,
       existingBilling?.stripeCustomerId ?? null,
     );
+
+    try {
+      await this.applyReferralCredits(organizationId, stripeCustomerId);
+    } catch (error) {
+      this.logger.warn(`Referral credits not applied for org ${organizationId}: ${String(error)}`);
+    }
 
     // An open session holds its promotion code's single redemption until it expires,
     // 24 hours later. Starting over replaces any checkout they abandoned.
@@ -257,14 +265,11 @@ export class BillingService {
       },
       success_url: 'collabute://billing/success?session_id={CHECKOUT_SESSION_ID}',
       cancel_url: 'collabute://billing/cancel',
-      metadata: {
-        ...this.buildSubscriptionMetadata(
-          organizationId,
-          parsed.targetTier,
-          parsed.billingInterval,
-        ),
-        dubCustomerExternalId: customerExternalId,
-      },
+      metadata: this.buildSubscriptionMetadata(
+        organizationId,
+        parsed.targetTier,
+        parsed.billingInterval,
+      ),
     };
     const session = await stripe.checkout.sessions.create(checkoutParams);
 
@@ -702,6 +707,116 @@ export class BillingService {
       this.logger.error(
         `Payment failed email side-effect failed for org ${organizationId}: ${(err as Error).message}`,
       );
+    }
+  }
+
+  /**
+   * A paid invoice marks a referred workspace as converted. Returns the workspace
+   * so the webhook can credit the affiliate who brought it in.
+   */
+  async handleInvoicePaid(invoice: Stripe.Invoice): Promise<string | null> {
+    const customerId = typeof invoice.customer === 'string' ? invoice.customer : null;
+    const subscriptionDetails = invoice.parent?.subscription_details;
+    const subscriptionId =
+      typeof subscriptionDetails?.subscription === 'string' ? subscriptionDetails.subscription : null;
+
+    const organizationId = await this.resolveOrganizationId({
+      metadataOrganizationId:
+        subscriptionDetails?.metadata?.organizationId ?? invoice.metadata?.organizationId,
+      subscriptionId,
+      customerId,
+    });
+    if (!organizationId) {
+      this.logger.warn('Invoice paid but no organization could be resolved', {
+        invoiceId: invoice.id,
+        subscriptionId,
+        customerId,
+      });
+      return null;
+    }
+
+    if (invoice.amount_paid > 0) {
+      await this.drizzle.db
+        .update(referral)
+        .set({ status: 'CONVERTED', convertedAt: new Date() })
+        .where(
+          and(eq(referral.referredOrganizationId, organizationId), eq(referral.status, 'ONBOARDED')),
+        );
+    }
+    return organizationId;
+  }
+
+  /**
+   * Moves a workspace's referral credits onto its Stripe customer balance, where
+   * Stripe takes them off the next invoice. Workspaces without a Stripe customer
+   * keep their credits until checkout creates one.
+   */
+  async applyReferralCredits(organizationId: string, knownCustomerId?: string): Promise<void> {
+    const stripe = this.stripe;
+    if (!stripe) return;
+
+    const customerId =
+      knownCustomerId ?? (await this.getBillingRow(organizationId))?.stripeCustomerId ?? null;
+    if (!customerId) return;
+
+    await this.drizzle.db.transaction(async (tx) => {
+      const [account] = await tx
+        .select()
+        .from(creditAccount)
+        .where(eq(creditAccount.organizationId, organizationId))
+        .for('update');
+      if (!account || account.balanceCents <= 0) return;
+
+      // Keyed on lifetime earnings: a retry after a failed commit reuses the same
+      // Stripe transaction instead of crediting twice.
+      await stripe.customers.createBalanceTransaction(
+        customerId,
+        {
+          amount: -account.balanceCents,
+          currency: 'usd',
+          description: 'Collabute referral credit',
+          metadata: { organizationId },
+        },
+        { idempotencyKey: `referral-credit-${account.id}-${account.lifetimeEarnedCents}` },
+      );
+
+      await tx.insert(creditTransaction).values({
+        creditAccountId: account.id,
+        type: 'CREDIT_USED',
+        amountCents: -account.balanceCents,
+        balanceAfterCents: 0,
+        description: 'Applied to your next invoice',
+      });
+      await tx
+        .update(creditAccount)
+        .set({ balanceCents: 0 })
+        .where(eq(creditAccount.id, account.id));
+    });
+  }
+
+  /** Safety net for credits earned before a workspace had a Stripe customer, or when Stripe failed. */
+  async applyAllPendingReferralCredits(): Promise<void> {
+    const pending = await this.drizzle.db
+      .select({
+        organizationId: creditAccount.organizationId,
+        customerId: organizationBilling.stripeCustomerId,
+      })
+      .from(creditAccount)
+      .innerJoin(
+        organizationBilling,
+        eq(organizationBilling.organizationId, creditAccount.organizationId),
+      )
+      .where(gt(creditAccount.balanceCents, 0));
+
+    for (const row of pending) {
+      if (!row.customerId) continue;
+      try {
+        await this.applyReferralCredits(row.organizationId, row.customerId);
+      } catch (error) {
+        this.logger.warn(
+          `Referral credits not applied for org ${row.organizationId}: ${String(error)}`,
+        );
+      }
     }
   }
 
