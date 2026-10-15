@@ -10,9 +10,10 @@ import { UpgradeRequestDeliveryStore } from './upgrade-request-delivery.store';
 import { SessionModule } from '@/identity/session/session.module';
 import { RoutingModule } from '@/edge/routing/routing.module';
 import { EmailModule } from '@/core/email/email.module';
+import { AffiliatesModule } from '@/commerce/affiliates/affiliates.module';
 
 @Module({
-  imports: [SessionModule, RoutingModule, EmailModule],
+  imports: [SessionModule, RoutingModule, EmailModule, AffiliatesModule],
   controllers: [BillingController, StripeWebhookController],
   providers: [
     BillingService,

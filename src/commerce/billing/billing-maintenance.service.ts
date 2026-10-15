@@ -28,4 +28,13 @@ export class BillingMaintenanceService {
       this.logger.warn(`Failed to reconcile billing rows: ${String(error)}`);
     }
   }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async applyPendingReferralCredits(): Promise<void> {
+    try {
+      await this.billingService.applyAllPendingReferralCredits();
+    } catch (error) {
+      this.logger.warn(`Failed to apply referral credits: ${String(error)}`);
+    }
+  }
 }
