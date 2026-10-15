@@ -6,6 +6,7 @@ import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import {
   MCP_OAUTH_PAGE_CSP,
+  describeMcpClient,
   renderApprovalFormPage,
   renderApprovalSuccessPage,
   renderAuthorizePage,
@@ -130,7 +131,10 @@ export class McpOAuthController {
         401,
         renderSignInRequiredPage(
           loginPath,
-          parsed.data.client_name ?? parsed.data.client_id,
+          describeMcpClient({
+            clientName: parsed.data.client_name,
+            redirectUri: safeRedirectUri,
+          }),
         ),
       );
       return;
@@ -166,7 +170,7 @@ export class McpOAuthController {
           400,
           renderOAuthErrorPage(
             'Authorization failed',
-            'Your approval request was incomplete or invalid. Return to Cursor and start authentication again.',
+            'Your approval request was incomplete or invalid. Go back to your app and connect Collabute again.',
           ),
         );
         return;
@@ -189,7 +193,7 @@ export class McpOAuthController {
         401,
         renderSignInRequiredPage(
           loginPath,
-          parsed.data.client_name ?? parsed.data.client_id,
+          describeMcpClient({ clientName: parsed.data.client_name, redirectUri }),
         ),
       );
       return;
@@ -200,7 +204,7 @@ export class McpOAuthController {
         error: 'access_denied',
         ...(parsed.data.state ? { state: parsed.data.state } : {}),
       });
-      return this.completeOAuthRedirect(response, deniedUrl);
+      return this.completeOAuthRedirect(response, deniedUrl, 'denied');
     }
 
     const scopeList = this.resolveScopes(parsed.data.scope);
@@ -247,7 +251,7 @@ export class McpOAuthController {
       this.sendOAuthHtml(
         response,
         401,
-        renderSignInRequiredPage(loginPath, pending?.clientName ?? 'MCP Client'),
+        renderSignInRequiredPage(loginPath, describeMcpClient({ clientName: pending?.clientName })),
       );
       return;
     }
@@ -527,9 +531,13 @@ export class McpOAuthController {
     }
   }
 
-  private completeOAuthRedirect(response: Response, redirectUrl: string): Response {
+  private completeOAuthRedirect(
+    response: Response,
+    redirectUrl: string,
+    outcome: 'approved' | 'denied' = 'approved',
+  ): Response {
     if (this.shouldUseRedirectCompletionPage(redirectUrl)) {
-      this.sendOAuthHtml(response, 200, renderOAuthRedirectPage(redirectUrl));
+      this.sendOAuthHtml(response, 200, renderOAuthRedirectPage(redirectUrl, outcome));
       return response;
     }
 
