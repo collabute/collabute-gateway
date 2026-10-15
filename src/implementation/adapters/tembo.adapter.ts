@@ -42,6 +42,8 @@ export interface TemboSession {
 @Injectable()
 export class TemboAdapter implements CodingAgentAdapter {
   readonly provider = 'tembo' as const;
+  // Tembo has no per-session MCP field.
+  readonly acceptsMcpServers = false;
 
   async launch(apiKey: string, input: LaunchCodingAgentInput): Promise<LaunchCodingAgentResult> {
     const repositoryId = await this.resolveRepositoryId(apiKey, input.repoUrl);

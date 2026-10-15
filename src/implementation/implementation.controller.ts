@@ -11,10 +11,13 @@ import {
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import {
   Permission,
-  type IntegrationTypeValue,
   type RoleValue,
 } from '@/identity/permissions/permissions.constants';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
+import {
+  CODING_AGENT_LABELS,
+  CODING_AGENT_NAMES,
+} from '@/integrations/coding-agents/coding-agents.types';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
 import type { RequestUser } from '@/identity/session/types';
 import { ImplementationPreflightService } from './implementation-preflight.service';
@@ -50,12 +53,13 @@ export class ImplementationController {
       throw new BadRequestException(parsed.error.errors);
     }
 
-    await this.assertCanImplement(user, parsed.data.provider);
+    const allowedProviders = await this.assertCanImplement(user, parsed.data.provider);
 
     return this.implementations.createProposal({
       ...parsed.data,
       organizationId: user.activeOrganizationId,
       userId: user.id,
+      allowedProviders,
     });
   }
 
@@ -78,13 +82,13 @@ export class ImplementationController {
       return { items, pendingProposal: null };
     }
 
-    const allowed = await this.permissions.canUseIntegration(
+    const allowed = await this.permissions.canUseCodingAgent(
       {
         userId: user.id,
         organizationId: user.activeOrganizationId,
         role: (user.membership?.role ?? 'member') as RoleValue,
       },
-      pendingProposal.provider as IntegrationTypeValue,
+      pendingProposal.provider,
     );
     return { items, pendingProposal: allowed ? pendingProposal : null };
   }
@@ -122,9 +126,13 @@ export class ImplementationController {
       throw new BadRequestException(parsed.error.errors);
     }
 
-    await this.assertCanImplement(user, parsed.data.provider);
+    const allowedProviders = await this.assertCanImplement(user, parsed.data.provider);
 
-    return this.preflightService.preflight(user.activeOrganizationId, parsed.data);
+    return this.preflightService.preflight(
+      user.activeOrganizationId,
+      parsed.data,
+      allowedProviders,
+    );
   }
 
   @Get(':runId/review')
@@ -191,10 +199,11 @@ export class ImplementationController {
     });
   }
 
+  /** Throws unless the user may use `provider` (or any agent); returns the agents they may use. */
   private async assertCanImplement(
     user: RequestUser,
     provider?: CodingAgentProvider,
-  ): Promise<void> {
+  ): Promise<CodingAgentProvider[]> {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) {
       throw new BadRequestException('User must belong to an organization');
@@ -206,21 +215,12 @@ export class ImplementationController {
       role: (user.membership?.role ?? 'member') as RoleValue,
     };
 
-    if (provider) {
-      const allowed = await this.permissions.canUseIntegration(
-        context,
-        provider as IntegrationTypeValue,
+    const allowed = await this.permissions.usableCodingAgents(context);
+    if (provider ? !allowed.includes(provider) : allowed.length === 0) {
+      throw new ForbiddenException(
+        `You do not have access to ${provider ? CODING_AGENT_LABELS[provider] : CODING_AGENT_NAMES}`,
       );
-      if (!allowed) {
-        throw new ForbiddenException(`You do not have access to ${provider}`);
-      }
-      return;
     }
-
-    const cursor = await this.permissions.canUseIntegration(context, 'cursor');
-    const tembo = await this.permissions.canUseIntegration(context, 'tembo');
-    if (!cursor && !tembo) {
-      throw new ForbiddenException('You do not have access to Cursor or Tembo');
-    }
+    return allowed;
   }
 }

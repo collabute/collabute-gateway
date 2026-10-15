@@ -11,11 +11,13 @@ import {
 import { z } from 'zod';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { AGENT_WRITE_PROPOSAL_ACTION } from '@/database/schema';
-import {
-  type IntegrationTypeValue,
-  type RoleValue,
-} from '@/identity/permissions/permissions.constants';
+import { type RoleValue } from '@/identity/permissions/permissions.constants';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
+import {
+  CODING_AGENT_LABELS,
+  CODING_AGENT_NAMES,
+  isCodingAgentProvider,
+} from '@/integrations/coding-agents/coding-agents.types';
 import type { RequestUser } from '@/identity/session/types';
 import { AgentProposalsService } from './agent-proposals.service';
 
@@ -112,21 +114,11 @@ export class AgentProposalsController {
       role,
     };
 
-    if (provider === 'cursor' || provider === 'tembo') {
-      const allowed = await this.permissions.canUseIntegration(
-        context,
-        provider as IntegrationTypeValue,
+    const known = isCodingAgentProvider(provider) ? provider : null;
+    if (!(await this.permissions.canUseCodingAgent(context, known))) {
+      throw new ForbiddenException(
+        `You do not have access to ${known ? CODING_AGENT_LABELS[known] : CODING_AGENT_NAMES}`,
       );
-      if (!allowed) {
-        throw new ForbiddenException(`You do not have access to ${provider}`);
-      }
-      return;
-    }
-
-    const cursor = await this.permissions.canUseIntegration(context, 'cursor');
-    const tembo = await this.permissions.canUseIntegration(context, 'tembo');
-    if (!cursor && !tembo) {
-      throw new ForbiddenException('You do not have access to Cursor or Tembo');
     }
   }
 }

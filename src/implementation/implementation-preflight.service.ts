@@ -4,7 +4,12 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { codingAgentConnections, type CodingAgentProvider } from '@/database/schema';
 import { GithubAppService } from '@/integrations/github/github-app.service';
 import { CodingAgentsService } from '@/integrations/coding-agents/coding-agents.service';
+import {
+  CODING_AGENT_LABELS,
+  CODING_AGENT_NAMES,
+} from '@/integrations/coding-agents/coding-agents.types';
 import { normalizeRepoFullName } from './context-packager';
+import { pickDefaultCodingAgent } from './default-coding-agent';
 import type {
   ImplementationPreflightDto,
   PreflightImplementationBody,
@@ -22,6 +27,7 @@ export class ImplementationPreflightService {
   async preflight(
     organizationId: string,
     body: PreflightImplementationBody,
+    allowedProviders?: readonly CodingAgentProvider[],
   ): Promise<ImplementationPreflightDto> {
     const repoFullName = normalizeRepoFullName(body.repo);
     if (!repoFullName) {
@@ -32,13 +38,13 @@ export class ImplementationPreflightService {
 
     const branch = body.branch.trim();
     const errors: string[] = [];
-    const provider = await this.resolveProvider(organizationId, body.provider);
+    const provider = await this.resolveProvider(organizationId, body.provider, allowedProviders);
     const connection = provider
       ? await this.codingAgents.getConnection(organizationId, provider)
       : null;
     if (!provider) {
       errors.push(
-        'No coding-agent connection found. Connect Cursor or Tembo, or pass provider.',
+        `No coding-agent connection found. Connect ${CODING_AGENT_NAMES}, or pass provider.`,
       );
     } else if (!connection) {
       errors.push(`No ${provider} connection for this organization`);
@@ -72,10 +78,15 @@ export class ImplementationPreflightService {
       }
     }
 
-    if (provider === 'cursor' && connection) {
-      const validation = await this.codingAgents.validateStoredKey(organizationId, 'cursor');
+    if (provider && connection) {
+      const validation = await this.codingAgents.validateStoredKey(organizationId, provider);
       if (!validation.valid) {
-        errors.push('Cursor API key is invalid');
+        // A vendor outage or rate limit is not a bad key; don't send the user to replace it.
+        errors.push(
+          validation.rejected
+            ? `${CODING_AGENT_LABELS[provider]} API key is invalid`
+            : `Could not verify the ${CODING_AGENT_LABELS[provider]} API key. Try again shortly.`,
+        );
       }
     }
 
@@ -91,6 +102,7 @@ export class ImplementationPreflightService {
   private async resolveProvider(
     organizationId: string,
     requested?: CodingAgentProvider,
+    allowed?: readonly CodingAgentProvider[],
   ): Promise<CodingAgentProvider | null> {
     if (requested) return requested;
 
@@ -98,11 +110,18 @@ export class ImplementationPreflightService {
       .select({
         provider: codingAgentConnections.provider,
         isDefault: codingAgentConnections.isDefault,
+        validatedAt: codingAgentConnections.validatedAt,
+        lastError: codingAgentConnections.lastError,
       })
       .from(codingAgentConnections)
       .where(eq(codingAgentConnections.organizationId, organizationId));
 
-    const fallback = connections.find((connection) => connection.isDefault) ?? connections[0];
-    return fallback?.provider ?? null;
+    return pickDefaultCodingAgent(
+      allowed
+        ? connections.filter((connection) =>
+            allowed.some((candidate) => candidate === connection.provider),
+          )
+        : connections,
+    );
   }
 }

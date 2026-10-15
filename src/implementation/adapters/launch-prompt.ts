@@ -8,6 +8,11 @@ export function buildLaunchPrompt(input: LaunchCodingAgentInput, extraLines: str
   const lines = [
     isWebUrl(input.issueUrl) ? `Related issue: ${input.issueUrl}` : null,
     input.prUrl ? `Existing pull request: ${input.prUrl}` : null,
+    // Only agents that actually received a Collabute MCP token are told about it.
+    ...(input.mcpServers ?? []).map(
+      (server) =>
+        `The "${server.name}" MCP server is attached to this run. Use it for meeting, task, and memory context when needed.`,
+    ),
     ...extraLines,
   ].filter((line): line is string => Boolean(line));
   return lines.length > 0 ? `${input.prompt}\n\n${lines.join('\n')}` : input.prompt;

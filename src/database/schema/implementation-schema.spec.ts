@@ -36,7 +36,7 @@ describe('task-to-pr schema', () => {
         'updatedAt',
       ]),
     );
-    expect(CODING_AGENT_PROVIDERS).toEqual(['cursor', 'tembo']);
+    expect(CODING_AGENT_PROVIDERS).toEqual(['cursor', 'tembo', 'devin']);
   });
 
   it('repo_bindings has expected columns', () => {

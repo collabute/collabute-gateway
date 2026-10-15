@@ -102,14 +102,14 @@ import { ThrottlerModule } from '@nestjs/throttler';
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
     GithubModule, // GitHub App install, webhook, and installation tokens
-    CodingAgentsModule, // Cursor / Tembo BYO API key connections
+    CodingAgentsModule, // Cursor / Tembo / Devin BYO API key connections
     PosthogMcpModule, // PostHog hosted MCP OAuth integration
     NotionModule, // Notion OAuth + REST tools for AI agents
     GranolaModule, // Granola BYO API key / CSV import into company brain
     AgentTokensModule, // Personal access token management for external AI agent clients
     AgentAccessModule, // List and revoke MCP connections; revoke agent access on member removal
     AgentProposalsModule, // Proposal queue and approval endpoints for AI write actions
-    ImplementationModule, // Cursor/Tembo task→PR dispatch via write proposals
+    ImplementationModule, // Cursor/Tembo/Devin task→PR dispatch via write proposals
     MeetingTrailModule, // GET /api/meetings/:id/trail, served here ahead of the meetings proxy
     McpModule, // MCP transport and capability registry for external AI agents
     EarlyBirdModule, // Public landing capture for Windows early access

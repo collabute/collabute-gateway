@@ -31,7 +31,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
           }),
         },
       } as never,
-      { get: () => ({ launch }) } as never,
+      { get: () => ({ acceptsMcpServers: true, launch }) } as never,
       { decrypt: jest.fn() } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn() } as never,
@@ -79,7 +79,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
             }),
         },
       } as never,
-      { get: () => ({ launch }) } as never,
+      { get: () => ({ acceptsMcpServers: true, launch }) } as never,
       { decrypt: jest.fn() } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn() } as never,
@@ -127,7 +127,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
             }),
         },
       } as never,
-      { get: () => ({ launch }) } as never,
+      { get: () => ({ acceptsMcpServers: true, launch }) } as never,
       { decrypt: jest.fn() } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn() } as never,
@@ -212,7 +212,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
           update,
         },
       } as never,
-      { get: () => ({ launch, followUp }) } as never,
+      { get: () => ({ acceptsMcpServers: true, launch, followUp }) } as never,
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
       { createToken: jest.fn().mockResolvedValue({ token: 'clbt_pat_fresh' }) } as never,
       { resolveMcpUrl: jest.fn().mockReturnValue('https://api.collabute.ai/api/mcp') } as never,
@@ -308,7 +308,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
           }),
         },
       } as never,
-      { get: () => ({ launch, followUp: jest.fn() }) } as never,
+      { get: () => ({ acceptsMcpServers: true, launch, followUp: jest.fn() }) } as never,
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn().mockReturnValue(null) } as never,
@@ -331,7 +331,13 @@ describe('parseLaunchPayload', () => {
     prompt: 'Implement logout',
   };
 
-  it('requires an explicit baseBranch', () => {
+  it('accepts every coding agent provider and rejects unknown ones', () => {
+    expect(parseLaunchPayload({ ...valid, provider: 'tembo' }).provider).toBe('tembo');
+    expect(parseLaunchPayload({ ...valid, provider: 'devin' }).provider).toBe('devin');
+    expect(() => parseLaunchPayload({ ...valid, provider: 'copilot' })).toThrow(/provider/);
+  });
+
+    it('requires an explicit baseBranch', () => {
     expect(() => parseLaunchPayload({ ...valid, baseBranch: undefined })).toThrow(/baseBranch/);
     expect(() => parseLaunchPayload({ ...valid, baseBranch: 'main' })).not.toThrow();
   });

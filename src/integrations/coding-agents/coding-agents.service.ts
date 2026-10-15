@@ -4,14 +4,18 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { DrizzleService } from '@/database/drizzle.service';
 import { codingAgentConnections } from '@/database/schema';
 import {
+  CODING_AGENT_LABELS,
+  DEVIN_API_BASE,
   TEMBO_API_BASE,
   type CodingAgentConnectionStatus,
   type CodingAgentProviderId,
   type CodingAgentValidateResult,
 } from './coding-agents.types';
+import { DEVIN_NO_ORG_MESSAGE, devinOrgId, devinPrincipalName, type DevinSelf } from './devin-self';
 
 const CURSOR_ME_URL = 'https://api.cursor.com/v1/me';
 const TEMBO_SESSION_LIST_URL = `${TEMBO_API_BASE}/v1/sessions?limit=1`;
+const DEVIN_SELF_URL = `${DEVIN_API_BASE}/v3/self`;
 
 const disconnected = (provider: CodingAgentProviderId): CodingAgentConnectionStatus => ({
   connected: false,
@@ -137,7 +141,8 @@ export class CodingAgentsService {
     } catch (error) {
       const message = error instanceof Error ? error.message : `Failed to decrypt ${provider} key`;
       this.logger.warn({ code: 'CODING_AGENT_STORED_KEY_INVALID', provider, message });
-      return { valid: false, displayName: null, error: message };
+      // Undecryptable ciphertext only goes away when the key is replaced.
+      return { valid: false, displayName: null, error: message, rejected: true };
     }
   }
 
@@ -146,10 +151,16 @@ export class CodingAgentsService {
     apiKey: string,
   ): Promise<CodingAgentValidateResult> {
     try {
-      if (provider === 'cursor') {
-        return await this.validateCursor(apiKey);
+      switch (provider) {
+        case 'cursor':
+          return await this.validateCursor(apiKey);
+        case 'tembo':
+          return await this.validateTembo(apiKey);
+        case 'devin':
+          return await this.validateDevin(apiKey);
+        default:
+          return assertNever(provider);
       }
-      return await this.validateTembo(apiKey);
     } catch (error) {
       const message = error instanceof Error ? error.message : `Failed to validate ${provider} key`;
       this.logger.warn({ code: 'CODING_AGENT_VALIDATE_FAILED', provider, message });
@@ -166,7 +177,7 @@ export class CodingAgentsService {
     });
     const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (!response.ok) {
-      return { valid: false, displayName: null, error: rejectionMessage('Cursor', response.status) };
+      return keyRejection('Cursor', response.status);
     }
 
     // /v1/me returns the key owner's email, or only the key name for team keys.
@@ -182,9 +193,29 @@ export class CodingAgentsService {
       },
     });
     if (!response.ok) {
-      return { valid: false, displayName: null, error: rejectionMessage('Tembo', response.status) };
+      return keyRejection('Tembo', response.status);
     }
     return { valid: true, displayName: 'Tembo', error: null };
+  }
+
+  private async validateDevin(apiKey: string): Promise<CodingAgentValidateResult> {
+    const response = await fetch(DEVIN_SELF_URL, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+      },
+    });
+    const payload = (await response.json().catch(() => ({}))) as DevinSelf;
+    if (!response.ok) {
+      return keyRejection('Devin', response.status);
+    }
+    // Sessions are org-scoped; an enterprise-level key can't create them.
+    if (!devinOrgId(payload)) {
+      return { valid: false, displayName: null, error: DEVIN_NO_ORG_MESSAGE, rejected: true };
+    }
+
+    const owner = devinPrincipalName(payload);
+    return { valid: true, displayName: owner ? `Devin (${owner})` : 'Devin', error: null };
   }
 
   private async findConnection(organizationId: string, provider: CodingAgentProviderId) {
@@ -214,7 +245,7 @@ export class CodingAgentsService {
   }
 
   private defaultDisplayName(provider: CodingAgentProviderId): string {
-    return provider === 'cursor' ? 'Cursor' : 'Tembo';
+    return CODING_AGENT_LABELS[provider];
   }
 
   private readString(record: Record<string, unknown>, keys: string[]): string | null {
@@ -224,6 +255,19 @@ export class CodingAgentsService {
     }
     return null;
   }
+}
+
+function assertNever(provider: never): never {
+  throw new Error(`Unsupported coding agent provider: ${String(provider)}`);
+}
+
+function keyRejection(vendor: string, status: number): CodingAgentValidateResult {
+  return {
+    valid: false,
+    displayName: null,
+    error: rejectionMessage(vendor, status),
+    rejected: status === 401 || status === 403,
+  };
 }
 
 function rejectionMessage(vendor: string, status: number): string {

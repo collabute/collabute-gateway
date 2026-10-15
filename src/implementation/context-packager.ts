@@ -228,7 +228,6 @@ export function buildImplementationPrompt(input: {
   baseBranch: string;
   meeting?: PackedMeetingContext | null;
   memoryAddendum?: string | null;
-  mcpUrl?: string | null;
   prUrl?: string | null;
 }): string {
   const lines: string[] = [
@@ -280,13 +279,6 @@ export function buildImplementationPrompt(input: {
 
   if (input.memoryAddendum?.trim()) {
     lines.push('', '## Organization memory', input.memoryAddendum.trim());
-  }
-
-  if (input.mcpUrl) {
-    lines.push(
-      '',
-      `Collabute MCP is available at ${input.mcpUrl}. Use it for meeting, task, and memory context when needed.`,
-    );
   }
 
   if (input.prUrl) {

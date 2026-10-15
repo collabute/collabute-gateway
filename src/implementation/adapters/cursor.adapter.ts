@@ -44,6 +44,7 @@ interface CursorRunResponse {
 @Injectable()
 export class CursorAdapter implements CodingAgentAdapter {
   readonly provider = 'cursor' as const;
+  readonly acceptsMcpServers = true;
   private readonly logger = new Logger(CursorAdapter.name);
 
   async launch(apiKey: string, input: LaunchCodingAgentInput): Promise<LaunchCodingAgentResult> {

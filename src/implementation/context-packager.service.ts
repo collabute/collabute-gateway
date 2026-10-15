@@ -43,7 +43,6 @@ export interface PackedImplementationContext {
   binding: RepoBinding | null;
   prompt: string;
   meeting: PackedMeetingContext | null;
-  mcpUrl: string | null;
 }
 
 const MISSING_REPO_MESSAGE =
@@ -100,7 +99,6 @@ export class ContextPackagerService {
       query: task.title,
       meetingId: task.meetingId,
     });
-    const mcpUrl = this.resolveMcpUrl();
 
     return {
       task,
@@ -109,14 +107,12 @@ export class ContextPackagerService {
       preferredProvider: input.provider ?? binding?.preferredProvider ?? null,
       binding,
       meeting,
-      mcpUrl,
       prompt: buildImplementationPrompt({
         task,
         repoFullName,
         baseBranch,
         meeting,
         memoryAddendum,
-        mcpUrl,
         prUrl: input.prUrl,
       }),
     };

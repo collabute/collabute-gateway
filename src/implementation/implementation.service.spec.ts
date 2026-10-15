@@ -53,6 +53,75 @@ describe('ImplementationService.createProposal', () => {
     );
   });
 
+  it('refuses an agent the user may not use, even when the repo binding prefers it', async () => {
+    const create = jest.fn();
+    const service = new ImplementationService(
+      { db: {} } as never,
+      {
+        pack: jest.fn().mockResolvedValue({
+          task: { id: 'task_1', externalUrl: null, meetingId: null },
+          repoFullName: 'acme/web',
+          baseBranch: 'main',
+          preferredProvider: 'cursor',
+          prompt: 'Implement logout',
+        }),
+      } as never,
+      { create } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
+    );
+
+    await expect(
+      service.createProposal({
+        taskId: 'task_1',
+        organizationId: 'org_1',
+        userId: 'user_1',
+        allowedProviders: ['devin'],
+      }),
+    ).rejects.toThrow('You do not have access to Cursor');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('defaults to a connected agent the user may use, not the org default', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'prop_1', status: 'pending' });
+    const service = new ImplementationService(
+      {
+        db: {
+          select: jest.fn().mockReturnValue({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([
+                { provider: 'cursor', isDefault: true, validatedAt: new Date(), lastError: null },
+                { provider: 'devin', isDefault: false, validatedAt: new Date(), lastError: null },
+              ]),
+            }),
+          }),
+        },
+      } as never,
+      {
+        pack: jest.fn().mockResolvedValue({
+          task: { id: 'task_1', externalUrl: null, meetingId: null },
+          repoFullName: 'acme/web',
+          baseBranch: 'main',
+          preferredProvider: null,
+          prompt: 'Implement logout',
+        }),
+      } as never,
+      { create } as never,
+      { get: jest.fn() } as never,
+      { decrypt: jest.fn() } as never,
+    );
+
+    await service.createProposal({
+      taskId: 'task_1',
+      organizationId: 'org_1',
+      userId: 'user_1',
+      allowedProviders: ['devin'],
+    });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ provider: 'devin' }) }),
+    );
+  });
+
   it('surfaces a missing-repo error from the packager', async () => {
     const service = new ImplementationService(
       { db: {} } as never,
