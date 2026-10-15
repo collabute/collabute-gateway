@@ -5,6 +5,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { UserActionService } from '@/intelligence/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { ReferralService } from '@/commerce/referral/referral.service';
+import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
 import { PosthogAnalyticsService } from '@/intelligence/ai';
 import { GATEWAY_ANALYTICS_EVENTS } from '@/intelligence/analytics/collabute-analytics';
 import { user, organization, member, createId } from '@/database/schema';
@@ -45,6 +46,7 @@ export class OnboardingService {
     private readonly userActionService: UserActionService,
     private readonly jitProvisioning: JITProvisioningService,
     private readonly referralService: ReferralService,
+    private readonly affiliatesService: AffiliatesService,
     private readonly posthogAnalytics: PosthogAnalyticsService,
     private readonly emailDomainService: EmailDomainService,
     private readonly resendAudience: ResendAudienceService,
@@ -62,6 +64,8 @@ export class OnboardingService {
 
     let orgId = organizationId;
     let resolvedUserId: string;
+    // Affiliates earn on workspaces their link created, not on teams someone joins.
+    let joinedExistingOrganization = false;
 
     if (!orgId) {
       const provisioned = await this.jitProvisioning.provisionUser(
@@ -76,6 +80,7 @@ export class OnboardingService {
       const existingOrgId = domain ? await this.findOrganizationByDomain(domain) : null;
       if (existingOrgId) {
         orgId = await this.addUserToExistingOrganization(userId, resolvedUserId, existingOrgId);
+        joinedExistingOrganization = true;
       } else {
         orgId = await this.createOrganizationForUser(
           userId,
@@ -130,6 +135,19 @@ export class OnboardingService {
         this.logger.log(`Referral reward processed for code ${dto.referralCode}`);
       } catch (error) {
         this.logger.warn(`Referral processing failed for code ${dto.referralCode}: ${error}`);
+      }
+    }
+
+    if (dto.affiliateCode && !joinedExistingOrganization) {
+      try {
+        await this.affiliatesService.attributeSignup({
+          code: dto.affiliateCode,
+          organizationId: orgId,
+          userId: resolvedUserId,
+          email: updatedUser.email,
+        });
+      } catch (error) {
+        this.logger.warn(`Affiliate attribution failed for code ${dto.affiliateCode}: ${error}`);
       }
     }
 

@@ -5,6 +5,7 @@ import { ConfigService } from '@/core/config/config.service';
 import { UserActionService } from '@/intelligence/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { ReferralService } from '@/commerce/referral/referral.service';
+import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
 import { PosthogAnalyticsService } from '@/intelligence/ai';
 import { EmailDomainService } from '@/identity/auth/email-domain.service';
 import { ResendAudienceService } from '@/integrations/resend/resend-audience.service';
@@ -50,6 +51,7 @@ describe('OnboardingService (domain org reuse)', () => {
         { provide: UserActionService, useValue: {} },
         { provide: JITProvisioningService, useValue: jitProvisioningMock },
         { provide: ReferralService, useValue: {} },
+        { provide: AffiliatesService, useValue: { attributeSignup: jest.fn() } },
         { provide: PosthogAnalyticsService, useValue: { capture: jest.fn() } },
         { provide: ResendAudienceService, useValue: { syncUser: jest.fn() } },
         EmailDomainService,

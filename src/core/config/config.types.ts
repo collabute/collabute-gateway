@@ -197,6 +197,10 @@ export const ConfigSchema = z
     STRIPE_PRO_ANNUAL_PRICE_ID: z.string().min(1).optional(),
     STRIPE_BUSINESS_MONTHLY_PRICE_ID: z.string().min(1).optional(),
     STRIPE_BUSINESS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
+    // Affiliate payouts. Managed Payments accounts can't be Connect platforms, so
+    // payouts come from a separate Stripe account with Connect enabled.
+    STRIPE_CONNECT_SECRET_KEY: z.string().min(1).optional(),
+    STRIPE_CONNECT_COUNTRY: z.string().length(2).default('US'),
 
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 

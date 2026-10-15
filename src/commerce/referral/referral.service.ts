@@ -13,6 +13,7 @@ import {
 } from '@/database/schema';
 import type { CreditTransactionType } from '@/database/schema';
 import type { CreditAccount } from '@/database/schema/referrals';
+import { BillingService } from '@/commerce/billing/billing.service';
 import type {
   ReferralInfoResponse,
   ReferralHistoryItem,
@@ -27,6 +28,7 @@ export class ReferralService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly billingService: BillingService,
   ) {}
 
   // ─── Referral Code ────────────────────────────────────────────────────
@@ -145,6 +147,16 @@ export class ReferralService {
       throw new BadRequestException('Cannot refer yourself');
     }
 
+    // A person can only be referred once.
+    const [existing] = await this.drizzle.db
+      .select({ id: referral.id })
+      .from(referral)
+      .where(eq(referral.referredUserId, referredUserId))
+      .limit(1);
+    if (existing) {
+      return { success: false };
+    }
+
     // Insert referral row with PENDING status
     await this.drizzle.db.insert(referral).values({
       referrerUserId: referrer.id,
@@ -215,6 +227,16 @@ export class ReferralService {
     });
 
     this.logger.log(`Onboarding reward completed for referral ${pendingReferral.id}`);
+
+    // Paying referrers get the credit off their next invoice now. Everyone else
+    // gets it when checkout creates their Stripe customer.
+    try {
+      await this.billingService.applyReferralCredits(referrerMembership.organizationId);
+    } catch (error) {
+      this.logger.warn(
+        `Referral credits not applied for org ${referrerMembership.organizationId}: ${String(error)}`,
+      );
+    }
   }
 
   // ─── Credit Account ──────────────────────────────────────────────────

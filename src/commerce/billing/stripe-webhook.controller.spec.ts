@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import type Stripe from 'stripe';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import { BillingService } from './billing.service';
+import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
 import { ConfigService } from '@/core/config/config.service';
 
 const constructEventAsync = jest.fn();
@@ -21,6 +22,13 @@ describe('StripeWebhookController', () => {
     handleSubscriptionDeleted: jest.fn().mockResolvedValue(undefined),
     handlePaymentFailed: jest.fn().mockResolvedValue(undefined),
     handleTrialWillEnd: jest.fn().mockResolvedValue(undefined),
+    handleInvoicePaid: jest.fn().mockResolvedValue('org_1'),
+  };
+
+  const affiliatesServiceMock = {
+    recordInvoicePaid: jest.fn().mockResolvedValue(undefined),
+    recordChargeReversal: jest.fn().mockResolvedValue(undefined),
+    recordDisputeLost: jest.fn().mockResolvedValue(undefined),
   };
 
   const configServiceMock = {
@@ -42,6 +50,7 @@ describe('StripeWebhookController', () => {
       controllers: [StripeWebhookController],
       providers: [
         { provide: BillingService, useValue: billingServiceMock },
+        { provide: AffiliatesService, useValue: affiliatesServiceMock },
         { provide: ConfigService, useValue: configServiceMock },
       ],
     }).compile();
@@ -103,5 +112,44 @@ describe('StripeWebhookController', () => {
 
     expect(result).toEqual({ received: true });
     expect(billingServiceMock.handleTrialWillEnd).not.toHaveBeenCalled();
+  });
+
+  it('records affiliate commission for invoice.paid with the resolved workspace', async () => {
+    const invoice = { id: 'in_paid' } as unknown as Stripe.Invoice;
+    constructEventAsync.mockResolvedValueOnce({
+      id: 'evt_5',
+      type: 'invoice.paid',
+      data: { object: invoice },
+    });
+
+    await controller.handleWebhook(buildRequest() as never, 'sig_test');
+
+    expect(billingServiceMock.handleInvoicePaid).toHaveBeenCalledWith(invoice);
+    expect(affiliatesServiceMock.recordInvoicePaid).toHaveBeenCalledWith(invoice, 'org_1');
+  });
+
+  it('reverses affiliate commission by the cumulative refund on charge.refunded', async () => {
+    const charge = { id: 'ch_1', amount: 2400, amount_refunded: 1200 } as unknown as Stripe.Charge;
+    constructEventAsync.mockResolvedValueOnce({
+      id: 'evt_6',
+      type: 'charge.refunded',
+      data: { object: charge },
+    });
+
+    await controller.handleWebhook(buildRequest() as never, 'sig_test');
+
+    expect(affiliatesServiceMock.recordChargeReversal).toHaveBeenCalledWith(charge, 1200);
+  });
+
+  it('only reverses affiliate commission for disputes that were lost', async () => {
+    constructEventAsync.mockResolvedValueOnce({
+      id: 'evt_7',
+      type: 'charge.dispute.closed',
+      data: { object: { id: 'dp_1', status: 'won' } },
+    });
+
+    await controller.handleWebhook(buildRequest() as never, 'sig_test');
+
+    expect(affiliatesServiceMock.recordDisputeLost).not.toHaveBeenCalled();
   });
 });
