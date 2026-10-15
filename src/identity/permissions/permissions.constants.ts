@@ -183,6 +183,7 @@ export const IntegrationType = {
   NOTION: 'notion',
   CURSOR: 'cursor',
   TEMBO: 'tembo',
+  DEVIN: 'devin',
   GRANOLA: 'granola',
 } as const;
 
@@ -191,7 +192,7 @@ export type IntegrationTypeValue = (typeof IntegrationType)[IntegrationTypeKey];
 
 /**
  * Schema default for `organization_integration_settings.allowed_roles`.
- * Used when a cursor/tembo settings row has not been created yet — do not
+ * Used when a coding-agent (cursor/tembo/devin) settings row has not been created yet — do not
  * treat a missing row as allow-all.
  */
 export const DEFAULT_INTEGRATION_ALLOWED_ROLES: readonly RoleValue[] = [
@@ -219,6 +220,7 @@ export const IntegrationOwnership: Record<IntegrationTypeValue, 'org' | 'user'> 
   [IntegrationType.NOTION]: 'user',
   [IntegrationType.CURSOR]: 'org',
   [IntegrationType.TEMBO]: 'org',
+  [IntegrationType.DEVIN]: 'org',
   [IntegrationType.GRANOLA]: 'user',
 } as const;
 

@@ -23,7 +23,7 @@ export const PULL_REQUEST_STATES = ['open', 'closed', 'merged'] as const;
 export type PullRequestState = (typeof PULL_REQUEST_STATES)[number];
 
 /**
- * One Cursor / Tembo dispatch for an external task, created from an approved
+ * One Cursor / Tembo / Devin dispatch for an external task, created from an approved
  * launch_implementation proposal.
  */
 export const implementationRuns = pgTable(

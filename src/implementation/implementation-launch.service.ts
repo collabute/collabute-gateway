@@ -13,6 +13,7 @@ import {
   type CodingAgentProvider,
   type ImplementationRun,
 } from '@/database/schema';
+import { isCodingAgentProvider } from '@/integrations/coding-agents/coding-agents.types';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import type { McpServerAttachment } from './adapters/adapter.types';
 import { ContextPackagerService } from './context-packager.service';
@@ -85,10 +86,9 @@ export class ImplementationLaunchService {
         issueUrl: payload.issueUrl,
         prUrl: payload.prUrl,
         // Follow-ups get a fresh token too: the launch token expires after a day.
-        mcpServers:
-          payload.provider === 'cursor'
-            ? await this.mintMcpServers(proposal.userId, input.organizationId)
-            : undefined,
+        mcpServers: adapter.acceptsMcpServers
+          ? await this.mintMcpServers(proposal.userId, input.organizationId)
+          : undefined,
       };
       const launched =
         payload.followUp && payload.sessionAgentId
@@ -285,8 +285,7 @@ export class ImplementationLaunchService {
 
 export function parseLaunchPayload(payload: Record<string, unknown>): LaunchImplementationPayload {
   const taskId = asString(payload.taskId);
-  const provider =
-    payload.provider === 'tembo' ? 'tembo' : payload.provider === 'cursor' ? 'cursor' : null;
+  const provider = isCodingAgentProvider(payload.provider) ? payload.provider : null;
   const repoFullName = asString(payload.repoFullName);
   const baseBranch = asString(payload.baseBranch);
   const prompt = asString(payload.prompt);

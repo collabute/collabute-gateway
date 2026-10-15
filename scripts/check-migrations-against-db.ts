@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import postgres from 'postgres';
 import type { GuardSql } from './pg-sql-adapter';
+import { isEntrypoint } from './is-entrypoint';
 
 type GuardMode = 'pre' | 'post';
 
@@ -284,9 +285,10 @@ export function resolveMigrationGuardDatabaseUrl(
   env: NodeJS.ProcessEnv = process.env,
 ): GuardDatabaseUrlResolution {
   const auditDatabaseUrl = env.DATABASE_AUDIT_URL ?? env.PROD_DATABASE_AUDIT_URL;
-  const writeDatabaseUrl = resolveMigrationDatabaseUrl(env);
   const requireAuditUrl = shouldRequireAuditDatabaseUrl(env);
 
+  // A read-only preflight (the PROD GitHub workflow) has only the audit URL,
+  // so the writer URL is needed only as the fallback.
   if (auditDatabaseUrl) {
     return { databaseUrl: auditDatabaseUrl, source: 'audit', requireAuditUrl };
   }
@@ -297,7 +299,7 @@ export function resolveMigrationGuardDatabaseUrl(
     );
   }
 
-  return { databaseUrl: writeDatabaseUrl, source: 'write', requireAuditUrl };
+  return { databaseUrl: resolveMigrationDatabaseUrl(env), source: 'write', requireAuditUrl };
 }
 
 export function shouldRequireAuditDatabaseUrl(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -520,7 +522,7 @@ function parseMode(args: string[]): GuardMode {
   throw new Error(`Invalid --mode=${mode}. Expected "pre" or "post".`);
 }
 
-if (import.meta.main) {
+if (isEntrypoint(import.meta)) {
   let resolved: GuardDatabaseUrlResolution;
   try {
     resolved = resolveMigrationGuardDatabaseUrl();
@@ -542,7 +544,8 @@ if (import.meta.main) {
     mode,
     requireReadOnlyAuditConnection: resolved.source === 'audit',
     auditDatabaseUrl: resolved.source === 'audit' ? resolved.databaseUrl : undefined,
-    writeDatabaseUrl: resolveMigrationDatabaseUrl(),
+    // Optional: when set, the guard checks the audit login isn't the writer.
+    writeDatabaseUrl: process.env.MIGRATION_DATABASE_URL ?? process.env.DATABASE_URL,
   })
     .then(async () => {
       console.log(`Migration ${mode} guard passed.`);

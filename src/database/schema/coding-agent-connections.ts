@@ -3,11 +3,11 @@ import { boolean, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 import { organization } from './auth';
 import { createId } from './utils';
 
-export const CODING_AGENT_PROVIDERS = ['cursor', 'tembo'] as const;
+export const CODING_AGENT_PROVIDERS = ['cursor', 'tembo', 'devin'] as const;
 export type CodingAgentProvider = (typeof CODING_AGENT_PROVIDERS)[number];
 
 /**
- * Org-scoped Cursor / Tembo API key connections.
+ * Org-scoped Cursor / Tembo / Devin API key connections.
  * `encryptedApiKey` holds ciphertext; TokenEncryptionService is applied by callers.
  */
 export const codingAgentConnections = pgTable(

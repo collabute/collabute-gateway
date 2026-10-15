@@ -98,7 +98,7 @@ describe('PermissionsService integration management', () => {
     ).resolves.toBe(true);
   });
 
-  it('denies members Cursor/Tembo when no settings row exists', async () => {
+  it('denies members Cursor/Tembo/Devin when no settings row exists', async () => {
     const query = {
       from: jest.fn(),
       where: jest.fn(),
@@ -125,6 +125,37 @@ describe('PermissionsService integration management', () => {
     await expect(permissions.canUseIntegration(member, IntegrationType.TEMBO)).resolves.toBe(
       false,
     );
+    await expect(permissions.canUseIntegration(member, IntegrationType.DEVIN)).resolves.toBe(
+      false,
+    );
+  });
+
+  it('lists the coding agents a role may use in one query', async () => {
+    const where = jest.fn(async () => [
+      { integrationType: 'devin', enabled: true, allowedRoles: ['member', 'admin', 'owner'] },
+      { integrationType: 'tembo', enabled: false, allowedRoles: ['member', 'admin', 'owner'] },
+    ]);
+    const select = jest.fn(() => ({ from: jest.fn(() => ({ where })) }));
+    const permissions = new PermissionsService({ db: { select } } as unknown as DrizzleService);
+    const member = { userId: 'member-1', organizationId: 'org-1', role: Role.MEMBER };
+    const admin = { ...member, role: Role.ADMIN };
+
+    // Cursor has no row (admin/owner default), Tembo is disabled, Devin allows members.
+    await expect(permissions.usableCodingAgents(member)).resolves.toEqual(['devin']);
+    await expect(permissions.usableCodingAgents(admin)).resolves.toEqual(['cursor', 'devin']);
+    await expect(permissions.canUseCodingAgent(member)).resolves.toBe(true);
+    expect(select).toHaveBeenCalledTimes(3);
+  });
+
+  it('denies members every coding agent when no settings rows exist', async () => {
+    const where = jest.fn(async () => []);
+    const permissions = new PermissionsService({
+      db: { select: jest.fn(() => ({ from: jest.fn(() => ({ where })) })) },
+    } as unknown as DrizzleService);
+    const member = { userId: 'member-1', organizationId: 'org-1', role: Role.MEMBER };
+
+    await expect(permissions.usableCodingAgents(member)).resolves.toEqual([]);
+    await expect(permissions.canUseCodingAgent(member)).resolves.toBe(false);
   });
 
   it('allows admins Cursor when no settings row exists', async () => {

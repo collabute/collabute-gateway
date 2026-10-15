@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, inArray } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
+import {
+  CODING_AGENT_PROVIDERS,
+  type CodingAgentProvider,
+} from '@/database/schema/coding-agent-connections';
 import {
   organizationSettings,
   organizationIntegrationSettings,
@@ -8,7 +12,6 @@ import {
 } from '@/database/schema/organization-settings';
 import {
   DEFAULT_INTEGRATION_ALLOWED_ROLES,
-  IntegrationType,
   Permission,
   PermissionValue,
   RoleValue,
@@ -51,9 +54,44 @@ export class PermissionsService {
   }
 
   /**
+   * Whether the user may launch the given coding agent, or with no provider,
+   * at least one of them.
+   */
+  async canUseCodingAgent(
+    context: PermissionContext,
+    provider?: CodingAgentProvider | null,
+  ): Promise<boolean> {
+    if (provider) return this.canUseIntegration(context, provider);
+    return (await this.usableCodingAgents(context)).length > 0;
+  }
+
+  /** The coding agents this user may launch, in one settings query. */
+  async usableCodingAgents(context: PermissionContext): Promise<CodingAgentProvider[]> {
+    if (!this.hasPermission(context, Permission.INTEGRATION_VIEW)) return [];
+
+    const rows = await this.drizzle.db
+      .select()
+      .from(organizationIntegrationSettings)
+      .where(
+        and(
+          eq(organizationIntegrationSettings.organizationId, context.organizationId),
+          inArray(organizationIntegrationSettings.integrationType, [...CODING_AGENT_PROVIDERS]),
+        ),
+      );
+
+    return CODING_AGENT_PROVIDERS.filter((provider) =>
+      settingsAllowRole(
+        rows.find((row) => row.integrationType === provider),
+        provider,
+        context.role,
+      ),
+    );
+  }
+
+  /**
    * Check if user can use (view, list, create tasks) a specific integration.
    * For org-level integrations: user's role must be in allowedRoles.
-   * Missing cursor/tembo settings inherit the schema default (admin/owner).
+   * Missing coding-agent settings inherit the schema default (admin/owner).
    * Other integrations still allow all org members when no settings row exists.
    */
   async canUseIntegration(
@@ -75,21 +113,7 @@ export class PermissionsService {
       )
       .limit(1);
 
-    if (!integrationSettings) {
-      if (isRestrictedCodingAgent(integrationType)) {
-        return DEFAULT_INTEGRATION_ALLOWED_ROLES.includes(context.role);
-      }
-      // Older integrations: allow all org members when no settings row exists.
-      return true;
-    }
-
-    // Integration disabled: deny use
-    if (!integrationSettings.enabled) return false;
-
-    // Check allowedRoles: user's role must be in the list
-    const allowedRoles = integrationSettings.allowedRoles ?? [];
-    if (allowedRoles.length === 0) return true;
-    return allowedRoles.includes(context.role);
+    return settingsAllowRole(integrationSettings, integrationType, context.role);
   }
 
   /**
@@ -299,6 +323,28 @@ export class PermissionsService {
   }
 }
 
+function settingsAllowRole(
+  settings: { enabled: boolean; allowedRoles: string[] | null } | undefined,
+  integrationType: IntegrationTypeValue,
+  role: RoleValue,
+): boolean {
+  if (!settings) {
+    if (isRestrictedCodingAgent(integrationType)) {
+      return DEFAULT_INTEGRATION_ALLOWED_ROLES.includes(role);
+    }
+    // Older integrations: allow all org members when no settings row exists.
+    return true;
+  }
+
+  // Integration disabled: deny use
+  if (!settings.enabled) return false;
+
+  // Check allowedRoles: user's role must be in the list
+  const allowedRoles = settings.allowedRoles ?? [];
+  if (allowedRoles.length === 0) return true;
+  return allowedRoles.includes(role);
+}
+
 function isRestrictedCodingAgent(integrationType: IntegrationTypeValue): boolean {
-  return integrationType === IntegrationType.CURSOR || integrationType === IntegrationType.TEMBO;
+  return (CODING_AGENT_PROVIDERS as readonly string[]).includes(integrationType);
 }

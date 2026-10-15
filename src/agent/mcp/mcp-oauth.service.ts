@@ -8,6 +8,7 @@ import {
   mcpOauthDeviceCodes,
   mcpOauthGrants,
   mcpOauthRefreshTokens,
+  member,
 } from '@/database/schema';
 import { ConfigService } from '@/core/config/config.service';
 import {
@@ -451,6 +452,13 @@ export class McpOAuthService {
       });
     }
 
+    if (!(await this.isActiveMember(match.userId, match.organizationId))) {
+      throw new BadRequestException({
+        error: 'invalid_grant',
+        error_description: 'User is no longer a member of this organization',
+      });
+    }
+
     const scopes = this.normalizeScopes(match.scopes);
     const grant = match.grantId
       ? await this.getActiveGrant(match.grantId)
@@ -481,6 +489,8 @@ export class McpOAuthService {
       .set({
         lastUsedAt: now,
         revokedAt: null,
+        // Tie older grant-less tokens to their grant so revoking it stops them.
+        grantId: grant.id,
       })
       .where(eq(mcpOauthRefreshTokens.id, match.id));
 
@@ -531,6 +541,10 @@ export class McpOAuthService {
     }
 
     const grant = await this.getActiveGrant(match.grantId);
+
+    if (!(await this.isActiveMember(match.userId, match.organizationId))) {
+      throw new UnauthorizedException('User is no longer a member of this organization');
+    }
 
     await this.drizzle.db
       .update(mcpOauthGrants)
@@ -902,6 +916,15 @@ export class McpOAuthService {
     }
 
     return grant;
+  }
+
+  async isActiveMember(userId: string, organizationId: string): Promise<boolean> {
+    const [row] = await this.drizzle.db
+      .select({ id: member.id })
+      .from(member)
+      .where(and(eq(member.userId, userId), eq(member.organizationId, organizationId)))
+      .limit(1);
+    return Boolean(row);
   }
 
   private verifyPkce(method: string, codeChallenge: string, verifier: string): void {

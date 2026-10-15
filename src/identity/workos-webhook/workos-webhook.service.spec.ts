@@ -12,6 +12,7 @@ describe('WorkosWebhookService user profile events', () => {
       {} as never,
       { provisionUser } as never,
       { scheduleSeatQuantitySync: jest.fn() } as never,
+      { revokeAllForMember: jest.fn() } as never,
     );
     (
       service as unknown as {
@@ -55,9 +56,10 @@ describe('WorkosWebhookService user profile events', () => {
     );
   });
 
-  it('removes inactive memberships and synchronizes seat quantity', async () => {
+  it('removes inactive memberships, revokes agent access and synchronizes seat quantity', async () => {
     const deleteWhere = jest.fn().mockResolvedValue(undefined);
     const scheduleSeatQuantitySync = jest.fn();
+    const revokeAllForMember = jest.fn().mockResolvedValue(undefined);
     const service = new WorkosWebhookService(
       {
         get: jest.fn((key: string) =>
@@ -71,6 +73,7 @@ describe('WorkosWebhookService user profile events', () => {
       } as never,
       {} as never,
       { scheduleSeatQuantitySync } as never,
+      { revokeAllForMember } as never,
     );
 
     await (
@@ -91,6 +94,7 @@ describe('WorkosWebhookService user profile events', () => {
     });
 
     expect(deleteWhere).toHaveBeenCalled();
+    expect(revokeAllForMember).toHaveBeenCalledWith('user-1', 'org-1');
     expect(scheduleSeatQuantitySync).toHaveBeenCalledWith('org-1');
   });
 
@@ -111,6 +115,7 @@ describe('WorkosWebhookService user profile events', () => {
       } as never,
       {} as never,
       { scheduleSeatQuantitySync } as never,
+      { revokeAllForMember: jest.fn() } as never,
     );
     (service as unknown as { workos: { userManagement: { getUser: jest.Mock } } }).workos = {
       userManagement: { getUser },

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -28,8 +29,14 @@ import {
   type CodingAgentProvider,
   type ImplementationRun,
 } from '@/database/schema';
+import {
+  CODING_AGENT_LABELS,
+  CODING_AGENT_NAMES,
+  isCodingAgentProvider,
+} from '@/integrations/coding-agents/coding-agents.types';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import { ContextPackagerService } from './context-packager.service';
+import { pickDefaultCodingAgent } from './default-coding-agent';
 import {
   codingAgentLabel,
   isRejectedKeyError,
@@ -58,7 +65,12 @@ export class ImplementationService {
   ) {}
 
   async createProposal(
-    input: CreateImplementationBody & { organizationId: string; userId: string },
+    input: CreateImplementationBody & {
+      organizationId: string;
+      userId: string;
+      /** Agents this user may launch. Omit only for internal callers that already checked. */
+      allowedProviders?: readonly CodingAgentProvider[];
+    },
   ): Promise<ImplementationProposalDto> {
     const taskId = await this.ensureImplementationTaskId(input);
     const followUpRun = input.followUp
@@ -82,6 +94,7 @@ export class ImplementationService {
     const provider = await this.resolveProvider({
       organizationId: input.organizationId,
       requested: packed.preferredProvider,
+      allowed: input.allowedProviders,
     });
 
     const payload = {
@@ -436,27 +449,48 @@ export class ImplementationService {
   private async resolveProvider(input: {
     organizationId: string;
     requested: CodingAgentProvider | null;
+    allowed?: readonly CodingAgentProvider[];
   }): Promise<CodingAgentProvider> {
-    if (input.requested) return input.requested;
+    const allowed = input.allowed;
+    // The request, a follow-up's run, or the repo binding can name an agent
+    // the caller only passed the "any agent" check for.
+    if (input.requested) {
+      if (allowed && !allowed.includes(input.requested)) {
+        throw new ForbiddenException(
+          `You do not have access to ${CODING_AGENT_LABELS[input.requested]}`,
+        );
+      }
+      return input.requested;
+    }
 
     const connections = await this.drizzle.db
       .select({
         provider: codingAgentConnections.provider,
         isDefault: codingAgentConnections.isDefault,
+        validatedAt: codingAgentConnections.validatedAt,
+        lastError: codingAgentConnections.lastError,
       })
       .from(codingAgentConnections)
       .where(eq(codingAgentConnections.organizationId, input.organizationId));
 
-    const defaultConnection = connections.find((connection) => connection.isDefault);
-    const fallback = defaultConnection ?? connections[0];
-    if (!fallback) {
+    const provider = pickDefaultCodingAgent(
+      allowed
+        ? connections.filter((connection) =>
+            allowed.some((candidate) => candidate === connection.provider),
+          )
+        : connections,
+    );
+    if (!provider && allowed && connections.length > 0) {
+      throw new ForbiddenException('You do not have access to any connected coding agent');
+    }
+    if (!provider) {
       throw new BadRequestException(
-        'No coding-agent connection found. Connect Cursor or Tembo, or pass `provider`.',
+        `No coding-agent connection found. Connect ${CODING_AGENT_NAMES}, or pass \`provider\`.`,
       );
     }
 
-    this.logger.debug(`Resolved implementation provider ${fallback.provider} for org`);
-    return fallback.provider;
+    this.logger.debug(`Resolved implementation provider ${provider} for org`);
+    return provider;
   }
 
   private async loadRun(organizationId: string, runId: string): Promise<ImplementationRun> {
@@ -524,7 +558,7 @@ function toPendingProposalDto(proposal: AgentWriteProposal): ImplementationPropo
   const taskId = typeof payload.taskId === 'string' ? payload.taskId.trim() : '';
   const repoFullName = typeof payload.repoFullName === 'string' ? payload.repoFullName.trim() : '';
   const branch = typeof payload.baseBranch === 'string' ? payload.baseBranch.trim() : '';
-  const provider = payload.provider === 'tembo' || payload.provider === 'cursor' ? payload.provider : null;
+  const provider = isCodingAgentProvider(payload.provider) ? payload.provider : null;
   if (!taskId || !repoFullName || !branch || !provider) return null;
 
   return {

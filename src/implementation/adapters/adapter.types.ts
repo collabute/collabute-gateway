@@ -31,6 +31,8 @@ export interface CodingAgentStatus {
 
 export interface CodingAgentAdapter {
   readonly provider: CodingAgentProvider;
+  /** Whether launches accept per-run MCP servers (and so get a Collabute MCP token). */
+  readonly acceptsMcpServers: boolean;
   launch(apiKey: string, input: LaunchCodingAgentInput): Promise<LaunchCodingAgentResult>;
   followUp(
     apiKey: string,

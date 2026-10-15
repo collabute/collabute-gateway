@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isEntrypoint } from './is-entrypoint';
 
 type DoctorMode = 'check' | 'fix';
 
@@ -163,13 +164,22 @@ function readBaseJournal(baseRef: string, migrationsFolder: string): Journal | n
 }
 
 function getChangedPaths(baseRef: string): Set<string> {
+  // Untracked migration files count as changes: a leftover from a stale
+  // generate would otherwise pass as "legacy drift" until someone commits it.
+  return new Set([
+    ...gitLines(['diff', '--name-only', `${baseRef}...HEAD`]),
+    ...gitLines(['ls-files', '--others', '--exclude-standard', '--', 'drizzle']),
+  ]);
+}
+
+function gitLines(args: string[]): string[] {
   try {
-    const output = execFileSync('git', ['diff', '--name-only', `${baseRef}...HEAD`], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).toString('utf8');
-    return new Set(output.split('\n').filter(Boolean));
+    return execFileSync('git', args, { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString('utf8')
+      .split('\n')
+      .filter(Boolean);
   } catch {
-    return new Set();
+    return [];
   }
 }
 
@@ -488,7 +498,7 @@ async function run(): Promise<void> {
   console.log('[migration-doctor] migration checks passed');
 }
 
-if (import.meta.main) {
+if (isEntrypoint(import.meta)) {
   run().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

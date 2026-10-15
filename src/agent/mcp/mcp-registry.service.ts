@@ -19,6 +19,8 @@ import {
   taskProviderConnections,
   transcriptionSegments,
   transcriptions,
+  CODING_AGENT_PROVIDERS,
+  type CodingAgentProvider,
 } from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
 import { Permission } from '@/identity/permissions/permissions.constants';
@@ -36,7 +38,12 @@ import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import { GithubAppService } from '@/integrations/github/github-app.service';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
 import { ImplementationService } from '@/implementation/implementation.service';
-import { CodingAgentProviderSchema } from '@/integrations/coding-agents/coding-agents.types';
+import {
+  CODING_AGENT_LABELS,
+  CODING_AGENT_NAMES,
+  CodingAgentProviderSchema,
+  isCodingAgentProvider,
+} from '@/integrations/coding-agents/coding-agents.types';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
 import {
   NotionApiService,
@@ -1161,7 +1168,7 @@ export class McpRegistryService {
       {
         name: 'github.propose_action',
         description:
-          'Create a pending coding-agent proposal. Does not launch Cursor or Tembo until approved.',
+          `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1676,14 +1683,14 @@ export class McpRegistryService {
       {
         name: 'coding.propose_implementation',
         description:
-          'Create a pending proposal to launch Cursor or Tembo. If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.',
+          `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
         inputSchema: {
           type: 'object',
           properties: {
             taskId: { type: 'string' },
             title: { type: 'string' },
             prompt: { type: 'string' },
-            provider: { type: 'string', enum: ['cursor', 'tembo'] },
+            provider: { type: 'string', enum: [...CODING_AGENT_PROVIDERS] },
             repo: { type: 'string' },
             branch: { type: 'string' },
           },
@@ -2511,7 +2518,7 @@ export class McpRegistryService {
       'coding.propose_implementation': {
         scope: 'write:propose',
         whenToUse:
-          'Propose a Cursor or Tembo implementation. Omit taskId to create a task from title/prompt first.',
+          `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
         exampleArgs: { title: 'Add typecheck', prompt: 'Add a typecheck command', provider: 'cursor' },
       },
       'integration.propose_action': {
@@ -3884,16 +3891,14 @@ export class McpRegistryService {
 
   private readCodingAgentProvider(
     payload: Record<string, unknown> | undefined,
-  ): 'cursor' | 'tembo' | undefined {
-    return payload?.provider === 'cursor' || payload?.provider === 'tembo'
-      ? payload.provider
-      : undefined;
+  ): CodingAgentProvider | undefined {
+    return isCodingAgentProvider(payload?.provider) ? payload.provider : undefined;
   }
 
   private async assertCodingAgentAccess(
     auth: McpAuthContext,
-    provider?: 'cursor' | 'tembo',
-  ): Promise<void> {
+    provider?: CodingAgentProvider,
+  ): Promise<CodingAgentProvider[]> {
     const requestUser = await this.buildRequestUser(auth);
     const context = {
       userId: auth.userId,
@@ -3901,26 +3906,20 @@ export class McpRegistryService {
       role: (requestUser.membership?.role ?? 'member') as RoleValue,
     };
 
-    if (provider) {
-      const allowed = await this.permissions.canUseIntegration(context, provider);
-      if (!allowed) {
-        throw new ForbiddenException(`You do not have access to ${provider}`);
-      }
-      return;
+    const allowed = await this.permissions.usableCodingAgents(context);
+    if (provider ? !allowed.includes(provider) : allowed.length === 0) {
+      throw new ForbiddenException(
+        `You do not have access to ${provider ? CODING_AGENT_LABELS[provider] : CODING_AGENT_NAMES}`,
+      );
     }
-
-    const cursor = await this.permissions.canUseIntegration(context, 'cursor');
-    const tembo = await this.permissions.canUseIntegration(context, 'tembo');
-    if (!cursor && !tembo) {
-      throw new ForbiddenException('You do not have access to Cursor or Tembo');
-    }
+    return allowed;
   }
 
   private async codingProposeImplementation(
     args: z.infer<typeof codingProposeImplementationArgsSchema>,
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
-    await this.assertCodingAgentAccess(auth, args.provider);
+    const allowedProviders = await this.assertCodingAgentAccess(auth, args.provider);
 
     const proposal = await this.implementations.createProposal({
       taskId: args.taskId,
@@ -3931,6 +3930,7 @@ export class McpRegistryService {
       branch: args.branch,
       organizationId: auth.organizationId,
       userId: auth.userId,
+      allowedProviders,
     });
 
     return {

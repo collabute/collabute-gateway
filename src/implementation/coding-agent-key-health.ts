@@ -1,10 +1,11 @@
 import { and, eq } from 'drizzle-orm';
 import type { DrizzleService } from '@/database/drizzle.service';
 import { codingAgentConnections, type CodingAgentProvider } from '@/database/schema';
+import { CODING_AGENT_LABELS } from '@/integrations/coding-agents/coding-agents.types';
 import { CodingAgentApiError } from './adapters/parse-json-response';
 
 export function codingAgentLabel(provider: CodingAgentProvider): string {
-  return provider === 'cursor' ? 'Cursor' : 'Tembo';
+  return CODING_AGENT_LABELS[provider];
 }
 
 /** The vendor no longer accepts the key we have saved (revoked or rotated). */

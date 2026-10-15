@@ -7,6 +7,7 @@ import { GithubModule } from '@/integrations/github/github.module';
 import { InboxModule } from '@/product/inbox/inbox.module';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import { CursorAdapter } from './adapters/cursor.adapter';
+import { DevinAdapter } from './adapters/devin.adapter';
 import { TemboAdapter } from './adapters/tembo.adapter';
 import { ContextPackagerService } from './context-packager.service';
 import { ImplementationController } from './implementation.controller';
@@ -34,6 +35,7 @@ import { RepoBindingsService } from './repo-bindings.service';
     ContextPackagerService,
     CursorAdapter,
     TemboAdapter,
+    DevinAdapter,
     CodingAgentAdapterRegistry,
     ImplementationService,
     ImplementationLaunchService,
