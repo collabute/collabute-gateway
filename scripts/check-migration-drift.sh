@@ -27,6 +27,10 @@ if [[ -n "$duplicates" ]]; then
   echo "warning: this is currently informational, but avoid introducing new duplicates."
 fi
 
+# Two snapshots with the same parent (a stale generate left behind) make the
+# next db:generate diff against the wrong schema.
+pnpm exec drizzle-kit check
+
 pnpm run db:doctor
 
 echo "Migration drift check passed."

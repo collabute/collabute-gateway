@@ -204,6 +204,16 @@ describe('migration guard database URL resolution', () => {
     ).toBe('audit');
   });
 
+  it('runs a read-only preflight with only the audit URL', () => {
+    const auditUrl = testDatabaseUrl('audit');
+    expect(
+      resolveMigrationGuardDatabaseUrl({
+        DATABASE_AUDIT_URL: auditUrl,
+        REQUIRE_DATABASE_AUDIT_URL: 'true',
+      }),
+    ).toEqual({ databaseUrl: auditUrl, source: 'audit', requireAuditUrl: true });
+  });
+
   it('requires an audit URL for production migration environments', () => {
     expect(() =>
       resolveMigrationGuardDatabaseUrl({
