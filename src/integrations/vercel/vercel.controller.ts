@@ -9,6 +9,7 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { brandPageCsp, createCspNonce, escapeHtml, renderBrandPage } from '@/core/brand/brand-page';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { Public } from '@/core/common/decorators/public.decorator';
 import { Permission } from '@/identity/permissions/permissions.constants';
@@ -142,8 +143,10 @@ export class VercelController {
   @Public()
   async pendingPage(@Param('pendingId') pendingId: string, @Res() res: Response): Promise<void> {
     const status = await this.oauthService.getPendingLinkStatus(pendingId);
-    const html = this.renderPendingLinkPage(pendingId, status.status, status.redirectUrl);
+    const nonce = createCspNonce();
+    const html = this.renderPendingLinkPage(pendingId, status.status, status.redirectUrl, nonce);
     res.setHeader('Content-Type', 'text/html');
+    res.setHeader('Content-Security-Policy', brandPageCsp(nonce));
     res.send(html);
   }
 
@@ -283,197 +286,71 @@ export class VercelController {
   private renderPendingLinkPage(
     pendingId: string,
     initialStatus: 'pending' | 'claimed' | 'expired' | 'not_found',
-    redirectUrl?: string,
+    redirectUrl: string | undefined,
+    scriptNonce: string,
   ): string {
-    const escapedPendingId = this.escapeHtml(pendingId);
-    const safePendingId = encodeURIComponent(pendingId);
-    const deepLink = `collabute://integrations/vercel/claim?pendingId=${safePendingId}`;
-    const initialStatusLabel =
-      initialStatus === 'claimed'
-        ? 'Linked'
-        : initialStatus === 'expired'
-          ? 'Expired'
-          : initialStatus === 'not_found'
-            ? 'Not Found'
-            : 'Pending';
-
+    const deepLink = `collabute://integrations/vercel/claim?pendingId=${encodeURIComponent(pendingId)}`;
     const shouldAutoRedirect = initialStatus === 'claimed' && Boolean(redirectUrl);
-    const safeRedirectJs = redirectUrl ? JSON.stringify(redirectUrl) : 'null';
+    // JSON inside <script>: escape "<" so a value can't close the tag.
+    const js = (value: unknown) => JSON.stringify(value ?? null).replace(/</g, '\\u003c');
 
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Link Vercel to Collabute</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      background: #121212;
-      color: #f5f5f5;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .card {
-      width: 100%;
-      max-width: 480px;
-      background: #1b1c1d;
-      border: 1px solid #2a2a2a;
-      border-radius: 12px;
-      overflow: hidden;
-    }
-    .content { padding: 24px; }
-    .title { margin: 0 0 8px; font-size: 22px; font-weight: 700; }
-    .desc { margin: 0 0 16px; color: #a3a3a3; line-height: 1.55; }
-    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .badge {
-      font-size: 12px;
-      padding: 4px 8px;
-      border-radius: 9999px;
-      border: 1px solid #3a3a3a;
-      background: #222;
-      color: #d4d4d4;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      font-weight: 600;
-    }
-    .id {
-      margin-top: 14px;
-      font-size: 12px;
-      color: #737373;
-      word-break: break-all;
-    }
-    .actions {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 18px;
-    }
-    .button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid #2f2f2f;
-      border-radius: 10px;
-      padding: 10px 14px;
-      text-decoration: none;
-      color: #f5f5f5;
-      font-weight: 600;
-      font-size: 14px;
-      cursor: pointer;
-      background: #1f1f1f;
-    }
-    .button.primary {
-      background: #ffffff;
-      color: #111111;
-      border-color: #ffffff;
-    }
-    .hint {
-      margin-top: 14px;
-      font-size: 13px;
-      color: #8c8c8c;
-      line-height: 1.5;
-    }
-    .footer {
-      border-top: 1px solid #2a2a2a;
-      padding: 12px 18px;
-      font-size: 12px;
-      color: #737373;
-      background: #171717;
-    }
-  </style>
-</head>
-<body>
-  <main class="card">
-    <section class="content">
-      <div class="row">
-        <h1 class="title">Link Vercel Installation</h1>
-        <span id="status-badge" class="badge">${initialStatusLabel}</span>
-      </div>
-      <p id="status-text" class="desc">
-        Open Collabute to approve this installation link for your organization.
-      </p>
-      <div class="actions">
-        <a class="button primary" href="${deepLink}">Open Collabute</a>
-        <button class="button" onclick="window.close()">Close</button>
-      </div>
-      <p class="hint">This link expires after a short time for security.</p>
-      <p class="id">Pending ID: ${escapedPendingId}</p>
-    </section>
-    <section class="footer">Collabute Vercel Integration</section>
-  </main>
-
-  <script>
+    return renderBrandPage({
+      documentTitle: 'Link Vercel',
+      eyebrow: 'Vercel',
+      headline: 'Link this Vercel install.',
+      turn: 'Approve it in Collabute.',
+      lead: '<span id="status-text">Open Collabute to approve this installation for your organization.</span>',
+      content: `
+        <span class="chip"><span class="chip-dot"></span><span id="status-badge">Waiting for approval</span></span>
+        <div class="actions">
+          <a class="btn btn-primary" href="${escapeHtml(deepLink)}">Open Collabute</a>
+          <button id="close-tab" class="btn btn-ghost" type="button">Close</button>
+        </div>
+        <p class="footnote">This link expires after a few minutes, for security.<br />Pending ID <strong>${escapeHtml(pendingId)}</strong></p>`,
+      bodyEnd: `<script nonce="${escapeHtml(scriptNonce)}">
     (function () {
-      const pendingId = ${JSON.stringify(pendingId)};
-      const statusBadge = document.getElementById('status-badge');
-      const statusText = document.getElementById('status-text');
-      let redirectUrl = ${safeRedirectJs};
+      var pendingId = ${js(pendingId)};
+      var redirectUrl = ${js(redirectUrl)};
+      var statusBadge = document.getElementById('status-badge');
+      var statusText = document.getElementById('status-text');
+      document.getElementById('close-tab').addEventListener('click', function () { window.close(); });
+
+      var COPY = {
+        claimed: ['Linked', 'Installation linked. Returning to Vercel…'],
+        expired: ['Expired', 'This link expired. Start the installation again from Vercel.'],
+        not_found: ['Not found', 'This link wasn’t found. Start the installation again from Vercel.'],
+        pending: ['Waiting for approval', 'Open Collabute to approve this installation for your organization.']
+      };
 
       function setStatus(status, nextRedirectUrl) {
         if (nextRedirectUrl) redirectUrl = nextRedirectUrl;
-        const normalized = String(status || 'pending');
-        const label = normalized === 'claimed'
-          ? 'Linked'
-          : normalized === 'expired'
-            ? 'Expired'
-            : normalized === 'not_found'
-              ? 'Not Found'
-              : 'Pending';
-        statusBadge.textContent = label;
-
-        if (normalized === 'claimed') {
-          statusText.textContent = 'Installation linked successfully. Returning to Vercel...';
-          if (redirectUrl) {
-            setTimeout(function () { window.location.replace(redirectUrl); }, 500);
-          }
-        } else if (normalized === 'expired') {
-          statusText.textContent = 'This pending link expired. Restart the installation flow.';
-        } else if (normalized === 'not_found') {
-          statusText.textContent = 'Pending link not found. Restart the installation flow.';
-        } else {
-          statusText.textContent = 'Open Collabute to approve this installation link for your organization.';
+        var key = COPY[status] ? status : 'pending';
+        statusBadge.textContent = COPY[key][0];
+        statusText.textContent = COPY[key][1];
+        document.documentElement.style.setProperty('--tone', key === 'claimed' ? '#9fd8b4' : key === 'pending' ? '#b4a5f5' : '#f0a3bf');
+        if (key === 'claimed' && redirectUrl) {
+          setTimeout(function () { window.location.replace(redirectUrl); }, 500);
         }
       }
 
       async function poll() {
         try {
-          const res = await fetch('/api/vercel/oauth/pending/' + encodeURIComponent(pendingId) + '/status', {
-            headers: { 'Accept': 'application/json' }
+          var res = await fetch('/api/vercel/oauth/pending/' + encodeURIComponent(pendingId) + '/status', {
+            headers: { Accept: 'application/json' }
           });
-          if (!res.ok) return;
-          const data = await res.json();
-          setStatus(data.status, data.redirectUrl);
-          if (data.status === 'claimed' || data.status === 'expired' || data.status === 'not_found') {
-            return;
+          if (res.ok) {
+            var data = await res.json();
+            setStatus(data.status, data.redirectUrl);
+            if (data.status === 'claimed' || data.status === 'expired' || data.status === 'not_found') return;
           }
-        } catch {}
+        } catch (e) {}
         setTimeout(poll, 2000);
       }
 
-      setStatus(${JSON.stringify(initialStatus)}, redirectUrl);
-      if (!${shouldAutoRedirect ? 'true' : 'false'}) {
-        setTimeout(poll, 1000);
-      } else if (redirectUrl) {
-        window.location.replace(redirectUrl);
-      }
+      setStatus(${js(initialStatus)}, redirectUrl);
+      if (${shouldAutoRedirect ? 'false' : 'true'}) setTimeout(poll, 1000);
     })();
-  </script>
-</body>
-</html>`;
-  }
-
-  private escapeHtml(value: string): string {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+  </script>`,
+    });
   }
 }
