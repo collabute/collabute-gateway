@@ -4,7 +4,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { Resend } from 'resend';
@@ -47,7 +46,7 @@ import type {
 const STRIPE_API_VERSION = '2025-08-27.basil' as const;
 const OPEN_PAYOUT_STATUSES = ['requested', 'processing'];
 
-type AffiliateUser = { id: string; email: string };
+type AffiliateUser = { id: string; email: string; emailVerified?: boolean | null };
 
 function formatUsd(cents: number): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
@@ -901,24 +900,31 @@ export class AffiliatesService {
 
   private requireConnect(): Stripe {
     if (!this.connect) {
-      throw new ServiceUnavailableException('Stripe payouts are not set up yet.');
+      // 400 rather than 503: the gateway hides the message on 5xx responses.
+      throw new BadRequestException('Stripe payouts are not set up yet.');
     }
     return this.connect;
   }
 
   private async requireAffiliate(user: AffiliateUser): Promise<Affiliate> {
     const email = user.email.trim().toLowerCase();
+    // The email is what proves who they are, so it has to be verified.
+    const matchesEmail = user.emailVerified !== false;
     const [affiliate] = await this.drizzle.db
       .select()
       .from(affiliates)
-      .where(or(eq(affiliates.userId, user.id), eq(affiliates.email, email)))
+      .where(
+        matchesEmail
+          ? or(eq(affiliates.userId, user.id), eq(affiliates.email, email))
+          : eq(affiliates.userId, user.id),
+      )
       .orderBy(sql`coalesce(${affiliates.userId} = ${user.id}, false) desc`)
       .limit(1);
     if (!affiliate) {
       throw new NotFoundException('There is no affiliate account for this email.');
     }
 
-    if (affiliate.userId !== user.id && affiliate.email === email) {
+    if (affiliate.userId !== user.id && matchesEmail && affiliate.email === email) {
       const [linked] = await this.drizzle.db
         .update(affiliates)
         .set({ userId: user.id })

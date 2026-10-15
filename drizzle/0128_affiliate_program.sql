@@ -138,18 +138,6 @@ BEGIN
       FOREIGN KEY ("referred_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
   END IF;
 END $$;--> statement-breakpoint
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_constraint
-    WHERE conname = 'affiliates_user_id_user_id_fk'
-  ) THEN
-    ALTER TABLE "affiliates"
-      ADD CONSTRAINT "affiliates_user_id_user_id_fk"
-      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
-  END IF;
-END $$;--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "affiliate_commissions_invoice_kind_uidx" ON "affiliate_commissions" USING btree ("stripe_invoice_id","kind","refunded_through_cents");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "affiliate_commissions_affiliate_idx" ON "affiliate_commissions" USING btree ("affiliate_id");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "affiliate_commissions_payout_idx" ON "affiliate_commissions" USING btree ("payout_id");--> statement-breakpoint

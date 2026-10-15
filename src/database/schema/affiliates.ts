@@ -22,7 +22,9 @@ export const affiliates = pgTable(
     commissionMonths: integer('commission_months').notNull().default(12),
     // active | paused. Paused links stop attributing new signups; earned commissions continue.
     status: text('status').notNull().default('active'),
-    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    // The signed-in session's user id, set on their first dashboard visit. No foreign
+    // key: a partner who never set up a workspace may not have a provisioned user row.
+    userId: text('user_id'),
     clickCount: integer('click_count').notNull().default(0),
     // Express account on the Connect platform account (not the Managed Payments account).
     stripeAccountId: text('stripe_account_id').unique(),

@@ -1,5 +1,5 @@
 {
-  "id": "72f5e736-06c1-4859-bfd4-7e000e14a3a2",
+  "id": "615ce88a-ff29-419c-a599-00998ad6aefe",
   "prevId": "12ea07ea-4903-4b8f-9c0e-30469dd9265f",
   "version": "7",
   "dialect": "postgresql",
@@ -18968,21 +18968,7 @@
           "with": {}
         }
       },
-      "foreignKeys": {
-        "affiliates_user_id_user_id_fk": {
-          "name": "affiliates_user_id_user_id_fk",
-          "tableFrom": "affiliates",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
         "affiliates_email_unique": {
