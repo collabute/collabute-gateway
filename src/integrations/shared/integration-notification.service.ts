@@ -3,13 +3,23 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { InboxService } from '@/product/inbox/inbox.service';
 import { resolveUserOrganizationId } from '@/identity/organization/resolve-user-organization';
 
-export type IntegrationName = 'google' | 'gmail' | 'microsoft' | 'notion';
+export type IntegrationName =
+  | 'google'
+  | 'gmail'
+  | 'microsoft'
+  | 'notion'
+  | 'caldav'
+  | 'calendly'
+  | 'calcom';
 
 const INTEGRATION_LABELS: Record<IntegrationName, string> = {
   google: 'Google Calendar',
   gmail: 'Gmail',
   microsoft: 'Outlook Calendar',
   notion: 'Notion',
+  caldav: 'CalDAV calendar',
+  calendly: 'Calendly',
+  calcom: 'Cal.com',
 };
 
 type IntegrationEventType = 'INTEGRATION_CONNECTED' | 'INTEGRATION_DISCONNECTED';
