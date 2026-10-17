@@ -10,6 +10,9 @@ import { NotionOauthService } from '@/integrations/notion/notion-oauth.service';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp/posthog-mcp-oauth.service';
 import { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import { GithubAppService } from '@/integrations/github/github-app.service';
+import { CaldavService } from '@/integrations/caldav/caldav.service';
+import { CalendlyOAuthService } from '@/integrations/calendly-oauth/calendly-oauth.service';
+import { CalcomOAuthService } from '@/integrations/calcom-oauth/calcom-oauth.service';
 
 type StatusRecord = Record<string, unknown>;
 
@@ -36,6 +39,9 @@ export class DashboardIntegrationStatusService {
     private readonly github: GithubAppService,
     private readonly posthog: PosthogMcpOAuthService,
     private readonly notion: NotionOauthService,
+    private readonly caldav: CaldavService,
+    private readonly calendly: CalendlyOAuthService,
+    private readonly calcom: CalcomOAuthService,
     private readonly team: TeamService,
     private readonly config: ConfigService,
   ) {}
@@ -55,10 +61,27 @@ export class DashboardIntegrationStatusService {
       this.safeStatus(() => this.github.getStatus(input.organizationId)),
       this.safeStatus(() => this.posthog.getStatus(input.organizationId)),
       this.safeStatus(() => this.notion.getStatus(input.userId)),
+      this.safeStatus(() => this.caldav.getStatus(input.userId)),
+      this.safeStatus(() => this.calendly.getStatus(input.userId)),
+      this.safeStatus(() => this.calcom.getStatus(input.userId)),
     ]);
 
     const [settings, statuses] = await Promise.all([settingsPromise, statusesPromise] as const);
-    const [google, outlook, linear, jira, slack, teams, vercel, github, posthog, notion] = statuses;
+    const [
+      google,
+      outlook,
+      linear,
+      jira,
+      slack,
+      teams,
+      vercel,
+      github,
+      posthog,
+      notion,
+      caldav,
+      calendly,
+      calcom,
+    ] = statuses;
 
     const allowed = (integrationType: string) => {
       const setting = settings.find((item) => item.integrationType === integrationType);
@@ -84,6 +107,9 @@ export class DashboardIntegrationStatusService {
       github: visible('github', github),
       posthog: visible('posthog', posthog),
       notion,
+      caldav,
+      calendly,
+      calcom,
     };
   }
 

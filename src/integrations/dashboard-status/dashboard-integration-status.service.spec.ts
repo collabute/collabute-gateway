@@ -18,6 +18,11 @@ describe('DashboardIntegrationStatusService', () => {
     const github = { getStatus: jest.fn().mockResolvedValue({ isConnected: true, connected: true }) };
     const posthog = { getStatus: jest.fn().mockResolvedValue({ connected: true }) };
     const notion = { getStatus: jest.fn().mockResolvedValue({ connected: true }) };
+    const caldav = {
+      getStatus: jest.fn().mockResolvedValue({ connected: true, accountCount: 1 }),
+    };
+    const calendly = { getStatus: jest.fn().mockResolvedValue({ connected: false }) };
+    const calcom = { getStatus: jest.fn().mockResolvedValue({ connected: true }) };
     const team = { listIntegrationSettings: jest.fn().mockResolvedValue([]) };
     const config = {
       get: jest.fn((key: string) => {
@@ -48,6 +53,9 @@ describe('DashboardIntegrationStatusService', () => {
       github as never,
       posthog as never,
       notion as never,
+      caldav as never,
+      calendly as never,
+      calcom as never,
       team as never,
       config as never,
     );
@@ -70,6 +78,9 @@ describe('DashboardIntegrationStatusService', () => {
       github: { isConnected: true, connected: true },
       posthog: { connected: true },
       notion: { connected: true },
+      caldav: { connected: true, accountCount: 1 },
+      calendly: { connected: false },
+      calcom: { connected: true },
     });
     expect(team.listIntegrationSettings).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);

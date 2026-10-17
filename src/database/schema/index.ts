@@ -3,6 +3,7 @@ export * from './auth';
 export * from './organization-settings';
 export * from './audio';
 export * from './calendar';
+export * from './calendar-connections';
 export * from './conversations';
 export * from './external-tasks';
 export * from './external-task-comments';

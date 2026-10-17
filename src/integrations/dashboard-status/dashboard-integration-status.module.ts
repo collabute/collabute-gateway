@@ -8,6 +8,9 @@ import { NotionModule } from '@/integrations/notion/notion.module';
 import { PosthogMcpModule } from '@/integrations/posthog-mcp/posthog-mcp.module';
 import { VercelModule } from '@/integrations/vercel/vercel.module';
 import { GithubModule } from '@/integrations/github/github.module';
+import { CaldavModule } from '@/integrations/caldav/caldav.module';
+import { CalendlyOAuthModule } from '@/integrations/calendly-oauth/calendly-oauth.module';
+import { CalcomOAuthModule } from '@/integrations/calcom-oauth/calcom-oauth.module';
 import { DashboardIntegrationStatusController } from './dashboard-integration-status.controller';
 import { DashboardIntegrationStatusService } from './dashboard-integration-status.service';
 
@@ -21,6 +24,9 @@ import { DashboardIntegrationStatusService } from './dashboard-integration-statu
     GithubModule,
     PosthogMcpModule,
     NotionModule,
+    CaldavModule,
+    CalendlyOAuthModule,
+    CalcomOAuthModule,
     TeamModule,
   ],
   controllers: [DashboardIntegrationStatusController],
