@@ -86,6 +86,15 @@ export const ConfigSchema = z
     // Cal.com Cloud OAuth (booking source)
     CALCOM_CLIENT_ID: z.string().min(1).optional(),
     CALCOM_CLIENT_SECRET: z.string().min(1).optional(),
+    // Off until Cal.com approves the OAuth client; clients hide Cal.com while off.
+    CALCOM_ENABLED: z
+      .union([z.string(), z.boolean()])
+      .optional()
+      .transform((value) => {
+        if (typeof value === 'boolean') return value;
+        if (!value) return false;
+        return ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
+      }),
 
     // Public https base URL for provider webhooks. Falls back to APP_URL, then API_URL.
     CALENDAR_WEBHOOK_BASE_URL: z.string().url().optional(),

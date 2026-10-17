@@ -194,8 +194,9 @@ export class CalendlyOAuthService {
   }
 
   async getStatus(userId: string): Promise<BookingProviderStatusDto> {
+    const available = this.getConfigurationError() === null;
     const connection = await this.connections.getConnection(userId, PROVIDER);
-    if (!connection) return { connected: false };
+    if (!connection) return { connected: false, available };
 
     const webhookStatus = (connection.webhookStatus ?? null) as BookingWebhookStatus;
     const realtimeUpdates = webhookStatus === 'active';
@@ -203,6 +204,7 @@ export class CalendlyOAuthService {
 
     return {
       connected: true,
+      available,
       email: connection.email ?? undefined,
       displayName: connection.displayName ?? undefined,
       needsReauth: connection.status === 'needs_reauth',

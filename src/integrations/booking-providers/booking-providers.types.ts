@@ -12,6 +12,8 @@ export interface BookingProviderCapabilities {
 
 export interface BookingProviderStatusDto {
   connected: boolean;
+  // False when the provider is switched off or not configured; clients hide it.
+  available: boolean;
   email?: string;
   displayName?: string;
   needsReauth?: boolean;

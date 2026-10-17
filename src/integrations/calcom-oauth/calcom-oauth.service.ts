@@ -71,6 +71,7 @@ export class CalcomOAuthService {
   }
 
   getConfigurationError(): string | null {
+    if (!this.config.get('CALCOM_ENABLED')) return 'Cal.com is not available yet.';
     const missing: string[] = [];
     if (!this.clientId) missing.push('CALCOM_CLIENT_ID');
     if (!this.clientSecret) missing.push('CALCOM_CLIENT_SECRET');
@@ -194,12 +195,14 @@ export class CalcomOAuthService {
   }
 
   async getStatus(userId: string): Promise<BookingProviderStatusDto> {
+    const available = this.getConfigurationError() === null;
     const connection = await this.connections.getConnection(userId, PROVIDER);
-    if (!connection) return { connected: false };
+    if (!connection) return { connected: false, available };
 
     const webhookStatus = (connection.webhookStatus ?? null) as BookingWebhookStatus;
     return {
       connected: true,
+      available,
       email: connection.email ?? undefined,
       displayName: connection.displayName ?? undefined,
       needsReauth: connection.status === 'needs_reauth',
