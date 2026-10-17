@@ -19,6 +19,10 @@ import { MeetingTrailModule } from './product/meeting-trail/meeting-trail.module
 import { GoogleOAuthModule } from './integrations/google-oauth/google-oauth.module';
 import { GmailOAuthModule } from './integrations/gmail-oauth/gmail-oauth.module';
 import { MicrosoftOAuthModule } from './integrations/microsoft-oauth/microsoft-oauth.module';
+import { CaldavModule } from './integrations/caldav/caldav.module';
+import { BookingProvidersModule } from './integrations/booking-providers/booking-providers.module';
+import { CalendlyOAuthModule } from './integrations/calendly-oauth/calendly-oauth.module';
+import { CalcomOAuthModule } from './integrations/calcom-oauth/calcom-oauth.module';
 import { OAuthTokenBackfillModule } from './integrations/shared/oauth-token-backfill.module';
 import { InboxModule } from './product/inbox/inbox.module';
 import { OnboardingModule } from './identity/onboarding/onboarding.module';
@@ -83,6 +87,10 @@ import { ThrottlerModule } from '@nestjs/throttler';
     GoogleOAuthModule, // Direct Google OAuth for calendar
     GmailOAuthModule, // WorkOS-gated Gmail verification demo
     MicrosoftOAuthModule, // Direct Microsoft OAuth for Outlook calendar
+    CaldavModule, // CalDAV calendar accounts (iCloud, Fastmail, Nextcloud, ...)
+    BookingProvidersModule, // Calendly / Cal.com webhook receiver and shared OAuth plumbing
+    CalendlyOAuthModule, // Calendly OAuth booking source
+    CalcomOAuthModule, // Cal.com Cloud OAuth booking source
     OAuthTokenBackfillModule, // Encrypts OAuth tokens stored before encryption at rest
     DocumentsModule,
     FoldersModule, // User folders/collections for organizing data

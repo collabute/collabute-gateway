@@ -76,6 +76,29 @@ export const ConfigSchema = z
     MICROSOFT_CLIENT_SECRET: z.string().min(1).optional(),
     MICROSOFT_TENANT_ID: z.string().min(1).default('common'),
 
+    // Calendly OAuth (booking source, user scope only)
+    CALENDLY_CLIENT_ID: z.string().min(1).optional(),
+    CALENDLY_CLIENT_SECRET: z.string().min(1).optional(),
+    // App-level webhook signing key Calendly issues to OAuth apps. Accepted in
+    // addition to the per-subscription signing key.
+    CALENDLY_WEBHOOK_SIGNING_KEY: z.string().min(1).optional(),
+
+    // Cal.com Cloud OAuth (booking source)
+    CALCOM_CLIENT_ID: z.string().min(1).optional(),
+    CALCOM_CLIENT_SECRET: z.string().min(1).optional(),
+    // Off until Cal.com approves the OAuth client; clients hide Cal.com while off.
+    CALCOM_ENABLED: z
+      .union([z.string(), z.boolean()])
+      .optional()
+      .transform((value) => {
+        if (typeof value === 'boolean') return value;
+        if (!value) return false;
+        return ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
+      }),
+
+    // Public https base URL for provider webhooks. Falls back to APP_URL, then API_URL.
+    CALENDAR_WEBHOOK_BASE_URL: z.string().url().optional(),
+
     // Notion OAuth (for AI agent workspace access)
     NOTION_CLIENT_ID: z.string().min(1).optional(),
     NOTION_CLIENT_SECRET: z.string().min(1).optional(),

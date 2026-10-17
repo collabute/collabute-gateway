@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
+  bookingProviderConnections,
+  caldavAccounts,
   externalTasks,
   googleOAuthTokens,
   microsoftOAuthTokens,
@@ -473,6 +475,9 @@ export type McpIntegrationProvider =
   | 'slack'
   | 'google_calendar'
   | 'outlook_calendar'
+  | 'caldav_calendar'
+  | 'calendly'
+  | 'calcom'
   | 'vercel'
   | 'github'
   | 'posthog'
@@ -485,6 +490,9 @@ const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   slack: 'slack.',
   google_calendar: 'calendar.',
   outlook_calendar: 'calendar.',
+  caldav_calendar: 'calendar.',
+  calendly: 'booking.',
+  calcom: 'booking.',
   vercel: 'vercel.',
   github: 'github.',
   posthog: 'posthog.',
@@ -498,6 +506,9 @@ const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
   slack: 'slack:read',
   google_calendar: 'calendar:read',
   outlook_calendar: 'calendar:read',
+  caldav_calendar: 'calendar:read',
+  calendly: 'calendar:read',
+  calcom: 'calendar:read',
   vercel: 'vercel:read',
   github: 'github:read',
   posthog: 'posthog:read',
@@ -511,6 +522,9 @@ const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
   slack: 'Slack',
   google_calendar: 'Google Calendar',
   outlook_calendar: 'Outlook Calendar',
+  caldav_calendar: 'iCloud / CalDAV Calendar',
+  calendly: 'Calendly',
+  calcom: 'Cal.com',
   vercel: 'Vercel',
   github: 'GitHub',
   posthog: 'PostHog',
@@ -913,7 +927,7 @@ export class McpRegistryService {
       {
         name: 'calendar.list_events',
         description:
-          'List upcoming Google and Outlook calendar events for the authenticated user from Collabute synced calendar data.',
+          'List upcoming Google, Outlook, and CalDAV (iCloud, Fastmail, Nextcloud, ...) calendar events for the authenticated user from Collabute synced calendar data.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1774,28 +1788,31 @@ export class McpRegistryService {
   async listToolsForAuth(auth: McpAuthContext): Promise<{ tools: McpToolDefinition[] }> {
     const listed = this.listTools(auth.scopes);
 
-    const unavailableProviders = new Set<McpIntegrationProvider>();
+    // Several providers share a prefix (calendar.*); hide a prefix only when
+    // none of the providers behind it is connected.
+    const prefixConnected = new Map<string, boolean>();
     for (const provider of Object.keys(MCP_PROVIDER_TOOL_PREFIX) as McpIntegrationProvider[]) {
       const requiredScope = MCP_PROVIDER_SCOPE[provider];
       if (!auth.scopes.includes(requiredScope)) continue;
 
+      const prefix = MCP_PROVIDER_TOOL_PREFIX[provider];
+      if (prefixConnected.get(prefix)) continue;
+
       const connected = await this.hasConnectedIntegrationForAuth(auth, provider).catch(
         () => false,
       );
-      if (!connected) {
-        unavailableProviders.add(provider);
-      }
+      prefixConnected.set(prefix, connected);
     }
 
-    if (unavailableProviders.size === 0) return listed;
+    const unavailablePrefixes = [...prefixConnected]
+      .filter(([, connected]) => !connected)
+      .map(([prefix]) => prefix);
+    if (unavailablePrefixes.length === 0) return listed;
 
     return {
-      tools: listed.tools.filter((tool) => {
-        for (const provider of unavailableProviders) {
-          if (tool.name.startsWith(MCP_PROVIDER_TOOL_PREFIX[provider])) return false;
-        }
-        return true;
-      }),
+      tools: listed.tools.filter(
+        (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
+      ),
     };
   }
 
@@ -3351,7 +3368,8 @@ export class McpRegistryService {
   ): Promise<Record<string, unknown>> {
     const canUseGoogle = await this.hasConnectedIntegrationForAuth(auth, 'google_calendar');
     const canUseOutlook = await this.hasConnectedIntegrationForAuth(auth, 'outlook_calendar');
-    if (!canUseGoogle && !canUseOutlook) {
+    const canUseCaldav = await this.hasConnectedIntegrationForAuth(auth, 'caldav_calendar');
+    if (!canUseGoogle && !canUseOutlook && !canUseCaldav) {
       return this.integrationNotConnected('outlook_calendar');
     }
 
@@ -4233,6 +4251,28 @@ export class McpRegistryService {
           .where(eq(microsoftOAuthTokens.userId, auth.userId))
           .limit(1);
         return Boolean(token);
+      }
+      case 'caldav_calendar': {
+        const [account] = await this.drizzle.db
+          .select({ id: caldavAccounts.id })
+          .from(caldavAccounts)
+          .where(eq(caldavAccounts.userId, auth.userId))
+          .limit(1);
+        return Boolean(account);
+      }
+      case 'calendly':
+      case 'calcom': {
+        const [connection] = await this.drizzle.db
+          .select({ id: bookingProviderConnections.id })
+          .from(bookingProviderConnections)
+          .where(
+            and(
+              eq(bookingProviderConnections.userId, auth.userId),
+              eq(bookingProviderConnections.provider, integrationType),
+            ),
+          )
+          .limit(1);
+        return Boolean(connection);
       }
       case 'vercel': {
         const status = await this.vercelOAuth.getStatus(auth.organizationId);

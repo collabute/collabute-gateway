@@ -535,6 +535,12 @@ export class McpController {
         return 'Google Calendar';
       case 'outlook_calendar':
         return 'Outlook Calendar';
+      case 'caldav_calendar':
+        return 'iCloud / CalDAV Calendar';
+      case 'calendly':
+        return 'Calendly';
+      case 'calcom':
+        return 'Cal.com';
       case 'linear':
         return 'Linear';
       case 'jira':
