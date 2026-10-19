@@ -367,12 +367,19 @@ export class MemoryInjectorService {
     };
   }
 
-  /** Title: recent meeting titles for naming consistency + org terminology */
+  /**
+   * Title: a few recent titles as a naming-style reference + org terminology.
+   * The meeting being titled is excluded so a reprocess can't echo its old title,
+   * and the list stays short so one recurring series doesn't dominate the style.
+   */
   private async handleTitle(ctx: InternalContext): Promise<MemoryInjectionResponse> {
+    const otherMeetingIds = ctx.meetingId
+      ? ctx.accessibleMeetingIds.filter((id) => id !== ctx.meetingId)
+      : ctx.accessibleMeetingIds;
     const recentTitles = await this.getRecentMeetingTitles(
       ctx.organizationId,
-      ctx.accessibleMeetingIds,
-      10,
+      otherMeetingIds,
+      5,
       true,
     );
 
@@ -382,7 +389,7 @@ export class MemoryInjectorService {
     }
     if (recentTitles.length > 0) {
       sections.push(
-        `Recent meeting titles for consistency:\n${recentTitles.map((t) => `- ${t}`).join('\n')}`,
+        `Titles of other recent meetings (style reference only):\n${recentTitles.map((t) => `- ${t}`).join('\n')}`,
       );
     }
 
