@@ -18,7 +18,7 @@ overrides:
   '@grpc/grpc-js': 1.14.5
   brace-expansion: 5.0.12
   fast-uri: 3.1.8
-  hono: 4.13.7
+  hono: 4.13.13
   katex: 0.18.2
   lodash: 4.18.1
   path-to-regexp: 8.4.2
@@ -45,6 +45,6 @@ overrides:
   # GHSA-8r5x-fm3f-whwj, GHSA-p8wg-vrv2-v86f, GHSA-xw65-4hp5-5hc7: handlebars via ts-jest (dev only).
   handlebars: 4.7.10
   proxy-addr: 2.0.8
-  '@modelcontextprotocol/sdk': 1.31.0
+  '@modelcontextprotocol/sdk': 1.32.1
   fast-copy: 3.1.0
   '@opentelemetry/auto-instrumentations-node': 0.80.0
