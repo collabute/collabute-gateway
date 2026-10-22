@@ -1,8 +1,8 @@
 # Memgraph Context Graph
 
-Collabute uses self-hosted Memgraph for the context graph. **Production and DEV graph storage run on AWS EC2**; the gateway on Railway connects over Bolt using static outbound IPs.
+Collabute uses self-hosted Memgraph for the context graph. **Production and DEV graph storage run on AWS EC2**; the gateway (PROD on ECS Fargate, DEV on the docker compose host) connects over Bolt from fixed egress IPs (PROD NAT `54.204.209.71`, DEV host `54.197.191.150`).
 
-## Required Variables (Railway gateway)
+## Required Variables (gateway)
 
 ```env
 GRAPH_DB_URI=bolt://<aws-memgraph-elastic-ip>:7687
@@ -19,13 +19,12 @@ Provision and harden Memgraph on AWS:
 ```bash
 cd infra/aws/memgraph
 ./deploy.sh
-./fetch-railway-egress-ips.sh
 ./harden-security-group.sh
 ```
 
 Full runbook: [infra/aws/memgraph/README.md](../infra/aws/memgraph/README.md) and [SECURITY.md](../infra/aws/memgraph/SECURITY.md).
 
-Set the `GRAPH_DB_*` variables on **collabute-gateway** (DEV and PROD) and redeploy.
+Set the `GRAPH_DB_*` variables in the gateway and cron SSM config (`/collabute/<env>/gateway/`, `/collabute/<env>/cron/`) for DEV and PROD, then redeploy.
 
 ## Local Development
 
@@ -42,11 +41,11 @@ For host-machine `pnpm run dev`, the gateway defaults to `bolt://localhost:7687`
 ## Visualize / query the graph
 
 ```bash
-pnpm run graph --railway --env PROD
-pnpm run graph:query --railway --env PROD 'MATCH (n) RETURN count(n)'
+pnpm run graph --ecs --env PROD
+pnpm run graph:query --ecs --env PROD 'MATCH (n) RETURN count(n)'
 ```
 
-Uses Railway SSH into gateway, which connects to AWS Memgraph.
+Uses ECS Exec into the PROD gateway task (needs the `aws` CLI and `session-manager-plugin`), which connects to AWS Memgraph. For DEV, open an SSM port forward to Memgraph and use `--direct` with `GRAPH_DB_URI`.
 
 ## Backups
 

@@ -169,7 +169,7 @@ export class BookingConnectionsService {
       if (!candidate) return false;
       try {
         const url = new URL(candidate);
-        return url.protocol === 'https:' && !url.hostname.endsWith('.railway.internal');
+        return url.protocol === 'https:' && !url.hostname.endsWith('.internal');
       } catch {
         return false;
       }

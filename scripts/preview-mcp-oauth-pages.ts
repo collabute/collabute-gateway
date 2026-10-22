@@ -26,7 +26,7 @@ const sampleAuthorizeInput = {
   state: 'preview-state',
   code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw6M',
   code_challenge_method: 'S256' as const,
-  resource: 'https://collabute-gateway-dev.up.railway.app/api/mcp',
+  resource: 'https://api-dev.collabute.ai/api/mcp',
   user: sampleUser,
 };
 

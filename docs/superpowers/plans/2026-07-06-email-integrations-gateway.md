@@ -4,7 +4,7 @@
 
 **Goal:** Send Collabute-branded emails when a user connects or disconnects a Google, Microsoft, or Notion integration, plus a proactive health-check that catches silent Google/Microsoft token revocation before the user notices anything is broken.
 
-**Architecture:** Two new `UserNotificationType` values (`INTEGRATION_CONNECTED`, `INTEGRATION_DISCONNECTED`) flow through the *existing* preference-gated pipeline established in Phase 1-3 (`InboxService.create()` → `EmailService.sendForNotification()` → the same Inngest `notification/email.send` event → `EMAIL_TEMPLATES` registry) — this is a different pipeline from Phase 4's always-on transactional path, chosen because integration events are a natural fit for the `INTEGRATIONS` preference category a user can turn off. A new shared `IntegrationNotificationService` centralizes the "resolve the connecting user's organization, then create the notification, never throw" logic so it isn't duplicated three times across Google/Microsoft/Notion. A new cron task extends the *existing* `cron-runner.job.ts` (Railway's every-15-minutes cron container, gated by an internal time window) rather than adding a new Inngest scheduled function — this deliberately avoids a circular module dependency explained in Task 8.
+**Architecture:** Two new `UserNotificationType` values (`INTEGRATION_CONNECTED`, `INTEGRATION_DISCONNECTED`) flow through the *existing* preference-gated pipeline established in Phase 1-3 (`InboxService.create()` → `EmailService.sendForNotification()` → the same Inngest `notification/email.send` event → `EMAIL_TEMPLATES` registry) — this is a different pipeline from Phase 4's always-on transactional path, chosen because integration events are a natural fit for the `INTEGRATIONS` preference category a user can turn off. A new shared `IntegrationNotificationService` centralizes the "resolve the connecting user's organization, then create the notification, never throw" logic so it isn't duplicated three times across Google/Microsoft/Notion. A new cron task extends the *existing* `cron-runner.job.ts` (the every-15-minutes cron container, gated by an internal time window) rather than adding a new Inngest scheduled function — this deliberately avoids a circular module dependency explained in Task 8.
 
 **Tech Stack:** NestJS, Drizzle ORM (Postgres), React Email, Inngest (existing notification pipeline only — this phase adds no new Inngest functions), Jest.
 
@@ -1429,14 +1429,14 @@ git commit -m "feat(notion): send connected/disconnected notifications"
 - Modify: `src/integrations/google-oauth/google-oauth.service.ts` (add `listConnectedUserIds`)
 - Modify: `src/integrations/microsoft-oauth/microsoft-oauth.service.ts` (add `listConnectedUserIds`)
 - Modify: `src/jobs/cron-runner.job.ts`
-- Modify: `railway.cron.json`
+- Modify: `COLLABUTE_CRON_TASKS` in the cron SSM config (PROD + DEV)
 - Test: `src/integrations/google-oauth/google-oauth.service.spec.ts`, `src/integrations/microsoft-oauth/microsoft-oauth.service.spec.ts`, new `src/jobs/cron-runner.job.spec.ts` if one doesn't already exist (check first — if `cron-runner.job.ts` has no existing spec file, this task does not need to create a full one; instead verify the new time-gate helper via a small standalone test file described in Step 2, since the rest of `main()` is a thin orchestration function this repo has evidently chosen not to unit test)
 
 **Interfaces:**
 - Consumes: `GoogleOAuthService.getAccessToken(userId)` (already exists — refresh failure already triggers `disconnect()` → `IntegrationNotificationService.notifyDisconnected()` from Task 5/6, so this cron needs no notification-sending logic of its own), same for Microsoft.
 - Produces: `GoogleOAuthService.listConnectedUserIds(): Promise<string[]>`, `MicrosoftOAuthService.listConnectedUserIds(): Promise<string[]>`.
 
-**Why this is a `cron-runner.job.ts` task, not a new Inngest scheduled function:** `InngestController` (`src/jobs/inngest/inngest.controller.ts`) is the single place all Inngest functions are registered, and it already depends on `EmailSenderWorker` from `InngestModule`, which `EmailModule` (which `InboxModule`, which `IntegrationNotificationModule` now imports — Task 4) itself imports (`src/core/email/email.module.ts:2`, `imports: [InngestModule]`). If `InngestModule` were made to import `GoogleOAuthModule`/`MicrosoftOAuthModule` (to inject those services into a new scheduled function), it would close a circular module dependency: `InngestModule → GoogleOAuthModule → IntegrationNotificationModule → InboxModule → EmailModule → InngestModule`. `cron-runner.job.ts` sidesteps this entirely — it boots the *entire* `AppModule` via `NestFactory.createApplicationContext()` and resolves services with `app.get(...)`, which is how NestJS already handles the whole app's real dependency graph without this local single-controller constraint. It also already runs on a real, existing Railway cron schedule (`railway.cron.json`, currently every 15 minutes) with an established "which of several tasks actually run this invocation" env-var switch (`COLLABUTE_CRON_TASKS`) and an established time-window gating idiom (`parseWindowMinute`, used by `daily-briefings`) — this task reuses that exact idiom instead of inventing a new "every 6 hours" cron trigger, since the underlying process already ticks every 15 minutes regardless.
+**Why this is a `cron-runner.job.ts` task, not a new Inngest scheduled function:** `InngestController` (`src/jobs/inngest/inngest.controller.ts`) is the single place all Inngest functions are registered, and it already depends on `EmailSenderWorker` from `InngestModule`, which `EmailModule` (which `InboxModule`, which `IntegrationNotificationModule` now imports — Task 4) itself imports (`src/core/email/email.module.ts:2`, `imports: [InngestModule]`). If `InngestModule` were made to import `GoogleOAuthModule`/`MicrosoftOAuthModule` (to inject those services into a new scheduled function), it would close a circular module dependency: `InngestModule → GoogleOAuthModule → IntegrationNotificationModule → InboxModule → EmailModule → InngestModule`. `cron-runner.job.ts` sidesteps this entirely — it boots the *entire* `AppModule` via `NestFactory.createApplicationContext()` and resolves services with `app.get(...)`, which is how NestJS already handles the whole app's real dependency graph without this local single-controller constraint. It also already runs on a real, existing cron schedule (EventBridge Scheduler on PROD, systemd timer on DEV, every 15 minutes) with an established "which of several tasks actually run this invocation" env-var switch (`COLLABUTE_CRON_TASKS`) and an established time-window gating idiom (`parseWindowMinute`, used by `daily-briefings`) — this task reuses that exact idiom instead of inventing a new "every 6 hours" cron trigger, since the underlying process already ticks every 15 minutes regardless.
 
 - [ ] **Step 1: Add listConnectedUserIds to both OAuth services**
 
@@ -1525,7 +1525,7 @@ Create `src/jobs/oauth-health-check-window.ts`:
 /**
  * Gates the oauth-health-check cron task so it only actually runs once
  * every `intervalHours`, even though the surrounding cron container invokes
- * every 15 minutes (see railway.cron.json). Mirrors the existing
+ * every 15 minutes (EventBridge Scheduler on PROD, systemd timer on DEV). Mirrors the existing
  * windowStartMinute/windowEndMinute idiom used by daily-briefings in
  * cron-runner.job.ts, but as a simple hour-modulus check since this task
  * has no specific time-of-day requirement (unlike daily-briefings, which
@@ -1609,7 +1609,7 @@ const SUPPORTED_TASKS = new Set<SupportedCronTaskName>([
 const OAUTH_HEALTH_CHECK_INTERVAL_HOURS = 6;
 ```
 
-Note `oauth-health-check` is deliberately NOT added to `DEFAULT_TASKS` — it must be explicitly opted into via `COLLABUTE_CRON_TASKS` (Step 4 does this for the Railway config), matching how `daily-briefings`/`proactive-decks` are already explicitly listed rather than relying on defaults in production.
+Note `oauth-health-check` is deliberately NOT added to `DEFAULT_TASKS` — it must be explicitly opted into via `COLLABUTE_CRON_TASKS` (Step 4 does this for the deployed cron config), matching how `daily-briefings`/`proactive-decks` are already explicitly listed rather than relying on defaults in production.
 
 In `main()`, after the existing `if (tasks.includes('daily-briefings')) { ... }` block, add:
 
@@ -1645,40 +1645,18 @@ In `main()`, after the existing `if (tasks.includes('daily-briefings')) { ... }`
 
 `getAccessToken()` already refreshes if needed and, on refresh failure, calls `this.disconnect(userId)` internally (Task 5/6 already wired that to send the `INTEGRATION_DISCONNECTED` email) — this loop's only job is to force that check to happen proactively for every connected user rather than waiting for the user to trigger it via a real feature call. The `.catch()` here is a defense-in-depth backstop in case `getAccessToken()` ever throws synchronously for an unrelated reason (it currently doesn't — its own internal try/catch already swallows refresh errors — but a cron sweeping potentially many users must never let one bad row abort the rest of the loop).
 
-- [ ] **Step 4: Update railway.cron.json**
+- [ ] **Step 4: Enable the task in the cron config**
 
-Change:
+`COLLABUTE_CRON_TASKS` is set per environment in the cron process's SSM config (`/collabute/prod/cron/`, `/collabute/dev/cron/`). Change it from:
 
-```json
-    "environments": {
-    "production": {
-      "variables": {
-        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings"
-      }
-    },
-    "development": {
-      "variables": {
-        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings"
-      }
-    }
-  }
+```
+proactive-decks,daily-briefings
 ```
 
 to:
 
-```json
-    "environments": {
-    "production": {
-      "variables": {
-        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check"
-      }
-    },
-    "development": {
-      "variables": {
-        "COLLABUTE_CRON_TASKS": "proactive-decks,daily-briefings,oauth-health-check"
-      }
-    }
-  }
+```
+proactive-decks,daily-briefings,oauth-health-check
 ```
 
 - [ ] **Step 5: Verify build**
@@ -1694,7 +1672,7 @@ Expected: same pre-existing baseline failure count as before this phase started 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/integrations/google-oauth/google-oauth.service.ts src/integrations/microsoft-oauth/microsoft-oauth.service.ts src/integrations/google-oauth/google-oauth.service.spec.ts src/integrations/microsoft-oauth/microsoft-oauth.service.spec.ts src/jobs/cron-runner.job.ts src/jobs/oauth-health-check-window.ts src/jobs/oauth-health-check-window.spec.ts railway.cron.json
+git add src/integrations/google-oauth/google-oauth.service.ts src/integrations/microsoft-oauth/microsoft-oauth.service.ts src/integrations/google-oauth/google-oauth.service.spec.ts src/integrations/microsoft-oauth/microsoft-oauth.service.spec.ts src/jobs/cron-runner.job.ts src/jobs/oauth-health-check-window.ts src/jobs/oauth-health-check-window.spec.ts
 git commit -m "feat(jobs): add proactive Google/Microsoft OAuth health-check cron task"
 ```
 

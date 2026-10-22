@@ -19,10 +19,11 @@ import { createScheduleIconGenerateWorkflow } from './workflows/schedule-icon.wo
 // NOTE: this is deliberately NOT `api/inngest` -- that path is proxied
 // (via the `specialHandlers` "webhook" entry in
 // `src/edge/routing/config/routes.json`) to meeting-service, which serves its
-// own Inngest app. In Railway, meeting-service registers with Inngest Cloud
-// at its own public domain (`INNGEST_SERVE_HOST`), and this app registers at
-// the gateway's public domain + `INNGEST_GATEWAY_SERVE_PATH`; both sync
-// themselves on boot (see `inngest-sync.ts`). Registering this controller at
+// own Inngest app. On AWS, meeting-service registers with the self-hosted
+// Inngest server at its own internal URL (`INNGEST_SERVE_HOST`), and this app
+// registers at the gateway's internal URL + `INNGEST_GATEWAY_SERVE_PATH`; both
+// sync themselves on boot (see `inngest-sync.ts`) and the server re-syncs them
+// every 60 seconds. Registering this controller at
 // `api/inngest` would shadow that proxy with the gateway's own app/signing key.
 @Controller(INNGEST_GATEWAY_SERVE_PATH)
 export class InngestController {

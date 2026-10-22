@@ -695,7 +695,7 @@ collabute://auth/google/callback?code=...           # Google OAuth callback
 **Important:** The gateway service is the single source of truth for database schema.
 
 1. All schema changes happen in `collabute-gateway/src/database/schema/`
-2. All migrations run from gateway using `pnpm run db:generate` and deploy (`pnpm run migrate:deploy` on Railway)
+2. All migrations run from gateway using `pnpm run db:generate` and deploy (migrations apply automatically when the gateway container starts, via `scripts/start.sh`)
 3. Other services copy schema files but NEVER run migrations
 4. All services connect to the same PostgreSQL database
 

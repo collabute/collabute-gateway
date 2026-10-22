@@ -128,11 +128,11 @@ These have defaults or are only needed for specific features:
 - `NODE_ENV` - Environment: `development`, `production`, `test` (default: `development`)
 - `PORT` - Port to listen on (default: `8080`)
 
-## Railway Deployment
+## AWS Deployment
 
-For Railway deployment, you only need to set the **5 required variables**:
+Deployed config lives in SSM Parameter Store under `/collabute/<env>/gateway/` (managed from `collabute-infra`). Infra sets the internal service URLs, `REDIS_URL`, `INNGEST_*`, and `PORT` itself. Beyond those, you only need the **5 required variables**:
 
-1. `DATABASE_URL` - Railway will auto-provision this if you add a PostgreSQL service
+1. `DATABASE_URL` - Neon connection string for the runtime role
 2. `WORKOS_API_KEY` - Your WorkOS API key
 3. `WORKOS_CLIENT_ID` - Your WorkOS client ID
 4. `WORKOS_COOKIE_PASSWORD` - A secure 32+ character password
