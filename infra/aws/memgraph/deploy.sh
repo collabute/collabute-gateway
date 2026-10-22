@@ -238,7 +238,7 @@ cat > "$STATE_FILE" <<EOF
     "username": "gateway",
     "passwordSsm": "/collabute/memgraph/prod/password"
   },
-  "railwayCutover": {
+  "gatewayEnv": {
     "dev": {
       "GRAPH_DB_URI": "bolt://${DEV_PUBLIC_IP}:7687",
       "GRAPH_DB_USERNAME": "gateway",

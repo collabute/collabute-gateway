@@ -6,7 +6,7 @@ import { config as loadEnv } from 'dotenv';
 import neo4j from 'neo4j-driver';
 
 type Command = 'visualize' | 'query' | 'help';
-type Mode = 'auto' | 'direct' | 'railway';
+type Mode = 'auto' | 'direct' | 'ecs';
 type GraphLayout = 'components' | 'single';
 
 interface CliOptions {
@@ -14,7 +14,7 @@ interface CliOptions {
   mode: Mode;
   environment: string;
   service: string;
-  project?: string;
+  cluster?: string;
   envFile?: string;
   output: string;
   open: boolean;
@@ -93,9 +93,9 @@ function parseArgs(rawArgs: string[]): CliOptions {
   const opts: CliOptions = {
     command: 'visualize',
     mode: 'auto',
-    environment: process.env.RAILWAY_ENVIRONMENT || 'PROD',
-    service: process.env.GRAPH_RAILWAY_SERVICE || 'collabute-gateway',
-    project: process.env.RAILWAY_PROJECT_ID,
+    environment: process.env.GRAPH_ENVIRONMENT || 'PROD',
+    service: process.env.GRAPH_ECS_SERVICE || 'gateway',
+    cluster: process.env.GRAPH_ECS_CLUSTER,
     output: DEFAULT_OUTPUT,
     open: true,
     format: 'table',
@@ -120,8 +120,8 @@ function parseArgs(rawArgs: string[]): CliOptions {
       case '-h':
         opts.command = 'help';
         break;
-      case '--railway':
-        opts.mode = 'railway';
+      case '--ecs':
+        opts.mode = 'ecs';
         break;
       case '--direct':
         opts.mode = 'direct';
@@ -133,8 +133,8 @@ function parseArgs(rawArgs: string[]): CliOptions {
       case '--service':
         opts.service = requireValue(rawArgs, ++index, arg);
         break;
-      case '--project':
-        opts.project = requireValue(rawArgs, ++index, arg);
+      case '--cluster':
+        opts.cluster = requireValue(rawArgs, ++index, arg);
         break;
       case '--env-file':
         opts.envFile = requireValue(rawArgs, ++index, arg);
@@ -314,8 +314,8 @@ async function executeQuery(
 
 async function executeQueries(opts: CliOptions, specs: QuerySpec[]): Promise<QueryResult[]> {
   const mode = resolveMode(opts);
-  if (mode === 'railway') {
-    return runRailwayQueries(opts, specs);
+  if (mode === 'ecs') {
+    return runEcsQueries(opts, specs);
   }
 
   return Promise.all(
@@ -333,7 +333,7 @@ async function executeQueries(opts: CliOptions, specs: QuerySpec[]): Promise<Que
 }
 
 function resolveMode(opts: CliOptions): Exclude<Mode, 'auto'> {
-  if (opts.mode === 'railway' || opts.mode === 'direct') {
+  if (opts.mode === 'ecs' || opts.mode === 'direct') {
     return opts.mode;
   }
 
@@ -343,8 +343,8 @@ function resolveMode(opts: CliOptions): Exclude<Mode, 'auto'> {
     return 'direct';
   }
 
-  if (commandExists('railway')) {
-    return 'railway';
+  if (commandExists('aws') && commandExists('session-manager-plugin')) {
+    return 'ecs';
   }
 
   return 'direct';
@@ -359,7 +359,7 @@ async function runDirectQuery(
 
   const uri = process.env.GRAPH_DB_URI ?? (process.env.NODE_ENV === 'development' ? 'bolt://localhost:7687' : undefined);
   if (!uri) {
-    throw new Error('GRAPH_DB_URI is not set. Use --railway to query via gateway SSH, or set GRAPH_DB_URI for direct Bolt.');
+    throw new Error('GRAPH_DB_URI is not set. Use --ecs to query via ECS Exec into the PROD gateway, or set GRAPH_DB_URI for direct Bolt.');
   }
 
   const username = process.env.GRAPH_DB_USERNAME || '';
@@ -383,7 +383,15 @@ async function runDirectQuery(
   }
 }
 
-function runRailwayQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] {
+function runEcsQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] {
+  // Only PROD runs on ECS. DEV is a single EC2 host running docker compose:
+  // open an SSM port forward to Memgraph and use --direct instead.
+  if (!/^(prod|production)$/i.test(opts.environment)) {
+    throw new Error(
+      `ECS mode only supports PROD (got "${opts.environment}"). For DEV, open an SSM port forward to Memgraph and use --direct with GRAPH_DB_URI.`,
+    );
+  }
+
   const queryPayload = specs.map((spec) => ({
     query: spec.query,
     params: spec.params ?? {},
@@ -396,34 +404,70 @@ function runRailwayQueries(opts: CliOptions, specs: QuerySpec[]): QueryResult[] 
     `pnpm exec tsx -e ${shellQuote(remoteScript)}`,
   ].join(' ');
 
-  const argsForRailway = ['ssh', '-e', opts.environment, '-s', opts.service];
-  if (opts.project) {
-    argsForRailway.push('-p', opts.project);
+  const cluster = opts.cluster ?? 'collabute-prod';
+  const listResult = spawnSync(
+    'aws',
+    [
+      'ecs',
+      'list-tasks',
+      '--cluster',
+      cluster,
+      '--service-name',
+      opts.service,
+      '--desired-status',
+      'RUNNING',
+      '--query',
+      'taskArns[0]',
+      '--output',
+      'text',
+    ],
+    { encoding: 'utf8' },
+  );
+  const taskArn = listResult.stdout?.trim();
+  if (listResult.status !== 0 || !taskArn || taskArn === 'None') {
+    throw new Error(
+      `No running ECS task for ${cluster}/${opts.service}: ${(listResult.stderr || listResult.stdout || '').trim()}`,
+    );
   }
-  argsForRailway.push('--', 'sh', '-lc', `cd /app && ${remoteCommand}`);
 
-  const result = spawnSync('railway', argsForRailway, {
-    encoding: 'utf8',
-    maxBuffer: 20 * 1024 * 1024,
-  });
+  const result = spawnSync(
+    'aws',
+    [
+      'ecs',
+      'execute-command',
+      '--cluster',
+      cluster,
+      '--task',
+      taskArn,
+      '--container',
+      'app',
+      '--interactive',
+      '--command',
+      `sh -lc ${shellQuote(`cd /app && ${remoteCommand}`)}`,
+    ],
+    {
+      encoding: 'utf8',
+      maxBuffer: 20 * 1024 * 1024,
+    },
+  );
 
   if (result.status !== 0) {
     throw new Error(
-      `Railway query failed (${result.status ?? 'unknown'}): ${stripAnsi(result.stderr || result.stdout).trim()}`,
+      `ECS Exec query failed (${result.status ?? 'unknown'}): ${stripAnsi(result.stderr || result.stdout).trim()}`,
     );
   }
 
   const stdout = stripAnsi(result.stdout);
   const match = stdout.match(/__GRAPH_RESULT_START__\r?\n([\s\S]*?)\r?\n__GRAPH_RESULT_END__/);
   if (!match) {
-    throw new Error(`Could not parse Railway query result: ${stdout.trim()}`);
+    throw new Error(`Could not parse ECS Exec query result: ${stdout.trim()}`);
   }
 
   const payload = JSON.parse(match[1]) as
     | { graphUri?: string; records: Record<string, unknown>[] }
     | { graphUri?: string; results: { records: Record<string, unknown>[] }[] };
   const graphUri = payload.graphUri ?? 'unknown';
-  const source = `${graphUri} via railway:${opts.environment}:${opts.service}`;
+  const source = `${graphUri} via ecs:${cluster}:${opts.service}`;
   if ('records' in payload) {
     return [{ source, records: payload.records }];
   }
@@ -1008,23 +1052,24 @@ function printHelp(): void {
 Collabute graph CLI
 
 Usage:
-  pnpm run graph [--railway] [--env PROD] [--layout components] [--limit 80] [--rel-limit 160]
-  pnpm run graph:query [--railway] [--json] 'MATCH (n) RETURN count(n)'
+  pnpm run graph [--ecs] [--env PROD] [--layout components] [--limit 80] [--rel-limit 160]
+  pnpm run graph:query [--ecs] [--json] 'MATCH (n) RETURN count(n)'
 
 Defaults:
   pnpm run graph opens a local HTML snapshot at ${DEFAULT_OUTPUT}.
-  Auto mode uses direct Bolt when GRAPH_DB_URI is set locally, otherwise Railway SSH into gateway (AWS Memgraph).
+  Auto mode uses direct Bolt when GRAPH_DB_URI is set locally, otherwise ECS Exec into the PROD gateway task
+  (needs the aws CLI and session-manager-plugin).
 
 Examples:
-  pnpm run graph --railway
-  pnpm run graph --railway --layout components --limit 120 --no-open
-  pnpm run graph --railway --layout single --limit 120 --no-open
-  pnpm run graph:query --railway 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(n) AS count'
+  pnpm run graph --ecs
+  pnpm run graph --ecs --layout components --limit 120 --no-open
+  pnpm run graph --ecs --layout single --limit 120 --no-open
+  pnpm run graph:query --ecs 'MATCH (n) UNWIND labels(n) AS label RETURN label, count(n) AS count'
   pnpm run graph:query --direct --env-file .env.development --json 'MATCH (n) RETURN count(n)'
 
-Railway options:
+ECS options (PROD only; for DEV use an SSM port forward and --direct):
   --env PROD
-  --service collabute-gateway
-  --project <railway-project-id>
+  --cluster collabute-prod
+  --service gateway
 `);
 }

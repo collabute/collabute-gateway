@@ -472,7 +472,7 @@ export class SchedulesService {
   }
 
   /**
-   * Railway cron entrypoint: claim due schedules, create run rows, emit Inngest events.
+   * Cron entrypoint (EventBridge Scheduler on PROD, systemd timer on DEV): claim due schedules, create run rows, emit Inngest events.
    */
   async dispatchDueSchedules(input?: {
     batchSize?: number;

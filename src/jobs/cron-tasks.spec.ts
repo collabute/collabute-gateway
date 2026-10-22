@@ -17,7 +17,7 @@ describe('parseCronTasks', () => {
     ]);
   });
 
-  it('always includes schedule dispatch even when the Railway list omits it', () => {
+  it('always includes schedule dispatch even when the configured list omits it', () => {
     expect(
       parseCronTasks('proactive-decks,daily-briefings,oauth-health-check'),
     ).toEqual([

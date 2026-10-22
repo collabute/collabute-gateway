@@ -1,5 +1,5 @@
 ---
-description: Collabute DB schema ownership and automatic Railway migrations — never instruct manual prod SQL/migrate
+description: Collabute DB schema ownership and automatic migrations on gateway start — never instruct manual prod SQL/migrate
 alwaysApply: true
 ---
 
@@ -9,11 +9,11 @@ This repo owns the shared PostgreSQL schema for all Collabute services.
 
 ## Production / DEV / staging — automatic
 
-- Railway runs `pnpm run migrate:deploy` on **every deploy** via `preDeployCommand` in `railway.json`.
+- Every gateway container runs `scripts/migrate.ts` on **start** (`scripts/start.sh`, PROD on ECS Fargate and DEV on the docker compose host) before serving traffic.
 - `scripts/migrate.ts` applies `./drizzle` with advisory locks + pre/post guards (`check-migrations-against-db`).
-- **Do NOT** tell users to run `migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal ship step.
+- **Do NOT** tell users to run `migrate:prod`, `migrate:dev`, or raw SQL on DEV/PROD databases as a normal ship step.
 - **Do NOT** add "run migrations manually before merge" to PR checklists or agent plans.
-- If preDeploy fails, debug from **Railway deploy logs** — do not bypass with manual SQL unless explicitly debugging with the user.
+- If the startup migration fails, debug from the gateway logs (PROD: CloudWatch `/collabute/prod/gateway`; DEV: `docker logs collabute-gateway-1` on the DEV host) — do not bypass with manual SQL unless explicitly debugging with the user.
 
 ## Agent workflow for schema changes
 

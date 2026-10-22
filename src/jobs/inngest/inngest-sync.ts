@@ -26,15 +26,15 @@ const DEFAULT_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 5_000;
 
 /**
- * Register this deployment's functions with Inngest Cloud.
+ * Register this deployment's functions with the Inngest server on boot.
  *
- * Railway has no post-deploy hook, so nobody calls `PUT` on the serve endpoint
- * after a release. Inngest then keeps the function list from the last manual
- * sync: events for new functions (e.g. `schedule.icon.generate`) are dropped
- * and removed crons keep firing into a 500. A PUT against our own serve
- * endpoint runs the SDK's
- * out-of-band sync; `INNGEST_SERVE_HOST`/`INNGEST_SERVE_PATH` make the SDK
- * advertise the public URL instead of the loopback one used here.
+ * The self-hosted Inngest server re-syncs every app's serve endpoint every
+ * 60 seconds, but until then it keeps the previous function list: events for
+ * new functions (e.g. `schedule.icon.generate`) are dropped and removed crons
+ * keep firing into a 500. A PUT against our own serve endpoint runs the SDK's
+ * out-of-band sync right away; `INNGEST_SERVE_HOST`/`INNGEST_SERVE_PATH` (set
+ * by infra) make the SDK advertise the internal service URL instead of the
+ * loopback one used here.
  */
 export async function syncInngestApp(input: SyncInngestAppInput): Promise<boolean> {
   const { env, logger } = input;

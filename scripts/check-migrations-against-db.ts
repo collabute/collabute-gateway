@@ -295,7 +295,7 @@ export function resolveMigrationGuardDatabaseUrl(
 
   if (requireAuditUrl) {
     throw new Error(
-      `${AUDIT_SECRET_NAMES} is required for production migration preflight. Set DATABASE_AUDIT_URL on the Railway collabute-gateway service in PROD, or PROD_DATABASE_AUDIT_URL in the protected GitHub production environment.`,
+      `${AUDIT_SECRET_NAMES} is required for production migration preflight. Set DATABASE_AUDIT_URL in the PROD gateway SSM config (/collabute/prod/gateway/), or PROD_DATABASE_AUDIT_URL in the protected GitHub production environment.`,
     );
   }
 
@@ -307,7 +307,7 @@ export function shouldRequireAuditDatabaseUrl(env: NodeJS.ProcessEnv = process.e
     return true;
   }
 
-  const migrationEnvironment = env.MIGRATION_ENVIRONMENT ?? env.RAILWAY_ENVIRONMENT_NAME ?? '';
+  const migrationEnvironment = env.MIGRATION_ENVIRONMENT ?? '';
   return /^(prod|production)$/i.test(migrationEnvironment);
 }
 

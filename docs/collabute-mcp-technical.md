@@ -150,9 +150,9 @@ MCP should return structured errors (e.g. auth, forbidden, not connected, valida
 - `POST /api/mcp/oauth/device/start`: start device flow.
 - `GET|POST /api/mcp/oauth/device/approve`: user approval flow.
 
-## Railway Dev Verification
+## DEV Verification
 
-Assume `BASE_URL=https://collabute-gateway-dev.up.railway.app`.
+Assume `BASE_URL=https://api-dev.collabute.ai`.
 
 1. Protected resource metadata:
 
@@ -181,7 +181,7 @@ curl -i -sS ${BASE_URL}/api/mcp -X POST \
 ### Claude Code
 
 ```bash
-claude mcp add --transport http collabute https://collabute-gateway-dev.up.railway.app/api/mcp
+claude mcp add --transport http collabute https://api-dev.collabute.ai/api/mcp
 ```
 
 Then start a Claude Code session and run `/mcp` once to complete OAuth.
@@ -189,7 +189,7 @@ Then start a Claude Code session and run `/mcp` once to complete OAuth.
 ### Codex CLI
 
 ```bash
-codex mcp add collabute --url https://collabute-gateway-dev.up.railway.app/api/mcp
+codex mcp add collabute --url https://api-dev.collabute.ai/api/mcp
 ```
 
 Then connect from the MCP menu/flow and complete OAuth in browser.
@@ -197,7 +197,7 @@ Then connect from the MCP menu/flow and complete OAuth in browser.
 ### Hermes Agent
 
 ```bash
-hermes mcp add collabute --url https://collabute-gateway-dev.up.railway.app/api/mcp --auth oauth
+hermes mcp add collabute --url https://api-dev.collabute.ai/api/mcp --auth oauth
 hermes mcp login collabute
 hermes mcp test collabute
 ```
@@ -209,7 +209,7 @@ Hermes uses OAuth 2.1 with PKCE, dynamic client registration, protected-resource
 Use Cursor MCP server settings to add:
 
 - Name: `collabute`
-- URL: `https://collabute-gateway-dev.up.railway.app/api/mcp`
+- URL: `https://api-dev.collabute.ai/api/mcp`
   Cursor will initiate OAuth on first tool use.
 
 ## Operational Requirements

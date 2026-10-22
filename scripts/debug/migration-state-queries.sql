@@ -1,5 +1,5 @@
--- DEBUG ONLY: inspect migration state when troubleshooting a failed Railway preDeploy.
--- NOT a deploy step. Migrations apply automatically via railway.json preDeployCommand → scripts/migrate.ts
+-- DEBUG ONLY: inspect migration state when troubleshooting a failed migration at gateway startup.
+-- NOT a deploy step. Migrations apply automatically when the gateway container starts (scripts/start.sh → scripts/migrate.ts)
 
 SELECT tag, created_at
 FROM drizzle.__drizzle_migrations

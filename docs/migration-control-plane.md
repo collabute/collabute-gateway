@@ -74,15 +74,16 @@ the `collabute_migration_audit` user and password.
 
 Add the read-only URL in two places:
 
-- Railway: `Collabute` project -> `PROD` environment -> `collabute-gateway`
-  service -> Variables -> `DATABASE_AUDIT_URL`.
+- AWS: SSM Parameter Store `/collabute/prod/gateway/DATABASE_AUDIT_URL`
+  (`scripts/ssm-secret.sh prod DATABASE_AUDIT_URL gateway` in `collabute-infra`),
+  then force a new ECS deployment of `gateway`.
 - GitHub: `collabute-gateway` repository -> Settings -> Environments ->
   `production` -> Environment secrets -> `PROD_DATABASE_AUDIT_URL`.
 
-Also set `REQUIRE_DATABASE_AUDIT_URL=true` on the Railway PROD
-`collabute-gateway` service. Railway PROD is detected automatically from
-`RAILWAY_ENVIRONMENT_NAME=PROD`, but the explicit flag keeps the deployment
-fail-closed if Railway environment metadata changes.
+Also set `REQUIRE_DATABASE_AUDIT_URL=true` in the PROD gateway SSM config.
+PROD is detected automatically from `MIGRATION_ENVIRONMENT=PROD` (set by infra
+on the PROD gateway), but the explicit flag keeps the deployment fail-closed if
+that variable is ever dropped.
 
 The manual workflow `Gateway PROD Migration Preflight` validates the selected
 branch against PROD using only `PROD_DATABASE_AUDIT_URL`. It does not receive
@@ -90,8 +91,8 @@ the write-capable `DATABASE_URL`.
 
 ## Production Workflow
 
-Railway runs `pnpm run migrate:deploy` as the gateway pre-deploy command. The
-migration script:
+Every gateway container runs `scripts/migrate.ts` on start (`scripts/start.sh`)
+before serving traffic. The migration script:
 
 1. Acquires a PostgreSQL advisory lock.
 2. Runs the migration preflight guard against `public.__drizzle_migrations`
