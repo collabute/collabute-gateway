@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { Request, Response } from 'express';
 import { AuthController } from './auth.controller';
@@ -49,6 +50,7 @@ describe('AuthController (desktop org assignment)', () => {
     insert: jest.Mock;
     select: jest.Mock;
     delete: jest.Mock;
+    update: jest.Mock;
   };
 
   const configServiceMock = {
@@ -101,6 +103,7 @@ describe('AuthController (desktop org assignment)', () => {
       insert: jest.fn().mockReturnValue({ values: jest.fn().mockResolvedValue(undefined) }),
       select: jest.fn(() => createSelectChain()),
       delete: jest.fn(),
+      update: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -1475,5 +1478,23 @@ describe('AuthController (desktop org assignment)', () => {
         }
       ).workos.userManagement.revokeSession,
     ).not.toHaveBeenCalled();
+  });
+
+  it('saves the app language over any earlier choice, English included', async () => {
+    const set = jest.fn().mockReturnValue({ where: jest.fn().mockResolvedValue(undefined) });
+    dbMock.update.mockReturnValue({ set });
+
+    await expect(
+      controller.updateLanguage({ id: 'user-1' } as never, { language: 'en' }),
+    ).resolves.toEqual({ success: true, language: 'en' });
+
+    expect(set).toHaveBeenCalledWith({ appLanguage: 'en' });
+  });
+
+  it('rejects a language the app does not offer', async () => {
+    await expect(
+      controller.updateLanguage({ id: 'user-1' } as never, { language: 'de' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(dbMock.update).not.toHaveBeenCalled();
   });
 });

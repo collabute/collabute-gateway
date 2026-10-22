@@ -11,7 +11,10 @@ import {
   Post,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { eq } from 'drizzle-orm';
 import { ConfigService } from '@/core/config/config.service';
+import { DrizzleService } from '@/database/drizzle.service';
+import { user as userTable } from '@/database/schema';
 import { Public } from '@/core/common/decorators/public.decorator';
 import {
   GraphRAGService,
@@ -309,6 +312,7 @@ export class InternalContextController {
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningWriter,
     private readonly folders: FoldersService,
+    private readonly drizzle: DrizzleService,
   ) {}
 
   private validateInternalKey(internalKey: string | undefined): void {
@@ -590,6 +594,31 @@ export class InternalContextController {
       eventIds: body.eventId ? [body.eventId] : [],
     });
     return { folders };
+  }
+
+  /**
+   * POST /internal/context/user-language
+   * The language the user's app is set to, or null if they never saved one.
+   * Meeting overviews and titles are written in it.
+   */
+  @Post('user-language')
+  @Public()
+  async getUserLanguage(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: { userId?: string },
+  ): Promise<{ language: string | null }> {
+    this.validateInternalKey(internalKey);
+
+    if (!body.userId) {
+      throw new HttpException('userId is required', HttpStatus.BAD_REQUEST);
+    }
+
+    const [row] = await this.drizzle.db
+      .select({ appLanguage: userTable.appLanguage })
+      .from(userTable)
+      .where(eq(userTable.id, body.userId))
+      .limit(1);
+    return { language: row?.appLanguage ?? null };
   }
 
   @Post('memory')

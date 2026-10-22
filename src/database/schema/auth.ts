@@ -11,6 +11,8 @@ export const user = pgTable('user', {
   image: text('image'),
   jobTitle: text('job_title'),
   timezone: text('timezone'),
+  /** Desktop app language ("en", "fa", "ar"). Null until the user's app first saves it. */
+  appLanguage: text('app_language'),
   referralCode: text('referral_code').unique(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at')
