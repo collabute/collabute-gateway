@@ -119,6 +119,10 @@ export const ConfigSchema = z
     OPENROUTER_API_KEY: z.string().min(1).optional(),
     // Vercel AI Gateway — ephemeral streaming transcription tokens and schedule icons
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+    // ElevenLabs — spoken replies for the voice agent (api/ai/tts)
+    ELEVENLABS_API_KEY: z.string().min(1).optional(),
+    ELEVENLABS_VOICE_ID: z.string().min(1).optional(),
+    ELEVENLABS_TTS_MODEL: z.string().min(1).optional(),
     // TypeSafe Jev — structured judgments (live coach trial). Optional; heuristic fallback if unset.
     TYPESAFE_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
