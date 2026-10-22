@@ -39,13 +39,13 @@ export class FileStorageService {
     this.publicUrlBase = this.configService.get('S3_PUBLIC_URL') || null;
 
     if (endpoint) {
+      const accessKeyId = this.configService.get('S3_ACCESS_KEY');
+      const secretAccessKey = this.configService.get('S3_SECRET_KEY');
       this.s3Client = new S3Client({
         endpoint,
         region: this.configService.get('S3_REGION') || 'auto',
-        credentials: {
-          accessKeyId: this.configService.get('S3_ACCESS_KEY') || '',
-          secretAccessKey: this.configService.get('S3_SECRET_KEY') || '',
-        },
+        // Without static keys the SDK uses its default chain (the ECS task or EC2 instance role).
+        ...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
         forcePathStyle: this.configService.get('S3_URL_STYLE') !== 'virtual-host',
       });
       this.enabled = true;

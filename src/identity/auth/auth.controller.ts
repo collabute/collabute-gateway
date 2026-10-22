@@ -145,6 +145,13 @@ const updateTimezoneSchema = z.object({
   timezone: z.string().min(1).max(80),
 });
 
+/** The desktop app's languages. Keep in sync with collabute-desktop src/shared/i18n/languages.ts. */
+const APP_LANGUAGES = ['en', 'fa', 'ar'] as const;
+
+const updateLanguageSchema = z.object({
+  language: z.enum(APP_LANGUAGES),
+});
+
 @Controller('api/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -280,6 +287,25 @@ export class AuthController {
       .where(eq(userTable.id, user.id));
 
     return { success: true, timezone: parsed.data.timezone };
+  }
+
+  /**
+   * The user's app language. Meeting overviews and titles are written in it,
+   * so an explicit English choice overrides an organization's Persian default.
+   */
+  @Patch('language')
+  async updateLanguage(@CurrentUser() user: RequestUser, @Body() body: { language?: string }) {
+    const parsed = updateLanguageSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.errors);
+    }
+
+    await this.drizzle.db
+      .update(userTable)
+      .set({ appLanguage: parsed.data.language })
+      .where(eq(userTable.id, user.id));
+
+    return { success: true, language: parsed.data.language };
   }
 
   @Get('session/refresh')
