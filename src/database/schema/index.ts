@@ -75,4 +75,5 @@ export * from './meeting-capture-attribution.contracts';
 export * from './email-log';
 export * from './schedules';
 export * from './agent-jobs';
+export * from './agent-sandboxes';
 export { createId } from './utils';
