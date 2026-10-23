@@ -109,6 +109,10 @@
       "service": "meeting"
     },
     {
+      "pattern": "/api/agent-sandbox*",
+      "service": "meeting"
+    },
+    {
       "pattern": "/socket.io*",
       "service": "meeting",
       "handlerType": "websocket"
