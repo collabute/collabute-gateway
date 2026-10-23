@@ -105,6 +105,10 @@
       "service": "meeting"
     },
     {
+      "pattern": "/api/agent-jobs*",
+      "service": "meeting"
+    },
+    {
       "pattern": "/socket.io*",
       "service": "meeting",
       "handlerType": "websocket"
