@@ -53,10 +53,10 @@ export class VoiceTokenController {
     } else {
       try {
         const [userLimit, organizationLimit] = await Promise.all([
-          this.redis.consumeFixedWindow(`voice-token:user:${hashIdentifier(user.id)}`, 10, 10 * 60),
+          this.redis.consumeFixedWindow(`voice-token:user:${hashIdentifier(user.id)}`, 60, 10 * 60),
           this.redis.consumeFixedWindow(
             `voice-token:organization:${hashIdentifier(organizationId)}`,
-            100,
+            600,
             60 * 60,
           ),
         ]);
