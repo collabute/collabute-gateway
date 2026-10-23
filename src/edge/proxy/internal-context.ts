@@ -23,6 +23,9 @@ export type InternalContextPayload = {
   captureProvenanceVersion?: number;
   captureProvenanceExpiresAt?: number;
   captureBinding?: string;
+  /** The connection comes from Flow in Chrome (agent browser calls only). */
+  clientSurface?: 'browser-extension';
+  browserInstallationId?: string;
   requestId: string;
   iat: number;
   exp: number;

@@ -21,6 +21,7 @@ import {
   signInternalContext,
 } from '../internal-context';
 import { CaptureSessionProvenanceService } from '@/identity/session/services/capture-session-provenance.service';
+import { BrowserCompanionService } from '@/product/browser-companion/browser-companion.service';
 
 const INTERNAL_PROXY_HEADERS = [
   'x-user-id',
@@ -56,6 +57,10 @@ const HOP_BY_HOP_HEADERS = [
   'transfer-encoding',
 ];
 const NODE_MAX_TIMER_MS = 2_147_483_647;
+/** Query parameter Flow in Chrome connects with (a one-time socket ticket). */
+const COMPANION_TICKET_PARAM = 'companionTicket';
+/** How often a Flow in Chrome socket checks its installation is still connected. */
+const COMPANION_REVALIDATE_MS = 60_000;
 
 export interface WebSocketProxyContext {
   request: IncomingMessage;
@@ -63,8 +68,13 @@ export interface WebSocketProxyContext {
   head: Buffer;
 }
 
+interface BrowserExtensionSocket {
+  installationId: string;
+  credentialSha256: string;
+}
+
 type WebSocketAuthResult =
-  | { ok: true; user: RequestUser; token: string }
+  | { ok: true; user: RequestUser; token: string; extension?: BrowserExtensionSocket }
   | {
       ok: false;
       reason:
@@ -87,6 +97,7 @@ export class WebSocketProxyService {
     @Inject(SESSION_ENRICHER)
     private readonly sessionEnricher: ISessionEnricher,
     @Optional() private readonly captureProvenance?: CaptureSessionProvenanceService,
+    @Optional() private readonly browserCompanion?: BrowserCompanionService,
   ) {}
 
   async proxyWebSocket(context: WebSocketProxyContext): Promise<void> {
@@ -111,10 +122,15 @@ export class WebSocketProxyService {
       return;
     }
 
-    const { user, token } = authResult;
+    const { user, token, extension } = authResult;
     // Convert http:// to ws:// or https:// to wss://
     const backendWsUrl = new URL(routeMatch.backendUrl.replace(/^http/, 'ws'));
-    const backendHeaders = this.buildBackendHeaders(request, user, routeMatch.service);
+    const backendHeaders = this.buildBackendHeaders(
+      request,
+      user,
+      routeMatch.service,
+      extension,
+    );
     this.stripIncomingInternalHeaders(request);
 
     this.logger.log(
@@ -123,7 +139,8 @@ export class WebSocketProxyService {
 
     try {
       this.tunnelUpgrade(request, socket, head, backendWsUrl, backendHeaders, routeMatch.timeout);
-      this.scheduleTrustedCaptureRevalidation(socket, token, user);
+      if (extension) this.scheduleExtensionRevalidation(socket, extension);
+      else this.scheduleTrustedCaptureRevalidation(socket, token, user);
     } catch (error) {
       this.logger.error(`Failed to establish WebSocket connection for ${safePath}:`, error);
       socket.destroy();
@@ -280,6 +297,9 @@ export class WebSocketProxyService {
   }
 
   private async authenticateRequest(request: IncomingMessage): Promise<WebSocketAuthResult> {
+    const ticket = this.extractCompanionTicket(request);
+    if (ticket) return this.authenticateExtension(ticket);
+
     const token = this.extractBearerToken(request) ?? this.extractCookieToken(request);
     if (!token) {
       return { ok: false, reason: 'missing_token' };
@@ -308,6 +328,55 @@ export class WebSocketProxyService {
 
     user.verifiedSessionExpiresAt = sessionUser.verifiedSession?.expiresAt;
     return { ok: true, user, token };
+  }
+
+  /** Flow in Chrome: a one-time ticket from POST /api/browser-companion/agent/socket-ticket. */
+  private async authenticateExtension(ticket: string): Promise<WebSocketAuthResult> {
+    const actor = await this.browserCompanion?.redeemAgentSocketTicket(ticket);
+    if (!actor) return { ok: false, reason: 'invalid_token' };
+    if (!actor.user.activeOrganizationId) {
+      return { ok: false, reason: 'missing_active_organization' };
+    }
+    return {
+      ok: true,
+      user: actor.user,
+      token: '',
+      extension: {
+        installationId: actor.installationId,
+        credentialSha256: actor.credentialSha256,
+      },
+    };
+  }
+
+  private extractCompanionTicket(request: IncomingMessage): string | undefined {
+    try {
+      const value = new URL(request.url || '/', 'http://gateway').searchParams.get(
+        COMPANION_TICKET_PARAM,
+      );
+      return value || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Closes a Flow in Chrome socket once its installation is disconnected. */
+  private scheduleExtensionRevalidation(socket: Duplex, extension: BrowserExtensionSocket): void {
+    const close = () => {
+      if (!this.isSocketDestroyed(socket)) socket.destroy();
+    };
+    const interval = setInterval(() => {
+      void (async () => {
+        const live = await this.browserCompanion?.isAgentInstallationLive(
+          extension.installationId,
+          extension.credentialSha256,
+        );
+        if (!live) close();
+      })().catch(() => {
+        // A failed check (database blip) keeps the socket; the next one decides.
+      });
+    }, COMPANION_REVALIDATE_MS);
+    interval.unref?.();
+    socket.once('close', () => clearInterval(interval));
   }
 
   private extractBearerToken(request: IncomingMessage): string | undefined {
@@ -343,6 +412,7 @@ export class WebSocketProxyService {
     request: IncomingMessage,
     user: RequestUser,
     audience = 'meeting',
+    extension?: BrowserExtensionSocket,
   ): Record<string, string> {
     const requestId = this.getRequestId(request);
     const organizationId = user.activeOrganizationId;
@@ -404,6 +474,9 @@ export class WebSocketProxyService {
           captureProvenanceVersion: capture?.version ?? undefined,
           captureProvenanceExpiresAt: capture?.expiresAt?.getTime(),
           captureBinding,
+          ...(extension
+            ? { clientSurface: 'browser-extension' as const, browserInstallationId: extension.installationId }
+            : {}),
           requestId,
           iat: now,
           exp: expiresAt,

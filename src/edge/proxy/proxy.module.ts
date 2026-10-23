@@ -7,9 +7,17 @@ import { RoutingModule } from '@/edge/routing/routing.module';
 import { ConfigModule } from '@/core/config/config.module';
 import { RetrievalModule } from '@/intelligence/retrieval/retrieval.module';
 import { SessionModule } from '@/identity/session/session.module';
+import { BrowserCompanionModule } from '@/product/browser-companion/browser-companion.module';
 
 @Module({
-  imports: [DocumentsModule, ConfigModule, RoutingModule, RetrievalModule, SessionModule],
+  imports: [
+    DocumentsModule,
+    ConfigModule,
+    RoutingModule,
+    RetrievalModule,
+    SessionModule,
+    BrowserCompanionModule,
+  ],
   providers: [
     {
       provide: BACKEND_PROXY,

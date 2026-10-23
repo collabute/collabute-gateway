@@ -4,12 +4,14 @@ import {
   ForbiddenException,
   HttpException,
   Injectable,
+  Optional,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
+import { RedisService } from '@/core/redis/redis.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   browserCompanionInstallations,
@@ -36,6 +38,17 @@ import type {
 } from './browser-companion.types';
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+/** A socket ticket is redeemed once, within this many seconds. */
+const AGENT_SOCKET_TICKET_TTL_SECONDS = 60;
+const agentSocketTicketKey = (ticketSha256: string) =>
+  `browser-companion:agent-socket-ticket:${ticketSha256}`;
+
+/** Who an agent socket belongs to, once its ticket is redeemed. */
+export interface BrowserCompanionAgentActor {
+  user: RequestUser;
+  installationId: string;
+  credentialSha256: string;
+}
 const SPEAKER_OBSERVATIONS_MINIMUM_EXTENSION = [0, 4, 0] as const;
 
 function supportsSpeakerObservations(extensionVersion: string | null): boolean {
@@ -63,7 +76,80 @@ export class BrowserCompanionService {
     private readonly drizzle: DrizzleService,
     private readonly config: ConfigService,
     private readonly permissions: PermissionsService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
+
+  /**
+   * Flow in Chrome: a one-time ticket for the agent socket. A WebSocket from
+   * an extension can't carry an Authorization header, and the device
+   * credential must not ride in a URL, so the extension trades it here.
+   */
+  async createAgentSocketTicket(credential: string) {
+    const installation = await this.requireInstallation(credential);
+    await this.resolveCurrentActor(installation);
+    const live = await this.touchLiveInstallation(installation, credential);
+    if (!this.redis?.isAvailable()) {
+      throw new ServiceUnavailableException('Flow in Chrome is unavailable right now.');
+    }
+    const ticket = `cbt_${randomBytes(24).toString('base64url')}`;
+    await this.redis.setJSON(
+      agentSocketTicketKey(this.hash(ticket)),
+      { installationId: live.id, credentialSha256: live.credentialSha256 },
+      AGENT_SOCKET_TICKET_TTL_SECONDS,
+    );
+    return { ticket, expiresIn: AGENT_SOCKET_TICKET_TTL_SECONDS };
+  }
+
+  /** Redeems a socket ticket (single use); null when it's unknown, used or stale. */
+  async redeemAgentSocketTicket(ticket: string): Promise<BrowserCompanionAgentActor | null> {
+    if (!/^cbt_[A-Za-z0-9_-]{20,64}$/.test(ticket) || !this.redis?.isAvailable()) return null;
+    const raw = await this.redis.getDel(agentSocketTicketKey(this.hash(ticket)));
+    if (!raw) return null;
+    let stored: { installationId?: unknown; credentialSha256?: unknown };
+    try {
+      stored = JSON.parse(raw) as typeof stored;
+    } catch {
+      return null;
+    }
+    if (typeof stored.installationId !== 'string' || typeof stored.credentialSha256 !== 'string') {
+      return null;
+    }
+    const installation = await this.findLiveInstallation(
+      stored.installationId,
+      stored.credentialSha256,
+    );
+    if (!installation) return null;
+    try {
+      const user = await this.resolveCurrentActor(installation);
+      return {
+        user,
+        installationId: installation.id,
+        credentialSha256: stored.credentialSha256,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** The installation still holds this credential and hasn't been disconnected. */
+  async isAgentInstallationLive(installationId: string, credentialSha256: string) {
+    return Boolean(await this.findLiveInstallation(installationId, credentialSha256));
+  }
+
+  private async findLiveInstallation(installationId: string, credentialSha256: string) {
+    const [installation] = await this.drizzle.db
+      .select()
+      .from(browserCompanionInstallations)
+      .where(
+        and(
+          eq(browserCompanionInstallations.id, installationId),
+          eq(browserCompanionInstallations.credentialSha256, credentialSha256),
+          isNull(browserCompanionInstallations.revokedAt),
+        ),
+      )
+      .limit(1);
+    return installation ?? null;
+  }
 
   async getStatus(user: RequestUser) {
     const marketplace = this.getMarketplaceConfig();
