@@ -46,6 +46,14 @@ export class BrowserCompanionController {
     return this.companion.exchangePairing(parsed.data);
   }
 
+  /** Flow in Chrome: a pairing code for the desktop app to hand to the extension. */
+  @Post('agent/pairings')
+  @Throttle({ short: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  createAgentPairing(@CurrentUser() user: RequestUser) {
+    return this.companion.createAgentPairing(user);
+  }
+
   /** Flow in Chrome: a one-time ticket to open the agent socket. */
   @Post('agent/socket-ticket')
   @Public()

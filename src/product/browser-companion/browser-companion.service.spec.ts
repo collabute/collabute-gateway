@@ -88,6 +88,45 @@ describe('BrowserCompanionService', () => {
     updatedAt: new Date(0),
   };
 
+  it('pairs Flow in Chrome from the desktop without capture consent', async () => {
+    const txUpdateWhere = jest.fn(async () => undefined);
+    const txInsertValues = jest.fn(async () => undefined);
+    const tx = {
+      update: jest.fn(() => ({ set: jest.fn(() => ({ where: txUpdateWhere })) })),
+      insert: jest.fn(() => ({ values: txInsertValues })),
+    };
+    const pairingValues = jest.fn(async () => undefined);
+    const service = new BrowserCompanionService(
+      {
+        db: {
+          transaction: jest.fn(async (run: (t: typeof tx) => Promise<void>) => run(tx)),
+          insert: jest.fn(() => ({ values: pairingValues })),
+        },
+      } as never,
+      { get: jest.fn() } as never,
+      { getEffectivePermissions: jest.fn(() => []) } as never,
+    );
+
+    const result = await service.createAgentPairing({
+      id: 'user-1',
+      activeOrganizationId: 'org-1',
+      membership: { id: 'member-1' },
+    } as unknown as RequestUser);
+
+    expect(result.code).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(result.installUrl).toBeNull();
+    // The old companion is revoked, a fresh installation waits for the code.
+    expect(txUpdateWhere).toHaveBeenCalled();
+    expect(txInsertValues).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'org-1', userId: 'user-1', membershipId: 'member-1' }),
+    );
+    expect(pairingValues).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1', codeSha256: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+    );
+    // No Meet capture consent is forwarded.
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does not forward a browser capture after its credential was revoked before the final liveness check', async () => {
     const select = selectResults([installation], [member], [pairedAccount]);
     const returning = jest.fn(async () => []);

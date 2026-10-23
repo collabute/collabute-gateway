@@ -80,6 +80,52 @@ export class BrowserCompanionService {
   ) {}
 
   /**
+   * Flow in Chrome: a pairing code the desktop app hands to the extension
+   * (it opens the extension's pair page with it). Unlike the Meet companion's
+   * pairing, this needs no capture consent and works from the desktop app;
+   * it replaces whatever companion the user had connected before.
+   */
+  async createAgentPairing(user: RequestUser) {
+    const { organizationId, membershipId } = this.requireMember(user);
+    const now = new Date();
+    const pairingCode = randomBytes(24).toString('base64url');
+    const installationId = randomUUID().replaceAll('-', '');
+    await this.drizzle.db.transaction(async (tx) => {
+      await tx
+        .update(browserCompanionInstallations)
+        .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
+        .where(
+          and(
+            eq(browserCompanionInstallations.organizationId, organizationId),
+            eq(browserCompanionInstallations.userId, user.id),
+            isNull(browserCompanionInstallations.revokedAt),
+          ),
+        );
+      await tx.insert(browserCompanionInstallations).values({
+        id: installationId,
+        organizationId,
+        userId: user.id,
+        membershipId,
+      });
+    });
+    const expiresAt = new Date(now.getTime() + PAIRING_TTL_MS);
+    await this.drizzle.db.insert(browserCompanionPairings).values({
+      installationId,
+      organizationId,
+      userId: user.id,
+      codeSha256: this.hash(pairingCode),
+      expiresAt,
+    });
+    const marketplace = this.getMarketplaceConfig();
+    return {
+      code: pairingCode,
+      expiresAt: expiresAt.toISOString(),
+      installUrl: marketplace?.installUrl ?? null,
+      extensionId: marketplace?.extensionId ?? null,
+    };
+  }
+
+  /**
    * Flow in Chrome: a one-time ticket for the agent socket. A WebSocket from
    * an extension can't carry an Authorization header, and the device
    * credential must not ride in a URL, so the extension trades it here.
