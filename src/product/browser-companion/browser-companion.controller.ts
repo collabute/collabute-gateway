@@ -46,6 +46,17 @@ export class BrowserCompanionController {
     return this.companion.exchangePairing(parsed.data);
   }
 
+  /** Flow in Chrome: a one-time ticket to open the agent socket. */
+  @Post('agent/socket-ticket')
+  @Public()
+  @Throttle({ short: { limit: 30, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  agentSocketTicket(@Headers('authorization') authorization: string | undefined) {
+    const credential = parseBrowserCompanionCredential(authorization);
+    if (!credential) throw new UnauthorizedException('Browser companion authentication failed.');
+    return this.companion.createAgentSocketTicket(credential);
+  }
+
   @Post('capture')
   @Public()
   @HttpCode(HttpStatus.ACCEPTED)
