@@ -40,6 +40,11 @@ import type {
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 /** A socket ticket is redeemed once, within this many seconds. */
 const AGENT_SOCKET_TICKET_TTL_SECONDS = 60;
+/** A pairing code waits this long for the extension that asked for it. */
+const AGENT_PAIRING_HANDOFF_TTL_SECONDS = 10 * 60;
+const agentPairingHandoffKey = (nonceSha256: string) =>
+  `browser-companion:agent-pairing-handoff:${nonceSha256}`;
+const PAIRING_NONCE = /^[A-Za-z0-9_-]{32,128}$/;
 const agentSocketTicketKey = (ticketSha256: string) =>
   `browser-companion:agent-socket-ticket:${ticketSha256}`;
 
@@ -85,8 +90,11 @@ export class BrowserCompanionService {
    * pairing, this needs no capture consent and works from the desktop app;
    * it replaces whatever companion the user had connected before.
    */
-  async createAgentPairing(user: RequestUser) {
+  async createAgentPairing(user: RequestUser, nonce?: string) {
     const { organizationId, membershipId } = this.requireMember(user);
+    if (nonce !== undefined && !PAIRING_NONCE.test(nonce)) {
+      throw new BadRequestException('Pairing nonce is invalid.');
+    }
     const now = new Date();
     const pairingCode = randomBytes(24).toString('base64url');
     const installationId = randomUUID().replaceAll('-', '');
@@ -116,6 +124,15 @@ export class BrowserCompanionService {
       codeSha256: this.hash(pairingCode),
       expiresAt,
     });
+    // The extension that asked (by its one-time nonce) collects the code
+    // itself, so the desktop doesn't need to know which browser it's in.
+    if (nonce && this.redis?.isAvailable()) {
+      await this.redis.set(
+        agentPairingHandoffKey(this.hash(nonce)),
+        pairingCode,
+        AGENT_PAIRING_HANDOFF_TTL_SECONDS,
+      );
+    }
     const marketplace = this.getMarketplaceConfig();
     return {
       code: pairingCode,
@@ -123,6 +140,16 @@ export class BrowserCompanionService {
       installUrl: marketplace?.installUrl ?? null,
       extensionId: marketplace?.extensionId ?? null,
     };
+  }
+
+  /**
+   * Flow in Chrome: the extension collects the pairing code the desktop made
+   * for its nonce. Single use; null until the desktop has made it.
+   */
+  async claimAgentPairing(nonce: string): Promise<{ code: string } | null> {
+    if (!PAIRING_NONCE.test(nonce) || !this.redis?.isAvailable()) return null;
+    const code = await this.redis.getDel(agentPairingHandoffKey(this.hash(nonce)));
+    return code ? { code } : null;
   }
 
   /**
