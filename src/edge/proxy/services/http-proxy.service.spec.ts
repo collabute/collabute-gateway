@@ -206,6 +206,64 @@ describe('HttpProxyService', () => {
     expect(writes.join('')).not.toContain('"type":"error"');
   });
 
+  it('treats a voice-turn reply event as the end of the SSE stream', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: false,
+      handlerType: 'sse',
+      service: 'meeting',
+      backendUrl: 'http://localhost:3001',
+      timeout: 30000,
+    });
+    const encoder = new TextEncoder();
+    fetchMock.mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: 'reply', content: 'Hi there' })}\n\n`),
+          );
+          controller.close();
+        },
+      }),
+    });
+    const responseEmitter = new EventEmitter();
+    const writes: string[] = [];
+    const response = Object.assign(responseEmitter, {
+      writableEnded: false,
+      destroyed: false,
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn((value: string) => {
+        writes.push(value);
+        return true;
+      }),
+      end: jest.fn(function (this: { writableEnded: boolean }) {
+        this.writableEnded = true;
+      }),
+      socket: { setNoDelay: jest.fn() },
+    }) as unknown as Response;
+    const request = {
+      method: 'POST',
+      path: '/api/chat/stream',
+      url: '/api/chat/stream',
+      headers: {},
+      body: { message: 'Hello' },
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('api.collabute.test'),
+    } as unknown as Request;
+
+    await service.proxyRequest({ request, response, requestId: 'req-sse-voice' });
+
+    expect(writes.join('')).toContain('"type":"reply"');
+    expect(writes.join('')).not.toContain('"type":"error"');
+    expect(writes.join('')).not.toContain('ended unexpectedly');
+    expect(response.end).toHaveBeenCalled();
+  });
+
   it.each([
     {
       method: 'GET',
