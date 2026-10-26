@@ -426,7 +426,8 @@ export class HttpProxyService implements IBackendProxy {
             if (!line.startsWith('data:')) continue;
             try {
               const event = JSON.parse(line.slice(5).trim()) as { type?: unknown };
-              if (event.type === 'done' || event.type === 'error') {
+              // Voice turns end with `reply` instead of `done`.
+              if (event.type === 'done' || event.type === 'error' || event.type === 'reply') {
                 sawTerminalEvent = true;
               }
             } catch {
