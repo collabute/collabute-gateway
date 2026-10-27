@@ -7,5 +7,7 @@ import { BrowserCompanionService } from './browser-companion.service';
   imports: [PermissionsModule],
   controllers: [BrowserCompanionController],
   providers: [BrowserCompanionService],
+  // The WebSocket proxy redeems Flow in Chrome socket tickets.
+  exports: [BrowserCompanionService],
 })
 export class BrowserCompanionModule {}

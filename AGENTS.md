@@ -35,14 +35,14 @@ All Collabute services (meeting, task, communication, desktop) share one Postgre
 
 ### Production / staging / DEV — migrations are automatic
 
-Railway runs migrations on **every gateway deploy** — no manual step:
+Migrations run automatically every time a gateway container starts (PROD on ECS Fargate, DEV on the docker compose host) — no manual step. The container's start command is [`scripts/start.sh`](scripts/start.sh):
 
-```json
-// railway.json
-"preDeployCommand": "pnpm run migrate:deploy"
+```sh
+node --import tsx scripts/migrate.ts   # apply pending migrations
+exec node dist/main.js                 # then start serving
 ```
 
-That executes [`scripts/migrate.ts`](scripts/migrate.ts), which:
+[`scripts/migrate.ts`](scripts/migrate.ts):
 
 1. Acquires a Postgres advisory lock (safe with multiple instances)
 2. Runs preflight checks ([`scripts/check-migrations-against-db.ts`](scripts/check-migrations-against-db.ts))
@@ -51,12 +51,15 @@ That executes [`scripts/migrate.ts`](scripts/migrate.ts), which:
 
 **Agents must NOT:**
 
-- Tell users to run `pnpm run migrate:prod`, `migrate:dev`, or raw SQL on Railway databases as a normal deploy/merge step
+- Tell users to run `pnpm run migrate:prod`, `migrate:dev`, or raw SQL on DEV/PROD databases as a normal deploy/merge step
 - Put "run migrations manually before merge" in PR checklists, ship plans, or agent todos
-- Suggest SSH + SQL unless **debugging a failed preDeploy** with the user
+- Suggest shell access + SQL unless **debugging a failed startup migration** with the user
 - **Edit migration SQL after it has been applied** to any environment (DEV, staging, or PROD)
 
-If a deploy fails at preDeploy, inspect **Railway deploy logs** for `scripts/migrate.ts` output.
+If a deploy fails because the migration failed (the container exits before serving and the deploy rolls back), inspect the `scripts/migrate.ts` output in the gateway logs:
+
+- PROD: CloudWatch log group `/collabute/prod/gateway` (e.g. `aws logs tail /collabute/prod/gateway --since 30m`)
+- DEV: `docker logs collabute-gateway-1` on the DEV host (SSM Session Manager)
 
 ### Immutable migration files
 
@@ -82,7 +85,7 @@ Exception: editing a migration is only acceptable if it has **never** been appli
 1. Edit schema in `src/database/schema/` and export from `index.ts`
 2. Run `pnpm run db:generate` — commit new SQL under `drizzle/` and journal updates
 3. Copy changed schema files to services that need them (task-service, meeting-service, etc.)
-4. **Deploy gateway** — Railway preDeploy applies migrations automatically
+4. **Deploy gateway** — the new container applies migrations automatically on start
 5. Deploy other services that depend on new columns (after gateway deploy succeeds)
 
 ### Local development only

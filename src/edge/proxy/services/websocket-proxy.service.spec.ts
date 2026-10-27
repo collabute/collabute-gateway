@@ -294,6 +294,81 @@ describe('WebSocketProxyService', () => {
     }
   });
 
+  describe('Flow in Chrome socket tickets', () => {
+    const ticket = `cbt_${'t'.repeat(32)}`;
+    let companion: {
+      redeemAgentSocketTicket: jest.Mock;
+      isAgentInstallationLive: jest.Mock;
+    };
+    let extensionService: WebSocketProxyService;
+
+    beforeEach(() => {
+      companion = {
+        redeemAgentSocketTicket: jest.fn(),
+        isAgentInstallationLive: jest.fn().mockResolvedValue(true),
+      };
+      extensionService = new WebSocketProxyService(
+        routeRegistry,
+        {
+          get: jest.fn((key: string) => (key === 'INTERNAL_SERVICE_KEY' ? internalKey : undefined)),
+        } as unknown as ConfigService,
+        sessionValidator,
+        sessionEnricher,
+        undefined,
+        companion as never,
+      );
+    });
+
+    function ticketRequest(): IncomingMessage {
+      return {
+        url: `/socket.io/?EIO=4&transport=websocket&companionTicket=${ticket}`,
+        httpVersion: '1.1',
+        headers: {},
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage;
+    }
+
+    it('rejects an unknown or used ticket without trying a session', async () => {
+      companion.redeemAgentSocketTicket.mockResolvedValue(null);
+      const socket = createSocket();
+
+      await extensionService.proxyWebSocket({ request: ticketRequest(), socket, head: Buffer.alloc(0) });
+
+      expect(companion.redeemAgentSocketTicket).toHaveBeenCalledWith(ticket);
+      expect(sessionValidator.validateSession).not.toHaveBeenCalled();
+      expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('401 Unauthorized'));
+      expect(netConnectSpy).not.toHaveBeenCalled();
+    });
+
+    it('marks the proxied socket as the browser extension in the signed context', async () => {
+      companion.redeemAgentSocketTicket.mockResolvedValue({
+        user: createUser(),
+        installationId: 'install-1',
+        credentialSha256: 'c'.repeat(64),
+      });
+      const socket = createSocket();
+
+      await extensionService.proxyWebSocket({ request: ticketRequest(), socket, head: Buffer.alloc(0) });
+      connectCallback?.();
+
+      const written = String(backendSocket.write.mock.calls[0]?.[0] ?? '');
+      const header = written
+        .split('\r\n')
+        .find((line) => line.toLowerCase().startsWith(`${INTERNAL_CONTEXT_HEADER}:`));
+      const payload = JSON.parse(
+        Buffer.from(header!.split(': ')[1].split('.')[0], 'base64url').toString('utf8'),
+      ) as Record<string, unknown>;
+      expect(payload).toEqual(
+        expect.objectContaining({
+          userId: 'user-1',
+          organizationId: 'org-1',
+          clientSurface: 'browser-extension',
+          browserInstallationId: 'install-1',
+        }),
+      );
+    });
+  });
+
   it('proxies authenticated websocket upgrades with a raw tunnel', async () => {
     const socket = createSocket();
     const request = createRequest({

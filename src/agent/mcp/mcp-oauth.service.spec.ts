@@ -5,7 +5,7 @@ describe('McpOAuthService redirect URI validation', () => {
   function createService() {
     const config = {
       get: (key: string) => {
-        if (key === 'API_URL') return 'https://collabute-gateway-dev.up.railway.app';
+        if (key === 'API_URL') return 'https://api-dev.collabute.ai';
         if (key === 'MCP_OAUTH_JWT_SECRET') return 'test-secret';
         if (key === 'WORKOS_ACTIONS_SECRET') return 'test-secret';
         if (key === 'MCP_OAUTH_ISSUER') return undefined;
@@ -65,7 +65,7 @@ describe('McpOAuthService redirect URI validation', () => {
   it('accepts the canonical MCP resource indicator', () => {
     expect(() =>
       createService().validateResourceIndicator(
-        'https://collabute-gateway-dev.up.railway.app/api/mcp',
+        'https://api-dev.collabute.ai/api/mcp',
       ),
     ).not.toThrow();
   });
@@ -79,7 +79,7 @@ describe('McpOAuthService redirect URI validation', () => {
   it('rejects a resource indicator that embeds credentials', () => {
     expect(() =>
       createService().validateResourceIndicator(
-        'https://user:password@collabute-gateway-dev.up.railway.app/api/mcp',
+        'https://user:password@api-dev.collabute.ai/api/mcp',
       ),
     ).toThrow(BadRequestException);
   });

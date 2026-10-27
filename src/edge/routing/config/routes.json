@@ -105,6 +105,14 @@
       "service": "meeting"
     },
     {
+      "pattern": "/api/agent-jobs*",
+      "service": "meeting"
+    },
+    {
+      "pattern": "/api/agent-sandbox*",
+      "service": "meeting"
+    },
+    {
       "pattern": "/socket.io*",
       "service": "meeting",
       "handlerType": "websocket"
@@ -214,6 +222,7 @@
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse",
     "/api/chat/agent-stream": "sse",
+    "/api/chat/voice-turn": "sse",
     "/api/tasks/*/ai/stream": "sse",
     "/api/tasks/ai/stream": "sse"
   }

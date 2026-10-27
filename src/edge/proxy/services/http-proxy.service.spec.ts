@@ -206,6 +206,64 @@ describe('HttpProxyService', () => {
     expect(writes.join('')).not.toContain('"type":"error"');
   });
 
+  it('treats a voice-turn reply event as the end of the SSE stream', async () => {
+    mockRouteRegistry.getRouteMatch.mockReturnValue({
+      isPublic: false,
+      handlerType: 'sse',
+      service: 'meeting',
+      backendUrl: 'http://localhost:3001',
+      timeout: 30000,
+    });
+    const encoder = new TextEncoder();
+    fetchMock.mockResolvedValue({
+      status: 200,
+      headers: new Headers(),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify({ type: 'reply', content: 'Hi there' })}\n\n`),
+          );
+          controller.close();
+        },
+      }),
+    });
+    const responseEmitter = new EventEmitter();
+    const writes: string[] = [];
+    const response = Object.assign(responseEmitter, {
+      writableEnded: false,
+      destroyed: false,
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn((value: string) => {
+        writes.push(value);
+        return true;
+      }),
+      end: jest.fn(function (this: { writableEnded: boolean }) {
+        this.writableEnded = true;
+      }),
+      socket: { setNoDelay: jest.fn() },
+    }) as unknown as Response;
+    const request = {
+      method: 'POST',
+      path: '/api/chat/stream',
+      url: '/api/chat/stream',
+      headers: {},
+      body: { message: 'Hello' },
+      protocol: 'https',
+      ip: '127.0.0.1',
+      socket: { remoteAddress: '127.0.0.1' },
+      get: jest.fn().mockReturnValue('api.collabute.test'),
+    } as unknown as Request;
+
+    await service.proxyRequest({ request, response, requestId: 'req-sse-voice' });
+
+    expect(writes.join('')).toContain('"type":"reply"');
+    expect(writes.join('')).not.toContain('"type":"error"');
+    expect(writes.join('')).not.toContain('ended unexpectedly');
+    expect(response.end).toHaveBeenCalled();
+  });
+
   it.each([
     {
       method: 'GET',
@@ -585,92 +643,6 @@ describe('HttpProxyService', () => {
       expect(status).toHaveBeenCalledWith(200);
       expect(send).toHaveBeenCalledWith('{"success":true}');
     } finally {
-      global.fetch = originalFetch;
-    }
-  });
-
-  it('should fall back to the public Railway URL after repeated private socket closes', async () => {
-    mockRouteRegistry.getRouteMatch.mockReturnValue({
-      isPublic: false,
-      handlerType: 'standard',
-      service: 'task',
-      backendUrl: 'http://collabute-task-management-service.railway.internal:3004',
-      timeout: 30000,
-    });
-
-    const setHeader = jest.fn();
-    const status = jest.fn().mockReturnThis();
-    const send = jest.fn();
-
-    const context = {
-      request: {
-        method: 'POST',
-        path: '/api/external-tasks/task-1/auto-assign',
-        url: '/api/external-tasks/task-1/auto-assign',
-        body: {},
-        headers: {
-          'content-length': '999',
-          'content-type': 'application/json',
-        },
-        protocol: 'https',
-        get: jest.fn().mockReturnValue('api.collabute.ai'),
-        ip: '127.0.0.1',
-        socket: { remoteAddress: '127.0.0.1' },
-      },
-      response: {
-        status,
-        setHeader,
-        send,
-      },
-      requestId: 'req_123',
-    } as unknown as ProxyContext;
-
-    const closedSocketError = Object.assign(new TypeError('fetch failed'), {
-      cause: {
-        code: 'UND_ERR_SOCKET',
-        socket: { bytesWritten: 0, bytesRead: 0 },
-      },
-    });
-    const originalPublicUrl = process.env.RAILWAY_SERVICE_COLLABUTE_TASK_MANAGEMENT_SERVICE_URL;
-    process.env.RAILWAY_SERVICE_COLLABUTE_TASK_MANAGEMENT_SERVICE_URL =
-      'collabute-task-management-service-prod.up.railway.app';
-
-    const originalFetch = global.fetch;
-    const fetchMock = jest
-      .fn()
-      .mockRejectedValueOnce(closedSocketError)
-      .mockRejectedValueOnce(closedSocketError)
-      .mockResolvedValueOnce({
-        status: 200,
-        headers: new Headers({ 'content-type': 'application/json' }),
-        text: jest.fn().mockResolvedValue('{"suggestions":[]}'),
-      } as unknown as Response);
-    global.fetch = fetchMock as unknown as typeof fetch;
-
-    try {
-      await service.proxyRequest(context);
-
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        3,
-        'https://collabute-task-management-service-prod.up.railway.app/external-tasks/task-1/auto-assign',
-        expect.objectContaining({
-          method: 'POST',
-          redirect: 'manual',
-          body: '{}',
-          headers: expect.not.objectContaining({
-            'content-length': expect.any(String),
-          }),
-        }),
-      );
-      expect(status).toHaveBeenCalledWith(200);
-      expect(send).toHaveBeenCalledWith('{"suggestions":[]}');
-    } finally {
-      if (originalPublicUrl === undefined) {
-        delete process.env.RAILWAY_SERVICE_COLLABUTE_TASK_MANAGEMENT_SERVICE_URL;
-      } else {
-        process.env.RAILWAY_SERVICE_COLLABUTE_TASK_MANAGEMENT_SERVICE_URL = originalPublicUrl;
-      }
       global.fetch = originalFetch;
     }
   });

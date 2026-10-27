@@ -171,9 +171,9 @@ describe('StaticRouteRegistryService', () => {
     });
 
     it('should return webhook handler type for /api/inngest (proxied to meeting-service)', () => {
-      // `/api/inngest` is Inngest Cloud's registered webhook target for
-      // meeting-service. Backend services are private on Railway, so the
-      // gateway's public URL is the only reachable endpoint -- this
+      // `/api/inngest` is a public webhook target for meeting-service's
+      // Inngest app. Backend services are private (internal network only),
+      // so the gateway's public URL is the only reachable endpoint -- this
       // `specialHandlers` entry proxies it through (raw-body, no auth
       // required) rather than serving it locally. The gateway's own
       // Inngest app is served separately at `/api/inngest-gateway` via

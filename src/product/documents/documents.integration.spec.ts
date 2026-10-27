@@ -41,7 +41,7 @@ const memoryStorage = (originals: Map<string, Buffer>): DocumentStorage => ({
   },
 });
 
-// Explicitly local: these tests never connect to Railway/AWS or upload real user files.
+// Explicitly local: these tests never connect to AWS or upload real user files.
 const url = process.env.DOCUMENTS_TEST_GRAPH_URL;
 const integration =
   url && /^bolt:\/\/(localhost|127\.0\.0\.1):\d+$/.test(url) ? describe : describe.skip;

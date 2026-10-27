@@ -1,85 +1,71 @@
-# Memgraph AWS ↔ Railway security hardening
+# Memgraph security hardening
 
 ## Architecture
 
-Only **collabute-gateway** connects to AWS Memgraph (Bolt `7687`). Meeting/task/communication services do not.
+Only **collabute-gateway** (and the gateway `cron` job) connect to AWS Memgraph (Bolt `7687`). Meeting/task/communication services do not.
 
 ```
-Railway collabute-gateway (DEV|PROD)
-  └─ static outbound IPs (HA: 3 per environment)
-       └─ TCP 7687 ──► AWS EC2 Memgraph (Elastic IP)
+PROD gateway / cron (ECS Fargate, private subnets)
+  └─ NAT gateway egress 54.204.209.71
+       └─ TCP 7687 ──► AWS EC2 Memgraph PROD (Elastic IP)
+
+DEV gateway / cron (docker compose on one EC2 host)
+  └─ host egress 54.197.191.150
+       └─ TCP 7687 ──► AWS EC2 Memgraph DEV (Elastic IP)
 ```
+
+Both egress IPs are fixed Elastic IPs owned by the `collabute-infra` CDK stacks.
 
 ## One-time setup
 
-### 1. Enable Railway Static Outbound IPs
+### 1. Lock down AWS security group
 
-Required on **collabute-gateway** in **both** DEV and PROD (Railway Pro):
-
-1. Service → **Settings** → **Networking** → **Enable Static IPs** (HA recommended)
-2. Or via API: `egressGatewayAssociationCreate` per environment
-
-After enabling, redeploy gateway so outbound traffic uses the static IPs.
-
-Fetch assigned IPs:
+`harden-security-group.sh` adds the allow rules **before** removing `0.0.0.0/0`:
 
 ```bash
 cd infra/aws/memgraph
-chmod +x fetch-railway-egress-ips.sh harden-security-group.sh
-./fetch-railway-egress-ips.sh
-```
-
-### 2. Lock down AWS security group
-
-Add Railway egress `/32` CIDRs **before** removing `0.0.0.0/0`:
-
-```bash
 export MEMGRAPH_OPS_CIDRS="YOUR.VPN.IP/32"   # optional: admin / verify.sh access
 ./harden-security-group.sh
 ```
 
 This script:
 
-1. Allows TCP `7687` and `7444` from Railway static IPs (+ ops CIDRs)
+1. Allows TCP `7687` and `7444` from the app egress IPs (`MEMGRAPH_APP_CIDRS`,
+   default `54.204.209.71/32,54.197.191.150/32`) plus ops CIDRs
 2. Revokes `0.0.0.0/0` on those ports
-3. Records CIDRs in `.state.json` (`railwayEgressCidrs`)
+3. Records CIDRs in `.state.json` (`allowedIngressCidrs`)
 
-### 3. Redeploy gateway (if static IPs were just enabled)
+It only adds rules. Revoke stale CIDRs (for example old egress IPs) by hand with
+`aws ec2 revoke-security-group-ingress`.
 
-```bash
-railway redeploy --service collabute-gateway -e DEV
-railway redeploy --service collabute-gateway -e PROD
-```
-
-### 4. Verify
+### 2. Verify
 
 ```bash
 ./verify.sh
 
-# From Railway logs:
-railway logs --service collabute-gateway -e PROD --lines 50 | rg Memgraph
+# PROD gateway logs (CloudWatch):
+aws logs tail /collabute/prod/gateway --since 15m | rg Memgraph
+# DEV gateway logs (on the DEV host, via SSM Session Manager):
+docker logs collabute-gateway-1 2>&1 | rg Memgraph
 ```
 
 Expect: `Memgraph connected successfully`.
 
-## When Railway static IPs change
+## When egress IPs change
 
-Static IPs change if you:
+The egress IPs only change if the NAT gateway Elastic IP (PROD) or the DEV host
+Elastic IP is replaced in `collabute-infra`.
 
-- Move the service to a different Railway region
-- Upgrade HA static IP allocation
-
-**Workflow:** fetch new IPs → `./harden-security-group.sh` → redeploy gateway.
+**Workflow:** `MEMGRAPH_APP_CIDRS=<new>/32,... ./harden-security-group.sh` → revoke the old CIDRs → `./verify.sh`.
 
 ## New environment checklist
 
 | Step | Action |
 |------|--------|
-| 1 | Enable static IPs on gateway in that Railway environment |
-| 2 | `./fetch-railway-egress-ips.sh` |
-| 3 | `./harden-security-group.sh` |
-| 4 | Redeploy gateway |
-| 5 | `./verify.sh` |
+| 1 | Find the environment's fixed egress IP (NAT gateway or host Elastic IP) |
+| 2 | `MEMGRAPH_APP_CIDRS=... ./harden-security-group.sh` |
+| 3 | Set `GRAPH_DB_*` in the gateway and cron SSM config, redeploy |
+| 4 | `./verify.sh` |
 
 ## Ports
 
@@ -91,8 +77,7 @@ Static IPs change if you:
 ## Do not
 
 - Leave `0.0.0.0/0` on Bolt in production
-- Whitelist only one of DEV/PROD IP sets (environments use different regions/IPs)
-- Rely on dynamic Railway egress without static IPs enabled
+- Whitelist only one of the DEV/PROD egress IPs (each environment has its own)
 
 ## Bolt TLS
 
@@ -105,8 +90,10 @@ signed by a private CA and pinned in the gateway.
    `sudo bash enable-tls.sh <elastic-ip>`. It restarts Memgraph with TLS, checks
    the certificate against the IP, and prints the CA certificate as base64.
    From this point plaintext clients cannot connect.
-3. Immediately set `GRAPH_DB_CA_CERT` to that value on `collabute-gateway` and
-   `collabute-cron` in the same Railway environment. Railway redeploys both.
+3. Immediately set `GRAPH_DB_CA_CERT` to that value for `gateway` and `cron` in
+   the same environment (`scripts/ssm-secret.sh <env> GRAPH_DB_CA_CERT gateway,cron`
+   in `collabute-infra`), then redeploy (PROD: force a new ECS deployment of
+   `gateway`; DEV: `collabute-deploy all` on the host).
 4. Expect `Memgraph connected successfully (bolt://..., TLS on)` in the gateway logs.
 
 `GRAPH_DB_URI` stays `bolt://<elastic-ip>:7687`; the driver turns TLS on from the
@@ -115,5 +102,4 @@ means re-running the script and updating `GRAPH_DB_CA_CERT`. The server
 certificate is valid for 825 days.
 
 Rollback: `sudo bash enable-tls.sh <elastic-ip> --disable`, then remove
-`GRAPH_DB_CA_CERT` from both services.
-
+`GRAPH_DB_CA_CERT` from both processes.

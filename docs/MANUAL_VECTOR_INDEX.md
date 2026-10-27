@@ -1,6 +1,6 @@
 # Manual Vector Index Creation
 
-IVFFlat indexes require ~60MB `maintenance_work_mem` during creation. Railway's default (16MB) is insufficient, so these indexes are not created by migrations.
+IVFFlat indexes require ~60MB `maintenance_work_mem` during creation. Managed Postgres defaults (often 16MB) are insufficient, so these indexes are not created by migrations.
 
 ## When to Add
 
@@ -8,11 +8,11 @@ Add the index when:
 
 - The table has meaningful data (1000+ rows for feedback_items)
 - Semantic search performance matters
-- Your Postgres plan allows higher `maintenance_work_mem` (or run via Railway SQL with increased limits)
+- Your Postgres plan allows higher `maintenance_work_mem` (or run via a SQL console session with increased limits)
 
 ## Run Manually
 
-Connect to your database (Railway SQL console or `psql`) and run:
+Connect to your database (Neon SQL editor or `psql`) and run:
 
 ```sql
 -- feedback_items

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Restrict Memgraph AWS security group to Railway static egress + optional ops CIDRs.
+# Restrict Memgraph AWS security group to Collabute app egress + optional ops CIDRs.
+#
+# App egress defaults (override with MEMGRAPH_APP_CIDRS, comma-separated):
+#   54.204.209.71/32   PROD NAT gateway egress (ECS Fargate tasks)
+#   54.197.191.150/32  DEV EC2 host (docker compose)
 #
 # Usage:
 #   export MEMGRAPH_OPS_CIDRS="203.0.113.10/32"   # optional: VPN / admin IP
-#   ./fetch-railway-egress-ips.sh                   # inspect Railway IPs
 #   ./harden-security-group.sh
 #
 # Safe order: add allow rules first, then revoke 0.0.0.0/0.
@@ -34,12 +37,12 @@ if [[ -z "$SG_ID" || "$SG_ID" == "null" ]]; then
   exit 1
 fi
 
-RAILWAY_CIDRS="${MEMGRAPH_RAILWAY_CIDRS:-$("${SCRIPT_DIR}/fetch-railway-egress-ips.sh")}"
+APP_CIDRS="${MEMGRAPH_APP_CIDRS:-54.204.209.71/32,54.197.191.150/32}"
 OPS_CIDRS="${MEMGRAPH_OPS_CIDRS:-}"
 
 ALL_CIDRS=()
-IFS=',' read -ra RAILWAY_PARTS <<< "$RAILWAY_CIDRS"
-for cidr in "${RAILWAY_PARTS[@]}"; do
+IFS=',' read -ra APP_PARTS <<< "$APP_CIDRS"
+for cidr in "${APP_PARTS[@]}"; do
   cidr="$(echo "$cidr" | xargs)"
   [[ -n "$cidr" ]] && ALL_CIDRS+=("$cidr")
 done
@@ -53,7 +56,7 @@ if [[ -n "$OPS_CIDRS" ]]; then
 fi
 
 if [[ "${#ALL_CIDRS[@]}" -eq 0 ]]; then
-  echo "No CIDRs to apply. Set MEMGRAPH_RAILWAY_CIDRS or enable Railway static IPs."
+  echo "No CIDRs to apply. Set MEMGRAPH_APP_CIDRS and/or MEMGRAPH_OPS_CIDRS."
   exit 1
 fi
 
@@ -101,10 +104,10 @@ done
 
 TMP_STATE="$(mktemp)"
 jq \
-  --arg railway "$(IFS=','; echo "${ALL_CIDRS[*]}")" \
+  --arg allowed "$(IFS=','; echo "${ALL_CIDRS[*]}")" \
   --arg hardenedAt "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
   '. + {
-    railwayEgressCidrs: ($railway | split(",") | map(select(length > 0))),
+    allowedIngressCidrs: ($allowed | split(",") | map(select(length > 0))),
     securityGroupHardenedAt: $hardenedAt
   }' "$STATE_FILE" > "$TMP_STATE"
 mv "$TMP_STATE" "$STATE_FILE"

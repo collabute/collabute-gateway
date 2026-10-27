@@ -60,7 +60,7 @@ GITHUB_APP_WEBHOOK_SECRET=your-github-app-webhook-secret
 - [ ] Permissions and events above
 - [ ] Webhook URL is `${APP_URL}/api/github/webhook`
 - [ ] Callback URL and Setup URL are `${APP_URL}/api/github/oauth/callback`
-- [ ] Five `GITHUB_APP_*` vars set on gateway (dev + Railway)
+- [ ] Five `GITHUB_APP_*` vars set on gateway (local + DEV/PROD SSM config)
 - [ ] Installed on the target org or selected repos
 - [ ] Webhook deliveries reach the gateway (signature uses `GITHUB_APP_WEBHOOK_SECRET`)
 

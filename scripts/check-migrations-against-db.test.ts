@@ -250,10 +250,10 @@ describe('migration guard database URL resolution', () => {
     });
   });
 
-  it('detects explicit audit requirement and Railway PROD environments', () => {
+  it('detects explicit audit requirement and PROD migration environments', () => {
     expect(shouldRequireAuditDatabaseUrl({ REQUIRE_DATABASE_AUDIT_URL: 'true' })).toBe(true);
-    expect(shouldRequireAuditDatabaseUrl({ RAILWAY_ENVIRONMENT_NAME: 'PROD' })).toBe(true);
-    expect(shouldRequireAuditDatabaseUrl({ RAILWAY_ENVIRONMENT_NAME: 'staging' })).toBe(false);
+    expect(shouldRequireAuditDatabaseUrl({ MIGRATION_ENVIRONMENT: 'PROD' })).toBe(true);
+    expect(shouldRequireAuditDatabaseUrl({ MIGRATION_ENVIRONMENT: 'staging' })).toBe(false);
   });
 
   it('extracts database usernames for write/audit separation checks', () => {

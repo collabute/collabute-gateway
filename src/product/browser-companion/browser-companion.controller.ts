@@ -7,6 +7,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  NotFoundException,
   Param,
   Post,
   UnauthorizedException,
@@ -44,6 +45,44 @@ export class BrowserCompanionController {
     const parsed = exchangeBrowserCompanionPairingSchema.safeParse(body);
     if (!parsed.success) throw new UnauthorizedException('Browser companion pairing is invalid.');
     return this.companion.exchangePairing(parsed.data);
+  }
+
+  /** Flow in Chrome: a pairing code for the desktop app to hand to the extension. */
+  @Post('agent/pairings')
+  @Throttle({ short: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  createAgentPairing(@CurrentUser() user: RequestUser, @Body() body: unknown) {
+    const nonce =
+      body && typeof body === 'object' && typeof (body as { nonce?: unknown }).nonce === 'string'
+        ? (body as { nonce: string }).nonce
+        : undefined;
+    return this.companion.createAgentPairing(user, nonce);
+  }
+
+  /** Flow in Chrome: the extension collects the pairing code made for its nonce. */
+  @Post('agent/pairings/claim')
+  @Public()
+  @Throttle({ short: { limit: 60, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  async claimAgentPairing(@Body() body: unknown) {
+    const nonce =
+      body && typeof body === 'object' && typeof (body as { nonce?: unknown }).nonce === 'string'
+        ? (body as { nonce: string }).nonce
+        : '';
+    const claimed = await this.companion.claimAgentPairing(nonce);
+    if (!claimed) throw new NotFoundException('No pairing code yet.');
+    return claimed;
+  }
+
+  /** Flow in Chrome: a one-time ticket to open the agent socket. */
+  @Post('agent/socket-ticket')
+  @Public()
+  @Throttle({ short: { limit: 30, ttl: 60_000 } })
+  @HttpCode(HttpStatus.CREATED)
+  agentSocketTicket(@Headers('authorization') authorization: string | undefined) {
+    const credential = parseBrowserCompanionCredential(authorization);
+    if (!credential) throw new UnauthorizedException('Browser companion authentication failed.');
+    return this.companion.createAgentSocketTicket(credential);
   }
 
   @Post('capture')

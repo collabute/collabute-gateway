@@ -1070,8 +1070,6 @@ export class McpOAuthService {
       this.configService.get('MCP_OAUTH_ISSUER'),
       this.configService.get('API_URL'),
       this.configService.get('APP_URL'),
-      process.env.RAILWAY_PUBLIC_DOMAIN,
-      process.env.RAILWAY_STATIC_URL,
     ];
 
     for (const candidate of candidates) {
@@ -1082,7 +1080,7 @@ export class McpOAuthService {
     }
 
     throw new Error(
-      'MCP OAuth issuer could not be resolved. Set MCP_OAUTH_ISSUER, API_URL, APP_URL, or Railway public domain environment variables.',
+      'MCP OAuth issuer could not be resolved. Set MCP_OAUTH_ISSUER, API_URL, or APP_URL.',
     );
   }
 
