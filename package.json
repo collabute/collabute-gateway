@@ -161,6 +161,7 @@
       "^@/(.*)$": "<rootDir>/$1",
       "^@paralleldrive/cuid2$": "<rootDir>/../test/mocks/cuid2.ts",
       "^@ai-sdk/gateway$": "<rootDir>/../test/mocks/ai-sdk-gateway.cjs",
+      "^@ai-sdk/openai$": "<rootDir>/../test/mocks/ai-sdk-openai.cjs",
       "^ai$": "<rootDir>/../test/mocks/ai.cjs"
     },
     "rootDir": "src",
