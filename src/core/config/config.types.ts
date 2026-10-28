@@ -159,6 +159,23 @@ export const ConfigSchema = z
       .default(500_000),
     POSTHOG_MCP_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(45_000),
 
+    // Per-user remote MCP connectors (Linear, Atlassian, ...). Redirect URIs are
+    // `${base}/api/mcp-connectors/<provider>/oauth/callback`; base defaults to APP_URL.
+    MCP_CONNECTORS_REDIRECT_BASE_URL: z.string().url().optional(),
+    MCP_CONNECTORS_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(30_000),
+    MCP_CONNECTORS_RESULT_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(10_000)
+      .max(2_000_000)
+      .default(500_000),
+    MCP_CONNECTORS_TOOLS_CACHE_TTL_MS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(3_600_000)
+      .default(300_000),
+
     // S3 Storage (for file uploads)
     S3_ENDPOINT: z.string().url().optional(),
     S3_REGION: z.string().optional(),

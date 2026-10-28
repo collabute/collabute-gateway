@@ -1,6 +1,8 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { McpAuthContext } from './mcp.types';
 import { McpRegistryService, McpScopeError } from './mcp-registry.service';
+import { McpConnectorToolsService } from '@/integrations/mcp-connectors/mcp-connector-tools.service';
+import { createConnectorFixture } from '../../../test/mocks/mcp-connectors-fixture';
 
 jest.mock('@paralleldrive/cuid2', () => ({
   createId: () => 'mock_id',
@@ -44,6 +46,7 @@ function createService(overrides?: {
     getProfileForAgent?: (...args: unknown[]) => unknown | Promise<unknown>;
   };
   config?: { get: (key: string) => string | undefined };
+  connectorTools?: Record<string, unknown>;
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -109,6 +112,11 @@ function createService(overrides?: {
     {} as never,
     gmail as never,
     config as never,
+    (overrides?.connectorTools ?? {
+      listProviders: () => [],
+      listToolsForUser: async () => [],
+      resolveName: () => null,
+    }) as never,
   );
 }
 
@@ -757,5 +765,158 @@ describe('McpRegistryService coding.propose_implementation args', () => {
 
   it('rejects empty payload', () => {
     expect(() => readArgs({})).toThrow('Describe the work to implement.');
+  });
+});
+
+describe('McpRegistryService remote MCP connector tools', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  function setupConnectors() {
+    const fixture = createConnectorFixture();
+    global.fetch = fixture.fetchMock as unknown as typeof fetch;
+    const connectorTools = new McpConnectorToolsService(fixture.config, fixture.createService());
+    const service = createService({
+      connectorTools: connectorTools as unknown as Record<string, unknown>,
+    });
+    return { ...fixture, service };
+  }
+
+  const toolCalls = (rpcLog: Array<{ method: string; params: Record<string, unknown> }>) =>
+    rpcLog.filter((entry) => entry.method === 'tools/call');
+
+  it('lists read-only connector tools with the read scope even without the org Linear integration', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const names = (await service.listToolsForAuth(auth(['linear:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(names).toContain('linear.list_issues');
+    expect(names).not.toContain('linear.create_issue');
+    expect(names).not.toContain('linear.update_issue');
+    // The hand-written tool keeps its name; the colliding remote tool is dropped.
+    expect(names.filter((name) => name === 'linear.search_tasks')).toHaveLength(0);
+  });
+
+  it('lists write connector tools only with the write scope', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const tools = (await service.listToolsForAuth(auth(['linear:read', 'linear:write']))).tools;
+
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(['linear.list_issues', 'linear.create_issue', 'linear.update_issue']),
+    );
+    expect(tools.find((tool) => tool.name === 'linear.create_issue')?.annotations).toMatchObject({
+      readOnlyHint: false,
+    });
+  });
+
+  it('hides connector tools without the read scope or a connection', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('someone_else');
+
+    const withScope = (await service.listToolsForAuth(auth(['linear:read']))).tools;
+    seedLinearConnection('usr_1');
+    const withoutScope = (await service.listToolsForAuth(auth(['memory:read']))).tools;
+
+    expect(withScope.some((tool) => tool.name === 'linear.list_issues')).toBe(false);
+    expect(withoutScope.some((tool) => tool.name.startsWith('linear.'))).toBe(false);
+  });
+
+  it('calls read-only tools with the read scope and passes the result through', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: { query: 'bug' },
+      auth: auth(['linear:read']),
+    });
+
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'ran list_issues' }],
+      isError: false,
+    });
+    expect(toolCalls(linearServer.rpcLog)[0].params).toEqual({
+      name: 'list_issues',
+      arguments: { query: 'bug' },
+    });
+  });
+
+  it('refuses write tools without the write scope and never reaches the server', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    for (const name of ['linear.create_issue', 'linear.update_issue']) {
+      const error = await service
+        .callTool({ name, args: {}, auth: auth(['linear:read', 'write:propose']) })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(McpScopeError);
+      expect(error).toMatchObject({ requiredScope: 'linear:write', toolName: name });
+    }
+    expect(toolCalls(linearServer.rpcLog)).toHaveLength(0);
+  });
+
+  it('runs write tools once the write scope is granted', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const result = await service.callTool({
+      name: 'linear.create_issue',
+      args: { title: 'Bug' },
+      auth: auth(['linear:read', 'linear:write']),
+    });
+
+    expect(result.isError).toBe(false);
+    expect(toolCalls(linearServer.rpcLog)).toHaveLength(1);
+  });
+
+  it('requires the read scope for any connector tool', async () => {
+    const { service } = setupConnectors();
+    await expect(
+      service.callTool({ name: 'linear.list_issues', args: {}, auth: auth(['memory:read']) }),
+    ).rejects.toMatchObject({ requiredScope: 'linear:read' });
+  });
+
+  it('returns a connect prompt when the user has not connected the provider', async () => {
+    const { service } = setupConnectors();
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data).toMatchObject({
+      code: 'MCP_NOT_CONNECTED',
+      type: 'connect_prompt',
+      integrationType: 'mcp_linear',
+      requiredAction: 'connect',
+    });
+  });
+
+  it('returns not found for unknown remote tools and keeps the static default', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const unknownRemote = await service.callTool({
+      name: 'linear.does_not_exist',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+    const unknownStatic = await service.callTool({
+      name: 'nope.tool',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(unknownRemote.data).toMatchObject({ code: 'MCP_TOOL_NOT_FOUND' });
+    expect(unknownStatic.data).toMatchObject({ code: 'MCP_TOOL_NOT_FOUND' });
   });
 });

@@ -48,6 +48,16 @@ import {
 } from '@/integrations/coding-agents/coding-agents.types';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
 import {
+  McpConnectorNotConnectedError,
+  McpConnectorToolsService,
+  type McpConnectorProviderDefinition,
+  type McpConnectorTool,
+} from '@/integrations/mcp-connectors';
+import {
+  RemoteMcpHttpError,
+  RemoteMcpRpcError,
+} from '@/integrations/mcp-connectors/remote-mcp.client';
+import {
   NotionApiService,
   NotionNotConnectedError,
   NotionOauthService,
@@ -657,6 +667,7 @@ export class McpRegistryService {
     private readonly notionApi: NotionApiService,
     private readonly gmailOAuth: GmailOAuthService,
     private readonly config: ConfigService,
+    private readonly connectorTools: McpConnectorToolsService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -1807,13 +1818,46 @@ export class McpRegistryService {
     const unavailablePrefixes = [...prefixConnected]
       .filter(([, connected]) => !connected)
       .map(([prefix]) => prefix);
-    if (unavailablePrefixes.length === 0) return listed;
+    const tools = listed.tools.filter(
+      (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
+    );
 
-    return {
-      tools: listed.tools.filter(
-        (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
-      ),
-    };
+    // Remote MCP connector tools are appended after the prefix filter above:
+    // `linear.<tool>` from the user's own Linear MCP connection must not be
+    // hidden just because the org-level Linear integration is not connected.
+    return { tools: [...tools, ...(await this.listConnectorTools(auth))] };
+  }
+
+  /**
+   * Tools from the user's remote MCP connectors. Read-only tools need the
+   * provider's read scope; every other tool needs its write scope, which
+   * first-party agents mint only after the user confirms the action.
+   */
+  private async listConnectorTools(auth: McpAuthContext): Promise<McpToolDefinition[]> {
+    const scopes = new Set(auth.scopes);
+    const providers = this.connectorTools
+      .listProviders()
+      .filter((provider) => scopes.has(provider.readScope));
+    if (providers.length === 0) return [];
+
+    const staticNames = new Set(this.listTools().tools.map((tool) => tool.name));
+    const connectorTools = await this.connectorTools
+      .listToolsForUser(auth.userId)
+      .catch((error): McpConnectorTool[] => {
+        this.logger.warn(`Listing MCP connector tools failed: ${String(error)}`);
+        return [];
+      });
+
+    return connectorTools
+      .filter((tool) => providers.includes(tool.provider))
+      .filter((tool) => !staticNames.has(tool.name))
+      .filter((tool) => tool.readOnly || scopes.has(tool.provider.writeScope))
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: tool.annotations,
+      }));
   }
 
   async callTool(input: {
@@ -2218,8 +2262,85 @@ export class McpRegistryService {
           ),
         );
       default:
-        return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+        return (
+          (await this.callConnectorTool(input)) ??
+          this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`)
+        );
     }
+  }
+
+  /**
+   * Proxies `<provider>.<tool>` to the user's remote MCP connector. Returns
+   * null when the name does not belong to a connector provider.
+   */
+  private async callConnectorTool(input: {
+    name: string;
+    args: Record<string, unknown>;
+    auth: McpAuthContext;
+  }): Promise<Record<string, unknown> | null> {
+    const target = this.connectorTools.resolveName(input.name);
+    if (!target) return null;
+    const { provider, upstreamName } = target;
+
+    if (!input.auth.scopes.includes(provider.readScope)) {
+      throw new McpScopeError(provider.readScope, input.name);
+    }
+
+    try {
+      const tool = await this.connectorTools.findTool(input.auth.userId, provider, upstreamName);
+      if (!tool) return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+      if (!tool.readOnly && !input.auth.scopes.includes(provider.writeScope)) {
+        throw new McpScopeError(provider.writeScope, input.name);
+      }
+      return await this.connectorTools.callTool(
+        input.auth.userId,
+        provider,
+        upstreamName,
+        input.args,
+      );
+    } catch (error) {
+      if (error instanceof McpConnectorNotConnectedError) {
+        return this.connectorNotConnected(provider, error.reason);
+      }
+      if (error instanceof RemoteMcpHttpError || error instanceof RemoteMcpRpcError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} could not run ${upstreamName}.`,
+          {
+            integrationType: `mcp_${provider.id}`,
+            upstreamMessage: error.message.slice(0, 500),
+          },
+        );
+      }
+      throw error;
+    }
+  }
+
+  private connectorNotConnected(
+    provider: McpConnectorProviderDefinition,
+    reason: 'not_connected' | 'reconnect_required',
+  ): Record<string, unknown> {
+    const name = provider.displayName;
+    const reconnect = reason === 'reconnect_required';
+    return this.fail(
+      reconnect ? 'MCP_RECONNECT_REQUIRED' : 'MCP_NOT_CONNECTED',
+      reconnect ? `Reconnect ${name} to continue.` : `${name} is not connected.`,
+      {
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: `mcp_${provider.id}`,
+        integrationName: name,
+        reason,
+        requiredAction: reconnect ? 'reconnect' : 'connect',
+        scope: provider.readScope,
+        message: reconnect
+          ? `I can help with that, but ${name} needs to be reconnected. Reconnect it and I'll continue.`
+          : `I can help with that, but ${name} isn't connected yet. Connect it and I'll continue.`,
+      },
+    );
   }
 
   private assertScopeForTool(toolName: string, scopes: string[]): void {

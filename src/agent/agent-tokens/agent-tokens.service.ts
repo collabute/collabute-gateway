@@ -19,6 +19,7 @@ export const AGENT_TOKEN_SCOPES = [
   'meeting:read',
   'meeting:write',
   'linear:read',
+  'linear:write',
   'jira:read',
   'slack:read',
   'calendar:read',

@@ -1,4 +1,5 @@
-export type MobileOAuthProvider = 'posthog' | 'notion' | 'teams';
+// `mcp_<id>` covers per-user remote MCP connectors (mcp_linear, ...).
+export type MobileOAuthProvider = 'posthog' | 'notion' | 'teams' | `mcp_${string}`;
 export type OAuthCompletionStatus = 'success' | 'error';
 
 const SAFE_ERROR_CODES = new Set([

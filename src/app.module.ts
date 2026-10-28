@@ -43,6 +43,7 @@ import { VercelModule } from './integrations/vercel/vercel.module';
 import { GithubModule } from './integrations/github/github.module';
 import { CodingAgentsModule } from './integrations/coding-agents/coding-agents.module';
 import { PosthogMcpModule } from './integrations/posthog-mcp';
+import { McpConnectorsModule } from './integrations/mcp-connectors';
 import { NotionModule } from './integrations/notion';
 import { GranolaModule } from './integrations/granola';
 import { AgentTokensModule } from './agent/agent-tokens/agent-tokens.module';
@@ -115,6 +116,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     GithubModule, // GitHub App install, webhook, and installation tokens
     CodingAgentsModule, // Cursor / Tembo / Devin BYO API key connections
     PosthogMcpModule, // PostHog hosted MCP OAuth integration
+    McpConnectorsModule, // Per-user remote MCP connectors (Linear, ...) at /api/mcp-connectors
     NotionModule, // Notion OAuth + REST tools for AI agents
     GranolaModule, // Granola BYO API key / CSV import into company brain
     AgentTokensModule, // Personal access token management for external AI agent clients

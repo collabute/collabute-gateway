@@ -6,6 +6,7 @@ import { VercelModule } from '@/integrations/vercel/vercel.module';
 import { GithubModule } from '@/integrations/github/github.module';
 import { PosthogMcpModule } from '@/integrations/posthog-mcp';
 import { NotionModule } from '@/integrations/notion';
+import { McpConnectorsModule } from '@/integrations/mcp-connectors';
 import { MicrosoftOAuthModule } from '@/integrations/microsoft-oauth/microsoft-oauth.module';
 import { GmailOAuthModule } from '@/integrations/gmail-oauth/gmail-oauth.module';
 import { AgentTokensModule } from '@/agent/agent-tokens/agent-tokens.module';
@@ -33,6 +34,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     GithubModule,
     PosthogMcpModule,
     NotionModule,
+    McpConnectorsModule,
     MicrosoftOAuthModule,
     GmailOAuthModule,
     AgentTokensModule,
