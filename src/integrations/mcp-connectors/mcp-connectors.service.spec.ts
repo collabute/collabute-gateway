@@ -71,7 +71,8 @@ describe('McpConnectorsService', () => {
       );
       expect(url.searchParams.get('resource')).toBe('https://mcp.linear.app/mcp');
       expect(url.searchParams.get('code_challenge_method')).toBe('S256');
-      expect(url.searchParams.has('scope')).toBe(false);
+      // Linear's token endpoint rejects codes granted without a scope.
+      expect(url.searchParams.get('scope')).toBe('read write');
 
       const state = url.searchParams.get('state')!;
       expect(state).toMatch(/\.web$/);

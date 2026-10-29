@@ -67,7 +67,9 @@ export const MCP_CONNECTOR_PROVIDERS = [
     serverUrl: 'https://mcp.linear.app/mcp',
     issuer: 'https://mcp.linear.app',
     authMode: 'dcr',
-    scopes: [],
+    // Linear advertises and challenges for exactly these; without a scope its
+    // token endpoint rejects the code (invalid_grant).
+    scopes: ['read', 'write'],
     readScope: 'linear:read',
     writeScope: 'linear:write',
   },
