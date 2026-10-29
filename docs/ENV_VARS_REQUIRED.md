@@ -101,6 +101,7 @@ These have defaults or are only needed for specific features:
 - `GRAPH_DB_URI` - AWS Memgraph Bolt URI, for example `bolt://100.56.133.25:7687`
 - `GRAPH_DB_USERNAME` - Memgraph username, if auth is enabled
 - `GRAPH_DB_PASSWORD` - Memgraph password, if auth is enabled
+- `MEMORY_STORE_BACKEND` - where Flow's per-user memories live: `postgres` (default, `user_memories`) or `memgraph` (rollback to the old AgentMemory nodes). See `docs/memgraph-memory-copy.md`
 
 #### OpenRouter (optional - only if using AI features)
 - `OPENROUTER_API_KEY` - OpenRouter API key for all text-generation and embedding calls
