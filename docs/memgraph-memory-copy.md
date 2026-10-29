@@ -41,6 +41,17 @@ passes.** This is precondition 2 in collabute-infra
   reported as `cappedOut` and as `OVER_CAP` lines.
 - It does not merge near-identical memories, so `--verify` can compare ids
   one for one. The live store dedupes them later, on the next write.
+- **It prunes orphans at the end of every `--apply`.** An orphan is an
+  active copied row whose Memgraph node no longer exists. Forget-conversation
+  is the only path that deletes `AgentMemory` nodes, so an orphan is a
+  memory from a chat the user deleted. It happens when a chat is deleted
+  while the copy runs: the copy reads the node, forget-conversation deletes
+  it (no Postgres row yet, so no tombstone), then the copy inserts it. The
+  prune deletes those rows with a `forgotten` tombstone. It lists Postgres
+  before reading Memgraph, so anything deleted later is caught by
+  forget-conversation itself. It refuses to prune when Memgraph has no
+  `AgentMemory` nodes at all (most likely a wrong `GRAPH_DB_URI`). Pruned
+  rows are reported as `orphansPruned` and `PRUNED` lines.
 
 ### Tombstones: why re-runs are safe
 
@@ -52,7 +63,7 @@ transaction. A row can be removed in four ways:
 | Reason | Cause |
 | --- | --- |
 | `deleted` | MCP `memory.delete` |
-| `forgotten` | Forget-conversation, when the user deletes a chat |
+| `forgotten` | Forget-conversation, when the user deletes a chat, or the copy's orphan prune |
 | `evicted` | The 500-per-user cap, live or during the copy |
 | `expired` | The row's `expires_at` passed |
 
@@ -70,16 +81,21 @@ keeps the chat and can retry. Both deletes are idempotent.
 
 | Command | Effect |
 | --- | --- |
-| `pnpm exec tsx scripts/copy-memgraph-memories.ts` | **Dry run (the default).** Reads both stores and prints what a copy would do, including `OVER_CAP` users and how many memories each would lose. Writes nothing. |
-| `… --apply --confirm=<postgres host>` | Copies everything not yet copied or tombstoned, then enforces the cap. |
+| `pnpm exec tsx scripts/copy-memgraph-memories.ts` | **Dry run (the default).** Reads both stores and prints what a copy would do, including `OVER_CAP` users and how many memories each would lose, and the orphans it would prune (`WOULD_PRUNE`). Writes nothing. |
+| `… --apply --confirm=<postgres host>` | Copies everything not yet copied or tombstoned, enforces the cap, then prunes orphans. |
 | `… --verify` | Compares id sets per user. Prints `MISSING` and `ORPHANED` lines and exits 1 if there are any. |
+| `… --prune-orphans --confirm=<postgres host>` | Only prunes orphans. |
 
 Every run first prints its target: the mode, `NODE_ENV`, the Postgres host
-and database, and the Memgraph host. It never prints passwords. `--apply`
-refuses to write to a Postgres host other than localhost unless
-`--confirm=<host>` names that exact host, as printed by the header. Without
-it, or when the host doesn't match, it exits 2 before connecting. So: dry-run
-first, read the `Postgres: host=…` line, then pass that host to `--confirm`.
+port and database, and the Memgraph host. It never prints passwords. The
+Postgres target is resolved the way node-postgres resolves it: the
+`DATABASE_URL` (including `?host=`), then `PGHOST`, `PGPORT` and
+`PGDATABASE`, then localhost. `--apply` and `--prune-orphans` refuse to
+write to a Postgres host other than localhost (or a local socket) unless
+`--confirm=<host>` names that host, as printed by the header (case doesn't
+matter). Without it, or when the host doesn't match, they exit 2 before
+connecting. So: dry-run first, read the `Postgres: host=…` line, then pass
+that host to `--confirm`.
 
 `--batch-size=N` sets how many nodes are read per Memgraph query (default 500).
 
@@ -92,9 +108,9 @@ first, read the `Postgres: host=…` line, then pass that host to `--confirm`.
   Memgraph after the last `--apply`. Run `--apply` again.
 - **ORPHANED**: every active copied row in Postgres must still have its
   Memgraph node. This also catches users who have copied rows in Postgres
-  but no Memgraph nodes at all. An orphan means the node was deleted in
-  Memgraph by some path that didn't also delete in Postgres. Look at the
-  listed ids before going further.
+  but no Memgraph nodes at all. An orphan is a memory from a chat deleted
+  while (or after) a copy ran. Prune it with `--prune-orphans` (or another
+  `--apply`), then `--verify` again.
 
 Both lists must be empty. The JSON summary also reports `present` (copied
 rows still in Postgres) and `tombstoned` (removed since the copy).
@@ -113,8 +129,8 @@ only `dist/`, so inside the container it loads the compiled build.
       `Postgres: host=…` line.
    2. `--apply --confirm=<that host>`.
    3. `--verify`. If anything is `MISSING`, run `--apply` again, then
-      `--verify` again, until it exits 0. Investigate any `ORPHANED` before
-      moving on.
+      `--verify` again, until it exits 0. Prune any `ORPHANED` with
+      `--prune-orphans --confirm=<that host>` before moving on.
 3. **Switch to Postgres.** Set `MEMORY_STORE_BACKEND=postgres` for the
    gateway in SSM:
    - DEV: `/collabute/dev/gateway/MEMORY_STORE_BACKEND`
@@ -150,6 +166,7 @@ run() { sudo docker exec -it collabute-gateway-1 sh -lc "cd /app && pnpm exec ts
 run                                  # dry run; note "Postgres: host=…"
 run --apply --confirm=<postgres host>
 run --verify
+run --prune-orphans --confirm=<postgres host>   # only if --verify lists ORPHANED
 ```
 
 ## PROD (ECS Fargate)
@@ -166,6 +183,7 @@ run() {
 run                                  # dry run; note "Postgres: host=…"
 run --apply --confirm=<postgres host>
 run --verify
+run --prune-orphans --confirm=<postgres host>   # only if --verify lists ORPHANED
 ```
 
 Run it from one task only. Writes for one user hold a per-user advisory lock,

@@ -229,6 +229,20 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
       .map((row) => ({ userId: row.userId, legacyMemgraphId: row.legacyMemgraphId as string }));
   }
 
+  async deleteLegacy(
+    userId: string,
+    legacyIds: string[],
+    reason: UserMemoryTombstoneReason,
+  ): Promise<number> {
+    return this.remove(
+      (row) =>
+        row.userId === userId &&
+        row.legacyMemgraphId !== null &&
+        legacyIds.includes(row.legacyMemgraphId),
+      reason,
+    );
+  }
+
   forUser(userId: string): UserMemory[] {
     return this.rows.filter((row) => row.userId === userId);
   }

@@ -7,6 +7,7 @@ import {
   isForeignKeyViolation,
   legacyDate,
   mapLegacyMemory,
+  pruneLegacyOrphans,
   verifyMemgraphCopy,
   type GraphSessionLike,
   type LegacyMemoryRecord,
@@ -39,6 +40,8 @@ function node(id: string, overrides: Partial<LegacyMemoryRecord> = {}): LegacyMe
  */
 class FakeGraphSession implements GraphSessionLike {
   calls: Array<{ after: string; limit: number }> = [];
+  /** Called after each read returns, e.g. to forget a chat mid-copy. */
+  afterRead?: (call: number) => Promise<void> | void;
 
   constructor(public nodes: LegacyMemoryRecord[]) {}
 
@@ -52,6 +55,7 @@ class FakeGraphSession implements GraphSessionLike {
       .sort((a, b) => String(a.id).localeCompare(String(b.id)))
       .slice(0, limit)
       .map((n) => ({ get: (key: string) => n[key as keyof LegacyMemoryRecord] }));
+    await this.afterRead?.(this.calls.length);
     return { records };
   }
 }
@@ -164,14 +168,18 @@ describe('copyMemgraphMemories', () => {
       alreadyPresent: 0,
       cappedOut: 0,
       usersOverCap: [],
+      orphansPruned: 0,
+      orphans: [],
       skipped: { ...NO_SKIPS, missingUser: 1, empty: 1, expired: 1 },
       perType: { preference: 1, fact: 3 },
     });
-    expect(session.calls).toEqual([
+    // The copy's read, then the orphan check's.
+    const pages = [
       { after: '', limit: 3 },
       { after: 'mg_3', limit: 3 },
       { after: 'mg_6', limit: 3 },
-    ]);
+    ];
+    expect(session.calls).toEqual([...pages, ...pages]);
     expect(target.rows.map((row) => [row.legacyMemgraphId, row.userId, row.name])).toEqual([
       ['mg_1', 'user_1', 'memory-mg-1'],
       ['mg_2', 'user_1', 'memory-mg-2'],
@@ -407,6 +415,108 @@ describe('copyMemgraphMemories', () => {
     expect(target.rows.map((row) => row.userId)).toEqual(['user_1', 'user_3']);
   });
 
+  describe('orphan prune', () => {
+    it('prunes a memory whose chat is forgotten while the copy runs', async () => {
+      const session = new FakeGraphSession([
+        node('mg_1', {
+          content: 'Learned in a chat deleted mid-copy',
+          conversationId: 'chat_gone',
+        }),
+        node('mg_2', { content: 'Keep me', conversationId: 'chat_kept' }),
+      ]);
+      const target = new FakeUserMemoryStore(['user_1']);
+      const service = new UserMemoryService(target);
+      // After the copy reads mg_1, the user deletes its chat: forget-conversation
+      // deletes the Memgraph node and finds nothing to delete (or tombstone) in Postgres.
+      session.afterRead = async (call) => {
+        if (call !== 1) return;
+        session.nodes = session.nodes.filter((n) => n.conversationId !== 'chat_gone');
+        await service.forgetConversation('user_1', 'chat_gone');
+      };
+
+      const stats = await copyMemgraphMemories({ session, target, now: NOW });
+
+      expect(stats).toMatchObject({
+        copied: 2,
+        orphansPruned: 1,
+        orphans: [{ userId: 'user_1', count: 1, legacyIds: ['mg_1'] }],
+      });
+      expect(target.rows.map((row) => row.legacyMemgraphId)).toEqual(['mg_2']);
+      expect(target.tombstones.get('mg_1')).toEqual({ userId: 'user_1', reason: 'forgotten' });
+
+      session.afterRead = undefined;
+      const again = await copyMemgraphMemories({ session, target, now: NOW });
+      expect(again).toMatchObject({ copied: 0, alreadyPresent: 1, orphansPruned: 0 });
+      await expect(verifyMemgraphCopy({ session, target, now: NOW })).resolves.toMatchObject({
+        missing: [],
+        orphaned: [],
+      });
+    });
+
+    it('reports orphans in a dry run without deleting them', async () => {
+      const session = new FakeGraphSession([node('mg_1'), node('mg_2', { userId: 'user_2' })]);
+      const target = new FakeUserMemoryStore(['user_1', 'user_2']);
+      await copyMemgraphMemories({ session, target, now: NOW });
+      session.nodes = session.nodes.filter((n) => n.id !== 'mg_2');
+
+      const stats = await copyMemgraphMemories({ session, target, dryRun: true, now: NOW });
+
+      expect(stats).toMatchObject({
+        orphansPruned: 1,
+        orphans: [{ userId: 'user_2', count: 1, legacyIds: ['mg_2'] }],
+      });
+      expect(target.rows).toHaveLength(2);
+      expect(target.tombstones.size).toBe(0);
+    });
+
+    it('runs on its own, leaving rows written outside the copy alone', async () => {
+      const session = new FakeGraphSession([node('mg_1'), node('mg_2'), node('mg_3')]);
+      const target = new FakeUserMemoryStore(['user_1']);
+      await copyMemgraphMemories({ session, target, now: NOW });
+      await target.insert({
+        userId: 'user_1',
+        name: 'written-by-flow',
+        title: 'Written by Flow',
+        description: 'Not from Memgraph',
+        type: 'fact',
+        body: 'Not from Memgraph',
+        source: 'user_explicit',
+        contentFingerprint: 'fp',
+      });
+      session.nodes = session.nodes.filter((n) => n.id === 'mg_2');
+
+      const result = await pruneLegacyOrphans({ session, target, now: NOW });
+
+      expect(result).toEqual({
+        dryRun: false,
+        checked: 3,
+        pruned: 2,
+        orphaned: [{ userId: 'user_1', count: 2, legacyIds: ['mg_1', 'mg_3'] }],
+      });
+      expect(target.rows.map((row) => row.legacyMemgraphId ?? row.name)).toEqual([
+        'mg_2',
+        'written-by-flow',
+      ]);
+      expect(target.lockedUsers).toContain('user_1');
+      expect([...target.tombstones.values()].map((t) => t.reason)).toEqual([
+        'forgotten',
+        'forgotten',
+      ]);
+    });
+
+    it('refuses to prune when Memgraph has no AgentMemory nodes at all', async () => {
+      const session = new FakeGraphSession([node('mg_1')]);
+      const target = new FakeUserMemoryStore(['user_1']);
+      await copyMemgraphMemories({ session, target, now: NOW });
+      session.nodes = [];
+
+      await expect(pruneLegacyOrphans({ session, target, now: NOW })).rejects.toThrow(
+        'refusing to prune',
+      );
+      expect(target.rows).toHaveLength(1);
+    });
+  });
+
   it('recognizes foreign key violations, also when wrapped', () => {
     expect(isForeignKeyViolation({ code: '23503' })).toBe(true);
     const wrapped = Object.assign(new Error('query failed'), { cause: { code: '23503' } });
@@ -532,7 +642,12 @@ describe('copy CLI', () => {
       confirmHost: 'db.example.com',
     });
     expect(parseCopyCliArgs(['--verify'])).toMatchObject({ mode: 'verify' });
+    expect(parseCopyCliArgs(['--prune-orphans', '--confirm=db'])).toMatchObject({
+      mode: 'prune-orphans',
+      confirmHost: 'db',
+    });
     expect(() => parseCopyCliArgs(['--apply', '--verify'])).toThrow('Use only one of');
+    expect(() => parseCopyCliArgs(['--apply', '--prune-orphans'])).toThrow('Use only one of');
     expect(() => parseCopyCliArgs(['--dry-run', '--apply'])).toThrow('Use only one of');
     expect(() => parseCopyCliArgs(['--batch-size=0'])).toThrow('Invalid --batch-size=0');
     expect(() => parseCopyCliArgs(['--force'])).toThrow('Unknown argument --force');
@@ -543,11 +658,13 @@ describe('copy CLI', () => {
       databaseUrl: `${databaseUrl('db.prod.internal:5432', 'collabute', ['app', 's3cret'])}?sslmode=require`,
       memgraphUri: 'bolt://memgraph.internal:7687',
       nodeEnv: 'production',
+      env: {},
     });
 
     expect(target).toEqual({
       nodeEnv: 'production',
       postgresHost: 'db.prod.internal',
+      postgresPort: '5432',
       postgresDatabase: 'collabute',
       memgraphHost: 'memgraph.internal',
     });
@@ -560,22 +677,65 @@ describe('copy CLI', () => {
       databaseUrl: databaseUrl('db.prod.internal', 'collabute', ['u', 'p']),
       memgraphUri: 'bolt://memgraph:7687',
       nodeEnv: 'production',
+      env: {},
     });
     const local = describeCopyTarget({
       databaseUrl: databaseUrl('localhost:5432', 'collabute', ['u', 'p']),
       memgraphUri: 'bolt://localhost:7687',
       nodeEnv: 'development',
+      env: {},
     });
 
     expect(applyRefusal(local, null)).toBeNull();
     expect(applyRefusal(remote, null)).toContain('--confirm=db.prod.internal');
     expect(applyRefusal(remote, 'db.dev.internal')).toContain('does not match');
     expect(applyRefusal(remote, 'db.prod.internal')).toBeNull();
+    expect(applyRefusal(remote, 'DB.Prod.Internal')).toBeNull();
     expect(
       applyRefusal(
         describeCopyTarget({ databaseUrl: 'not a url', memgraphUri: 'x', nodeEnv: undefined }),
         '(unparseable)',
       ),
     ).not.toBeNull();
+  });
+
+  it('resolves the host as node-postgres does, PG* fallbacks included', () => {
+    const env = { PGHOST: 'db.prod.internal', PGPORT: '6543', PGDATABASE: 'collabute' };
+    // No host in the URL: node-postgres connects to PGHOST, not localhost.
+    const hostless = describeCopyTarget({
+      databaseUrl: 'postgres:///',
+      memgraphUri: 'bolt://memgraph:7687',
+      nodeEnv: 'production',
+      env,
+    });
+
+    expect(hostless).toMatchObject({
+      postgresHost: 'db.prod.internal',
+      postgresPort: '6543',
+      postgresDatabase: 'collabute',
+    });
+    expect(applyRefusal(hostless, null)).toContain('--confirm=db.prod.internal');
+    expect(applyRefusal(hostless, 'localhost')).toContain('does not match');
+    expect(applyRefusal(hostless, 'db.prod.internal')).toBeNull();
+
+    // `?host=` wins over PGHOST; a socket path is local.
+    const socket = describeCopyTarget({
+      databaseUrl: 'postgres:///collabute?host=/var/run/postgresql',
+      memgraphUri: 'bolt://memgraph:7687',
+      nodeEnv: 'development',
+      env,
+    });
+    expect(socket).toMatchObject({ postgresHost: '/var/run/postgresql' });
+    expect(applyRefusal(socket, null)).toBeNull();
+
+    // With neither, node-postgres falls back to localhost.
+    const bare = describeCopyTarget({
+      databaseUrl: 'postgres:///collabute',
+      memgraphUri: 'bolt://memgraph:7687',
+      nodeEnv: 'development',
+      env: {},
+    });
+    expect(bare).toMatchObject({ postgresHost: 'localhost', postgresPort: '5432' });
+    expect(applyRefusal(bare, null)).toBeNull();
   });
 });

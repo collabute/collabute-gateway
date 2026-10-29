@@ -6,7 +6,7 @@ import {
   type UserMemorySource,
   type UserMemoryType,
 } from '@/database/schema';
-import type { LegacyMemoryCopyTarget } from './user-memory.repository';
+import type { ActiveLegacyMemory, LegacyMemoryCopyTarget } from './user-memory.repository';
 import { USER_MEMORY_CAP, uniqueMemoryName } from './user-memory.service';
 import {
   deriveMemoryDescription,
@@ -19,7 +19,8 @@ import {
  * The copy of Flow's memories from Memgraph (AgentMemory nodes) into
  * `user_memories`. Keyed by `legacy_memgraph_id`: re-running copies only
  * what is missing, and skips memories removed from Postgres after they were
- * copied (tombstoned in `user_memory_legacy_tombstones`). Run through
+ * copied (tombstoned in `user_memory_legacy_tombstones`). Copied rows whose
+ * Memgraph node was deleted since (a chat forgotten mid-copy) are pruned. Run through
  * scripts/copy-memgraph-memories.ts; see docs/memgraph-memory-copy.md.
  */
 
@@ -240,6 +241,12 @@ export interface CopyStats {
    */
   cappedOut: number;
   usersOverCap: UserOverCap[];
+  /**
+   * Active copied rows whose Memgraph node is gone, deleted and tombstoned
+   * after the copy (in a dry run: that would be).
+   */
+  orphansPruned: number;
+  orphans: VerifyUserIds[];
   skipped: CopySkips;
   /** Copied plus already present, per memory type. */
   perType: Record<string, number>;
@@ -301,8 +308,9 @@ async function eligibleRows(
  * as it does live, keeping the USER_MEMORY_CAP most recently used memories
  * and tombstoning copied ones it removes. Near-identical memories are not
  * merged, so the copy can be verified id for id. A user deleted mid-run is
- * skipped and counted. With `dryRun`, reads both stores, writes nothing, and
- * projects who would go over the cap.
+ * skipped and counted. Last, orphans are pruned (see pruneLegacyOrphans).
+ * With `dryRun`, reads both stores, writes nothing, and projects who would
+ * go over the cap and which orphans would be pruned.
  */
 export async function copyMemgraphMemories(input: {
   session: GraphSessionLike;
@@ -321,6 +329,8 @@ export async function copyMemgraphMemories(input: {
     alreadyPresent: 0,
     cappedOut: 0,
     usersOverCap: [],
+    orphansPruned: 0,
+    orphans: [],
     skipped: emptySkips(),
     perType: {},
   };
@@ -404,7 +414,79 @@ export async function copyMemgraphMemories(input: {
     .sort((a, b) => b.removed - a.removed || a.userId.localeCompare(b.userId));
   stats.cappedOut = stats.usersOverCap.reduce((sum, entry) => sum + entry.removed, 0);
   stats.usersWithMemories = users.size;
+
+  const pruned = await pruneLegacyOrphans({ ...input, dryRun, now });
+  stats.orphansPruned = pruned.pruned;
+  stats.orphans = pruned.orphaned;
   return stats;
+}
+
+export interface PruneResult {
+  dryRun: boolean;
+  /** Active copied rows checked against Memgraph. */
+  checked: number;
+  /** Rows deleted and tombstoned (in a dry run: that would be). */
+  pruned: number;
+  orphaned: VerifyUserIds[];
+}
+
+/**
+ * Deletes active copied rows whose Memgraph node no longer exists, with a
+ * `forgotten` tombstone. Forget-conversation is the only path that deletes
+ * AgentMemory nodes, so a missing node means the user deleted that chat. A
+ * chat forgotten while a copy runs can otherwise come back: the copy reads
+ * the node, forget deletes it (no Postgres row yet, so no tombstone), then
+ * the copy inserts it.
+ *
+ * Postgres is listed before Memgraph is read, so every node missing from the
+ * read was deleted after its row was written and is safe to prune; a node
+ * deleted after the read is handled by forget itself, which also deletes the
+ * row. Refuses to prune anything when Memgraph has no AgentMemory nodes at
+ * all, since that is far likelier a wrong GRAPH_DB_URI than every chat
+ * forgotten.
+ */
+export async function pruneLegacyOrphans(input: {
+  session: GraphSessionLike;
+  target: LegacyMemoryCopyTarget;
+  dryRun?: boolean;
+  batchSize?: number;
+  now?: Date;
+}): Promise<PruneResult> {
+  const now = input.now ?? new Date();
+  const dryRun = input.dryRun ?? false;
+  const active = await input.target.listActiveLegacy(now);
+  if (active.length === 0) return { dryRun, checked: 0, pruned: 0, orphaned: [] };
+
+  const memgraphIds = new Set<string>();
+  for await (const batch of readLegacyMemories(input.session, input.batchSize)) {
+    for (const record of batch) {
+      if (typeof record.id === 'string') memgraphIds.add(record.id.trim());
+    }
+  }
+  if (memgraphIds.size === 0) {
+    throw new Error(
+      `Memgraph has no AgentMemory nodes but Postgres has ${active.length} copied memories; ` +
+        'refusing to prune them. Check GRAPH_DB_URI.',
+    );
+  }
+
+  const orphans: ActiveLegacyMemory[] = active.filter(
+    (row) => !memgraphIds.has(row.legacyMemgraphId),
+  );
+  let pruned = orphans.length;
+  if (!dryRun) {
+    pruned = 0;
+    for (const [userId, rows] of groupByUser(orphans)) {
+      pruned += await input.target.withUserLock(userId, (store) =>
+        store.deleteLegacy(
+          userId,
+          rows.map((row) => row.legacyMemgraphId),
+          'forgotten',
+        ),
+      );
+    }
+  }
+  return { dryRun, checked: active.length, pruned, orphaned: reportByUser(orphans) };
 }
 
 export interface VerifyUserIds {

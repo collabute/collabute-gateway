@@ -7,7 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * Idempotent and re-runnable: memories removed from Postgres after a copy
  * are tombstoned and never copied again. A dry run (the default) writes
  * nothing; `--apply` writes (with `--confirm=<postgres host>` unless it is
- * localhost); `--verify` compares id sets per user and exits 1 on any gap.
+ * localhost) and then prunes copied rows whose Memgraph node is gone;
+ * `--prune-orphans` only prunes; `--verify` compares id sets per user and
+ * exits 1 on any gap.
  * How to run it on DEV and PROD: docs/memgraph-memory-copy.md.
  *
  *   tsx scripts/copy-memgraph-memories.ts

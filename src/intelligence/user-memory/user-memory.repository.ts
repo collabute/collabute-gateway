@@ -119,6 +119,12 @@ export interface LegacyMemoryCopyTarget {
   countActiveByUser(userIds: string[], now: Date): Promise<Map<string, number>>;
   /** Every copied memory still active. */
   listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]>;
+  /** Deletes the user's rows copied from these Memgraph ids, tombstoning them. Returns rows deleted. */
+  deleteLegacy(
+    userId: string,
+    legacyIds: string[],
+    reason: UserMemoryTombstoneReason,
+  ): Promise<number>;
 }
 
 function activeAt(now: Date) {
@@ -366,6 +372,18 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
       .where(and(inArray(userMemories.userId, userIds), activeAt(now)))
       .groupBy(userMemories.userId);
     return new Map(rows.map((row) => [row.userId, Number(row.total)]));
+  }
+
+  async deleteLegacy(
+    userId: string,
+    legacyIds: string[],
+    reason: UserMemoryTombstoneReason,
+  ): Promise<number> {
+    if (legacyIds.length === 0) return 0;
+    return this.deleteWithTombstones(
+      and(eq(userMemories.userId, userId), inArray(userMemories.legacyMemgraphId, legacyIds)),
+      reason,
+    );
   }
 
   async listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
