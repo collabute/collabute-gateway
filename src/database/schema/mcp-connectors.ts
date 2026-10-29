@@ -70,6 +70,12 @@ export const userMcpConnections = pgTable(
     // connected | error (refresh failed; the user must reconnect)
     status: text('status').notNull().default('connected'),
     lastError: text('last_error'),
+    /**
+     * Changes on every write to the tokens or status. Refresh and
+     * mark-reconnect update only `WHERE revision = <the one they read>`, so an
+     * older grant can never overwrite a newer one.
+     */
+    revision: text('revision').notNull().$defaultFn(createId),
     connectedAt: timestamp('connected_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -93,6 +99,51 @@ export const userMcpConnectionsRelations = relations(userMcpConnections, ({ one 
 }));
 
 export type UserMcpConnection = InferSelectModel<typeof userMcpConnections>;
+
+/**
+ * A finished OAuth grant waiting to be claimed. The public callback cannot
+ * tell who is in the browser, so it parks the tokens here under a one-time
+ * claim code and only the user who started the connect (`userId`, from the
+ * OAuth state) can move them into user_mcp_connections. Rows never serve tool
+ * calls and expire after a few minutes.
+ */
+export const userMcpPendingConnections = pgTable(
+  'user_mcp_pending_connections',
+  {
+    id: text('id').primaryKey().$defaultFn(createId),
+    claimCodeHash: text('claim_code_hash').notNull().unique(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    serverUrl: text('server_url').notNull(),
+    clientRegistrationEncrypted: text('client_registration_encrypted').notNull(),
+    oauthMetadata: jsonb('oauth_metadata')
+      .$type<{
+        issuer: string;
+        resource?: string;
+        tokenEndpoint: string;
+        revocationEndpoint?: string | null;
+      }>()
+      .notNull(),
+    accessTokenEncrypted: text('access_token_encrypted').notNull(),
+    refreshTokenEncrypted: text('refresh_token_encrypted'),
+    tokenType: text('token_type').notNull().default('Bearer'),
+    tokenExpiresAt: timestamp('token_expires_at', { withTimezone: true }),
+    scopes: text('scopes').array().notNull().default([]),
+    accountLabel: text('account_label'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userExpiresIdx: index('user_mcp_pending_connections_user_expires_idx').on(
+      table.userId,
+      table.expiresAt,
+    ),
+  }),
+);
+
+export type UserMcpPendingConnection = InferSelectModel<typeof userMcpPendingConnections>;
 
 /** Short-lived OAuth transaction state (state hash + PKCE verifier) for remote MCP connects. */
 export const userMcpOAuthStates = pgTable(
