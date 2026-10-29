@@ -6,12 +6,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * Copies Flow's memories from Memgraph into Postgres (`user_memories`).
  * Idempotent and re-runnable: memories removed from Postgres after a copy
  * are tombstoned and never copied again. A dry run (the default) writes
- * nothing; `--apply` writes (with `--confirm=<postgres host>` unless it is
- * localhost); `--verify` compares id sets per user and exits 1 on any gap.
+ * nothing; `--apply` writes (with `--confirm=<postgres host>` and
+ * `--confirm-memgraph=<memgraph host>` unless they are localhost) and then
+ * prunes the rows it inserted whose Memgraph node is gone by the end;
+ * `--prune-orphans` only prunes copied rows untouched since the copy;
+ * `--verify` compares id sets per user and exits 1 on any gap.
  * How to run it on DEV and PROD: docs/memgraph-memory-copy.md.
  *
  *   tsx scripts/copy-memgraph-memories.ts
- *   tsx scripts/copy-memgraph-memories.ts --apply --confirm=<postgres host>
+ *   tsx scripts/copy-memgraph-memories.ts --apply --confirm=<postgres host> --confirm-memgraph=<memgraph host>
  *   tsx scripts/copy-memgraph-memories.ts --verify
  *
  * The logic lives in src/intelligence/user-memory/ (unit-tested there). The

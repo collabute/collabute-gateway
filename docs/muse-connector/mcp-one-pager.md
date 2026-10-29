@@ -42,7 +42,7 @@ Leave off by default: `meeting:write`, `calendar:write`, `notion:write`.
 | `meeting.get` | `meeting:read` | read |
 | `meeting.get_transcript` | `meeting:read` | read |
 | `meeting.delete` | `meeting:write` | write / destructive |
-| `linear.search_tasks` / `linear.get_task` | `linear:read` | read |
+| `linear.*` (the user's Linear MCP connector) | `linear:read` / `linear:write` | read / write |
 | `jira.search_tasks` / `jira.get_task` | `jira:read` | read |
 | `slack.search_threads` / `slack.list_suggestions` | `slack:read` | read |
 | `calendar.list_events` | `calendar:read` | read |

@@ -544,8 +544,11 @@ export class McpConnectorsService {
    * holding a transaction or pool connection over the token request. A caller
    * that can't take the lease polls the row for up to REFRESH_LEASE_WAIT_MS and
    * uses the rotated token, or fails with a retryable error. Writes are guarded
-   * by the `revision` and the lease value that were leased, so a holder whose
-   * lease lapsed never clears a lease another instance has taken since.
+   * by the `revision` that was leased and clear the lease only while it is still
+   * ours, so a holder whose lease lapsed never clears a lease another instance
+   * has taken since. Fresh tokens are stored even after the lease lapsed, as
+   * long as nothing else changed the row: with rotating refresh tokens the old
+   * one is already spent, so dropping the new one would force a reconnect.
    */
   private async refresh(
     stale: UserMcpConnection,
@@ -672,6 +675,15 @@ export class McpConnectorsService {
           .returning({ id: userMcpConnections.id });
         leaseCleared = marked.length > 0;
         if (leaseCleared) return { kind: 'reconnect_required', marked: true };
+        if (error.oauthError === 'invalid_grant' && (await this.anotherLeaseHolds(current))) {
+          // Our lease lapsed and another instance is refreshing the same grant;
+          // with rotating refresh tokens it may have spent the one we sent. It
+          // decides whether the grant is gone, so retry rather than disconnect.
+          this.logger.warn(
+            `${provider.displayName} MCP token refresh got invalid_grant while another instance holds the lease; retry later`,
+          );
+          throw new McpConnectorUnavailableError(provider.id);
+        }
         // The grant was replaced meanwhile (a reconnect): use the new one.
         return this.usableOutcome(await this.readConnection(current.id));
       }
@@ -688,10 +700,15 @@ export class McpConnectorsService {
           scopes: this.scopesFrom(token.scope, current.scopes),
           lastError: null,
           revision: createId(),
-          refreshLockUntil: null,
+          refreshLockUntil: this.leaseClearedIfOurs(current),
           updatedAt: new Date(),
         })
-        .where(this.sameRevisionAndLease(current))
+        .where(
+          and(
+            eq(userMcpConnections.id, current.id),
+            eq(userMcpConnections.revision, current.revision),
+          ),
+        )
         .returning({ id: userMcpConnections.id });
       leaseCleared = updated.length > 0;
       if (leaseCleared) return { kind: 'token', accessToken: token.access_token };
@@ -715,12 +732,18 @@ export class McpConnectorsService {
         );
         return this.usableOutcome(latest);
       }
-      // Same grant: our lease lapsed and another instance took it over. Revoking
-      // here could revoke the grant both share, so don't. Use what it stored,
-      // or our token while it hasn't stored anything yet.
-      if (latest.status === 'connected' && latest.revision === current.revision) {
-        return { kind: 'token', accessToken: token.access_token };
-      }
+      // Same grant, changed by another instance whose lease outlived ours.
+      // Revoking here could revoke the grant both share, so don't; use what it stored.
+      //
+      // One rare race remains: our lease lapsed mid-request, another instance
+      // took it, sent the refresh token we had just spent, got invalid_grant
+      // and marked the row reconnect_required. Our fresh tokens are then
+      // dropped and the user has to reconnect. Accepted: the lease outlasts
+      // the request timeout, so it takes a stalled process plus a concurrent
+      // refresh in that window; the result is a visible reconnect prompt, not
+      // a leaked or wrong token; and writing tokens over an error row could
+      // revive a grant that really was revoked (many providers also revoke
+      // the whole grant on refresh token reuse, which would kill ours anyway).
       return this.usableOutcome(latest);
     } finally {
       if (!leaseCleared) await this.releaseLease(current);
@@ -742,6 +765,28 @@ export class McpConnectorsService {
       .catch((error) =>
         this.logger.warn(`Releasing MCP refresh lease ${leased.id} failed: ${String(error)}`),
       );
+  }
+
+  /** `refresh_lock_until` cleared if it is still the lease `leased` took, else kept. */
+  private leaseClearedIfOurs(leased: UserMcpConnection): SQL | null {
+    if (!leased.refreshLockUntil) return null;
+    return sql`CASE WHEN ${eq(userMcpConnections.refreshLockUntil, leased.refreshLockUntil)} THEN NULL ELSE ${userMcpConnections.refreshLockUntil} END`;
+  }
+
+  /** Whether the row still has `leased`'s revision and a live lease that isn't `leased`'s. */
+  private async anotherLeaseHolds(leased: UserMcpConnection): Promise<boolean> {
+    const [row] = await this.drizzle.db
+      .select({ refreshLockUntil: userMcpConnections.refreshLockUntil })
+      .from(userMcpConnections)
+      .where(
+        and(
+          eq(userMcpConnections.id, leased.id),
+          eq(userMcpConnections.revision, leased.revision),
+          gt(userMcpConnections.refreshLockUntil, sql`now()`),
+        ),
+      );
+    const holder = row?.refreshLockUntil;
+    return holder ? holder.getTime() !== leased.refreshLockUntil?.getTime() : false;
   }
 
   /** Matches `leased` only while it has the same revision and still holds its lease. */

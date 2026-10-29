@@ -4,7 +4,8 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 /**
  * Minimal in-memory stand-in for DrizzleService.db, enough for services that
  * use select/insert/update/delete (with `returning`) and `and`/`or` of `eq`,
- * `inArray`, `isNull`, `isNotNull`, `gt` and `lt` (against a param or `now()`).
+ * `inArray`, `isNull`, `isNotNull`, `gt` and `lt` (against a param or `now()`),
+ * and in `set`, `now()` and a `CASE WHEN … THEN NULL ELSE column END`.
  * `execute` only records the statement (see `executed`).
  * Conditions are rendered with the real Postgres dialect and evaluated here. Each statement runs atomically in one microtask, and
  * `transaction` runs one callback at a time, standing in for row locks.
@@ -109,12 +110,22 @@ function compile(table: Table, condition: SQL | undefined): (row: Row) => boolea
   return compileExpression(sql, params, columnKeyByName(table));
 }
 
-/** Evaluates SQL values in `set` that the fake understands: `now()` (+ N seconds). */
-function resolveSetValues(values: Row): Row {
+/**
+ * Evaluates SQL values in `set` that the fake understands, for one row:
+ * `now()` (+ N seconds), and `CASE WHEN <condition> THEN NULL ELSE "column" END`.
+ */
+function resolveSetValues(table: Table, values: Row, row: Row): Row {
   return Object.fromEntries(
     Object.entries(values).map(([key, value]) => {
       if (!is(value, SQL)) return [key, value];
-      const { sql } = dialect.sqlToQuery(value);
+      const { sql, params } = dialect.sqlToQuery(value);
+      const keys = columnKeyByName(table);
+      const caseWhen = sql.match(/^case when (.+) then null else (?:"\w+"\.)?"(\w+)" end$/i);
+      if (caseWhen) {
+        const otherwise = keys.get(caseWhen[2]);
+        if (!otherwise) throw new Error(`fake-drizzle unknown column ${caseWhen[2]}`);
+        return [key, compileExpression(caseWhen[1], params, keys)(row) ? null : row[otherwise]];
+      }
       const match = sql.match(/now\(\)(?:\s*\+\s*interval\s*'(\d+) seconds')?/i);
       if (!match) throw new Error(`fake-drizzle cannot evaluate set value: ${sql}`);
       return [key, new Date(Date.now() + Number(match[1] ?? 0) * 1000)];
@@ -194,8 +205,7 @@ export function createFakeDrizzle() {
         where: (condition?: SQL) => {
           const run = () => {
             const matches = rowsOf(table).filter(compile(table, condition));
-            const resolved = resolveSetValues(values);
-            for (const row of matches) Object.assign(row, resolved);
+            for (const row of matches) Object.assign(row, resolveSetValues(table, values, row));
             return matches;
           };
           return {

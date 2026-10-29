@@ -3,17 +3,13 @@ import {
   Controller,
   ForbiddenException,
   Get,
-  Headers,
-  HttpCode,
-  HttpStatus,
   Logger,
   Body,
   Post,
   Query,
-  Req,
   Res,
 } from '@nestjs/common';
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import { Public } from '@/core/common/decorators/public.decorator';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
@@ -21,15 +17,10 @@ import { Permission } from '@/identity/permissions/permissions.constants';
 import { ConfigService } from '@/core/config/config.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
 import { LinearOAuthService } from './linear-oauth.service';
-import { LinearAgentService } from './linear-agent.service';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { LinearOAuthCallbackInput } from './linear.types';
 import { getLinearOAuthErrorCode } from './linear-oauth.errors';
 import type { RequestUser } from '@/identity/session/types';
-
-interface RawBodyRequest extends Request {
-  rawBody?: Buffer;
-}
 
 /**
  * Unified Linear Controller
@@ -39,7 +30,6 @@ interface RawBodyRequest extends Request {
  * - Agent OAuth: /api/linear/agent/oauth/*
  * - Status endpoints: /api/linear/status, /api/linear/agent/status
  * - Disconnect endpoints: /api/linear/disconnect, /api/linear/agent/disconnect
- * - Agent webhook: /api/linear/agent/webhook
  */
 const MAX_IMAGE_PROXY_SIZE = 10 * 1024 * 1024; // 10 MB
 
@@ -49,7 +39,6 @@ export class LinearController {
 
   constructor(
     private readonly oauthService: LinearOAuthService,
-    private readonly agentService: LinearAgentService,
     private readonly permissionsService: PermissionsService,
     private readonly configService: ConfigService,
     private readonly entitlementService: EntitlementService,
@@ -437,30 +426,5 @@ export class LinearController {
       this.logger.error('Image proxy failed', { error });
       res.status(502).json({ error: 'Image proxy failed' });
     }
-  }
-
-  // ============================================================================
-  // Agent Webhook Handler
-  // ============================================================================
-
-  /**
-   * Handle webhook from Linear for agent session events.
-   * Public endpoint - webhook signature validation is done in the service.
-   */
-  @Post('agent/webhook')
-  @Public()
-  @HttpCode(HttpStatus.OK)
-  async handleAgentWebhook(
-    @Req() request: RawBodyRequest,
-    @Headers('linear-signature') signatureHeader?: string,
-  ): Promise<{ received: true }> {
-    const payload = request.rawBody?.toString('utf8');
-    if (!payload) {
-      throw new BadRequestException('Missing webhook body');
-    }
-
-    await this.agentService.handleWebhook(payload, signatureHeader);
-
-    return { received: true };
   }
 }

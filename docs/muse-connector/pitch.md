@@ -28,7 +28,7 @@ Default consent is read-heavy. Writes go through proposal tools (`write:propose`
 | 1 | What did we decide about pricing last week? | `meeting.list_recent` → `meeting.get` → `memory.search` | `meeting:read`, `memory:read` |
 | 2 | Pull action items from yesterday’s standup and propose Linear tasks. | `meeting.list_recent` → `meeting.get` → `meeting.propose_task_from_meeting` | `meeting:read`, `write:propose` |
 | 3 | What’s blocked in Jira for onboarding? | `jira.search_tasks` | `jira:read` |
-| 4 | Show open Linear issues assigned to me. | `linear.search_tasks` | `linear:read` |
+| 4 | Show open Linear issues assigned to me. | `linear.list_issues` (the user's Linear connector) | `linear:read` |
 | 5 | Find the Slack thread about the launch. | `slack.search_threads` | `slack:read` |
 | 6 | What’s deploying on Vercel right now? | `vercel.list_projects` → `vercel.list_deployments` | `vercel:read` |
 | 7 | Open the GitHub PR for the checkout bug. | `github.search_pull_requests` → `github.get_pull_request` | `github:read` |
