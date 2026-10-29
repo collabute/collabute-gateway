@@ -3,8 +3,10 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 
 /**
  * Minimal in-memory stand-in for DrizzleService.db, enough for services that
- * use select/insert/update/delete with `and(eq, isNull, gt)` conditions.
- * Conditions are rendered with the real Postgres dialect and evaluated here.
+ * use select/insert/update/delete (with `returning`) and `and(eq, isNull, gt,
+ * lt)` conditions. Conditions are rendered with the real Postgres dialect and
+ * evaluated here. Each statement runs atomically in one microtask, and
+ * `transaction` runs one callback at a time, standing in for row locks.
  */
 
 type Row = Record<string, unknown>;
@@ -23,7 +25,7 @@ function compile(table: Table, condition: SQL | undefined): (row: Row) => boolea
     .replace(/^\(|\)$/g, '')
     .split(/ and /i)
     .map((clause) => {
-      const match = clause.match(/"(\w+)"\s*(=|>|is null)\s*(\$(\d+))?/i);
+      const match = clause.match(/"(\w+)"\s*(=|>|<|is null)\s*(\$(\d+))?/i);
       if (!match) throw new Error(`fake-drizzle cannot evaluate: ${clause}`);
       const key = keys.get(match[1]);
       if (!key) throw new Error(`fake-drizzle unknown column ${match[1]}`);
@@ -32,11 +34,16 @@ function compile(table: Table, condition: SQL | undefined): (row: Row) => boolea
       return (row: Row) => {
         const current = row[key];
         if (operator === 'is null') return current === null || current === undefined;
-        if (operator === '=') return current === value;
-        // Timestamp params arrive driver-mapped (ISO strings); compare as epoch ms.
+        if (operator === '=') {
+          // Timestamp params arrive driver-mapped (ISO strings).
+          return current instanceof Date
+            ? current.getTime() === Date.parse(String(value))
+            : current === value;
+        }
+        // Compare timestamps as epoch ms.
         const left = current instanceof Date ? current.getTime() : Date.parse(String(current));
         const right = value instanceof Date ? value.getTime() : Date.parse(String(value));
-        return left > right;
+        return operator === '>' ? left > right : left < right;
       };
     });
   return (row) => clauses.every((clause) => clause(row));
@@ -57,26 +64,29 @@ export function createFakeDrizzle() {
     catch: (reject: (error: unknown) => unknown) => Promise.resolve().then(run).catch(reject),
   });
 
+  const project = (table: Table, rows: Row[], projection?: Record<string, { name: string }>) => {
+    if (!projection) return rows.map((row) => ({ ...row }));
+    const keys = columnKeyByName(table);
+    return rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(projection).map(([alias, column]) => [alias, row[keys.get(column.name)!]]),
+      ),
+    );
+  };
+
+  let transactions: Promise<unknown> = Promise.resolve();
+  let transactionCount = 0;
+
   const db = {
     select: (projection?: Record<string, { name: string }>) => ({
       from: (table: Table) => ({
         where: (condition?: SQL) => {
-          const run = () => {
-            const matches = rowsOf(table).filter(compile(table, condition));
-            if (!projection) return matches.map((row) => ({ ...row }));
-            const keys = columnKeyByName(table);
-            return matches.map((row) =>
-              Object.fromEntries(
-                Object.entries(projection).map(([alias, column]) => [
-                  alias,
-                  row[keys.get(column.name)!],
-                ]),
-              ),
-            );
-          };
+          const run = () =>
+            project(table, rowsOf(table).filter(compile(table, condition)), projection);
           return {
             ...thenable(run),
             limit: (count: number) => thenable(() => run().slice(0, count)),
+            for: (_strength: 'update') => thenable(run),
           };
         },
       }),
@@ -107,23 +117,52 @@ export function createFakeDrizzle() {
     }),
     update: (table: Table) => ({
       set: (values: Row) => ({
-        where: (condition?: SQL) =>
-          thenable(() => {
-            for (const row of rowsOf(table).filter(compile(table, condition))) {
-              Object.assign(row, values);
-            }
-          }),
+        where: (condition?: SQL) => {
+          const run = () => {
+            const matches = rowsOf(table).filter(compile(table, condition));
+            for (const row of matches) Object.assign(row, values);
+            return matches;
+          };
+          return {
+            ...thenable(() => {
+              run();
+            }),
+            returning: (projection?: Record<string, { name: string }>) =>
+              thenable(() => project(table, run(), projection)),
+          };
+        },
       }),
     }),
     delete: (table: Table) => ({
-      where: (condition?: SQL) =>
-        thenable(() => {
+      where: (condition?: SQL) => {
+        const run = () => {
           const rows = rowsOf(table);
-          const keep = rows.filter((row) => !compile(table, condition)(row));
-          rows.splice(0, rows.length, ...keep);
-        }),
+          const matches = rows.filter(compile(table, condition));
+          rows.splice(0, rows.length, ...rows.filter((row) => !matches.includes(row)));
+          return matches;
+        };
+        return {
+          ...thenable(() => {
+            run();
+          }),
+          returning: (projection?: Record<string, { name: string }>) =>
+            thenable(() => project(table, run(), projection)),
+        };
+      },
     }),
+    transaction: <T>(callback: (tx: unknown) => Promise<T>): Promise<T> => {
+      const result = transactions.then(() => {
+        transactionCount += 1;
+        return callback(db);
+      });
+      transactions = result.catch(() => undefined);
+      return result;
+    },
   };
 
-  return { db, rows: (table: Table) => rowsOf(table) };
+  return {
+    db,
+    rows: (table: Table) => rowsOf(table),
+    transactionCount: () => transactionCount,
+  };
 }

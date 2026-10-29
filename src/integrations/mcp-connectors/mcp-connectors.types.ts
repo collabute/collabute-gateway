@@ -48,3 +48,28 @@ export class McpConnectorNotConnectedError extends Error {
 }
 
 export class McpConnectorConfigurationError extends Error {}
+
+/**
+ * The provider could not be reached or answered with a temporary failure
+ * (timeout, 429, 5xx, network error). The connection is left as is; retry.
+ */
+export class McpConnectorUnavailableError extends Error {
+  constructor(public readonly provider: string) {
+    super(`${provider} connector is temporarily unavailable`);
+  }
+}
+
+export type McpConnectorClaimFailure = 'invalid' | 'expired' | 'forbidden';
+
+/** A pending connection could not be claimed by the signed-in user. */
+export class McpConnectorClaimError extends Error {
+  constructor(public readonly reason: McpConnectorClaimFailure) {
+    super(
+      reason === 'forbidden'
+        ? 'This connection was started by a different Collabute account'
+        : reason === 'expired'
+          ? 'This connection link has expired. Please connect again.'
+          : 'This connection link is invalid or was already used',
+    );
+  }
+}

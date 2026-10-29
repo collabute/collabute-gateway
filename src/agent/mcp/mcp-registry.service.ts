@@ -50,12 +50,14 @@ import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
 import {
   McpConnectorNotConnectedError,
   McpConnectorToolsService,
+  McpConnectorUnavailableError,
   type McpConnectorProviderDefinition,
   type McpConnectorTool,
 } from '@/integrations/mcp-connectors';
 import {
   RemoteMcpHttpError,
   RemoteMcpRpcError,
+  RemoteMcpUrlError,
 } from '@/integrations/mcp-connectors/remote-mcp.client';
 import {
   NotionApiService,
@@ -1072,8 +1074,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.search_issues',
-        description:
-          'Search GitHub issues available to the connected GitHub App installation.',
+        description: 'Search GitHub issues available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1113,7 +1114,8 @@ export class McpRegistryService {
       },
       {
         name: 'github.search_pull_requests',
-        description: 'Search GitHub pull requests available to the connected GitHub App installation.',
+        description:
+          'Search GitHub pull requests available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1192,8 +1194,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.propose_action',
-        description:
-          `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
+        description: `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1707,8 +1708,7 @@ export class McpRegistryService {
       },
       {
         name: 'coding.propose_implementation',
-        description:
-          `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
+        description: `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1830,8 +1830,11 @@ export class McpRegistryService {
 
   /**
    * Tools from the user's remote MCP connectors. Read-only tools need the
-   * provider's read scope; every other tool needs its write scope, which
-   * first-party agents mint only after the user confirms the action.
+   * provider's read scope; every other tool needs its write scope. The write
+   * scope is never in DEFAULT_AGENT_TOKEN_SCOPES: a token carries it only when
+   * it was asked for by name (a PAT created with it, an OAuth client whose
+   * consent page listed it, or an internal token meeting-service mints for one
+   * confirmed write). This registry checks the scope; it does not ask the user.
    */
   private async listConnectorTools(auth: McpAuthContext): Promise<McpToolDefinition[]> {
     const scopes = new Set(auth.scopes);
@@ -2302,6 +2305,16 @@ export class McpRegistryService {
       if (error instanceof McpConnectorNotConnectedError) {
         return this.connectorNotConnected(provider, error.reason);
       }
+      if (error instanceof McpConnectorUnavailableError || error instanceof RemoteMcpUrlError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} is not reachable right now. Try again in a moment.`,
+          { integrationType: `mcp_${provider.id}`, retryable: true },
+        );
+      }
       if (error instanceof RemoteMcpHttpError || error instanceof RemoteMcpRpcError) {
         this.logger.warn(
           `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
@@ -2655,9 +2668,12 @@ export class McpRegistryService {
       },
       'coding.propose_implementation': {
         scope: 'write:propose',
-        whenToUse:
-          `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
-        exampleArgs: { title: 'Add typecheck', prompt: 'Add a typecheck command', provider: 'cursor' },
+        whenToUse: `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
+        exampleArgs: {
+          title: 'Add typecheck',
+          prompt: 'Add a typecheck command',
+          provider: 'cursor',
+        },
       },
       'integration.propose_action': {
         scope: 'write:propose',
@@ -4015,7 +4031,8 @@ export class McpRegistryService {
     if (!taskId && !title && !prompt) {
       throw new BadRequestException('Describe the work to implement.');
     }
-    const repo = typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
+    const repo =
+      typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
     const branch =
       typeof payload?.branch === 'string' && payload.branch.trim() ? payload.branch : undefined;
     return {

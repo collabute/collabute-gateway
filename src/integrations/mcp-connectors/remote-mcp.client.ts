@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
+import { lookup } from 'node:dns/promises';
+import { BlockList, isIP } from 'node:net';
 
 /**
  * Stateless helpers for talking to a vendor's remote MCP server over
@@ -10,6 +12,51 @@ import { createHash, randomBytes } from 'crypto';
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 const CLIENT_INFO = { name: 'collabute-mcp-connectors', version: '1.0.0' };
 const MAX_TOOL_LIST_PAGES = 10;
+const MAX_DISCOVERY_REDIRECTS = 3;
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+/**
+ * Where outbound connector requests may go. Every URL is checked before it is
+ * fetched: https only (plain-http loopback only outside production), and the
+ * host must not resolve to a private, link-local, loopback or otherwise
+ * internal address.
+ */
+export interface RemoteMcpNetworkPolicy {
+  timeoutMs: number;
+  /** Allow http://localhost and loopback addresses (local development only). */
+  allowLoopback: boolean;
+  /** Resolves a hostname to its addresses. Defaults to dns.lookup. */
+  resolveHost?: (hostname: string) => Promise<string[]>;
+}
+
+const INTERNAL_V4: Array<[string, number]> = [
+  ['0.0.0.0', 8], // "this" network
+  ['10.0.0.0', 8], // private
+  ['100.64.0.0', 10], // carrier-grade NAT
+  ['169.254.0.0', 16], // link-local (cloud metadata)
+  ['172.16.0.0', 12], // private
+  ['192.0.0.0', 24], // IETF protocol assignments
+  ['192.168.0.0', 16], // private
+  ['198.18.0.0', 15], // benchmarking
+  ['224.0.0.0', 4], // multicast
+  ['240.0.0.0', 4], // reserved, broadcast
+];
+const INTERNAL_V6: Array<[string, number]> = [
+  ['::', 128], // unspecified
+  ['64:ff9b::', 96], // NAT64 onto IPv4
+  ['fc00::', 7], // unique local
+  ['fe80::', 10], // link-local
+  ['ff00::', 8], // multicast
+];
+
+const internalAddresses = new BlockList();
+for (const [network, prefix] of INTERNAL_V4) internalAddresses.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of INTERNAL_V6) internalAddresses.addSubnet(network, prefix, 'ipv6');
+const loopbackAddresses = new BlockList();
+loopbackAddresses.addSubnet('127.0.0.0', 8, 'ipv4');
+loopbackAddresses.addAddress('::1', 'ipv6');
+
+export class RemoteMcpUrlError extends Error {}
 
 export interface DiscoveredAuthorization {
   /** RFC 8707 resource indicator sent on authorize/token requests. */
@@ -65,7 +112,7 @@ export function createPkcePair(): PkcePair {
   };
 }
 
-export async function fetchWithTimeout(
+async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
@@ -79,34 +126,106 @@ export async function fetchWithTimeout(
   }
 }
 
+async function defaultResolveHost(hostname: string): Promise<string[]> {
+  return (await lookup(hostname, { all: true, verbatim: true })).map((entry) => entry.address);
+}
+
+function addressFamily(address: string): 'ipv4' | 'ipv6' {
+  return isIP(address) === 6 ? 'ipv6' : 'ipv4';
+}
+
+/**
+ * Checks a URL before Collabute sends anything to it (see
+ * RemoteMcpNetworkPolicy). Throws RemoteMcpUrlError; never fetches.
+ */
+export async function assertSafeUrl(
+  value: string,
+  label: string,
+  policy: RemoteMcpNetworkPolicy,
+): Promise<URL> {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new RemoteMcpUrlError(`${label} is not a valid URL`);
+  }
+  if (url.username || url.password) {
+    throw new RemoteMcpUrlError(`${label} must not contain credentials`);
+  }
+  const loopbackName = LOOPBACK_HOSTS.includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopbackName)) {
+    throw new RemoteMcpUrlError(`${label} must use https: ${url.origin}`);
+  }
+  if (loopbackName && !policy.allowLoopback) {
+    throw new RemoteMcpUrlError(`${label} must not point at localhost: ${url.origin}`);
+  }
+
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  let addresses: string[];
+  try {
+    addresses = isIP(host) ? [host] : await (policy.resolveHost ?? defaultResolveHost)(host);
+  } catch {
+    throw new RemoteMcpUrlError(`${label} host could not be resolved: ${url.hostname}`);
+  }
+  if (addresses.length === 0) {
+    throw new RemoteMcpUrlError(`${label} host could not be resolved: ${url.hostname}`);
+  }
+  for (const address of addresses) {
+    const family = addressFamily(address);
+    const loopback = loopbackAddresses.check(address, family);
+    if ((loopback && !policy.allowLoopback) || internalAddresses.check(address, family)) {
+      throw new RemoteMcpUrlError(
+        `${label} resolves to a private or internal address: ${url.hostname}`,
+      );
+    }
+  }
+  return url;
+}
+
+/**
+ * Fetches a checked URL. Redirects are never followed: a 3xx comes back as a
+ * non-ok response, so credentials can't be forwarded to another host.
+ */
+export async function remoteFetch(
+  value: string,
+  label: string,
+  init: RequestInit,
+  policy: RemoteMcpNetworkPolicy,
+): Promise<Response> {
+  const url = await assertSafeUrl(value, label, policy);
+  return fetchWithTimeout(url.toString(), { ...init, redirect: 'manual' }, policy.timeoutMs);
+}
+
+/** GETs public JSON metadata, following a few redirects, each one re-checked. */
 async function fetchJsonOrNull(
   url: string,
-  timeoutMs: number,
+  label: string,
+  policy: RemoteMcpNetworkPolicy,
 ): Promise<Record<string, unknown> | null> {
   try {
-    const response = await fetchWithTimeout(
-      url,
-      { headers: { Accept: 'application/json' } },
-      timeoutMs,
-    );
-    if (!response.ok) return null;
-    const parsed = JSON.parse(await response.text()) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    let target = url;
+    for (let hop = 0; hop <= MAX_DISCOVERY_REDIRECTS; hop += 1) {
+      const response = await remoteFetch(
+        target,
+        label,
+        { headers: { Accept: 'application/json' } },
+        policy,
+      );
+      const location = response.headers.get('location');
+      if (response.status >= 300 && response.status < 400 && location) {
+        target = new URL(location, target).toString();
+        continue;
+      }
+      if (!response.ok) return null;
+      const parsed = JSON.parse(await response.text()) as unknown;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    }
+    return null;
   } catch {
     return null;
   }
-}
-
-/** Only https endpoints (or loopback http for local development) receive credentials. */
-export function assertSecureEndpoint(value: string, label: string): string {
-  const url = new URL(value);
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-    throw new Error(`${label} must use https: ${value}`);
-  }
-  return url.toString();
 }
 
 function wellKnownUrls(base: URL, suffix: string): string[] {
@@ -125,11 +244,12 @@ function parseResourceMetadataUrl(header: string | null): string | null {
 
 async function probeResourceMetadataUrl(
   serverUrl: string,
-  timeoutMs: number,
+  policy: RemoteMcpNetworkPolicy,
 ): Promise<string | null> {
   try {
-    const response = await fetchWithTimeout(
+    const response = await remoteFetch(
       serverUrl,
+      'MCP server URL',
       {
         method: 'POST',
         headers: {
@@ -148,7 +268,7 @@ async function probeResourceMetadataUrl(
           },
         }),
       },
-      timeoutMs,
+      policy,
     );
     if (response.status !== 401) return null;
     return parseResourceMetadataUrl(response.headers.get('www-authenticate'));
@@ -167,39 +287,65 @@ function optionalString(value: unknown): string | undefined {
 
 /**
  * Finds the authorization server for an MCP server: the 401 challenge's
- * `resource_metadata`, then path-aware and root protected-resource metadata.
- * Servers that publish no protected-resource metadata (older MCP spec) are
- * treated as their own authorization server at the server origin.
+ * `resource_metadata` (same origin as the server only), then path-aware and
+ * root protected-resource metadata. Servers that publish no protected-resource
+ * metadata (older MCP spec) are treated as their own authorization server.
+ *
+ * The authorization server is pinned: `expectedIssuer` (from the provider
+ * registry) must be the one the resource names, and its metadata must state
+ * that exact issuer (RFC 8414 section 3.3).
  */
 export async function discoverAuthorization(
   serverUrl: string,
-  timeoutMs: number,
+  expectedIssuer: string,
+  policy: RemoteMcpNetworkPolicy,
 ): Promise<DiscoveredAuthorization> {
-  const server = new URL(serverUrl);
+  const server = await assertSafeUrl(serverUrl, 'MCP server URL', policy);
 
-  const challengeUrl = await probeResourceMetadataUrl(serverUrl, timeoutMs);
+  const challengeUrl = await probeResourceMetadataUrl(serverUrl, policy);
+  if (challengeUrl) {
+    let challengeOrigin: string | null = null;
+    try {
+      challengeOrigin = new URL(challengeUrl, server).origin;
+    } catch {
+      challengeOrigin = null;
+    }
+    if (challengeOrigin !== server.origin) {
+      throw new RemoteMcpUrlError(
+        `resource_metadata must be on the MCP server's origin (${server.origin})`,
+      );
+    }
+  }
   const resourceMetadataUrls = [
-    ...(challengeUrl ? [challengeUrl] : []),
+    ...(challengeUrl ? [new URL(challengeUrl, server).toString()] : []),
     ...wellKnownUrls(server, 'oauth-protected-resource'),
   ];
 
   let resourceMetadata: Record<string, unknown> | null = null;
   for (const url of resourceMetadataUrls) {
-    resourceMetadata = await fetchJsonOrNull(url, timeoutMs);
+    resourceMetadata = await fetchJsonOrNull(url, 'resource metadata URL', policy);
     if (resourceMetadata) break;
   }
 
   const authorizationServers = stringList(resourceMetadata?.authorization_servers) ?? [];
-  const issuer = authorizationServers[0] ?? server.origin;
+  if (authorizationServers.length > 0 && !authorizationServers.includes(expectedIssuer)) {
+    throw new RemoteMcpUrlError(
+      `MCP server names an authorization server other than ${expectedIssuer}`,
+    );
+  }
+  const issuer = expectedIssuer;
   const advertisedResource = optionalString(resourceMetadata?.resource);
   const resource =
     advertisedResource && new URL(advertisedResource).origin === server.origin
       ? advertisedResource
       : serverUrl;
 
-  const metadata = await fetchAuthorizationServerMetadata(issuer, timeoutMs);
+  const metadata = await fetchAuthorizationServerMetadata(issuer, policy);
   if (!metadata) {
     throw new Error(`No OAuth authorization server metadata found for ${issuer}`);
+  }
+  if (metadata.issuer !== issuer) {
+    throw new RemoteMcpUrlError(`Authorization server metadata issuer does not match ${issuer}`);
   }
 
   const authorizationEndpoint = optionalString(metadata.authorization_endpoint);
@@ -211,21 +357,17 @@ export async function discoverAuthorization(
   const registrationEndpoint = optionalString(metadata.registration_endpoint);
   const revocationEndpoint = optionalString(metadata.revocation_endpoint);
   const userinfoEndpoint = optionalString(metadata.userinfo_endpoint);
+  const checked = async (value: string | undefined, label: string) =>
+    value ? (await assertSafeUrl(value, label, policy)).toString() : undefined;
 
   return {
     resource,
-    issuer: optionalString(metadata.issuer) ?? issuer,
-    authorizationEndpoint: assertSecureEndpoint(authorizationEndpoint, 'authorization_endpoint'),
-    tokenEndpoint: assertSecureEndpoint(tokenEndpoint, 'token_endpoint'),
-    registrationEndpoint: registrationEndpoint
-      ? assertSecureEndpoint(registrationEndpoint, 'registration_endpoint')
-      : undefined,
-    revocationEndpoint: revocationEndpoint
-      ? assertSecureEndpoint(revocationEndpoint, 'revocation_endpoint')
-      : undefined,
-    userinfoEndpoint: userinfoEndpoint
-      ? assertSecureEndpoint(userinfoEndpoint, 'userinfo_endpoint')
-      : undefined,
+    issuer,
+    authorizationEndpoint: (await checked(authorizationEndpoint, 'authorization_endpoint'))!,
+    tokenEndpoint: (await checked(tokenEndpoint, 'token_endpoint'))!,
+    registrationEndpoint: await checked(registrationEndpoint, 'registration_endpoint'),
+    revocationEndpoint: await checked(revocationEndpoint, 'revocation_endpoint'),
+    userinfoEndpoint: await checked(userinfoEndpoint, 'userinfo_endpoint'),
     codeChallengeMethodsSupported: stringList(metadata.code_challenge_methods_supported),
     tokenEndpointAuthMethodsSupported: stringList(metadata.token_endpoint_auth_methods_supported),
   };
@@ -233,7 +375,7 @@ export async function discoverAuthorization(
 
 async function fetchAuthorizationServerMetadata(
   issuer: string,
-  timeoutMs: number,
+  policy: RemoteMcpNetworkPolicy,
 ): Promise<Record<string, unknown> | null> {
   const issuerUrl = new URL(issuer);
   const path = issuerUrl.pathname.replace(/\/+$/, '');
@@ -243,7 +385,7 @@ async function fetchAuthorizationServerMetadata(
     ...(path ? [`${issuerUrl.origin}${path}/.well-known/openid-configuration`] : []),
   ];
   for (const url of candidates) {
-    const metadata = await fetchJsonOrNull(url, timeoutMs);
+    const metadata = await fetchJsonOrNull(url, 'authorization server metadata URL', policy);
     if (metadata?.authorization_endpoint && metadata?.token_endpoint) return metadata;
   }
   return null;
@@ -252,7 +394,7 @@ async function fetchAuthorizationServerMetadata(
 interface McpCallOptions {
   serverUrl: string;
   accessToken: string;
-  timeoutMs: number;
+  policy: RemoteMcpNetworkPolicy;
 }
 
 interface McpEnvelope {
@@ -302,8 +444,9 @@ async function postRpc(
   };
   if (session.sessionId) headers['Mcp-Session-Id'] = session.sessionId;
 
-  const response = await fetchWithTimeout(
+  const response = await remoteFetch(
     options.serverUrl,
+    'MCP server URL',
     {
       method: 'POST',
       headers,
@@ -313,7 +456,7 @@ async function postRpc(
           : { jsonrpc: '2.0', id: requestId, method, params },
       ),
     },
-    options.timeoutMs,
+    options.policy,
   );
   const text = await response.text();
   if (!response.ok) {

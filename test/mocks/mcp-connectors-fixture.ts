@@ -20,6 +20,7 @@ export const ACME_PREREGISTERED: McpConnectorProviderDefinition = {
   id: 'acme',
   displayName: 'Acme',
   serverUrl: 'https://mcp.acme.test/mcp',
+  issuer: 'https://mcp.acme.test',
   authMode: 'preregistered',
   scopes: ['acme:read', 'acme:write'],
   readScope: 'linear:read',
@@ -53,6 +54,9 @@ export function createConnectorFixture(
     configOverrides?: Record<string, unknown>;
     acmeConfigured?: boolean;
     tokenHandler?: RouteHandler;
+    /** DNS stand-in; by default every host resolves to a public address. */
+    resolveHost?: (hostname: string) => Promise<string[]>;
+    extraRoutes?: Record<string, RouteHandler>;
   } = {},
 ) {
   const config = {
@@ -148,11 +152,19 @@ export function createConnectorFixture(
       tokenRequests.push(new URLSearchParams(request.body));
       return jsonResponse({ access_token: 'acme-access', token_type: 'Bearer' });
     },
+    ...options.extraRoutes,
   });
+  const resolveHost = jest.fn(options.resolveHost ?? (async () => ['93.184.216.34']));
 
   const providers = [LINEAR, ACME_PREREGISTERED];
   const createService = () =>
-    new McpConnectorsService(config, drizzle as unknown as DrizzleService, encryption, providers);
+    new McpConnectorsService(
+      config,
+      drizzle as unknown as DrizzleService,
+      encryption,
+      providers,
+      resolveHost,
+    );
 
   /** Inserts a connected Linear connection for `userId`. */
   const seedLinearConnection = (
@@ -182,6 +194,7 @@ export function createConnectorFixture(
       accountLabel: null,
       status: 'connected',
       lastError: null,
+      revision: `rev-${userId}`,
       connectedAt: new Date(),
       ...overrides,
     });
@@ -200,6 +213,7 @@ export function createConnectorFixture(
     linearServer,
     acmeServer,
     providers,
+    resolveHost,
     createService,
     seedLinearConnection,
   };

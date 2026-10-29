@@ -33,7 +33,6 @@ export class McpConnectorToolsService {
   private readonly logger = new Logger(McpConnectorToolsService.name);
   private readonly cache = new Map<string, { expiresAt: number; tools: McpConnectorTool[] }>();
   private readonly cacheTtlMs: number;
-  private readonly timeoutMs: number;
   private readonly maxResultBytes: number;
 
   constructor(
@@ -41,7 +40,6 @@ export class McpConnectorToolsService {
     private readonly connectors: McpConnectorsService,
   ) {
     this.cacheTtlMs = this.config.get('MCP_CONNECTORS_TOOLS_CACHE_TTL_MS') ?? 300_000;
-    this.timeoutMs = this.config.get('MCP_CONNECTORS_HTTP_TIMEOUT_MS') ?? 30_000;
     this.maxResultBytes = this.config.get('MCP_CONNECTORS_RESULT_MAX_BYTES') ?? 500_000;
     this.connectors.onConnectionChanged((userId, provider) => this.invalidate(userId, provider));
   }
@@ -95,7 +93,11 @@ export class McpConnectorToolsService {
     if (cached && cached.expiresAt > Date.now()) return cached.tools;
 
     const remoteTools = await this.withToken(userId, provider, (accessToken) =>
-      listRemoteTools({ serverUrl: provider.serverUrl, accessToken, timeoutMs: this.timeoutMs }),
+      listRemoteTools({
+        serverUrl: provider.serverUrl,
+        accessToken,
+        policy: this.connectors.networkPolicy,
+      }),
     );
     const tools = remoteTools.map((tool) => this.toConnectorTool(provider, tool));
 
@@ -121,7 +123,7 @@ export class McpConnectorToolsService {
   ): Promise<Record<string, unknown>> {
     const result = await this.withToken(userId, provider, (accessToken) =>
       callRemoteTool(
-        { serverUrl: provider.serverUrl, accessToken, timeoutMs: this.timeoutMs },
+        { serverUrl: provider.serverUrl, accessToken, policy: this.connectors.networkPolicy },
         upstreamName,
         args,
       ),

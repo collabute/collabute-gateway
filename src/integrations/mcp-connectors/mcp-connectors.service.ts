@@ -1,5 +1,6 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+import { and, eq, gt, isNull, lt } from 'drizzle-orm';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -7,8 +8,11 @@ import {
   remoteMcpClientRegistrations,
   userMcpConnections,
   userMcpOAuthStates,
+  userMcpPendingConnections,
   type UserMcpConnection,
+  type UserMcpPendingConnection,
 } from '@/database/schema';
+import { createId } from '@/database/schema/utils';
 import {
   mobileOAuthCompletionUri,
   safeOAuthErrorCode,
@@ -23,8 +27,10 @@ import {
   type McpConnectorProviderDefinition,
 } from './mcp-connector-providers';
 import {
+  McpConnectorClaimError,
   McpConnectorConfigurationError,
   McpConnectorNotConnectedError,
+  McpConnectorUnavailableError,
   type McpConnectorClientCredentials,
   type McpConnectorOAuthMetadata,
   type McpConnectorReturnTarget,
@@ -33,16 +39,22 @@ import {
 import {
   createPkcePair,
   discoverAuthorization,
-  fetchWithTimeout,
+  remoteFetch,
   type DiscoveredAuthorization,
+  type RemoteMcpNetworkPolicy,
 } from './remote-mcp.client';
 
 export const MCP_CONNECTOR_PROVIDER_LIST = Symbol('MCP_CONNECTOR_PROVIDER_LIST');
+/** Optional override of DNS resolution for outbound connector requests (tests). */
+export const MCP_CONNECTOR_HOST_RESOLVER = Symbol('MCP_CONNECTOR_HOST_RESOLVER');
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const CLAIM_TTL_MS = 10 * 60 * 1000;
 const METADATA_CACHE_TTL_MS = 60 * 60 * 1000;
 const REFRESH_SKEW_MS = 60_000;
 const DESKTOP_RETURN_MARKER = '.desktop';
+/** OAuth errors on refresh that mean the grant is gone; anything else is transient. */
+const TERMINAL_REFRESH_ERRORS = new Set(['invalid_grant', 'invalid_client']);
 
 interface TokenResponse {
   access_token: string;
@@ -52,21 +64,43 @@ interface TokenResponse {
   scope?: string;
 }
 
+/** A failed token endpoint call. Carries the OAuth error code only, never the body. */
 class OAuthTokenError extends Error {
+  public readonly oauthError: string | undefined;
+
   constructor(
     public readonly status: number,
-    public readonly oauthError: string | undefined,
-    body: string,
+    oauthError: string | undefined,
   ) {
-    super(`OAuth token request failed (${status}): ${body.slice(0, 300)}`);
+    const code = oauthError && /^[a-z0-9_.-]{1,64}$/i.test(oauthError) ? oauthError : undefined;
+    super(`OAuth token request failed (${status}${code ? `: ${code}` : ''})`);
+    this.oauthError = code;
+  }
+
+  get terminal(): boolean {
+    return (
+      (this.status === 400 || this.status === 401) &&
+      this.oauthError !== undefined &&
+      TERMINAL_REFRESH_ERRORS.has(this.oauthError)
+    );
   }
 }
 
+type RefreshOutcome =
+  | { kind: 'token'; accessToken: string }
+  | { kind: 'not_connected' }
+  | { kind: 'reconnect_required'; marked: boolean };
+
 /**
  * Per-user OAuth connections to vendors' remote MCP servers: discovery, client
- * registration (DCR or pre-registered), PKCE authorize/callback, refresh and
- * revoke. Generalizes the org-scoped PostHog MCP flow to any provider in
- * MCP_CONNECTOR_PROVIDERS.
+ * registration (DCR or pre-registered), PKCE authorize/callback, claim,
+ * refresh and revoke. Generalizes the org-scoped PostHog MCP flow to any
+ * provider in MCP_CONNECTOR_PROVIDERS.
+ *
+ * The OAuth callback is public, so it never attaches a grant to an account by
+ * itself: it parks the tokens in user_mcp_pending_connections and hands the
+ * browser a one-time claim code. The app then calls `claim` with the signed-in
+ * user, which must be the user who started the connect.
  */
 @Injectable()
 export class McpConnectorsService {
@@ -85,8 +119,20 @@ export class McpConnectorsService {
     private readonly tokenEncryption: TokenEncryptionService,
     @Inject(MCP_CONNECTOR_PROVIDER_LIST)
     private readonly providers: readonly McpConnectorProviderDefinition[] = MCP_CONNECTOR_PROVIDERS,
+    @Optional()
+    @Inject(MCP_CONNECTOR_HOST_RESOLVER)
+    private readonly resolveHost?: (hostname: string) => Promise<string[]>,
   ) {
     this.timeoutMs = this.config.get('MCP_CONNECTORS_HTTP_TIMEOUT_MS') ?? 30_000;
+  }
+
+  /** Rules for every outbound connector request (see RemoteMcpNetworkPolicy). */
+  get networkPolicy(): RemoteMcpNetworkPolicy {
+    return {
+      timeoutMs: this.timeoutMs,
+      allowLoopback: this.config.get('NODE_ENV') !== 'production',
+      resolveHost: this.resolveHost,
+    };
   }
 
   listProviders(): readonly McpConnectorProviderDefinition[] {
@@ -160,6 +206,8 @@ export class McpConnectorsService {
     const configurationError = this.getConfigurationError(provider);
     if (configurationError) throw new McpConnectorConfigurationError(configurationError);
 
+    await this.cleanUpExpired(userId);
+
     const metadata = await this.getAuthorizationMetadata(provider);
     if (
       metadata.codeChallengeMethodsSupported &&
@@ -204,18 +252,24 @@ export class McpConnectorsService {
     return `${metadata.authorizationEndpoint}${separator}${params.toString()}`;
   }
 
-  /** Completes the OAuth redirect and returns where to send the browser next. */
+  /**
+   * Completes the OAuth redirect and returns where to send the browser next.
+   * On success the grant is only parked: the redirect carries a one-time
+   * `claim` code the app must pass to `claim` while signed in.
+   */
   async handleCallback(
     provider: McpConnectorProviderDefinition,
     input: { code?: string; state?: string; error?: string },
   ): Promise<string> {
     if (!input.state) {
-      return this.completeRedirect(provider, 'error', input.error ?? 'missing_params');
+      return this.completeRedirect(provider, 'error', { error: input.error ?? 'missing_params' });
     }
 
+    // One statement both checks and consumes the state, so two callbacks with
+    // the same state can never both get past this point.
     const [stateRow] = await this.drizzle.db
-      .select()
-      .from(userMcpOAuthStates)
+      .update(userMcpOAuthStates)
+      .set({ consumedAt: new Date() })
       .where(
         and(
           eq(userMcpOAuthStates.stateHash, hashOAuthSecret(input.state)),
@@ -224,10 +278,10 @@ export class McpConnectorsService {
           gt(userMcpOAuthStates.expiresAt, new Date()),
         ),
       )
-      .limit(1);
+      .returning();
 
     if (!stateRow) {
-      return this.completeRedirect(provider, 'error', 'expired_or_invalid_state');
+      return this.completeRedirect(provider, 'error', { error: 'expired_or_invalid_state' });
     }
 
     // Only the full state that matched the stored hash may select a return target.
@@ -237,13 +291,12 @@ export class McpConnectorsService {
       ? 'desktop'
       : returnTargetFromValidatedOAuthState(input.state);
 
-    await this.drizzle.db
-      .update(userMcpOAuthStates)
-      .set({ consumedAt: new Date() })
-      .where(eq(userMcpOAuthStates.id, stateRow.id));
-
-    if (input.error) return this.completeRedirect(provider, 'error', input.error, returnTo);
-    if (!input.code) return this.completeRedirect(provider, 'error', 'missing_code', returnTo);
+    if (input.error) {
+      return this.completeRedirect(provider, 'error', { error: input.error, returnTo });
+    }
+    if (!input.code) {
+      return this.completeRedirect(provider, 'error', { error: 'missing_code', returnTo });
+    }
 
     const client = JSON.parse(
       this.tokenEncryption.decrypt(stateRow.clientRegistrationEncrypted),
@@ -260,7 +313,11 @@ export class McpConnectorsService {
       });
       const accountLabel = await this.fetchAccountLabel(provider, token.access_token);
 
-      const values = {
+      const claim = randomBytes(32).toString('base64url');
+      await this.drizzle.db.insert(userMcpPendingConnections).values({
+        claimCodeHash: hashOAuthSecret(claim),
+        userId: stateRow.userId,
+        provider: provider.id,
         serverUrl: provider.serverUrl,
         clientRegistrationEncrypted: stateRow.clientRegistrationEncrypted,
         oauthMetadata,
@@ -269,61 +326,109 @@ export class McpConnectorsService {
           ? this.tokenEncryption.encrypt(token.refresh_token)
           : null,
         tokenType: token.token_type ?? 'Bearer',
-        expiresAt: this.expiryFrom(token.expires_in),
+        tokenExpiresAt: this.expiryFrom(token.expires_in),
         scopes: this.scopesFrom(token.scope, stateRow.scopes),
         accountLabel,
-        status: 'connected',
-        lastError: null,
-        connectedAt: new Date(),
-        updatedAt: new Date(),
-      };
-      await this.drizzle.db
-        .insert(userMcpConnections)
-        .values({ userId: stateRow.userId, provider: provider.id, ...values })
-        .onConflictDoUpdate({
-          target: [userMcpConnections.userId, userMcpConnections.provider],
-          set: values,
-        });
-      this.notifyChanged(stateRow.userId, provider.id);
+        expiresAt: new Date(Date.now() + CLAIM_TTL_MS),
+      });
 
-      return this.completeRedirect(provider, 'success', undefined, returnTo);
+      return this.completeRedirect(provider, 'pending', { claim, returnTo });
     } catch (error) {
       if (error instanceof OAuthTokenError && error.oauthError === 'invalid_client') {
         // The persisted DCR client was rejected; register a fresh one next time.
-        await this.forgetRegistration(provider, oauthMetadata.issuer, stateRow.redirectUri);
+        await this.forgetRegistration(
+          provider,
+          oauthMetadata.issuer,
+          stateRow.redirectUri,
+          client.clientId,
+        );
       }
       this.logger.error(`${provider.displayName} MCP OAuth callback failed: ${String(error)}`);
-      return this.completeRedirect(provider, 'error', 'oauth_exchange_failed', returnTo);
+      return this.completeRedirect(provider, 'error', {
+        error: 'oauth_exchange_failed',
+        returnTo,
+      });
     }
   }
 
-  /** Revokes tokens where the authorization server supports it, then deletes the connection. */
+  /**
+   * Activates a pending grant for the signed-in user. The claim code is
+   * single-use: it is deleted whether or not the claim succeeds. A claim by
+   * anyone other than the user who started the connect is refused and the
+   * grant is revoked, so a connect link sent to someone else can never attach
+   * their account to the sender.
+   */
+  async claim(
+    userId: string,
+    provider: McpConnectorProviderDefinition,
+    claim: string,
+  ): Promise<McpConnectorStatus> {
+    const [pending] = await this.drizzle.db
+      .delete(userMcpPendingConnections)
+      .where(
+        and(
+          eq(userMcpPendingConnections.claimCodeHash, hashOAuthSecret(claim)),
+          eq(userMcpPendingConnections.provider, provider.id),
+        ),
+      )
+      .returning();
+    if (!pending) throw new McpConnectorClaimError('invalid');
+
+    if (pending.expiresAt.getTime() <= Date.now()) {
+      await this.revokeTokens(provider, [pending]);
+      throw new McpConnectorClaimError('expired');
+    }
+    if (pending.userId !== userId) {
+      this.logger.warn(
+        `${provider.displayName} MCP claim by user ${userId} refused: started by another user; grant revoked`,
+      );
+      await this.revokeTokens(provider, [pending]);
+      throw new McpConnectorClaimError('forbidden');
+    }
+
+    const values = {
+      serverUrl: pending.serverUrl,
+      clientRegistrationEncrypted: pending.clientRegistrationEncrypted,
+      oauthMetadata: pending.oauthMetadata,
+      accessTokenEncrypted: pending.accessTokenEncrypted,
+      refreshTokenEncrypted: pending.refreshTokenEncrypted,
+      tokenType: pending.tokenType,
+      expiresAt: pending.tokenExpiresAt,
+      scopes: pending.scopes,
+      accountLabel: pending.accountLabel,
+      status: 'connected',
+      lastError: null,
+      revision: createId(),
+      connectedAt: new Date(),
+      updatedAt: new Date(),
+    };
+    await this.drizzle.db
+      .insert(userMcpConnections)
+      .values({ userId, provider: provider.id, ...values })
+      .onConflictDoUpdate({
+        target: [userMcpConnections.userId, userMcpConnections.provider],
+        set: values,
+      });
+    this.notifyChanged(userId, provider.id);
+
+    const statuses = await this.getStatuses(userId);
+    return statuses.find((status) => status.provider === provider.id)!;
+  }
+
+  /** Deletes the connection, then revokes its tokens where the authorization server supports it. */
   async disconnect(userId: string, provider: McpConnectorProviderDefinition): Promise<void> {
     const connection = await this.findConnection(userId, provider.id);
     if (!connection) return;
 
-    const metadata = connection.oauthMetadata as McpConnectorOAuthMetadata;
-    if (metadata.revocationEndpoint) {
-      const client = this.decryptClient(connection);
-      const tokens: Array<[string, string]> = [];
-      if (connection.refreshTokenEncrypted) {
-        tokens.push([
-          this.tokenEncryption.decrypt(connection.refreshTokenEncrypted),
-          'refresh_token',
-        ]);
-      }
-      tokens.push([this.tokenEncryption.decrypt(connection.accessTokenEncrypted), 'access_token']);
-      for (const [token, hint] of tokens) {
-        await this.revoke(metadata.revocationEndpoint, client, token, hint).catch((error) =>
-          this.logger.warn(`${provider.displayName} token revocation failed: ${String(error)}`),
-        );
-      }
-    }
-
-    await this.drizzle.db
+    // Delete first and revoke what the delete returned: a refresh holding the
+    // row lock finishes before the delete, so the returned row has the newest
+    // tokens. The tokens read above are revoked too in case they were rotated.
+    const deleted = await this.drizzle.db
       .delete(userMcpConnections)
-      .where(eq(userMcpConnections.id, connection.id));
+      .where(eq(userMcpConnections.id, connection.id))
+      .returning();
     this.notifyChanged(userId, provider.id);
+    await this.revokeTokens(provider, [connection, ...deleted]);
   }
 
   /**
@@ -340,21 +445,24 @@ export class McpConnectorsService {
     if (connection.status !== 'connected') {
       throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
     }
-
-    const expiresAt = connection.expiresAt?.getTime();
-    const fresh = expiresAt === undefined || expiresAt > Date.now() + REFRESH_SKEW_MS;
-    if (!options.forceRefresh && fresh) {
+    if (!options.forceRefresh && this.isFresh(connection)) {
       return this.tokenEncryption.decrypt(connection.accessTokenEncrypted);
     }
     if (!connection.refreshTokenEncrypted) {
-      if (!options.forceRefresh && expiresAt !== undefined && expiresAt > Date.now()) {
+      if (!options.forceRefresh && !this.isExpired(connection)) {
         return this.tokenEncryption.decrypt(connection.accessTokenEncrypted);
       }
-      await this.markReconnectRequired(connection, 'access token expired and no refresh token');
-      throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
+      if (
+        await this.markReconnectRequired(connection, 'access token expired and no refresh token')
+      ) {
+        throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
+      }
+      // The row changed since it was read (e.g. a reconnect); use what is there now.
+      return this.getAccessToken(userId, provider);
     }
 
-    // Refresh tokens may rotate; never run two refreshes for one connection at once.
+    // Saves a round trip when calls in this process race; the row lock in
+    // `refresh` is what keeps processes from refreshing the same grant twice.
     const key = `${userId}:${provider.id}`;
     const pending = this.inflightRefresh.get(key);
     if (pending) return pending;
@@ -365,50 +473,181 @@ export class McpConnectorsService {
     return refresh;
   }
 
+  /**
+   * Refreshes under `SELECT … FOR UPDATE` on the connection row, so only one
+   * refresh per grant runs at a time across gateway instances. After taking
+   * the lock the row is re-read: if someone else already rotated the tokens,
+   * their access token is used and no refresh is made. Writes are guarded by
+   * the `revision` that was read.
+   */
   private async refresh(
-    connection: UserMcpConnection,
+    stale: UserMcpConnection,
     provider: McpConnectorProviderDefinition,
   ): Promise<string> {
-    const metadata = connection.oauthMetadata as McpConnectorOAuthMetadata;
-    const client = this.decryptClient(connection);
-    let token: TokenResponse;
-    try {
-      token = await this.tokenRequest(metadata.tokenEndpoint, client, {
-        grant_type: 'refresh_token',
-        refresh_token: this.tokenEncryption.decrypt(connection.refreshTokenEncrypted!),
-        resource: metadata.resource ?? connection.serverUrl,
-      });
-    } catch (error) {
-      if (error instanceof OAuthTokenError && error.status >= 400 && error.status < 500) {
-        await this.markReconnectRequired(connection, error.oauthError ?? 'refresh_failed');
-        throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
+    const outcome = await this.drizzle.db.transaction(async (tx): Promise<RefreshOutcome> => {
+      const [current] = await tx
+        .select()
+        .from(userMcpConnections)
+        .where(eq(userMcpConnections.id, stale.id))
+        .for('update');
+      if (!current) return { kind: 'not_connected' };
+      if (current.status !== 'connected') return { kind: 'reconnect_required', marked: false };
+      if (current.revision !== stale.revision && !this.isExpired(current)) {
+        return {
+          kind: 'token',
+          accessToken: this.tokenEncryption.decrypt(current.accessTokenEncrypted),
+        };
       }
-      throw error;
-    }
+      if (!current.refreshTokenEncrypted) return { kind: 'reconnect_required', marked: false };
 
-    await this.drizzle.db
-      .update(userMcpConnections)
-      .set({
-        accessTokenEncrypted: this.tokenEncryption.encrypt(token.access_token),
-        refreshTokenEncrypted: token.refresh_token
-          ? this.tokenEncryption.encrypt(token.refresh_token)
-          : connection.refreshTokenEncrypted,
-        tokenType: token.token_type ?? connection.tokenType,
-        expiresAt: this.expiryFrom(token.expires_in),
-        scopes: this.scopesFrom(token.scope, connection.scopes),
-        lastError: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(userMcpConnections.id, connection.id));
-    return token.access_token;
+      const metadata = current.oauthMetadata as McpConnectorOAuthMetadata;
+      const client = this.decryptClient(current);
+      let token: TokenResponse;
+      try {
+        token = await this.tokenRequest(metadata.tokenEndpoint, client, {
+          grant_type: 'refresh_token',
+          refresh_token: this.tokenEncryption.decrypt(current.refreshTokenEncrypted),
+          resource: metadata.resource ?? current.serverUrl,
+        });
+      } catch (error) {
+        if (!(error instanceof OAuthTokenError) || !error.terminal) {
+          this.logger.warn(
+            `${provider.displayName} MCP token refresh failed, will retry later: ${String(error)}`,
+          );
+          throw new McpConnectorUnavailableError(provider.id);
+        }
+        if (error.oauthError === 'invalid_client') {
+          await this.forgetRegistration(
+            provider,
+            metadata.issuer,
+            this.redirectUri(provider),
+            client.clientId,
+          );
+        }
+        const marked = await tx
+          .update(userMcpConnections)
+          .set({
+            status: 'error',
+            lastError: error.oauthError ?? 'refresh_failed',
+            revision: createId(),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(userMcpConnections.id, current.id),
+              eq(userMcpConnections.revision, current.revision),
+            ),
+          )
+          .returning({ id: userMcpConnections.id });
+        if (marked.length > 0) return { kind: 'reconnect_required', marked: true };
+        // The grant was replaced meanwhile (a reconnect): use the new one.
+        return this.latestUsableToken(tx, current.id);
+      }
+
+      const updated = await tx
+        .update(userMcpConnections)
+        .set({
+          accessTokenEncrypted: this.tokenEncryption.encrypt(token.access_token),
+          refreshTokenEncrypted: token.refresh_token
+            ? this.tokenEncryption.encrypt(token.refresh_token)
+            : current.refreshTokenEncrypted,
+          tokenType: token.token_type ?? current.tokenType,
+          expiresAt: this.expiryFrom(token.expires_in),
+          scopes: this.scopesFrom(token.scope, current.scopes),
+          lastError: null,
+          revision: createId(),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(userMcpConnections.id, current.id),
+            eq(userMcpConnections.revision, current.revision),
+          ),
+        )
+        .returning({ id: userMcpConnections.id });
+      if (updated.length > 0) return { kind: 'token', accessToken: token.access_token };
+
+      // The row moved on under us (a newer grant): keep it and use its token.
+      return this.latestUsableToken(tx, current.id);
+    });
+
+    switch (outcome.kind) {
+      case 'token':
+        return outcome.accessToken;
+      case 'not_connected':
+        throw new McpConnectorNotConnectedError(provider.id);
+      case 'reconnect_required':
+        if (outcome.marked) this.notifyChanged(stale.userId, stale.provider);
+        throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
+    }
   }
 
-  private async markReconnectRequired(connection: UserMcpConnection, reason: string) {
-    await this.drizzle.db
+  private async latestUsableToken(
+    tx: Pick<DrizzleService['db'], 'select'>,
+    connectionId: string,
+  ): Promise<RefreshOutcome> {
+    const [latest] = await tx
+      .select()
+      .from(userMcpConnections)
+      .where(eq(userMcpConnections.id, connectionId));
+    if (!latest) return { kind: 'not_connected' };
+    return latest.status === 'connected' && !this.isExpired(latest)
+      ? { kind: 'token', accessToken: this.tokenEncryption.decrypt(latest.accessTokenEncrypted) }
+      : { kind: 'reconnect_required', marked: false };
+  }
+
+  /** Marks the connection unusable unless it changed since it was read. Returns whether it did. */
+  private async markReconnectRequired(
+    connection: UserMcpConnection,
+    reason: string,
+  ): Promise<boolean> {
+    const marked = await this.drizzle.db
       .update(userMcpConnections)
-      .set({ status: 'error', lastError: reason, updatedAt: new Date() })
-      .where(eq(userMcpConnections.id, connection.id));
+      .set({ status: 'error', lastError: reason, revision: createId(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(userMcpConnections.id, connection.id),
+          eq(userMcpConnections.revision, connection.revision),
+        ),
+      )
+      .returning({ id: userMcpConnections.id });
+    if (marked.length === 0) return false;
     this.notifyChanged(connection.userId, connection.provider);
+    return true;
+  }
+
+  private isFresh(connection: UserMcpConnection): boolean {
+    const expiresAt = connection.expiresAt?.getTime();
+    return expiresAt === undefined || expiresAt > Date.now() + REFRESH_SKEW_MS;
+  }
+
+  private isExpired(connection: UserMcpConnection): boolean {
+    const expiresAt = connection.expiresAt?.getTime();
+    return expiresAt !== undefined && expiresAt <= Date.now();
+  }
+
+  /**
+   * Cheap housekeeping on each connect: drops the user's expired OAuth states
+   * and expired pending grants (revoking the latter).
+   */
+  private async cleanUpExpired(userId: string): Promise<void> {
+    const now = new Date();
+    await this.drizzle.db
+      .delete(userMcpOAuthStates)
+      .where(and(eq(userMcpOAuthStates.userId, userId), lt(userMcpOAuthStates.expiresAt, now)));
+    const expired = await this.drizzle.db
+      .delete(userMcpPendingConnections)
+      .where(
+        and(
+          eq(userMcpPendingConnections.userId, userId),
+          lt(userMcpPendingConnections.expiresAt, now),
+        ),
+      )
+      .returning();
+    for (const pending of expired) {
+      const provider = this.getProvider(pending.provider);
+      if (provider) await this.revokeTokens(provider, [pending]);
+    }
   }
 
   private async findConnection(
@@ -428,7 +667,11 @@ export class McpConnectorsService {
   ): Promise<DiscoveredAuthorization> {
     const cached = this.metadataCache.get(provider.id);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
-    const value = await discoverAuthorization(provider.serverUrl, this.timeoutMs);
+    const value = await discoverAuthorization(
+      provider.serverUrl,
+      provider.issuer,
+      this.networkPolicy,
+    );
     this.metadataCache.set(provider.id, { expiresAt: Date.now() + METADATA_CACHE_TTL_MS, value });
     return value;
   }
@@ -500,8 +743,9 @@ export class McpConnectorsService {
           ? 'client_secret_post'
           : 'client_secret_basic';
 
-    const response = await fetchWithTimeout(
+    const response = await remoteFetch(
       metadata.registrationEndpoint!,
+      'registration_endpoint',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -513,18 +757,21 @@ export class McpConnectorsService {
           token_endpoint_auth_method: requestedAuthMethod,
         }),
       },
-      this.timeoutMs,
+      this.networkPolicy,
     );
     const text = await response.text();
-    if (!response.ok) {
-      throw new Error(`Client registration failed (${response.status}): ${text.slice(0, 300)}`);
-    }
-    const body = JSON.parse(text) as {
+    if (!response.ok) throw new Error(`Client registration failed (${response.status})`);
+    let body: {
       client_id?: string;
       client_secret?: string;
       client_secret_expires_at?: number;
       token_endpoint_auth_method?: string;
     };
+    try {
+      body = JSON.parse(text) as typeof body;
+    } catch {
+      throw new Error('Client registration returned a response that is not JSON');
+    }
     if (!body.client_id) throw new Error('Client registration returned no client_id');
 
     const authMethod = body.token_endpoint_auth_method ?? requestedAuthMethod;
@@ -545,10 +792,16 @@ export class McpConnectorsService {
     };
   }
 
+  /**
+   * Drops the stored DCR registration after the authorization server rejected
+   * `clientId`, but only if it is still that client: a newer registration made
+   * meanwhile is kept.
+   */
   private async forgetRegistration(
     provider: McpConnectorProviderDefinition,
     issuer: string,
     redirectUri: string,
+    clientId: string,
   ): Promise<void> {
     if (provider.authMode !== 'dcr') return;
     await this.drizzle.db
@@ -558,6 +811,7 @@ export class McpConnectorsService {
           eq(remoteMcpClientRegistrations.provider, provider.id),
           eq(remoteMcpClientRegistrations.issuer, issuer),
           eq(remoteMcpClientRegistrations.redirectUri, redirectUri),
+          eq(remoteMcpClientRegistrations.clientId, clientId),
         ),
       )
       .catch(() => undefined);
@@ -569,24 +823,58 @@ export class McpConnectorsService {
     params: Record<string, string>,
   ): Promise<TokenResponse> {
     const { body, headers } = this.clientAuthenticatedForm(client, params);
-    const response = await fetchWithTimeout(
+    const response = await remoteFetch(
       tokenEndpoint,
+      'token_endpoint',
       { method: 'POST', headers, body },
-      this.timeoutMs,
+      this.networkPolicy,
     );
     const text = await response.text();
-    if (!response.ok) {
-      let oauthError: string | undefined;
-      try {
-        oauthError = (JSON.parse(text) as { error?: string }).error;
-      } catch {
-        oauthError = undefined;
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      const value = JSON.parse(text) as unknown;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        parsed = value as Record<string, unknown>;
       }
-      throw new OAuthTokenError(response.status, oauthError, text);
+    } catch {
+      parsed = null;
     }
-    const token = JSON.parse(text) as TokenResponse;
-    if (!token.access_token) throw new OAuthTokenError(response.status, 'no_access_token', text);
-    return token;
+    if (!response.ok) {
+      const error = parsed?.error;
+      throw new OAuthTokenError(response.status, typeof error === 'string' ? error : undefined);
+    }
+    if (!parsed) throw new OAuthTokenError(response.status, 'invalid_token_response');
+    if (typeof parsed.access_token !== 'string' || !parsed.access_token) {
+      throw new OAuthTokenError(response.status, 'no_access_token');
+    }
+    return parsed as unknown as TokenResponse;
+  }
+
+  /** Best-effort revocation of each row's refresh and access tokens (deduplicated). */
+  private async revokeTokens(
+    provider: McpConnectorProviderDefinition,
+    rows: Array<UserMcpConnection | UserMcpPendingConnection>,
+  ): Promise<void> {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const metadata = row.oauthMetadata as McpConnectorOAuthMetadata;
+      if (!metadata.revocationEndpoint) continue;
+      const client = JSON.parse(
+        this.tokenEncryption.decrypt(row.clientRegistrationEncrypted),
+      ) as McpConnectorClientCredentials;
+      const tokens: Array<[string, string]> = [];
+      if (row.refreshTokenEncrypted) {
+        tokens.push([this.tokenEncryption.decrypt(row.refreshTokenEncrypted), 'refresh_token']);
+      }
+      tokens.push([this.tokenEncryption.decrypt(row.accessTokenEncrypted), 'access_token']);
+      for (const [token, hint] of tokens) {
+        if (seen.has(token)) continue;
+        seen.add(token);
+        await this.revoke(metadata.revocationEndpoint, client, token, hint).catch((error) =>
+          this.logger.warn(`${provider.displayName} token revocation failed: ${String(error)}`),
+        );
+      }
+    }
   }
 
   private async revoke(
@@ -599,10 +887,11 @@ export class McpConnectorsService {
       token,
       token_type_hint: tokenTypeHint,
     });
-    const response = await fetchWithTimeout(
+    const response = await remoteFetch(
       revocationEndpoint,
+      'revocation_endpoint',
       { method: 'POST', headers, body },
-      this.timeoutMs,
+      this.networkPolicy,
     );
     if (!response.ok) throw new Error(`revocation returned ${response.status}`);
   }
@@ -633,10 +922,11 @@ export class McpConnectorsService {
     try {
       const metadata = await this.getAuthorizationMetadata(provider);
       if (!metadata.userinfoEndpoint) return null;
-      const response = await fetchWithTimeout(
+      const response = await remoteFetch(
         metadata.userinfoEndpoint,
+        'userinfo_endpoint',
         { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } },
-        this.timeoutMs,
+        this.networkPolicy,
       );
       if (!response.ok) return null;
       const payload = (await response.json()) as Record<string, unknown>;
@@ -687,24 +977,30 @@ export class McpConnectorsService {
     return `${base.replace(/\/+$/, '')}/api/mcp-connectors/${provider.id}/oauth/callback`;
   }
 
+  /**
+   * Where the browser goes after the callback. A successful grant returns
+   * `status=pending&claim=<code>`; the app must POST the code to
+   * /api/mcp-connectors/:provider/claim while signed in.
+   */
   private completeRedirect(
     provider: McpConnectorProviderDefinition,
-    status: 'success' | 'error',
-    error?: string,
-    returnTo?: McpConnectorReturnTarget,
+    status: 'pending' | 'error',
+    options: { error?: string; claim?: string; returnTo?: McpConnectorReturnTarget },
   ): string {
     const integration = `mcp_${provider.id}` as const;
-    if (returnTo === 'desktop') {
-      const params = new URLSearchParams({ integration, status });
-      if (status === 'error') params.set('error', safeOAuthErrorCode(error));
-      return `collabute://open?${params.toString()}`;
+    const extra: Record<string, string> =
+      status === 'pending' && options.claim ? { claim: options.claim } : {};
+    if (options.returnTo === 'mobile') {
+      return mobileOAuthCompletionUri(integration, status, options.error, extra);
     }
-    if (returnTo === 'mobile') {
-      return mobileOAuthCompletionUri(integration, status, error);
-    }
-    const params = new URLSearchParams({ provider: integration, status });
-    if (status === 'error') params.set('error', safeOAuthErrorCode(error));
-    return `${this.frontendUrl()}/app/integrations?${params.toString()}`;
+    const params =
+      options.returnTo === 'desktop'
+        ? new URLSearchParams({ integration, status, ...extra })
+        : new URLSearchParams({ provider: integration, status, ...extra });
+    if (status === 'error') params.set('error', safeOAuthErrorCode(options.error));
+    return options.returnTo === 'desktop'
+      ? `collabute://open?${params.toString()}`
+      : `${this.frontendUrl()}/app/integrations?${params.toString()}`;
   }
 
   private frontendUrl(): string {

@@ -1,6 +1,16 @@
-import { HttpException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  GoneException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Response } from 'express';
-import { userMcpConnections, userMcpOAuthStates } from '@/database/schema';
+import {
+  userMcpConnections,
+  userMcpOAuthStates,
+  userMcpPendingConnections,
+} from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
 import { createConnectorFixture } from '../../../test/mocks/mcp-connectors-fixture';
 import { McpConnectorsController } from './mcp-connectors.controller';
@@ -80,7 +90,7 @@ describe('McpConnectorsController', () => {
   });
 
   describe('GET :provider/oauth/callback', () => {
-    it('connects and redirects to the bound return target', async () => {
+    it('parks the grant and redirects to the bound return target with a claim code', async () => {
       const { controller, drizzle } = setup();
       const { url } = await controller.oauthUrl(user, 'linear', 'web');
       const res = response();
@@ -94,9 +104,12 @@ describe('McpConnectorsController', () => {
       );
 
       expect(res.redirect).toHaveBeenCalledWith(
-        'https://app.example.com/app/integrations?provider=mcp_linear&status=success',
+        expect.stringMatching(
+          /^https:\/\/app\.example\.com\/app\/integrations\?provider=mcp_linear&status=pending&claim=[\w-]{43}$/,
+        ),
       );
-      expect(drizzle.rows(userMcpConnections)).toHaveLength(1);
+      expect(drizzle.rows(userMcpConnections)).toHaveLength(0);
+      expect(drizzle.rows(userMcpPendingConnections)).toHaveLength(1);
     });
 
     it('redirects with expired_or_invalid_state for a bad state', async () => {
@@ -147,6 +160,64 @@ describe('McpConnectorsController', () => {
       await expect(
         controller.callback('jira', 'code', 'state', undefined, response()),
       ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('POST :provider/claim', () => {
+    async function pendingClaim(
+      fixture: ReturnType<typeof setup>,
+      owner: RequestUser = user,
+    ): Promise<string> {
+      const { url } = await fixture.controller.oauthUrl(owner, 'linear', 'desktop');
+      const res = response();
+      await fixture.controller.callback(
+        'linear',
+        'code',
+        new URL(url).searchParams.get('state')!,
+        undefined,
+        res,
+      );
+      return new URL(res.redirect.mock.calls[0][0] as string).searchParams.get('claim')!;
+    }
+
+    it('connects the caller when they started the connect', async () => {
+      const fixture = setup();
+      const claim = await pendingClaim(fixture);
+
+      const { connector } = await fixture.controller.claim(user, 'linear', { claim });
+
+      expect(connector).toMatchObject({ provider: 'linear', status: 'connected' });
+      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({ userId: 'user-1' });
+    });
+
+    it('403s when another user claims, and the grant is gone afterwards', async () => {
+      const fixture = setup();
+      const claim = await pendingClaim(fixture, { id: 'attacker' } as RequestUser);
+
+      await expect(fixture.controller.claim(user, 'linear', { claim })).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(fixture.drizzle.rows(userMcpConnections)).toHaveLength(0);
+      expect(fixture.drizzle.rows(userMcpPendingConnections)).toHaveLength(0);
+    });
+
+    it('410s for an expired claim and 400s for a missing or unknown one', async () => {
+      const fixture = setup();
+      const claim = await pendingClaim(fixture);
+      fixture.drizzle.rows(userMcpPendingConnections)[0].expiresAt = new Date(Date.now() - 1);
+
+      await expect(fixture.controller.claim(user, 'linear', { claim })).rejects.toBeInstanceOf(
+        GoneException,
+      );
+      await expect(fixture.controller.claim(user, 'linear', { claim })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(fixture.controller.claim(user, 'linear', {})).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(fixture.controller.claim(user, 'jira', { claim: 'x' })).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
     });
   });
 

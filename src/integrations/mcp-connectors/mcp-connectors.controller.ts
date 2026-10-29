@@ -1,5 +1,9 @@
 import {
+  BadRequestException,
+  Body,
   Controller,
+  ForbiddenException,
+  GoneException,
   Get,
   HttpException,
   HttpStatus,
@@ -18,6 +22,7 @@ import type { RequestUser } from '@/identity/session/types';
 import type { McpConnectorProviderDefinition } from './mcp-connector-providers';
 import { McpConnectorsService } from './mcp-connectors.service';
 import {
+  McpConnectorClaimError,
   McpConnectorConfigurationError,
   type McpConnectorReturnTarget,
   type McpConnectorStatus,
@@ -76,6 +81,32 @@ export class McpConnectorsController {
   ): Promise<void> {
     const provider = this.requireProvider(providerId);
     res.redirect(await this.connectors.handleCallback(provider, { code, state, error }));
+  }
+
+  /**
+   * Activates the grant the OAuth callback parked under `claim` (it redirects
+   * with `status=pending&claim=<code>`). Only the user who started the
+   * connect can claim it; anyone else gets 403 and the grant is revoked.
+   */
+  @Post(':provider/claim')
+  async claim(
+    @CurrentUser() user: RequestUser,
+    @Param('provider') providerId: string,
+    @Body() body: { claim?: unknown } | undefined,
+  ): Promise<{ connector: McpConnectorStatus }> {
+    const provider = this.requireProvider(providerId);
+    const claim = body?.claim;
+    if (typeof claim !== 'string' || !claim.trim() || claim.length > 200) {
+      throw new BadRequestException('claim is required');
+    }
+    try {
+      return { connector: await this.connectors.claim(user.id, provider, claim.trim()) };
+    } catch (error) {
+      if (!(error instanceof McpConnectorClaimError)) throw error;
+      if (error.reason === 'forbidden') throw new ForbiddenException(error.message);
+      if (error.reason === 'expired') throw new GoneException(error.message);
+      throw new BadRequestException(error.message);
+    }
   }
 
   @Post(':provider/disconnect')
