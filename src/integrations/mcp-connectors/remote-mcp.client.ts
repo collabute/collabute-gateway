@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
+import { McpConnectorConfigurationError } from './mcp-connectors.types';
 
 /**
  * Stateless helpers for talking to a vendor's remote MCP server over
@@ -14,6 +15,8 @@ const CLIENT_INFO = { name: 'collabute-mcp-connectors', version: '1.0.0' };
 const MAX_TOOL_LIST_PAGES = 10;
 const MAX_DISCOVERY_REDIRECTS = 3;
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+/** Body cap for token, registration, revocation and metadata responses. */
+export const DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024;
 
 /**
  * Where outbound connector requests may go. Every URL is checked before it is
@@ -22,7 +25,10 @@ const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
  * internal address.
  */
 export interface RemoteMcpNetworkPolicy {
+  /** Whole-request budget: connect, headers and the full body. */
   timeoutMs: number;
+  /** Largest response body accepted. Defaults to DEFAULT_MAX_RESPONSE_BYTES. */
+  maxResponseBytes?: number;
   /** Allow http://localhost and loopback addresses (local development only). */
   allowLoopback: boolean;
   /** Resolves a hostname to its addresses. Defaults to dns.lookup. */
@@ -42,10 +48,13 @@ const INTERNAL_V4: Array<[string, number]> = [
   ['240.0.0.0', 4], // reserved, broadcast
 ];
 const INTERNAL_V6: Array<[string, number]> = [
-  ['::', 128], // unspecified
+  ['::', 96], // unspecified and IPv4-compatible (deprecated)
+  ['::ffff:0:0:0', 96], // IPv4-translated (SIIT)
   ['64:ff9b::', 96], // NAT64 onto IPv4
+  ['2002::', 16], // 6to4: embeds an IPv4 address
   ['fc00::', 7], // unique local
   ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local (deprecated)
   ['ff00::', 8], // multicast
 ];
 
@@ -57,6 +66,28 @@ loopbackAddresses.addSubnet('127.0.0.0', 8, 'ipv4');
 loopbackAddresses.addAddress('::1', 'ipv6');
 
 export class RemoteMcpUrlError extends Error {}
+
+/** The response body was larger than the policy's maxResponseBytes. */
+export class RemoteMcpResponseTooLargeError extends Error {
+  constructor(public readonly maxBytes: number) {
+    super(`Remote response exceeded ${maxBytes} bytes`);
+  }
+}
+
+/** The request (DNS check, connect, headers and body) ran past the policy's timeoutMs. */
+export class RemoteMcpTimeoutError extends Error {
+  constructor(public readonly timeoutMs: number) {
+    super(`Remote request timed out after ${timeoutMs}ms`);
+  }
+}
+
+/** A fully read response: status, headers and the (size-capped) body text. */
+export interface RemoteResponse {
+  status: number;
+  ok: boolean;
+  headers: Headers;
+  text: string;
+}
 
 export interface DiscoveredAuthorization {
   /** RFC 8707 resource indicator sent on authorize/token requests. */
@@ -112,18 +143,43 @@ export function createPkcePair(): PkcePair {
   };
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
+/** Rejects with the signal's reason once it aborts, for work that can't be cancelled (dns.lookup). */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason as Error);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason as Error);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+async function readBody(
+  response: Response,
+  maxBytes: number,
+  controller: AbortController,
+): Promise<string> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    controller.abort();
+    throw new RemoteMcpResponseTooLargeError(maxBytes);
   }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+      throw new RemoteMcpResponseTooLargeError(maxBytes);
+    }
+    chunks.push(value);
+  }
+  // Like response.text(): UTF-8, with a leading BOM stripped.
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 async function defaultResolveHost(hostname: string): Promise<string[]> {
@@ -172,8 +228,11 @@ export async function assertSafeUrl(
   }
   for (const address of addresses) {
     const family = addressFamily(address);
-    const loopback = loopbackAddresses.check(address, family);
-    if ((loopback && !policy.allowLoopback) || internalAddresses.check(address, family)) {
+    // ::1 sits inside ::/96, so loopback is decided on its own.
+    const blocked = loopbackAddresses.check(address, family)
+      ? !policy.allowLoopback
+      : internalAddresses.check(address, family);
+    if (blocked) {
       throw new RemoteMcpUrlError(
         `${label} resolves to a private or internal address: ${url.hostname}`,
       );
@@ -183,28 +242,56 @@ export async function assertSafeUrl(
 }
 
 /**
- * Fetches a checked URL. Redirects are never followed: a 3xx comes back as a
- * non-ok response, so credentials can't be forwarded to another host.
+ * Checks a URL, fetches it and reads its body, all under one timer of
+ * `policy.timeoutMs` (so slow DNS or a body that stalls after the headers
+ * still times out, with RemoteMcpTimeoutError), and within
+ * `policy.maxResponseBytes`. Redirects are never followed: a 3xx comes back as
+ * a non-ok response, so credentials can't be forwarded to another host.
  */
 export async function remoteFetch(
   value: string,
   label: string,
   init: RequestInit,
   policy: RemoteMcpNetworkPolicy,
-): Promise<Response> {
-  const url = await assertSafeUrl(value, label, policy);
-  return fetchWithTimeout(url.toString(), { ...init, redirect: 'manual' }, policy.timeoutMs);
+): Promise<RemoteResponse> {
+  const controller = new AbortController();
+  const timedOut = new RemoteMcpTimeoutError(policy.timeoutMs);
+  const timeout = setTimeout(() => controller.abort(timedOut), policy.timeoutMs);
+  try {
+    const url = await untilAborted(assertSafeUrl(value, label, policy), controller.signal);
+    const response = await fetch(url.toString(), {
+      ...init,
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    const text = await readBody(
+      response,
+      policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+      controller,
+    );
+    return { status: response.status, ok: response.ok, headers: response.headers, text };
+  } catch (error) {
+    if (controller.signal.reason === timedOut) throw timedOut;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
-/** GETs public JSON metadata, following a few redirects, each one re-checked. */
+/**
+ * GETs public JSON metadata, following a few redirects, each one re-checked.
+ * With `requiredOrigin`, every hop (the first included) must stay on it.
+ */
 async function fetchJsonOrNull(
   url: string,
   label: string,
   policy: RemoteMcpNetworkPolicy,
+  requiredOrigin?: string,
 ): Promise<Record<string, unknown> | null> {
   try {
     let target = url;
     for (let hop = 0; hop <= MAX_DISCOVERY_REDIRECTS; hop += 1) {
+      if (requiredOrigin && new URL(target).origin !== requiredOrigin) return null;
       const response = await remoteFetch(
         target,
         label,
@@ -217,7 +304,7 @@ async function fetchJsonOrNull(
         continue;
       }
       if (!response.ok) return null;
-      const parsed = JSON.parse(await response.text()) as unknown;
+      const parsed = JSON.parse(response.text) as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)
         : null;
@@ -335,10 +422,18 @@ export async function discoverAuthorization(
   }
   const issuer = expectedIssuer;
   const advertisedResource = optionalString(resourceMetadata?.resource);
+  let advertisedOrigin: string | null = null;
+  if (advertisedResource) {
+    try {
+      advertisedOrigin = new URL(advertisedResource).origin;
+    } catch {
+      throw new McpConnectorConfigurationError(
+        `Protected-resource metadata for ${server.origin} has a malformed resource`,
+      );
+    }
+  }
   const resource =
-    advertisedResource && new URL(advertisedResource).origin === server.origin
-      ? advertisedResource
-      : serverUrl;
+    advertisedResource && advertisedOrigin === server.origin ? advertisedResource : serverUrl;
 
   const metadata = await fetchAuthorizationServerMetadata(issuer, policy);
   if (!metadata) {
@@ -384,8 +479,15 @@ async function fetchAuthorizationServerMetadata(
     ...wellKnownUrls(issuerUrl, 'openid-configuration').slice(0, path ? 1 : undefined),
     ...(path ? [`${issuerUrl.origin}${path}/.well-known/openid-configuration`] : []),
   ];
+  // Every redirect hop must stay on the issuer's origin: the metadata names the
+  // token endpoint, so it must come from the issuer itself.
   for (const url of candidates) {
-    const metadata = await fetchJsonOrNull(url, 'authorization server metadata URL', policy);
+    const metadata = await fetchJsonOrNull(
+      url,
+      'authorization server metadata URL',
+      policy,
+      issuerUrl.origin,
+    );
     if (metadata?.authorization_endpoint && metadata?.token_endpoint) return metadata;
   }
   return null;
@@ -458,7 +560,7 @@ async function postRpc(
     },
     options.policy,
   );
-  const text = await response.text();
+  const text = response.text;
   if (!response.ok) {
     throw new RemoteMcpHttpError(response.status, text, response.headers.get('www-authenticate'));
   }

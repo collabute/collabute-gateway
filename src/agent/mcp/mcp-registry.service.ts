@@ -56,7 +56,9 @@ import {
 } from '@/integrations/mcp-connectors';
 import {
   RemoteMcpHttpError,
+  RemoteMcpResponseTooLargeError,
   RemoteMcpRpcError,
+  RemoteMcpTimeoutError,
   RemoteMcpUrlError,
 } from '@/integrations/mcp-connectors/remote-mcp.client';
 import {
@@ -2304,6 +2306,26 @@ export class McpRegistryService {
     } catch (error) {
       if (error instanceof McpConnectorNotConnectedError) {
         return this.connectorNotConnected(provider, error.reason);
+      }
+      if (error instanceof RemoteMcpTimeoutError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} took too long to respond. Try again in a moment.`,
+          { integrationType: `mcp_${provider.id}`, retryable: true },
+        );
+      }
+      if (error instanceof RemoteMcpResponseTooLargeError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName}'s response was too large.`,
+          { integrationType: `mcp_${provider.id}` },
+        );
       }
       if (error instanceof McpConnectorUnavailableError || error instanceof RemoteMcpUrlError) {
         this.logger.warn(

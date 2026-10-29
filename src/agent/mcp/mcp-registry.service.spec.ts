@@ -3,6 +3,10 @@ import type { McpAuthContext } from './mcp.types';
 import { McpRegistryService, McpScopeError } from './mcp-registry.service';
 import { DEFAULT_AGENT_TOKEN_SCOPES } from '@/agent/agent-tokens/agent-tokens.service';
 import { McpConnectorToolsService } from '@/integrations/mcp-connectors/mcp-connector-tools.service';
+import {
+  RemoteMcpResponseTooLargeError,
+  RemoteMcpTimeoutError,
+} from '@/integrations/mcp-connectors/remote-mcp.client';
 import { createConnectorFixture } from '../../../test/mocks/mcp-connectors-fixture';
 
 jest.mock('@paralleldrive/cuid2', () => ({
@@ -781,7 +785,7 @@ describe('McpRegistryService remote MCP connector tools', () => {
     const service = createService({
       connectorTools: connectorTools as unknown as Record<string, unknown>,
     });
-    return { ...fixture, service };
+    return { ...fixture, service, connectorTools };
   }
 
   const toolCalls = (rpcLog: Array<{ method: string; params: Record<string, unknown> }>) =>
@@ -935,5 +939,45 @@ describe('McpRegistryService remote MCP connector tools', () => {
 
     expect(unknownRemote.data).toMatchObject({ code: 'MCP_TOOL_NOT_FOUND' });
     expect(unknownStatic.data).toMatchObject({ code: 'MCP_TOOL_NOT_FOUND' });
+  });
+
+  it('maps an oversized upstream response to MCP_UPSTREAM_ERROR', async () => {
+    const { service, seedLinearConnection, connectorTools } = setupConnectors();
+    seedLinearConnection('usr_1');
+    jest
+      .spyOn(connectorTools, 'callTool')
+      .mockRejectedValue(new RemoteMcpResponseTooLargeError(40_000));
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data).toEqual({
+      code: 'MCP_UPSTREAM_ERROR',
+      message: "Linear's response was too large.",
+      integrationType: 'mcp_linear',
+    });
+  });
+
+  it('maps an upstream timeout to a retryable MCP_UPSTREAM_ERROR', async () => {
+    const { service, seedLinearConnection, connectorTools } = setupConnectors();
+    seedLinearConnection('usr_1');
+    jest.spyOn(connectorTools, 'callTool').mockRejectedValue(new RemoteMcpTimeoutError(30_000));
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data).toMatchObject({
+      code: 'MCP_UPSTREAM_ERROR',
+      integrationType: 'mcp_linear',
+      retryable: true,
+    });
   });
 });

@@ -1,7 +1,7 @@
 import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
 import type { McpConnectorAuthMode } from './mcp-connector-providers';
 
-export type McpConnectorReturnTarget = OAuthReturnTarget | 'desktop';
+export type McpConnectorReturnTarget = OAuthReturnTarget | 'desktop' | 'desktop-dev';
 
 export type McpConnectorConnectionStatus = 'connected' | 'error' | 'disconnected';
 
