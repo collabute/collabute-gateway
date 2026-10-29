@@ -58,15 +58,19 @@ describe('McpConnectorsController', () => {
       });
     });
 
-    it('passes explicit mobile/web return targets', async () => {
+    it('passes explicit mobile/web/desktop-dev return targets', async () => {
       const { controller, service } = setup();
       const spy = jest.spyOn(service, 'getOAuthUrl').mockResolvedValue('https://x');
 
       await controller.oauthUrl(user, 'linear', 'mobile');
+      await controller.oauthUrl(user, 'linear', 'desktop-dev');
       await controller.oauthUrl(user, 'linear', 'https://evil.example');
+      await controller.oauthUrl(user, 'linear', 'desktop-staging');
 
       expect(spy.mock.calls.map((call) => call[2])).toEqual([
         { returnTo: 'mobile' },
+        { returnTo: 'desktop-dev' },
+        { returnTo: 'desktop' },
         { returnTo: 'desktop' },
       ]);
     });

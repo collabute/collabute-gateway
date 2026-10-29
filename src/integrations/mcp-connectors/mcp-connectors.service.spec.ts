@@ -17,6 +17,7 @@ import {
   McpConnectorConfigurationError,
   McpConnectorNotConnectedError,
   McpConnectorUnavailableError,
+  type McpConnectorReturnTarget,
 } from './mcp-connectors.types';
 
 const sha256 = (value: string, encoding: 'hex' | 'base64url') =>
@@ -47,7 +48,7 @@ describe('McpConnectorsService', () => {
   async function authorize(
     service: Service,
     userId: string,
-    returnTo: 'web' | 'mobile' | 'desktop' = 'desktop',
+    returnTo: McpConnectorReturnTarget = 'desktop',
     provider = LINEAR,
   ) {
     const url = new URL(await service.getOAuthUrl(userId, provider, { returnTo }));
@@ -124,6 +125,14 @@ describe('McpConnectorsService', () => {
       expect(state).toMatch(/\.desktop$/);
       expect(drizzle.rows(userMcpOAuthStates)[0].stateHash).toBe(sha256(state, 'hex'));
     });
+
+    it('binds the desktop-dev return target into the stored state hash', async () => {
+      const { service, drizzle } = setup();
+      const url = new URL(await service.getOAuthUrl('user-1', LINEAR, { returnTo: 'desktop-dev' }));
+      const state = url.searchParams.get('state')!;
+      expect(state).toMatch(/\.desktop-dev$/);
+      expect(drizzle.rows(userMcpOAuthStates)[0].stateHash).toBe(sha256(state, 'hex'));
+    });
   });
 
   describe('getOAuthUrl (pre-registered confidential client)', () => {
@@ -178,7 +187,7 @@ describe('McpConnectorsService', () => {
   describe('handleCallback', () => {
     async function startFlow(
       service: Awaited<ReturnType<typeof setup>>['service'],
-      returnTo?: 'web' | 'mobile' | 'desktop',
+      returnTo?: McpConnectorReturnTarget,
     ) {
       const url = new URL(await service.getOAuthUrl('user-1', LINEAR, { returnTo }));
       return {
@@ -247,6 +256,42 @@ describe('McpConnectorsService', () => {
       expect(desktop).toMatch(/^collabute:\/\/open\?integration=mcp_linear&status=pending&claim=/);
       expect(mobile).toMatch(
         /^collabute-mobile:\/\/integrations\/oauth-complete\?provider=mcp_linear&status=pending&claim=/,
+      );
+    });
+
+    it('redirects desktop-dev to the collabute-dev:// scheme with a claimable code', async () => {
+      const { service, drizzle } = setup();
+
+      const redirect = await authorize(service, 'user-1', 'desktop-dev');
+
+      expect(redirect).toMatch(
+        /^collabute-dev:\/\/open\?integration=mcp_linear&status=pending&claim=[\w-]{43}$/,
+      );
+      await service.claim('user-1', LINEAR, claimFrom(redirect));
+      expect(drizzle.rows(userMcpConnections)[0]).toMatchObject({ provider: 'linear' });
+    });
+
+    it('returns desktop-dev errors to the collabute-dev:// scheme', async () => {
+      const { service } = setup();
+      const { state } = await startFlow(service, 'desktop-dev');
+
+      const redirect = await service.handleCallback(LINEAR, { state, error: 'access_denied' });
+
+      expect(redirect).toBe(
+        'collabute-dev://open?integration=mcp_linear&status=error&error=access_denied',
+      );
+    });
+
+    it('does not honor a desktop-dev marker on a state that failed lookup', async () => {
+      const { service } = setup();
+
+      const redirect = await service.handleCallback(LINEAR, {
+        code: 'c',
+        state: 'attacker.desktop-dev',
+      });
+
+      expect(redirect).toBe(
+        'https://app.example.com/app/integrations?provider=mcp_linear&status=error&error=expired_or_invalid_state',
       );
     });
 

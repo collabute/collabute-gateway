@@ -62,7 +62,16 @@ const REFRESH_LEASE_POLL_MS = 200;
 /** Rows one sweep statement deletes, and how many such batches one sweep runs. */
 const SWEEP_BATCH_SIZE = 100;
 const SWEEP_MAX_BATCHES = 10;
-const DESKTOP_RETURN_MARKER = '.desktop';
+/** Desktop return markers, bound into the state hash like the shared mobile/web ones. */
+const DESKTOP_RETURN_MARKERS = {
+  desktop: '.desktop',
+  'desktop-dev': '.desktop-dev',
+} as const satisfies Record<DesktopReturnTarget, string>;
+/** URL scheme each desktop build registers; the DEV build only has `collabute-dev://`. */
+const DESKTOP_SCHEMES = {
+  desktop: 'collabute',
+  'desktop-dev': 'collabute-dev',
+} as const satisfies Record<DesktopReturnTarget, string>;
 /** OAuth errors on refresh that mean the grant is gone; anything else is transient. */
 const TERMINAL_REFRESH_ERRORS = new Set(['invalid_grant', 'invalid_client']);
 
@@ -102,6 +111,26 @@ type RefreshOutcome =
   | { kind: 'reconnect_required'; marked: boolean };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+type DesktopReturnTarget = Extract<McpConnectorReturnTarget, 'desktop' | 'desktop-dev'>;
+
+function isDesktopReturnTarget(
+  returnTo: McpConnectorReturnTarget | undefined,
+): returnTo is DesktopReturnTarget {
+  return returnTo === 'desktop' || returnTo === 'desktop-dev';
+}
+
+/**
+ * Reads a desktop return target only after the full state matched its stored
+ * hash. Never call this on an unvalidated callback value.
+ */
+function desktopReturnTargetFromValidatedState(
+  validatedState: string,
+): DesktopReturnTarget | undefined {
+  if (validatedState.endsWith(DESKTOP_RETURN_MARKERS['desktop-dev'])) return 'desktop-dev';
+  if (validatedState.endsWith(DESKTOP_RETURN_MARKERS.desktop)) return 'desktop';
+  return undefined;
+}
 
 /**
  * Per-user OAuth connections to vendors' remote MCP servers: discovery, client
@@ -236,10 +265,9 @@ export class McpConnectorsService {
     const redirectUri = this.redirectUri(provider);
     const client = await this.resolveClient(provider, metadata, redirectUri);
     const pkce = createPkcePair();
-    const rawState =
-      options.returnTo === 'desktop'
-        ? `${generateBoundOAuthState()}${DESKTOP_RETURN_MARKER}`
-        : generateBoundOAuthState(options.returnTo);
+    const rawState = isDesktopReturnTarget(options.returnTo)
+      ? `${generateBoundOAuthState()}${DESKTOP_RETURN_MARKERS[options.returnTo]}`
+      : generateBoundOAuthState(options.returnTo);
 
     await this.drizzle.db.insert(userMcpOAuthStates).values({
       stateHash: hashOAuthSecret(rawState),
@@ -302,11 +330,9 @@ export class McpConnectorsService {
     }
 
     // Only the full state that matched the stored hash may select a return target.
-    const returnTo: McpConnectorReturnTarget | undefined = input.state.endsWith(
-      DESKTOP_RETURN_MARKER,
-    )
-      ? 'desktop'
-      : returnTargetFromValidatedOAuthState(input.state);
+    const returnTo: McpConnectorReturnTarget | undefined =
+      desktopReturnTargetFromValidatedState(input.state) ??
+      returnTargetFromValidatedOAuthState(input.state);
 
     if (input.error) {
       return this.completeRedirect(provider, 'error', { error: input.error, returnTo });
@@ -1198,13 +1224,13 @@ export class McpConnectorsService {
     if (options.returnTo === 'mobile') {
       return mobileOAuthCompletionUri(integration, status, options.error, extra);
     }
-    const params =
-      options.returnTo === 'desktop'
-        ? new URLSearchParams({ integration, status, ...extra })
-        : new URLSearchParams({ provider: integration, status, ...extra });
+    const desktop = isDesktopReturnTarget(options.returnTo) ? options.returnTo : undefined;
+    const params = desktop
+      ? new URLSearchParams({ integration, status, ...extra })
+      : new URLSearchParams({ provider: integration, status, ...extra });
     if (status === 'error') params.set('error', safeOAuthErrorCode(options.error));
-    return options.returnTo === 'desktop'
-      ? `collabute://open?${params.toString()}`
+    return desktop
+      ? `${DESKTOP_SCHEMES[desktop]}://open?${params.toString()}`
       : `${this.frontendUrl()}/app/integrations?${params.toString()}`;
   }
 

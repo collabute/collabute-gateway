@@ -125,7 +125,10 @@ export class McpConnectorsController {
   }
 
   private parseReturnTo(returnTo: string | undefined): McpConnectorReturnTarget {
-    return returnTo === 'mobile' || returnTo === 'web' || returnTo === 'desktop'
+    return returnTo === 'mobile' ||
+      returnTo === 'web' ||
+      returnTo === 'desktop' ||
+      returnTo === 'desktop-dev'
       ? returnTo
       : 'desktop';
   }
