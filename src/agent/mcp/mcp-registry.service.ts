@@ -136,17 +136,6 @@ const POSTGRES_MEMORY_TOOLS: ReadonlySet<string> = new Set([
   'memory.delete',
 ]);
 
-const linearSearchArgsSchema = z.object({
-  query: z.string().trim().min(1).optional(),
-  status: z.string().trim().min(1).optional(),
-  assigneeUserId: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(100).default(20),
-});
-
-const linearGetTaskArgsSchema = z.object({
-  externalTaskId: z.string().trim().min(1),
-});
-
 const jiraSearchArgsSchema = z.object({
   query: z.string().trim().min(1).optional(),
   status: z.string().trim().min(1).optional(),
@@ -461,8 +450,6 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'meeting.get': 'meeting:read',
   'meeting.get_transcript': 'meeting:read',
   'meeting.delete': 'meeting:write',
-  'linear.search_tasks': 'linear:read',
-  'linear.get_task': 'linear:read',
   'jira.search_tasks': 'jira:read',
   'jira.get_task': 'jira:read',
   'slack.search_threads': 'slack:read',
@@ -647,20 +634,15 @@ const PLAYBOOKS: Record<string, Record<string, unknown>> = {
   'planning-status': {
     title: 'Planning and execution status',
     goal: 'Summarize planned work versus current execution signals.',
-    requiredScopes: ['linear:read', 'meeting:read', 'memory:read'],
+    requiredScopes: ['meeting:read', 'memory:read'],
     sequence: [
       {
         step: 1,
-        tool: 'linear.search_tasks',
-        why: 'Load relevant tasks and current status.',
-      },
-      {
-        step: 2,
         tool: 'meeting.list_recent',
         why: 'Connect current work to recent planning meetings.',
       },
       {
-        step: 3,
+        step: 2,
         tool: 'memory.get_bundle',
         why: 'Produce compact context package for response synthesis.',
       },
@@ -935,43 +917,6 @@ export class McpRegistryService {
           readOnlyHint: false,
           destructiveHint: true,
           idempotentHint: false,
-        },
-      },
-      {
-        name: 'linear.search_tasks',
-        description:
-          'Search normalized Linear tasks cached in Collabute. Use for project status and task lookup.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string' },
-            status: { type: 'string' },
-            assigneeUserId: { type: 'string' },
-            limit: { type: 'number' },
-          },
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Search Linear Tasks',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-        },
-      },
-      {
-        name: 'linear.get_task',
-        description: 'Get one normalized Linear task by external task id/key.',
-        inputSchema: {
-          type: 'object',
-          properties: { externalTaskId: { type: 'string' } },
-          required: ['externalTaskId'],
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Get Linear Task',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
         },
       },
       {
@@ -2042,14 +1987,6 @@ export class McpRegistryService {
         return this.ok(
           await this.meetingDelete(meetingDeleteArgsSchema.parse(input.args), input.auth),
         );
-      case 'linear.search_tasks':
-        return this.ok(
-          await this.linearSearchTasks(linearSearchArgsSchema.parse(input.args), input.auth),
-        );
-      case 'linear.get_task':
-        return this.ok(
-          await this.linearGetTask(linearGetTaskArgsSchema.parse(input.args), input.auth),
-        );
       case 'jira.search_tasks':
         return this.ok(
           await this.jiraSearchTasks(jiraSearchArgsSchema.parse(input.args), input.auth),
@@ -2803,17 +2740,6 @@ export class McpRegistryService {
         whenToUse: 'The user asks Flow to forget something, or a memory is wrong.',
         exampleArgs: { name: 'prefers-morning-meetings' },
       },
-      'linear.search_tasks': {
-        scope: 'linear:read',
-        whenToUse: 'Find tasks by keyword/status/assignee in normalized Linear cache.',
-        avoidWhen: 'Use linear.get_task when id is already known.',
-        exampleArgs: { query: 'launch checklist', status: 'in_progress', limit: 20 },
-      },
-      'linear.get_task': {
-        scope: 'linear:read',
-        whenToUse: 'Read one known task with normalized fields.',
-        exampleArgs: { externalTaskId: 'ENG-123' },
-      },
       'slack.search_threads': {
         scope: 'slack:read',
         whenToUse: 'Find conversation context and decisions in Slack threads.',
@@ -3443,102 +3369,6 @@ export class McpRegistryService {
       createdAt: proposal.createdAt,
       meetingId: args.meetingId,
       snippetCount: args.sourceSnippetIds?.length ?? 0,
-    };
-  }
-
-  private async linearSearchTasks(
-    args: z.infer<typeof linearSearchArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'linear');
-
-    const conditions = [
-      eq(externalTasks.organizationId, auth.organizationId),
-      eq(externalTasks.providerType, 'LINEAR'),
-    ];
-    if (args.status)
-      conditions.push(eq(externalTasks.status, args.status as typeof externalTasks.status._.data));
-    if (args.assigneeUserId) conditions.push(eq(externalTasks.assigneeUserId, args.assigneeUserId));
-    if (args.query) {
-      conditions.push(
-        or(
-          ilike(externalTasks.title, `%${args.query}%`),
-          ilike(externalTasks.description, `%${args.query}%`),
-        )!,
-      );
-    }
-
-    const rows = await this.drizzle.db
-      .select()
-      .from(externalTasks)
-      .where(and(...conditions))
-      .orderBy(desc(externalTasks.externalUpdatedAt), desc(externalTasks.updatedAt))
-      .limit(args.limit);
-
-    return {
-      provider: 'linear',
-      count: rows.length,
-      items: rows.map((r) => ({
-        id: r.id,
-        externalId: r.externalId,
-        externalKey: r.externalKey,
-        externalUrl: r.externalUrl,
-        title: r.title,
-        description: r.description,
-        status: r.status,
-        priority: r.priority,
-        assigneeUserId: r.assigneeUserId,
-        assigneeName: r.assigneeName,
-        dueDate: r.dueDate,
-        externalUpdatedAt: r.externalUpdatedAt,
-        metadata: r.providerMetadata,
-      })),
-    };
-  }
-
-  private async linearGetTask(
-    args: z.infer<typeof linearGetTaskArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'linear');
-
-    const [row] = await this.drizzle.db
-      .select()
-      .from(externalTasks)
-      .where(
-        and(
-          eq(externalTasks.organizationId, auth.organizationId),
-          eq(externalTasks.providerType, 'LINEAR'),
-          or(
-            eq(externalTasks.externalId, args.externalTaskId),
-            eq(externalTasks.externalKey, args.externalTaskId),
-            eq(externalTasks.id, args.externalTaskId),
-          )!,
-        ),
-      )
-      .limit(1);
-
-    if (!row) {
-      return this.fail('MCP_NOT_FOUND', `Linear task ${args.externalTaskId} not found.`);
-    }
-
-    return {
-      provider: 'linear',
-      item: {
-        id: row.id,
-        externalId: row.externalId,
-        externalKey: row.externalKey,
-        externalUrl: row.externalUrl,
-        title: row.title,
-        description: row.description,
-        status: row.status,
-        priority: row.priority,
-        assigneeUserId: row.assigneeUserId,
-        assigneeName: row.assigneeName,
-        dueDate: row.dueDate,
-        externalUpdatedAt: row.externalUpdatedAt,
-        metadata: row.providerMetadata,
-      },
     };
   }
 

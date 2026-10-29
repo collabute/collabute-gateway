@@ -808,8 +808,10 @@ describe('McpRegistryService remote MCP connector tools', () => {
     expect(names).toContain('linear.list_issues');
     expect(names).not.toContain('linear.create_issue');
     expect(names).not.toContain('linear.update_issue');
-    // The hand-written tool keeps its name; the colliding remote tool is dropped.
-    expect(names.filter((name) => name === 'linear.search_tasks')).toHaveLength(0);
+    // The retired gateway tools (linear.search_tasks/get_task, read from the
+    // task-service sync cache) no longer shadow the user's Linear MCP tools.
+    expect(names.filter((name) => name === 'linear.search_tasks')).toHaveLength(1);
+    expect(names).not.toContain('linear.get_task');
   });
 
   it('lists write connector tools only with the write scope', async () => {
@@ -855,6 +857,23 @@ describe('McpRegistryService remote MCP connector tools', () => {
     expect(toolCalls(linearServer.rpcLog)[0].params).toEqual({
       name: 'list_issues',
       arguments: { query: 'bug' },
+    });
+  });
+
+  it('routes linear.search_tasks to the user’s Linear MCP server, not the retired cache', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const result = await service.callTool({
+      name: 'linear.search_tasks',
+      args: { query: 'launch' },
+      auth: auth(['linear:read']),
+    });
+
+    expect(result).toMatchObject({ isError: false });
+    expect(toolCalls(linearServer.rpcLog)[0].params).toEqual({
+      name: 'search_tasks',
+      arguments: { query: 'launch' },
     });
   });
 
