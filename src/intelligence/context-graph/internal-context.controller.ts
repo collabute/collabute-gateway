@@ -41,7 +41,8 @@ import {
   type TrustEvaluationInput,
   type TrustOutcomeInput,
 } from './interfaces/behavior-learning.interface';
-import { AgentMemoryService } from './services/agent-memory.service';
+import { AgentMemoryRouterService } from './services/agent-memory-router.service';
+import { MEMORY_READ_PURPOSES } from '@/intelligence/user-memory/user-memory.types';
 import { CompanyBrainService, type CompanyBrainSourceType } from './services/company-brain.service';
 
 const companyBrainIngestSchema = z.object({
@@ -305,7 +306,7 @@ export class InternalContextController {
     private readonly graphRAG: GraphRAGService,
     private readonly embeddingService: EmbeddingService,
     private readonly memoryInjector: MemoryInjectorService,
-    private readonly agentMemory: AgentMemoryService,
+    private readonly agentMemory: AgentMemoryRouterService,
     private readonly companyBrain: CompanyBrainService,
     private readonly contextPublisher: ContextPublisherService,
     private readonly participantContext: ParticipantContextService,
@@ -640,6 +641,13 @@ export class InternalContextController {
       throw new HttpException(`Unsupported intentType: ${body.intentType}`, HttpStatus.BAD_REQUEST);
     }
 
+    if (body.purpose !== undefined && !MEMORY_READ_PURPOSES.includes(body.purpose)) {
+      throw new HttpException(
+        `Unsupported purpose: ${String(body.purpose)}`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
     try {
       const result = await this.memoryInjector.inject(body);
 
@@ -685,7 +693,7 @@ export class InternalContextController {
     return { success: true, stored };
   }
 
-  /** Forget everything the graph holds from one chat the user deleted. */
+  /** Forget the memories, and the graph's traces, from one chat the user deleted. */
   @Post('memory/forget-conversation')
   @Public()
   async forgetConversation(

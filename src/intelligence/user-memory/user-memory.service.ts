@@ -1,0 +1,408 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { z } from 'zod';
+import {
+  USER_MEMORY_SOURCES,
+  USER_MEMORY_TYPES,
+  type NewUserMemory,
+  type UserMemory,
+  type UserMemorySource,
+  type UserMemoryType,
+} from '@/database/schema';
+import type {
+  AgentMemory,
+  AgentMemoryStoreRequest,
+} from '@/intelligence/context-graph/interfaces/agent-memory.interface';
+import { buildMemoryIndex, rankMemories } from './user-memory.ranking';
+import {
+  UserMemoryRepository,
+  type MemoryOrgScope,
+  type UserMemoryStore,
+} from './user-memory.repository';
+import {
+  MEMORY_DESCRIPTION_MAX_LENGTH,
+  MEMORY_NAME_MAX_LENGTH,
+  MEMORY_NAME_PATTERN,
+  MEMORY_TITLE_MAX_LENGTH,
+  buildKeywordQuery,
+  byteLength,
+  deriveMemoryDescription,
+  deriveMemoryName,
+  deriveMemoryTitle,
+  memoryFingerprint,
+  singleLine,
+} from './user-memory.text';
+import type {
+  MemoryReadPurpose,
+  UserMemoryEntry,
+  UserMemoryIndex,
+  UserMemoryWriteInput,
+} from './user-memory.types';
+
+/** Active memories kept per user; past it the least recently used are evicted. */
+export const USER_MEMORY_CAP = 500;
+/** Largest memory body an agent may write. */
+export const MEMORY_BODY_MAX_BYTES = 16 * 1024;
+/** Memories returned with each injection, best first. */
+export const INJECTED_MEMORY_LIMIT = 20;
+/** Longer bodies are cut in injections; agents read the full text with memory.read. */
+const INJECTED_CONTENT_MAX_CHARS = 2_000;
+const NAME_SUFFIX_ATTEMPTS = 99;
+
+export const userMemoryNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(MEMORY_NAME_MAX_LENGTH)
+  .regex(MEMORY_NAME_PATTERN, 'name must be a kebab-case slug, e.g. "prefers-morning-meetings"');
+
+export const userMemoryWriteSchema = z.object({
+  name: userMemoryNameSchema.optional(),
+  title: z.string().trim().min(1).max(MEMORY_TITLE_MAX_LENGTH),
+  description: z.string().trim().min(1).max(MEMORY_DESCRIPTION_MAX_LENGTH).transform(singleLine),
+  type: z.enum(USER_MEMORY_TYPES),
+  body: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((body) => byteLength(body) <= MEMORY_BODY_MAX_BYTES, {
+      message: `body must be at most ${MEMORY_BODY_MAX_BYTES} bytes`,
+    }),
+});
+
+/**
+ * `base`, or `base-2`, `base-3`… when the user already has a memory by that
+ * name. Call inside `withUserLock` so the name is still free at insert.
+ */
+export async function uniqueMemoryName(
+  store: Pick<UserMemoryStore, 'namesLike'>,
+  userId: string,
+  base: string,
+  fingerprint: string,
+): Promise<string> {
+  const taken = new Set(await store.namesLike(userId, base));
+  if (!taken.has(base)) return base;
+  for (let suffix = 2; suffix <= NAME_SUFFIX_ATTEMPTS + 1; suffix += 1) {
+    const candidate = `${base}-${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base}-${fingerprint.slice(0, 8)}`;
+}
+
+export class UserMemoryTooLargeError extends Error {
+  constructor() {
+    super(`Memory body must be at most ${MEMORY_BODY_MAX_BYTES} bytes`);
+  }
+}
+
+/** The user already has a memory by this name, learned in another organization. */
+export class UserMemoryNameConflictError extends Error {
+  constructor(readonly memoryName: string) {
+    super(`A memory named ${memoryName} belongs to another organization; choose another name`);
+  }
+}
+
+function visibleIn(row: UserMemory, org: MemoryOrgScope): boolean {
+  return org === null || row.organizationId === null || row.organizationId === org;
+}
+
+function isMemoryType(value: string): value is UserMemoryType {
+  return (USER_MEMORY_TYPES as readonly string[]).includes(value);
+}
+
+function isMemorySource(value: string): value is UserMemorySource {
+  return (USER_MEMORY_SOURCES as readonly string[]).includes(value);
+}
+
+function parseDate(value: string | undefined): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function laterOf(a: Date, b: Date | null): Date {
+  return b && b > a ? b : a;
+}
+
+function clampConfidence(value: number): number {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
+}
+
+/**
+ * Flow's per-user memories in Postgres: one short markdown note each, named by
+ * a kebab-case slug. Replaces the Memgraph AgentMemory nodes (see
+ * AgentMemoryService) behind the same internal endpoints, and backs the MCP
+ * memory.* tools. Every method is scoped to one user. Reads, rewrites and
+ * deletes made for an organization see only memories learned in that org or
+ * in none (`organization_id IS NULL OR organization_id = :org`); the per-user
+ * cap and forgetting a chat span all of the user's orgs.
+ */
+@Injectable()
+export class UserMemoryService {
+  private readonly logger = new Logger(UserMemoryService.name);
+
+  constructor(@Inject(UserMemoryRepository) private readonly store: UserMemoryStore) {}
+
+  /**
+   * Stores memories extracted from a chat. Near-identical content (same
+   * normalized text) updates the memory the user already has instead of
+   * adding a copy. Returns how many memories were stored or refreshed.
+   */
+  async storeAgentMemories(request: AgentMemoryStoreRequest): Promise<number> {
+    if (request.memories.length === 0) return 0;
+    const now = new Date();
+
+    return this.store.withUserLock(request.userId, async (store) => {
+      let stored = 0;
+      for (const memory of request.memories) {
+        const body = memory.content.trim();
+        if (!body) continue;
+        const fingerprint = memoryFingerprint(body);
+        const existing = await store.findByFingerprint(
+          request.userId,
+          request.organizationId,
+          fingerprint,
+        );
+
+        if (existing) {
+          await store.update(
+            request.userId,
+            existing.id,
+            this.mergeExtracted(existing, memory, request, now),
+          );
+        } else {
+          await store.insert({
+            userId: request.userId,
+            organizationId: request.organizationId,
+            name: await uniqueMemoryName(
+              store,
+              request.userId,
+              deriveMemoryName(body),
+              fingerprint,
+            ),
+            title: deriveMemoryTitle(body),
+            description: deriveMemoryDescription(body),
+            type: memory.type,
+            body,
+            source: memory.source,
+            confidence: clampConfidence(memory.confidence),
+            contentFingerprint: fingerprint,
+            conversationId: request.conversationId ?? null,
+            expiresAt: parseDate(memory.expiresAt),
+            lastReferencedAt: now,
+          });
+        }
+        stored += 1;
+      }
+
+      const { evicted } = await store.enforceCap(request.userId, USER_MEMORY_CAP, now);
+      if (evicted > 0) {
+        this.logger.log(`Evicted ${evicted} memories for user ${request.userId} past the cap`);
+      }
+      return stored;
+    });
+  }
+
+  /**
+   * The user's memories for a prompt, best first, plus the compact index.
+   * Ranking weighs a Postgres full-text match against `query`, the memory
+   * type, how recently it was used and its confidence. Only memories of
+   * `organizationId` or of no org are considered. Each memory carries when it
+   * was last used before this read; unless `purpose` is `background`, the
+   * returned memories are then marked as used now.
+   */
+  async getForInjection(input: {
+    userId: string;
+    organizationId: string;
+    query?: string;
+    purpose?: MemoryReadPurpose;
+  }): Promise<{ memories: AgentMemory[]; index: UserMemoryIndex }> {
+    const now = new Date();
+    const candidates = await this.store.listCandidates(
+      input.userId,
+      input.organizationId,
+      buildKeywordQuery(input.query),
+      now,
+    );
+    const index = buildMemoryIndex(
+      candidates.map(({ name, description, type }) => ({ name, description, type })),
+    );
+
+    const top = rankMemories(candidates, now).slice(0, INJECTED_MEMORY_LIMIT);
+    const ids = top.map((candidate) => candidate.id);
+    const rows = new Map(
+      (await this.store.getByIds(input.userId, ids)).map((row) => [row.id, row]),
+    );
+
+    // Built before the touch, so each memory carries its previous last use.
+    const memories = ids.flatMap((id) => {
+      const row = rows.get(id);
+      return row ? [this.toAgentMemory(row, input.organizationId)] : [];
+    });
+
+    if (input.purpose !== 'background') {
+      try {
+        await this.store.touch(input.userId, ids, now);
+      } catch (error) {
+        this.logger.warn(`Failed to mark memories as used for user ${input.userId}`, error);
+      }
+    }
+    return { memories, index };
+  }
+
+  /** The compact index alone: `name (type): description` per active memory. */
+  async getIndex(userId: string, organizationId: MemoryOrgScope): Promise<UserMemoryIndex> {
+    const candidates = await this.store.listCandidates(userId, organizationId, null, new Date());
+    return buildMemoryIndex(
+      candidates.map(({ name, description, type }) => ({ name, description, type })),
+    );
+  }
+
+  /** One memory by name, or null. Reading it counts as using it. */
+  async read(
+    userId: string,
+    organizationId: MemoryOrgScope,
+    name: string,
+  ): Promise<UserMemoryEntry | null> {
+    const row = await this.store.findByName(userId, organizationId, name);
+    const now = new Date();
+    if (!row || (row.expiresAt && row.expiresAt <= now)) return null;
+    await this.store.touch(userId, [row.id], now);
+    return this.toEntry({ ...row, lastReferencedAt: now });
+  }
+
+  /**
+   * Creates or rewrites a memory an agent manages explicitly. With a name that
+   * exists, rewrites it. Otherwise content near-identical to an existing
+   * memory updates that one (renamed to `name` when given); anything else is
+   * a new memory, named from `name` or the title. An explicit write unties
+   * the memory from the chat it was learned in, so deleting that chat no
+   * longer forgets it. Throws UserMemoryNameConflictError when `name` is
+   * taken by a memory of another org.
+   */
+  async write(
+    userId: string,
+    organizationId: string | null,
+    input: UserMemoryWriteInput,
+  ): Promise<{ entry: UserMemoryEntry; created: boolean }> {
+    const body = input.body.trim();
+    if (byteLength(body) > MEMORY_BODY_MAX_BYTES) throw new UserMemoryTooLargeError();
+    const fingerprint = memoryFingerprint(body);
+    const now = new Date();
+
+    return this.store.withUserLock(userId, async (store) => {
+      const fields = {
+        title: input.title.trim(),
+        description: singleLine(input.description),
+        type: input.type,
+        body,
+        source: 'user_explicit' as const,
+        confidence: 1,
+        contentFingerprint: fingerprint,
+        lastReferencedAt: now,
+        expiresAt: null,
+        conversationId: null,
+      };
+
+      let name = input.name;
+      let created = false;
+      // Names are unique per user across orgs, so look the name up unscoped.
+      const named = name ? await store.findByName(userId, null, name) : null;
+      if (named && !visibleIn(named, organizationId)) {
+        throw new UserMemoryNameConflictError(named.name);
+      }
+      if (named) {
+        await store.update(userId, named.id, fields);
+      } else {
+        const duplicate = await store.findByFingerprint(userId, organizationId, fingerprint);
+        if (duplicate) {
+          name = name ?? duplicate.name;
+          await store.update(userId, duplicate.id, { ...fields, name });
+        } else {
+          name =
+            name ??
+            (await uniqueMemoryName(store, userId, deriveMemoryName(fields.title), fingerprint));
+          await store.insert({ ...fields, userId, organizationId, name });
+          created = true;
+        }
+      }
+
+      await store.enforceCap(userId, USER_MEMORY_CAP, now);
+      const row = await store.findByName(userId, null, name as string);
+      if (!row) throw new Error(`Memory ${name} was not saved`);
+      return { entry: this.toEntry(row), created };
+    });
+  }
+
+  async delete(userId: string, organizationId: MemoryOrgScope, name: string): Promise<boolean> {
+    return this.store.deleteByName(userId, organizationId, name);
+  }
+
+  /** Forgets every memory extracted from one chat. Returns how many were deleted. */
+  async forgetConversation(userId: string, conversationId: string): Promise<number> {
+    return this.store.deleteByConversation(userId, conversationId);
+  }
+
+  private mergeExtracted(
+    existing: UserMemory,
+    memory: AgentMemory,
+    request: AgentMemoryStoreRequest,
+    now: Date,
+  ): Partial<NewUserMemory> {
+    const explicit = existing.source === 'user_explicit';
+    const incomingExpiry = parseDate(memory.expiresAt);
+    return {
+      // What the user said explicitly outranks what was inferred later.
+      type: explicit ? existing.type : memory.type,
+      source: explicit ? existing.source : memory.source,
+      confidence: Math.max(existing.confidence, clampConfidence(memory.confidence)),
+      // No expiry on either side wins; otherwise keep the later one.
+      expiresAt:
+        existing.expiresAt && incomingExpiry ? laterOf(existing.expiresAt, incomingExpiry) : null,
+      lastReferencedAt: laterOf(existing.lastReferencedAt, now),
+      // Re-learned in a newer chat: forgetting that chat forgets it. A memory
+      // that was never tied to a chat stays untied.
+      conversationId:
+        existing.conversationId === null
+          ? null
+          : (request.conversationId ?? existing.conversationId),
+      organizationId: existing.organizationId ?? request.organizationId,
+    };
+  }
+
+  /** The legacy AgentMemory shape meeting-service reads from /internal/context/memory. */
+  private toAgentMemory(row: UserMemory, organizationId: string): AgentMemory {
+    const content =
+      row.body.length > INJECTED_CONTENT_MAX_CHARS
+        ? `${row.body.slice(0, INJECTED_CONTENT_MAX_CHARS - 1)}…`
+        : row.body;
+    return {
+      id: row.id,
+      userId: row.userId,
+      organizationId: row.organizationId ?? organizationId,
+      // Types added after this contract read as plain context to old callers.
+      type: isMemoryType(row.type) ? row.type : 'context',
+      content,
+      source: isMemorySource(row.source) ? row.source : 'conversation',
+      confidence: row.confidence,
+      ...(row.expiresAt ? { expiresAt: row.expiresAt.toISOString() } : {}),
+      createdAt: row.createdAt.toISOString(),
+      lastReferencedAt: row.lastReferencedAt.toISOString(),
+    };
+  }
+
+  private toEntry(row: UserMemory): UserMemoryEntry {
+    return {
+      name: row.name,
+      title: row.title,
+      description: row.description,
+      type: row.type,
+      body: row.body,
+      source: row.source,
+      confidence: row.confidence,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      lastReferencedAt: row.lastReferencedAt.toISOString(),
+      expiresAt: row.expiresAt?.toISOString() ?? null,
+    };
+  }
+}

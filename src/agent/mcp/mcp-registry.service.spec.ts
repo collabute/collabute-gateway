@@ -8,6 +8,8 @@ import {
   RemoteMcpTimeoutError,
 } from '@/integrations/mcp-connectors/remote-mcp.client';
 import { createConnectorFixture } from '../../../test/mocks/mcp-connectors-fixture';
+import { FakeUserMemoryStore } from '../../../test/mocks/user-memory-store.fake';
+import { UserMemoryService } from '@/intelligence/user-memory/user-memory.service';
 
 jest.mock('@paralleldrive/cuid2', () => ({
   createId: () => 'mock_id',
@@ -50,6 +52,8 @@ function createService(overrides?: {
   };
   config?: { get: (key: string) => string | undefined };
   connectorTools?: Record<string, unknown>;
+  userMemory?: UserMemoryService;
+  memoryBackend?: { usesPostgres: () => boolean };
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -120,6 +124,8 @@ function createService(overrides?: {
       listToolsForUser: async () => [],
       resolveName: () => null,
     }) as never,
+    (overrides?.userMemory ?? {}) as never,
+    (overrides?.memoryBackend ?? { usesPostgres: () => true }) as never,
   );
 }
 
@@ -979,5 +985,210 @@ describe('McpRegistryService remote MCP connector tools', () => {
       integrationType: 'mcp_linear',
       retryable: true,
     });
+  });
+});
+
+describe('McpRegistryService Flow memory tools', () => {
+  const MEMORY_TOOLS = ['memory.list', 'memory.read', 'memory.write', 'memory.delete'];
+
+  function memoryAuth(userId: string, scopes: string[]): McpAuthContext {
+    return { tokenId: `tok_${userId}`, userId, organizationId: 'org_1', scopes };
+  }
+
+  function setup(backend: 'postgres' | 'memgraph' = 'postgres') {
+    const store = new FakeUserMemoryStore(['usr_1', 'usr_2']);
+    const service = createService({
+      userMemory: new UserMemoryService(store),
+      memoryBackend: { usesPostgres: () => backend === 'postgres' },
+    });
+    return { service, store };
+  }
+
+  const preference = {
+    name: 'prefers-short-answers',
+    title: 'Prefers short answers',
+    description: 'Keep replies to a few sentences',
+    type: 'preference',
+    body: 'Prefers short answers, a few sentences at most.',
+  };
+
+  it('lists read tools for default token scopes but write tools only with memory:write', () => {
+    const service = createService();
+
+    const defaults = service
+      .listTools([...DEFAULT_AGENT_TOKEN_SCOPES])
+      .tools.map((tool) => tool.name);
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).toContain('memory:read');
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).not.toContain('memory:write');
+    expect(defaults).toEqual(expect.arrayContaining(['memory.list', 'memory.read']));
+    expect(defaults).not.toContain('memory.write');
+    expect(defaults).not.toContain('memory.delete');
+
+    const withWrite = service.listTools(['memory:read', 'memory:write']).tools;
+    expect(withWrite.map((tool) => tool.name)).toEqual(expect.arrayContaining(MEMORY_TOOLS));
+    expect(withWrite.find((tool) => tool.name === 'memory.delete')?.annotations).toMatchObject({
+      destructiveHint: true,
+    });
+  });
+
+  it.each([
+    ['memory.list', {}, ['meeting:read'], 'memory:read'],
+    ['memory.read', { name: 'x' }, ['meeting:read'], 'memory:read'],
+    ['memory.write', preference, ['memory:read'], 'memory:write'],
+    ['memory.delete', { name: 'x' }, ['memory:read'], 'memory:write'],
+  ])('rejects %s without its scope', async (name, args, scopes, required) => {
+    const { service, store } = setup();
+
+    const call = service.callTool({ name, args, auth: memoryAuth('usr_1', scopes) });
+
+    await expect(call).rejects.toBeInstanceOf(McpScopeError);
+    await expect(call).rejects.toMatchObject({ requiredScope: required });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('writes, lists, reads and deletes the token user’s memories', async () => {
+    const { service, store } = setup();
+    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+
+    const written = await service.callTool({ name: 'memory.write', args: preference, auth });
+    expect(written).toMatchObject({
+      isError: false,
+      data: { created: true, memory: { name: 'prefers-short-answers', source: 'user_explicit' } },
+    });
+
+    const listed = await service.callTool({ name: 'memory.list', args: {}, auth });
+    expect(listed).toMatchObject({
+      isError: false,
+      data: {
+        total: 1,
+        truncated: false,
+        index: '- prefers-short-answers (preference): Keep replies to a few sentences',
+      },
+    });
+
+    const read = await service.callTool({
+      name: 'memory.read',
+      args: { name: 'prefers-short-answers' },
+      auth,
+    });
+    expect(read).toMatchObject({ isError: false, data: { memory: { body: preference.body } } });
+
+    const deleted = await service.callTool({
+      name: 'memory.delete',
+      args: { name: 'prefers-short-answers' },
+      auth,
+    });
+    expect(deleted).toMatchObject({ isError: false, data: { deleted: true } });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('never shows or changes another user’s memories', async () => {
+    const { service, store } = setup();
+    const owner = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+    const other = memoryAuth('usr_2', ['memory:read', 'memory:write']);
+    await service.callTool({ name: 'memory.write', args: preference, auth: owner });
+
+    await expect(
+      service.callTool({ name: 'memory.list', args: {}, auth: other }),
+    ).resolves.toMatchObject({
+      data: { total: 0, index: '' },
+    });
+    await expect(
+      service.callTool({ name: 'memory.read', args: { name: preference.name }, auth: other }),
+    ).resolves.toMatchObject({ isError: true, data: { code: 'MCP_NOT_FOUND' } });
+    await expect(
+      service.callTool({ name: 'memory.delete', args: { name: preference.name }, auth: other }),
+    ).resolves.toMatchObject({ data: { deleted: false } });
+    await service.callTool({
+      name: 'memory.write',
+      args: { ...preference, body: 'Overwritten by someone else' },
+      auth: other,
+    });
+
+    expect(store.forUser('usr_1')).toEqual([
+      expect.objectContaining({ name: preference.name, body: preference.body }),
+    ]);
+  });
+
+  it('hides and refuses the memory tools unless the memory store is Postgres', async () => {
+    const { service, store } = setup('memgraph');
+    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+
+    const listed = service.listTools(['memory:read', 'memory:write']).tools.map((t) => t.name);
+    expect(listed).toEqual(expect.arrayContaining(['memory.search', 'memory.get_bundle']));
+    for (const name of MEMORY_TOOLS) expect(listed).not.toContain(name);
+    expect(service.listTools().tools.map((t) => t.name)).not.toContain('memory.list');
+
+    for (const [name, args] of [
+      ['memory.list', {}],
+      ['memory.read', { name: 'x' }],
+      ['memory.write', preference],
+      ['memory.delete', { name: 'x' }],
+    ] as const) {
+      await expect(service.callTool({ name, args, auth })).resolves.toMatchObject({
+        isError: true,
+        data: { code: 'MCP_TOOL_UNAVAILABLE' },
+      });
+    }
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('excludes memories of another organization', async () => {
+    const { service, store } = setup();
+    const orgA = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+    const orgB = { ...orgA, organizationId: 'org_2' };
+    await service.callTool({ name: 'memory.write', args: preference, auth: orgB });
+    await store.insert({
+      userId: 'usr_1',
+      organizationId: null,
+      name: 'no-org',
+      title: 'No org',
+      description: 'Learned outside any org',
+      type: 'fact',
+      body: 'Learned outside any org',
+      source: 'conversation',
+      contentFingerprint: 'fp',
+    });
+
+    await expect(
+      service.callTool({ name: 'memory.list', args: {}, auth: orgA }),
+    ).resolves.toMatchObject({ data: { total: 1, memories: [{ name: 'no-org' }] } });
+    await expect(
+      service.callTool({ name: 'memory.read', args: { name: preference.name }, auth: orgA }),
+    ).resolves.toMatchObject({ isError: true, data: { code: 'MCP_NOT_FOUND' } });
+    await expect(
+      service.callTool({ name: 'memory.delete', args: { name: preference.name }, auth: orgA }),
+    ).resolves.toMatchObject({ data: { deleted: false } });
+    await expect(
+      service.callTool({
+        name: 'memory.write',
+        args: { ...preference, body: 'Rewritten from org one' },
+        auth: orgA,
+      }),
+    ).resolves.toMatchObject({ isError: true, data: { code: 'MCP_CONFLICT' } });
+    expect(store.rows.find((row) => row.name === preference.name)).toMatchObject({
+      organizationId: 'org_2',
+      body: preference.body,
+    });
+  });
+
+  it('rejects oversized bodies and malformed names', async () => {
+    const { service, store } = setup();
+    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+
+    await expect(
+      service.callTool({
+        name: 'memory.write',
+        args: { ...preference, body: 'x'.repeat(16 * 1024 + 1) },
+        auth,
+      }),
+    ).rejects.toThrow('body must be at most 16384 bytes');
+    await expect(
+      service.callTool({ name: 'memory.write', args: { ...preference, name: 'Not A Slug' }, auth }),
+    ).rejects.toThrow('kebab-case');
+    await expect(
+      service.callTool({ name: 'memory.read', args: { name: 'x', userId: 'usr_2' }, auth }),
+    ).rejects.toThrow();
+    expect(store.rows).toHaveLength(0);
   });
 });

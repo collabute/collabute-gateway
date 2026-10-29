@@ -114,6 +114,10 @@ export const ConfigSchema = z
     // PEM (or base64 PEM) of the CA that signed the Memgraph server certificate.
     // When set, Bolt uses TLS and only trusts that CA. GRAPH_DB_URI stays bolt://.
     GRAPH_DB_CA_CERT: z.string().optional(),
+    // Where Flow's per-user memories live. Defaults to `memgraph` (the old
+    // AgentMemory nodes) for this release; set `postgres` once the copy has run
+    // and verified (docs/memgraph-memory-copy.md). A follow-up flips the default.
+    MEMORY_STORE_BACKEND: z.enum(['postgres', 'memgraph']).default('memgraph'),
 
     // OpenRouter (all text-generation and embedding model access)
     OPENROUTER_API_KEY: z.string().min(1).optional(),
