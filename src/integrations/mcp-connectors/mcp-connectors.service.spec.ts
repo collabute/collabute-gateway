@@ -850,7 +850,7 @@ describe('McpConnectorsService', () => {
       });
     });
 
-    it('never lets a holder whose lease lapsed clear the lease another instance took', async () => {
+    it('stores fresh tokens after its lease lapsed, keeping the lease another instance took', async () => {
       const newerLease = new Date(Date.now() + 25_000);
       const fixture = setup({
         tokenHandler: () => {
@@ -861,18 +861,37 @@ describe('McpConnectorsService', () => {
       });
       fixture.seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
 
-      // Our token is as valid as any: the grant is the same one.
       await expect(fixture.service.getAccessToken('user-1', LINEAR)).resolves.toBe('late-access');
       expect(fixture.revocations).toHaveLength(0);
-      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
-        accessTokenEncrypted: 'enc:linear-access',
-        refreshTokenEncrypted: 'enc:linear-refresh',
-        revision: 'rev-user-1',
+      // The revision is unchanged, so the tokens are stored: with rotating refresh
+      // tokens the old one is spent, and dropping the new one would force a reconnect.
+      // The other instance's lease stays; its own write now fails its revision guard.
+      const row = fixture.drizzle.rows(userMcpConnections)[0];
+      expect(row).toMatchObject({
+        accessTokenEncrypted: 'enc:late-access',
+        refreshTokenEncrypted: 'enc:late-refresh',
+        status: 'connected',
         refreshLockUntil: newerLease,
+      });
+      expect(row.revision).not.toBe('rev-user-1');
+    });
+
+    it('clears its own lease when it stores fresh tokens', async () => {
+      const fixture = setup({
+        tokenHandler: () =>
+          jsonResponse({ access_token: 'fresh-access', refresh_token: 'fresh-refresh' }),
+      });
+      fixture.seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
+
+      await expect(fixture.service.getAccessToken('user-1', LINEAR)).resolves.toBe('fresh-access');
+      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
+        accessTokenEncrypted: 'enc:fresh-access',
+        refreshTokenEncrypted: 'enc:fresh-refresh',
+        refreshLockUntil: null,
       });
     });
 
-    it('never lets a holder whose lease lapsed clear the newer lease on invalid_grant', async () => {
+    it('retries on invalid_grant while another instance holds a newer lease on the same grant', async () => {
       const newerLease = new Date(Date.now() + 25_000);
       const fixture = setup({
         tokenHandler: () => {
@@ -882,14 +901,34 @@ describe('McpConnectorsService', () => {
       });
       fixture.seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
 
-      await expect(fixture.service.getAccessToken('user-1', LINEAR)).rejects.toMatchObject({
-        reason: 'reconnect_required',
-      });
-      // The current holder decides; this one neither marks the row nor drops the lease.
+      // The other instance may have spent the refresh token we sent; it decides.
+      await expect(fixture.service.getAccessToken('user-1', LINEAR)).rejects.toBeInstanceOf(
+        McpConnectorUnavailableError,
+      );
+      // This one neither marks the row nor drops the lease.
       expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
         status: 'connected',
         revision: 'rev-user-1',
         refreshLockUntil: newerLease,
+      });
+    });
+
+    it('needs a reconnect on invalid_grant when its own lease lapsed and no one took it', async () => {
+      const fixture = setup({
+        tokenHandler: () => jsonResponse({ error: 'invalid_grant' }, 400),
+      });
+      fixture.seedLinearConnection('user-1', {
+        expiresAt: new Date(Date.now() - 1000),
+        refreshLockUntil: new Date(Date.now() - 1000),
+      });
+
+      await expect(fixture.service.getAccessToken('user-1', LINEAR)).rejects.toMatchObject({
+        reason: 'reconnect_required',
+      });
+      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
+        status: 'error',
+        lastError: 'invalid_grant',
+        refreshLockUntil: null,
       });
     });
 
