@@ -1,7 +1,6 @@
 import type { RequestUser } from '@/identity/session/types';
 import { LinearController } from '@/integrations/linear/linear.controller';
 import type { LinearOAuthService } from '@/integrations/linear/linear-oauth.service';
-import type { LinearAgentService } from '@/integrations/linear/linear-agent.service';
 import { JiraController } from '@/integrations/jira/jira.controller';
 import type { JiraOAuthService } from '@/integrations/jira/jira-oauth.service';
 import { VercelController } from '@/integrations/vercel/vercel.controller';
@@ -27,7 +26,6 @@ describe('OAuth controllers web return', () => {
     } as unknown as EntitlementService;
     const controller = new LinearController(
       oauth,
-      {} as LinearAgentService,
       {} as PermissionsService,
       {} as ConfigService,
       entitlementService,

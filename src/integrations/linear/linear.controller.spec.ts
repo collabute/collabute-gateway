@@ -2,7 +2,6 @@ import type { ConfigService } from '@/core/config/config.service';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
 import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { RequestUser } from '@/identity/session/types';
-import type { LinearAgentService } from './linear-agent.service';
 import type { LinearOAuthService } from './linear-oauth.service';
 import { LinearController } from './linear.controller';
 
@@ -22,7 +21,6 @@ describe('LinearController premium connect gate', () => {
     } as unknown as EntitlementService;
     const controller = new LinearController(
       oauthService,
-      {} as LinearAgentService,
       {} as PermissionsService,
       {} as ConfigService,
       entitlementService,

@@ -10,8 +10,6 @@ import { BillingModule } from '@/commerce/billing/billing.module';
 import { LinearController } from './linear.controller';
 import { InternalLinearController } from './internal-linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
-import { LinearAgentService } from './linear-agent.service';
-import { LinearAgentActivityService } from './linear-agent-activity.service';
 
 /**
  * Unified Linear Module
@@ -19,7 +17,6 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
  * Consolidates all Linear OAuth functionality:
  * - User OAuth flow (workspace connection)
  * - Agent OAuth flow (app installation with actor=app)
- * - Agent webhook handling
  * - Status and disconnect endpoints
  *
  * Replaces the previous LinearAgentModule and moves OAuth logic from task-service.
@@ -38,9 +35,7 @@ import { LinearAgentActivityService } from './linear-agent-activity.service';
     TokenEncryptionService,
     WebhookRegistrationService,
     LinearOAuthService,
-    LinearAgentService,
-    LinearAgentActivityService,
   ],
-  exports: [LinearOAuthService, LinearAgentService, LinearAgentActivityService],
+  exports: [LinearOAuthService],
 })
 export class LinearModule {}
