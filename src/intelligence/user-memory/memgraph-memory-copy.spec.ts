@@ -177,6 +177,8 @@ describe('copyMemgraphMemories', () => {
       usersOverCap: [],
       orphansPruned: 0,
       orphans: [],
+      orphansPrunedIds: [],
+      orphansKept: [],
       standingOrphans: [],
       refusal: null,
       skipped: { ...NO_SKIPS, missingUser: 1, empty: 1, expired: 1 },
@@ -450,6 +452,8 @@ describe('copyMemgraphMemories', () => {
         copied: 2,
         orphansPruned: 1,
         orphans: [{ userId: 'user_1', count: 1, legacyIds: ['mg_1'] }],
+        orphansPrunedIds: [{ userId: 'user_1', count: 1, legacyIds: ['mg_1'] }],
+        orphansKept: [],
       });
       expect(target.rows.map((row) => row.legacyMemgraphId)).toEqual(['mg_2']);
       expect(target.tombstones.get('mg_1')).toEqual({ userId: 'user_1', reason: 'forgotten' });
@@ -536,6 +540,8 @@ describe('copyMemgraphMemories', () => {
         checked: 3,
         pruned: 2,
         orphaned: [{ userId: 'user_1', count: 2, legacyIds: ['mg_1', 'mg_3'] }],
+        prunedIds: [{ userId: 'user_1', count: 2, legacyIds: ['mg_1', 'mg_3'] }],
+        kept: [],
         refusal: null,
       });
       expect(target.rows.map((row) => row.legacyMemgraphId ?? row.name)).toEqual([
@@ -593,19 +599,58 @@ describe('copyMemgraphMemories', () => {
       });
     });
 
-    it('never prunes a memory the user saved explicitly', async () => {
+    it('prunes a copied chat-sourced user_explicit memory forgotten mid-copy', async () => {
+      // Chat extraction can label a memory user_explicit and still tie it to the chat.
       const session = new FakeGraphSession([
-        node('mg_explicit', { source: 'user_explicit' }),
-        node('mg_other'),
+        node('mg_explicit', { source: 'user_explicit', conversationId: 'chat_gone' }),
+        node('mg_other', { conversationId: 'chat_kept' }),
       ]);
       const target = new FakeUserMemoryStore(['user_1']);
+      const service = new UserMemoryService(target);
+      session.afterRead = async (call) => {
+        if (call !== 1) return;
+        session.nodes = session.nodes.filter((n) => n.conversationId !== 'chat_gone');
+        await service.forgetConversation('user_1', 'chat_gone');
+      };
+
+      const stats = await copyMemgraphMemories({ session, target, now: NOW });
+
+      expect(stats).toMatchObject({
+        copied: 2,
+        orphansPruned: 1,
+        orphansPrunedIds: [{ userId: 'user_1', count: 1, legacyIds: ['mg_explicit'] }],
+        orphansKept: [],
+        refusal: null,
+      });
+      expect(target.rows.map((row) => row.legacyMemgraphId)).toEqual(['mg_other']);
+      expect(target.tombstones.get('mg_explicit')).toEqual({
+        userId: 'user_1',
+        reason: 'forgotten',
+      });
+    });
+
+    it('keeps a copied row rewritten by write() in Postgres after its node goes', async () => {
+      const session = new FakeGraphSession([node('mg_1'), node('mg_2')]);
+      const target = new FakeUserMemoryStore(['user_1']);
       await copyMemgraphMemories({ session, target, now: NOW });
-      session.nodes = session.nodes.filter((n) => n.id === 'mg_other');
+      const copied = target.rows.find((row) => row.legacyMemgraphId === 'mg_1');
+      await new UserMemoryService(target).write('user_1', 'org_1', {
+        name: copied?.name,
+        title: 'Rewritten',
+        description: 'Rewritten by the user',
+        type: 'fact',
+        body: 'Rewritten by the user',
+      });
+      session.nodes = session.nodes.filter((n) => n.id === 'mg_2');
 
       const result = await pruneLegacyOrphans({ session, target, now: NOW });
 
       expect(result).toMatchObject({ checked: 1, pruned: 0, orphaned: [], refusal: null });
-      expect(target.rows.map((row) => row.legacyMemgraphId)).toEqual(['mg_explicit', 'mg_other']);
+      expect(target.rows.map((row) => [row.legacyMemgraphId, row.body])).toEqual([
+        ['mg_1', 'Rewritten by the user'],
+        ['mg_2', 'Memory mg_2'],
+      ]);
+      expect(target.tombstones.size).toBe(0);
     });
 
     it('rechecks at delete time, so a row changed after the listing survives', async () => {
@@ -621,7 +666,12 @@ describe('copyMemgraphMemories', () => {
 
       const result = await pruneLegacyOrphans({ session, target, now: NOW });
 
-      expect(result).toMatchObject({ pruned: 0, orphaned: [{ legacyIds: ['mg_1'] }] });
+      expect(result).toMatchObject({
+        pruned: 0,
+        orphaned: [{ legacyIds: ['mg_1'] }],
+        prunedIds: [],
+        kept: [{ legacyIds: ['mg_1'] }],
+      });
       expect(target.rows).toHaveLength(2);
     });
 
@@ -670,8 +720,10 @@ describe('copyMemgraphMemories', () => {
         const { session, target } = await copiedThenGone(9);
 
         const refused = await pruneLegacyOrphans({ session, target, now: NOW });
-        expect(refused).toMatchObject({ checked: 60, pruned: 0 });
+        expect(refused).toMatchObject({ checked: 60, pruned: 0, prunedIds: [] });
+        expect(refused.kept).toEqual([expect.objectContaining({ count: 51 })]);
         expect(refused.refusal).toContain('51 of 60 copied memories have no Memgraph node');
+        expect(refused.refusal).toContain('rerun with --max-prune=51');
         const tooLow = await pruneLegacyOrphans({ session, target, now: NOW, maxPrune: 50 });
         expect(tooLow).toMatchObject({ pruned: 0 });
         expect(target.rows).toHaveLength(60);
@@ -692,7 +744,9 @@ describe('copyMemgraphMemories', () => {
         expect(dryRun.refusal).toContain('--apply would refuse: 60 of 60 copied memories');
         expect(dryRun.copied).toBe(1);
         expect(stats).toMatchObject({ read: 0, copied: 0, orphansPruned: 0 });
-        expect(stats.refusal).toContain('Nothing was written.');
+        expect(stats.refusal).toContain('The copy refused. Nothing was written.');
+        // Only --prune-orphans clears standing orphans; --apply --max-prune leaves them.
+        expect(stats.refusal).toContain('rerun with --prune-orphans --max-prune=60');
         expect(stats.standingOrphans).toEqual([
           expect.objectContaining({ userId: 'user_1', count: 60 }),
         ]);
@@ -719,9 +773,11 @@ describe('copyMemgraphMemories', () => {
 
         const stats = await copyMemgraphMemories({ session, target, now: NOW });
 
-        expect(stats).toMatchObject({ copied: 60, orphansPruned: 0 });
+        expect(stats).toMatchObject({ copied: 60, orphansPruned: 0, orphansPrunedIds: [] });
         expect(stats.orphans).toEqual([expect.objectContaining({ count: 51 })]);
+        expect(stats.orphansKept).toEqual(stats.orphans);
         expect(stats.refusal).toContain("this run's prune was skipped");
+        expect(stats.refusal).toContain('--prune-orphans --max-prune=51');
         expect(target.rows).toHaveLength(60);
       });
     });

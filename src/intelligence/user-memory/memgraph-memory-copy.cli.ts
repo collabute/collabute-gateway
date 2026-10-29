@@ -313,7 +313,8 @@ export async function runCopyCli(argv: string[]): Promise<number> {
           2,
         ),
       );
-      printVerifyLines(result.refusal ? 'ORPHANED' : 'PRUNED', result.orphaned);
+      printVerifyLines('PRUNED', result.prunedIds);
+      printVerifyLines('ORPHANED', result.kept);
       if (result.refusal) {
         console.error(result.refusal);
         return 1;
@@ -328,11 +329,12 @@ export async function runCopyCli(argv: string[]): Promise<number> {
       batchSize: options.batchSize,
       maxPrune: options.maxPrune,
     });
+    const { orphansPrunedIds, orphansKept, ...summary } = stats;
     console.log(
       JSON.stringify(
         {
           mode: options.mode,
-          ...stats,
+          ...summary,
           usersOverCap: stats.usersOverCap.length,
           orphans: stats.orphans.reduce((sum, entry) => sum + entry.count, 0),
           standingOrphans: stats.standingOrphans.reduce((sum, entry) => sum + entry.count, 0),
@@ -346,7 +348,8 @@ export async function runCopyCli(argv: string[]): Promise<number> {
         `OVER_CAP user=${entry.userId} ${options.mode === 'apply' ? 'removed' : 'would_remove'}=${entry.removed}`,
       );
     }
-    printVerifyLines(stats.orphansPruned > 0 ? 'PRUNED' : 'ORPHANED', stats.orphans);
+    printVerifyLines('PRUNED', orphansPrunedIds);
+    printVerifyLines('ORPHANED', orphansKept);
     printVerifyLines('ORPHANED', stats.standingOrphans);
     if (stats.refusal) {
       console.error(stats.refusal);

@@ -30,6 +30,8 @@ export const DEFAULT_COPY_BATCH_SIZE = 500;
 const MIN_PRUNE_LIMIT = 50;
 /** ...or this share of the rows it checked, whichever is more, without --max-prune. */
 const PRUNE_LIMIT_SHARE = 0.02;
+/** What the copy's refusals tell the operator to clear orphans with; --apply leaves standing ones. */
+const PRUNE_ORPHANS_FLAGS = '--prune-orphans --max-prune';
 /** How many ids each MISSING/ORPHANED report line lists. */
 const REPORTED_IDS_PER_USER = 20;
 
@@ -251,7 +253,12 @@ export interface CopyStats {
    * run, deleted and tombstoned (always 0 in a dry run, which inserts nothing).
    */
   orphansPruned: number;
+  /** Rows this run inserted whose Memgraph node was gone, pruned or not. */
   orphans: VerifyUserIds[];
+  /** Of `orphans`, the rows deleted. */
+  orphansPrunedIds: VerifyUserIds[];
+  /** Of `orphans`, the rows left in place: refused, or changed before the delete. */
+  orphansKept: VerifyUserIds[];
   /**
    * Untouched copied rows already in Postgres whose Memgraph node is gone:
    * what `--prune-orphans` would prune. The copy leaves them alone.
@@ -359,6 +366,8 @@ export async function copyMemgraphMemories(input: {
     usersOverCap: [],
     orphansPruned: 0,
     orphans: [],
+    orphansPrunedIds: [],
+    orphansKept: [],
     standingOrphans: [],
     refusal: null,
     skipped: emptySkips(),
@@ -366,12 +375,18 @@ export async function copyMemgraphMemories(input: {
   };
 
   // The guards run before the copy writes, so a refused --apply writes nothing.
-  const standing = await findOrphans(input, await input.target.listUntouchedLegacy(now), maxPrune);
+  // --max-prune lets --apply copy past standing orphans; only --prune-orphans clears them.
+  const standing = await findOrphans(
+    input,
+    await input.target.listUntouchedLegacy(now),
+    maxPrune,
+    PRUNE_ORPHANS_FLAGS,
+  );
   stats.standingOrphans = reportByUser(standing.orphans);
   if (standing.refusal) {
     stats.refusal = dryRun
       ? `--apply would refuse: ${standing.refusal}`
-      : `${standing.refusal} Nothing was written.`;
+      : `${standing.refusal} The copy refused. Nothing was written.`;
     if (!dryRun) return stats;
   }
 
@@ -464,12 +479,16 @@ export async function copyMemgraphMemories(input: {
     const candidates = (await input.target.listUntouchedLegacy(now)).filter((row) =>
       inserted.has(row.legacyMemgraphId),
     );
-    const after = await findOrphans(input, candidates, maxPrune);
+    const after = await findOrphans(input, candidates, maxPrune, PRUNE_ORPHANS_FLAGS);
     stats.orphans = reportByUser(after.orphans);
     if (after.refusal) {
       stats.refusal = `${after.refusal} The copy itself completed; this run's prune was skipped.`;
+      stats.orphansKept = stats.orphans;
     } else {
-      stats.orphansPruned = await deleteOrphans(input.target, after.orphans);
+      const { pruned, kept } = await deleteOrphans(input.target, after.orphans);
+      stats.orphansPruned = pruned.length;
+      stats.orphansPrunedIds = reportByUser(pruned);
+      stats.orphansKept = reportByUser(kept);
     }
   }
   return stats;
@@ -485,14 +504,17 @@ export function defaultPruneLimit(checked: number): number {
  * guards protect against reading the wrong Memgraph (or a partial one):
  * none of its nodes at all while Postgres has copied rows, or more orphans
  * than defaultPruneLimit unless the operator allowed that many with --max-prune.
+ * `rerunWith` is what the message tells the operator to rerun with to prune
+ * them anyway (default `--max-prune`).
  */
 export function pruneRefusal(input: {
   checked: number;
   orphans: number;
   memgraphNodes: number;
   maxPrune: number | null;
+  rerunWith?: string;
 }): string | null {
-  const { checked, orphans, memgraphNodes, maxPrune } = input;
+  const { checked, orphans, memgraphNodes, maxPrune, rerunWith = '--max-prune' } = input;
   if (checked > 0 && memgraphNodes === 0) {
     return (
       `Memgraph has no AgentMemory nodes but Postgres has ${checked} copied memories; ` +
@@ -501,10 +523,11 @@ export function pruneRefusal(input: {
   }
   const limit = defaultPruneLimit(checked);
   if (orphans <= limit || (maxPrune !== null && orphans <= maxPrune)) return null;
-  return maxPrune !== null
-    ? `${orphans} of ${checked} copied memories have no Memgraph node, more than --max-prune=${maxPrune}; refusing to prune.`
-    : `${orphans} of ${checked} copied memories have no Memgraph node, more than the limit of ${limit}; ` +
-        `refusing to prune. Check GRAPH_DB_URI; if they really are gone, rerun with --max-prune=${orphans}.`;
+  const over = maxPrune !== null ? `--max-prune=${maxPrune}` : `the limit of ${limit}`;
+  return (
+    `${orphans} of ${checked} copied memories have no Memgraph node, more than ${over}; ` +
+    `refusing to prune. Check GRAPH_DB_URI; if they really are gone, rerun with ${rerunWith}=${orphans}.`
+  );
 }
 
 /** Reads Memgraph's AgentMemory ids and finds the candidates whose node is gone. */
@@ -512,6 +535,7 @@ async function findOrphans(
   input: { session: GraphSessionLike; batchSize?: number },
   candidates: ActiveLegacyMemory[],
   maxPrune: number | null,
+  rerunWith?: string,
 ): Promise<{ orphans: ActiveLegacyMemory[]; refusal: string | null }> {
   if (candidates.length === 0) return { orphans: [], refusal: null };
   const memgraphIds = new Set<string>();
@@ -526,26 +550,34 @@ async function findOrphans(
     orphans: orphans.length,
     memgraphNodes: memgraphIds.size,
     maxPrune,
+    rerunWith,
   });
   return { orphans, refusal };
 }
 
-/** Deletes orphans with a `forgotten` tombstone, unless they changed meanwhile. */
+/**
+ * Deletes orphans with a `forgotten` tombstone, unless they changed meanwhile.
+ * Returns the rows deleted and the ones kept because they changed.
+ */
 async function deleteOrphans(
   target: LegacyMemoryCopyTarget,
   orphans: ActiveLegacyMemory[],
-): Promise<number> {
-  let pruned = 0;
+): Promise<{ pruned: ActiveLegacyMemory[]; kept: ActiveLegacyMemory[] }> {
+  const pruned: ActiveLegacyMemory[] = [];
+  const kept: ActiveLegacyMemory[] = [];
   for (const [userId, rows] of groupByUser(orphans)) {
-    pruned += await target.withUserLock(userId, (store) =>
-      store.deleteUntouchedLegacy(
-        userId,
-        rows.map((row) => row.legacyMemgraphId),
-        'forgotten',
+    const deleted = new Set(
+      await target.withUserLock(userId, (store) =>
+        store.deleteUntouchedLegacy(
+          userId,
+          rows.map((row) => row.legacyMemgraphId),
+          'forgotten',
+        ),
       ),
     );
+    for (const row of rows) (deleted.has(row.legacyMemgraphId) ? pruned : kept).push(row);
   }
-  return pruned;
+  return { pruned, kept };
 }
 
 export interface PruneResult {
@@ -554,7 +586,12 @@ export interface PruneResult {
   checked: number;
   /** Rows deleted and tombstoned (in a dry run, or when refused: 0). */
   pruned: number;
+  /** Untouched copied rows whose Memgraph node is gone, pruned or not. */
   orphaned: VerifyUserIds[];
+  /** Of `orphaned`, the rows deleted. */
+  prunedIds: VerifyUserIds[];
+  /** Of `orphaned`, the rows left in place: a dry run, refused, or changed before the delete. */
+  kept: VerifyUserIds[];
   /** Why nothing was pruned (pruneRefusal), or null. */
   refusal: string | null;
 }
@@ -562,7 +599,7 @@ export interface PruneResult {
 /**
  * `--prune-orphans`: deletes copied rows whose Memgraph node no longer
  * exists, with a `forgotten` tombstone, as long as they are untouched since
- * the copy (`updated_at = created_at`, not `user_explicit`). AgentMemory
+ * the copy (`updated_at = created_at`). AgentMemory
  * nodes also disappear through forget-conversation and the daily expiry
  * cron, and copied rows legitimately change in Postgres (a write to an
  * existing name or fingerprint, a memory re-learned in a newer chat); a
@@ -584,12 +621,15 @@ export async function pruneLegacyOrphans(input: {
   const dryRun = input.dryRun ?? false;
   const candidates = await input.target.listUntouchedLegacy(now);
   const { orphans, refusal } = await findOrphans(input, candidates, input.maxPrune ?? null);
-  const pruned = dryRun || refusal ? 0 : await deleteOrphans(input.target, orphans);
+  const { pruned, kept } =
+    dryRun || refusal ? { pruned: [], kept: orphans } : await deleteOrphans(input.target, orphans);
   return {
     dryRun,
     checked: candidates.length,
-    pruned,
+    pruned: pruned.length,
     orphaned: reportByUser(orphans),
+    prunedIds: reportByUser(pruned),
+    kept: reportByUser(kept),
     refusal,
   };
 }

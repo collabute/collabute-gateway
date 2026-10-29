@@ -11,11 +11,7 @@ import { normalizeMemoryText } from '@/intelligence/user-memory/user-memory.text
 
 /** A copied row unchanged since the copy, as the Drizzle store's untouchedLegacy(). */
 function untouchedLegacy(row: UserMemory): boolean {
-  return (
-    row.legacyMemgraphId !== null &&
-    row.updatedAt.getTime() === row.createdAt.getTime() &&
-    row.source !== 'user_explicit'
-  );
+  return row.legacyMemgraphId !== null && row.updatedAt.getTime() === row.createdAt.getTime();
 }
 
 /**
@@ -242,14 +238,14 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     userId: string,
     legacyIds: string[],
     reason: UserMemoryTombstoneReason,
-  ): Promise<number> {
-    return this.remove(
+  ): Promise<string[]> {
+    return this.removeRows(
       (row) =>
         row.userId === userId &&
         untouchedLegacy(row) &&
         legacyIds.includes(row.legacyMemgraphId as string),
       reason,
-    );
+    ).map((row) => row.legacyMemgraphId as string);
   }
 
   forUser(userId: string): UserMemory[] {
@@ -266,6 +262,13 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
   }
 
   private remove(match: (row: UserMemory) => boolean, reason: UserMemoryTombstoneReason): number {
+    return this.removeRows(match, reason).length;
+  }
+
+  private removeRows(
+    match: (row: UserMemory) => boolean,
+    reason: UserMemoryTombstoneReason,
+  ): UserMemory[] {
     const removed = this.rows.filter(match);
     this.rows = this.rows.filter((row) => !match(row));
     for (const row of removed) {
@@ -273,7 +276,7 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
         this.tombstones.set(row.legacyMemgraphId, { userId: row.userId, reason });
       }
     }
-    return removed.length;
+    return removed;
   }
 
   private active(userId: string, now: Date): UserMemory[] {

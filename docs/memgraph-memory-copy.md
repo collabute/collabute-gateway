@@ -48,7 +48,10 @@ passes.** This is precondition 2 in collabute-infra
   stops before its first write, prints its summary JSON with a `refusal`
   and exits 1. That is far likelier a wrong or partial `GRAPH_DB_URI` than
   that many chats deleted. The rows found are reported as `standingOrphans`
-  and `ORPHANED` lines; `--apply` never prunes them.
+  and `ORPHANED` lines; `--apply` never prunes them. If they really are
+  gone, clear them with `--prune-orphans --max-prune=N`, then rerun
+  `--apply`. (`--apply --max-prune=N` only lets the copy run past them;
+  they stay.)
 - **It prunes the rows it inserted that lost their node during the run.**
   When a chat is deleted while the copy runs, the copy reads the node,
   forget-conversation deletes it (no Postgres row yet, so no tombstone), then
@@ -57,16 +60,19 @@ passes.** This is precondition 2 in collabute-infra
   node is gone. That run is the only window the race needs. It lists
   Postgres before reading Memgraph, so anything deleted later is caught by
   forget-conversation itself. Pruned rows are reported as `orphansPruned`
-  and `PRUNED` lines. The same limit applies; if it trips here, the copy
-  stays, the prune is skipped, and the run exits 1 with a `refusal`.
+  and `PRUNED` lines; ones it found but kept (refused, or changed before
+  the delete) as `ORPHANED` lines. The same limit applies; if it trips
+  here, the copy stays, the prune is skipped, and the run exits 1 with a
+  `refusal`. Clear those with `--prune-orphans --max-prune=N`.
 
 ### Orphans and the prune limit
 
 An orphan is a copied row whose Memgraph node no longer exists **and that
 nothing has changed since the copy**: `updated_at = created_at` (the copy
-writes both from the node's `createdAt`; every update bumps `updated_at`)
-and `source` is not `user_explicit`. A node disappearing doesn't by itself
-mean the memory should go:
+writes both from the node's `createdAt`; every update bumps `updated_at`),
+whatever its `source`: chat extraction can label a memory `user_explicit`,
+and forget-conversation deletes its node like any other. A node
+disappearing doesn't by itself mean the memory should go:
 
 - forget-conversation deletes the nodes of a deleted chat (and the Postgres
   rows too, on either backend);
@@ -75,15 +81,18 @@ mean the memory should go:
 - copied rows legitimately change in Postgres: `memory.write` to an
   existing name or the same content, or Flow re-learning the memory in a
   newer chat. A changed row is the user's memory now, whatever happens to
-  its node, and so is anything the user saved explicitly.
+  its node.
 
 The prune rechecks the rule when it deletes, so a row edited between the
-listing and the delete survives.
+listing and the delete survives. `--prune-orphans` prints the rows it
+deleted as `PRUNED` lines and any it found but kept (a refusal, or an edit
+in between) as `ORPHANED` lines.
 
 A prune refuses (prints why, deletes nothing, exits 1) when Memgraph has no
 `AgentMemory` nodes, or when the orphans exceed **max(50, 2% of the copied
-rows checked)**. If you've checked that they really are gone, rerun with
-`--max-prune=N`; it allows the prune when the count is at most N.
+rows checked)**. If you've checked that they really are gone, rerun
+`--prune-orphans --max-prune=N`; it allows the prune when the count is at
+most N.
 
 ### Tombstones: why re-runs are safe
 
