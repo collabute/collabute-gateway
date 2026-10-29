@@ -12,6 +12,7 @@ import { GmailOAuthModule } from '@/integrations/gmail-oauth/gmail-oauth.module'
 import { AgentTokensModule } from '@/agent/agent-tokens/agent-tokens.module';
 import { AgentProposalsModule } from '@/agent/agent-proposals/agent-proposals.module';
 import { ImplementationModule } from '@/implementation/implementation.module';
+import { UserMemoryModule } from '@/intelligence/user-memory/user-memory.module';
 import { McpController } from './mcp.controller';
 import { McpOAuthController } from './mcp-oauth.controller';
 import { McpOAuthCompatController } from './mcp-oauth-compat.controller';
@@ -41,6 +42,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     AgentProposalsModule,
     ImplementationModule,
     AiModule,
+    UserMemoryModule,
   ],
   controllers: [
     McpController,

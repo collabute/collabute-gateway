@@ -18,7 +18,8 @@ export type AuthorizePageInput = {
 
 /** What each scope lets the app do, in the words shown on the consent page. */
 const SCOPE_LABELS: Record<string, string> = {
-  'memory:read': 'Read your workspace memory',
+  'memory:read': 'Read your workspace memory and what Flow remembers about you',
+  'memory:write': 'Save, change and delete what Flow remembers about you',
   'meeting:read': 'Read meetings, notes and transcripts',
   'meeting:write': 'Create and update meetings',
   'linear:read': 'Read Linear issues',

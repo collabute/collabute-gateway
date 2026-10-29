@@ -33,6 +33,9 @@ function createService() {
 describe('AgentTokensService default scopes', () => {
   it('never grants connector write scopes by default', () => {
     expect(EXPLICIT_ONLY_AGENT_TOKEN_SCOPES).toContain('linear:write');
+    expect(EXPLICIT_ONLY_AGENT_TOKEN_SCOPES).toContain('memory:write');
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).not.toContain('memory:write');
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).toContain('memory:read');
     expect(DEFAULT_AGENT_TOKEN_SCOPES).not.toContain('linear:write');
     expect(DEFAULT_AGENT_TOKEN_SCOPES).toContain('linear:read');
     // Everything else stays a default.

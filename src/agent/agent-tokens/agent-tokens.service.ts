@@ -17,6 +17,7 @@ const MAX_EXPIRY_DAYS = 365;
 
 export const AGENT_TOKEN_SCOPES = [
   'memory:read',
+  'memory:write',
   'meeting:read',
   'meeting:write',
   'linear:read',
@@ -39,10 +40,15 @@ export type AgentTokenScope = (typeof AGENT_TOKEN_SCOPES)[number];
 /**
  * Scopes that must be asked for by name and are never part of a default
  * grant: each remote MCP connector's write scope (e.g. `linear:write` lets
- * the holder create and change issues in the user's own Linear account).
+ * the holder create and change issues in the user's own Linear account), and
+ * `memory:write`, which lets the holder rewrite and delete the memories Flow
+ * keeps about the user. Default grants also go to third-party MCP clients.
  */
 export const EXPLICIT_ONLY_AGENT_TOKEN_SCOPES: readonly AgentTokenScope[] = [
-  ...new Set(MCP_CONNECTOR_PROVIDERS.map((provider) => provider.writeScope)),
+  ...new Set([
+    ...MCP_CONNECTOR_PROVIDERS.map((provider) => provider.writeScope),
+    'memory:write' as const,
+  ]),
 ];
 
 /**

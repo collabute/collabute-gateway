@@ -2,6 +2,13 @@ import { BadRequestException, ForbiddenException, Injectable, Logger } from '@ne
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
+import {
+  MEMORY_BODY_MAX_BYTES,
+  UserMemoryService,
+  userMemoryNameSchema,
+  userMemoryWriteSchema,
+} from '@/intelligence/user-memory/user-memory.service';
+import { USER_MEMORY_TYPES } from '@/database/schema';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   bookingProviderConnections,
@@ -108,6 +115,12 @@ const memoryBundleArgsSchema = z.object({
   meetingId: z.string().trim().min(1).optional(),
   tokenBudget: z.number().int().min(200).max(12000).default(2000),
 });
+
+const memoryListArgsSchema = z.object({}).strict();
+
+const memoryNameArgsSchema = z.object({ name: userMemoryNameSchema }).strict();
+
+const memoryWriteArgsSchema = userMemoryWriteSchema.strict();
 
 const linearSearchArgsSchema = z.object({
   query: z.string().trim().min(1).optional(),
@@ -426,6 +439,10 @@ const VERCEL_MAX_RETRIES = 2;
 const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'memory.search': 'memory:read',
   'memory.get_bundle': 'memory:read',
+  'memory.list': 'memory:read',
+  'memory.read': 'memory:read',
+  'memory.write': 'memory:write',
+  'memory.delete': 'memory:write',
   'meeting.list_recent': 'meeting:read',
   'meeting.get': 'meeting:read',
   'meeting.get_transcript': 'meeting:read',
@@ -672,6 +689,7 @@ export class McpRegistryService {
     private readonly gmailOAuth: GmailOAuthService,
     private readonly config: ConfigService,
     private readonly connectorTools: McpConnectorToolsService,
+    private readonly userMemory: UserMemoryService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -728,6 +746,84 @@ export class McpRegistryService {
           title: 'Get Memory Bundle',
           readOnlyHint: true,
           destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.list',
+        description:
+          "Index of everything Flow remembers about the user: one line per memory with its name, type and description. Read a memory's full text with memory.read.",
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: {
+          title: 'List Memories',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.read',
+        description: 'Read one memory about the user by its name (from memory.list).',
+        inputSchema: {
+          type: 'object',
+          properties: { name: { type: 'string', description: 'Kebab-case memory name.' } },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Read Memory',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.write',
+        description:
+          'Save something durable about the user (a fact, preference, decision or context) for future conversations. With the name of an existing memory, rewrites it; content matching an existing memory updates that one instead of adding a copy.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description:
+                'Optional kebab-case name, e.g. "prefers-morning-meetings". Derived from the title when omitted.',
+            },
+            title: { type: 'string', description: 'Short title.' },
+            description: {
+              type: 'string',
+              description: 'One line saying what the memory is about; shown in memory.list.',
+            },
+            type: { type: 'string', enum: [...USER_MEMORY_TYPES] },
+            body: {
+              type: 'string',
+              description: `The memory itself, as markdown. At most ${MEMORY_BODY_MAX_BYTES / 1024} KB.`,
+            },
+          },
+          required: ['title', 'description', 'type', 'body'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Write Memory',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.delete',
+        description:
+          'Delete one memory about the user by name. Use when the user asks Flow to forget something or a memory is wrong.',
+        inputSchema: {
+          type: 'object',
+          properties: { name: { type: 'string', description: 'Kebab-case memory name.' } },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Delete Memory',
+          readOnlyHint: false,
+          destructiveHint: true,
           idempotentHint: true,
         },
       },
@@ -1898,6 +1994,15 @@ export class McpRegistryService {
         return this.ok(
           await this.memoryGetBundle(memoryBundleArgsSchema.parse(input.args), input.auth),
         );
+      case 'memory.list':
+        memoryListArgsSchema.parse(input.args);
+        return this.ok(await this.memoryList(input.auth));
+      case 'memory.read':
+        return this.memoryRead(memoryNameArgsSchema.parse(input.args), input.auth);
+      case 'memory.write':
+        return this.ok(await this.memoryWrite(memoryWriteArgsSchema.parse(input.args), input.auth));
+      case 'memory.delete':
+        return this.ok(await this.memoryDelete(memoryNameArgsSchema.parse(input.args), input.auth));
       case 'meeting.list_recent':
         return this.ok(
           await this.meetingListRecent(meetingListRecentArgsSchema.parse(input.args), input.auth),
@@ -2647,6 +2752,35 @@ export class McpRegistryService {
         avoidWhen: 'Avoid as first discovery step when exact objects are needed.',
         exampleArgs: { intentType: 'summary', tokenBudget: 2000 },
       },
+      'memory.list': {
+        scope: 'memory:read',
+        whenToUse: 'See what Flow already remembers about the user before writing a new memory.',
+        avoidWhen: 'Not for organization knowledge; use memory.search.',
+        exampleArgs: {},
+      },
+      'memory.read': {
+        scope: 'memory:read',
+        whenToUse: 'Load the full text of a memory listed in memory.list.',
+        exampleArgs: { name: 'prefers-morning-meetings' },
+      },
+      'memory.write': {
+        scope: 'memory:write',
+        whenToUse:
+          'The user states a durable fact, preference or decision, or asks Flow to remember something.',
+        avoidWhen: 'Do not save one-off requests, secrets or credentials.',
+        exampleArgs: {
+          name: 'prefers-morning-meetings',
+          title: 'Prefers morning meetings',
+          description: 'Schedule meetings before noon when possible',
+          type: 'preference',
+          body: 'Prefers meetings before noon; afternoons are for focused work.',
+        },
+      },
+      'memory.delete': {
+        scope: 'memory:write',
+        whenToUse: 'The user asks Flow to forget something, or a memory is wrong.',
+        exampleArgs: { name: 'prefers-morning-meetings' },
+      },
       'linear.search_tasks': {
         scope: 'linear:read',
         whenToUse: 'Find tasks by keyword/status/assignee in normalized Linear cache.',
@@ -2733,6 +2867,44 @@ export class McpRegistryService {
     });
 
     return result as unknown as Record<string, unknown>;
+  }
+
+  /** The token user's memory index. Memories are never shared across users. */
+  private async memoryList(auth: McpAuthContext): Promise<Record<string, unknown>> {
+    const index = await this.userMemory.getIndex(auth.userId);
+    return {
+      total: index.total,
+      truncated: index.truncated,
+      index: index.text,
+      memories: index.entries,
+    };
+  }
+
+  private async memoryRead(
+    args: z.infer<typeof memoryNameArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const memory = await this.userMemory.read(auth.userId, args.name);
+    if (!memory) {
+      return this.fail('MCP_NOT_FOUND', `No memory named ${args.name}.`);
+    }
+    return this.ok({ memory });
+  }
+
+  private async memoryWrite(
+    args: z.infer<typeof memoryWriteArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const { entry, created } = await this.userMemory.write(auth.userId, auth.organizationId, args);
+    return { created, memory: entry };
+  }
+
+  private async memoryDelete(
+    args: z.infer<typeof memoryNameArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const deleted = await this.userMemory.delete(auth.userId, args.name);
+    return { name: args.name, deleted };
   }
 
   private async memoryGetBundle(
