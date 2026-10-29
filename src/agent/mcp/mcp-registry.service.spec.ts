@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { McpAuthContext } from './mcp.types';
 import { McpRegistryService, McpScopeError } from './mcp-registry.service';
+import { DEFAULT_AGENT_TOKEN_SCOPES } from '@/agent/agent-tokens/agent-tokens.service';
 import { McpConnectorToolsService } from '@/integrations/mcp-connectors/mcp-connector-tools.service';
 import { createConnectorFixture } from '../../../test/mocks/mcp-connectors-fixture';
 
@@ -32,9 +33,7 @@ function createService(overrides?: {
     getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
   };
   github?: {
-    getStatus: (
-      ...args: unknown[]
-    ) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
+    getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
     getInstallationAccess?: (...args: unknown[]) => unknown | Promise<unknown>;
     listRepos?: (...args: unknown[]) => unknown | Promise<unknown>;
     githubRequest?: (...args: unknown[]) => unknown | Promise<unknown>;
@@ -666,7 +665,8 @@ describe('McpRegistryService integration tool filtering', () => {
         integrationName: 'Vercel',
         reason: 'not_connected',
         requiredAction: 'connect',
-        message: 'I can help with that, but Vercel isn\'t connected yet. Connect it and I\'ll continue.',
+        message:
+          "I can help with that, but Vercel isn't connected yet. Connect it and I'll continue.",
       },
     });
   });
@@ -859,6 +859,23 @@ describe('McpRegistryService remote MCP connector tools', () => {
       expect(error).toBeInstanceOf(McpScopeError);
       expect(error).toMatchObject({ requiredScope: 'linear:write', toolName: name });
     }
+    expect(toolCalls(linearServer.rpcLog)).toHaveLength(0);
+  });
+
+  it('keeps write tools away from a token created with the default scopes', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+    const defaultScopes = auth([...DEFAULT_AGENT_TOKEN_SCOPES]);
+
+    const names = (await service.listToolsForAuth(defaultScopes)).tools.map((tool) => tool.name);
+    const error = await service
+      .callTool({ name: 'linear.create_issue', args: {}, auth: defaultScopes })
+      .catch((e: unknown) => e);
+
+    expect(names).toContain('linear.list_issues');
+    expect(names).not.toContain('linear.create_issue');
+    expect(names).not.toContain('linear.update_issue');
+    expect(error).toMatchObject({ requiredScope: 'linear:write' });
     expect(toolCalls(linearServer.rpcLog)).toHaveLength(0);
   });
 

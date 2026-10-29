@@ -9,6 +9,7 @@ import { and, eq, gt, isNull } from 'drizzle-orm';
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { DrizzleService } from '@/database/drizzle.service';
 import { agentAccessTokens } from '@/database/schema';
+import { MCP_CONNECTOR_PROVIDERS } from '@/integrations/mcp-connectors/mcp-connector-providers';
 
 const DEFAULT_EXPIRY_DAYS = 90;
 const MIN_EXPIRY_DAYS = 1;
@@ -34,6 +35,24 @@ export const AGENT_TOKEN_SCOPES = [
 ] as const;
 
 export type AgentTokenScope = (typeof AGENT_TOKEN_SCOPES)[number];
+
+/**
+ * Scopes that must be asked for by name and are never part of a default
+ * grant: each remote MCP connector's write scope (e.g. `linear:write` lets
+ * the holder create and change issues in the user's own Linear account).
+ */
+export const EXPLICIT_ONLY_AGENT_TOKEN_SCOPES: readonly AgentTokenScope[] = [
+  ...new Set(MCP_CONNECTOR_PROVIDERS.map((provider) => provider.writeScope)),
+];
+
+/**
+ * Scopes granted when a PAT, MCP OAuth client or internal token request names
+ * none. AGENT_TOKEN_SCOPES is what may be granted; this is what is granted
+ * implicitly.
+ */
+export const DEFAULT_AGENT_TOKEN_SCOPES: readonly AgentTokenScope[] = AGENT_TOKEN_SCOPES.filter(
+  (scope) => !EXPLICIT_ONLY_AGENT_TOKEN_SCOPES.includes(scope),
+);
 
 export interface CreateAgentTokenInput {
   name: string;
@@ -87,7 +106,7 @@ export class AgentTokensService {
       );
     }
 
-    const scopes = input.scopes?.length ? input.scopes : [...AGENT_TOKEN_SCOPES];
+    const scopes = input.scopes?.length ? input.scopes : [...DEFAULT_AGENT_TOKEN_SCOPES];
 
     const prefix = this.generatePrefix();
     const secret = randomBytes(24).toString('base64url');
