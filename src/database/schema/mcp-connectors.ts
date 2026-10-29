@@ -76,6 +76,12 @@ export const userMcpConnections = pgTable(
      * older grant can never overwrite a newer one.
      */
     revision: text('revision').notNull().$defaultFn(createId),
+    /**
+     * Refresh lease. The instance refreshing this grant sets it to now() + 45s
+     * and clears it when it writes the result; others wait for the rotated
+     * token instead of refreshing. No transaction is held over the token call.
+     */
+    refreshLockUntil: timestamp('refresh_lock_until', { withTimezone: true }),
     connectedAt: timestamp('connected_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })

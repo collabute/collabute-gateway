@@ -6,10 +6,17 @@ import {
   callRemoteTool,
   listRemoteTools,
   RemoteMcpHttpError,
+  type RemoteMcpNetworkPolicy,
   type RemoteMcpTool,
 } from './remote-mcp.client';
 
 const MAX_CACHE_ENTRIES = 5_000;
+/**
+ * MCP responses may be read up to this many times MCP_CONNECTORS_RESULT_MAX_BYTES,
+ * so a result a little over the limit (or wrapped in SSE framing) is still
+ * truncated by capSize rather than refused.
+ */
+const RPC_BODY_HEADROOM = 4;
 
 export interface McpConnectorTool {
   provider: McpConnectorProviderDefinition;
@@ -93,11 +100,7 @@ export class McpConnectorToolsService {
     if (cached && cached.expiresAt > Date.now()) return cached.tools;
 
     const remoteTools = await this.withToken(userId, provider, (accessToken) =>
-      listRemoteTools({
-        serverUrl: provider.serverUrl,
-        accessToken,
-        policy: this.connectors.networkPolicy,
-      }),
+      listRemoteTools({ serverUrl: provider.serverUrl, accessToken, policy: this.rpcPolicy() }),
     );
     const tools = remoteTools.map((tool) => this.toConnectorTool(provider, tool));
 
@@ -123,7 +126,7 @@ export class McpConnectorToolsService {
   ): Promise<Record<string, unknown>> {
     const result = await this.withToken(userId, provider, (accessToken) =>
       callRemoteTool(
-        { serverUrl: provider.serverUrl, accessToken, policy: this.connectors.networkPolicy },
+        { serverUrl: provider.serverUrl, accessToken, policy: this.rpcPolicy() },
         upstreamName,
         args,
       ),
@@ -139,6 +142,13 @@ export class McpConnectorToolsService {
     for (const key of this.cache.keys()) {
       if (key.startsWith(`${userId}:`)) this.cache.delete(key);
     }
+  }
+
+  private rpcPolicy(): RemoteMcpNetworkPolicy {
+    return {
+      ...this.connectors.networkPolicy,
+      maxResponseBytes: this.maxResultBytes * RPC_BODY_HEADROOM,
+    };
   }
 
   /** Runs `run` with the user's token, refreshing and retrying once on HTTP 401. */

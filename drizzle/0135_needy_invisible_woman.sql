@@ -1,0 +1,1 @@
+ALTER TABLE "user_mcp_connections" ADD COLUMN IF NOT EXISTS "refresh_lock_until" timestamp with time zone;

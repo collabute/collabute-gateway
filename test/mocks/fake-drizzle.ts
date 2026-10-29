@@ -1,11 +1,11 @@
-import { getTableColumns, getTableName, type SQL, type Table } from 'drizzle-orm';
+import { getTableColumns, getTableName, is, SQL, type Table } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
 /**
  * Minimal in-memory stand-in for DrizzleService.db, enough for services that
- * use select/insert/update/delete (with `returning`) and `and(eq, isNull, gt,
- * lt)` conditions. Conditions are rendered with the real Postgres dialect and
- * evaluated here. Each statement runs atomically in one microtask, and
+ * use select/insert/update/delete (with `returning`) and `and`/`or` of `eq`,
+ * `isNull`, `isNotNull`, `gt` and `lt` (against a param or `now()`).
+ * Conditions are rendered with the real Postgres dialect and evaluated here. Each statement runs atomically in one microtask, and
  * `transaction` runs one callback at a time, standing in for row locks.
  */
 
@@ -17,36 +17,100 @@ function columnKeyByName(table: Table): Map<string, string> {
   return new Map(Object.entries(getTableColumns(table)).map(([key, column]) => [column.name, key]));
 }
 
+/** Index of the parenthesis closing the one at `open`. */
+function closingParen(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    if (text[i] === ')' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+function stripParens(text: string): string {
+  let value = text.trim();
+  while (value.startsWith('(') && closingParen(value, 0) === value.length - 1) {
+    value = value.slice(1, -1).trim();
+  }
+  return value;
+}
+
+/** Splits on ` and ` / ` or ` outside parentheses. */
+function splitTopLevel(text: string, separator: ' and ' | ' or '): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')') depth -= 1;
+    else if (depth === 0 && text.slice(i, i + separator.length).toLowerCase() === separator) {
+      parts.push(text.slice(start, i));
+      start = i + separator.length;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+const epoch = (value: unknown) =>
+  value instanceof Date ? value.getTime() : Date.parse(String(value));
+
+function compileExpression(
+  expression: string,
+  params: unknown[],
+  keys: Map<string, string>,
+): (row: Row) => boolean {
+  const text = stripParens(expression);
+  const anyOf = splitTopLevel(text, ' or ');
+  if (anyOf.length > 1) {
+    const parts = anyOf.map((part) => compileExpression(part, params, keys));
+    return (row) => parts.some((part) => part(row));
+  }
+  const allOf = splitTopLevel(text, ' and ');
+  if (allOf.length > 1) {
+    const parts = allOf.map((part) => compileExpression(part, params, keys));
+    return (row) => parts.every((part) => part(row));
+  }
+
+  const match = text.match(/"(\w+)"\s*(=|>|<|is not null|is null)\s*(?:\$(\d+)|(now\(\)))?$/i);
+  if (!match) throw new Error(`fake-drizzle cannot evaluate: ${text}`);
+  const key = keys.get(match[1]);
+  if (!key) throw new Error(`fake-drizzle unknown column ${match[1]}`);
+  const operator = match[2].toLowerCase();
+  const param = match[3] ? params[Number(match[3]) - 1] : undefined;
+  return (row: Row) => {
+    const current = row[key];
+    const isNull = current === null || current === undefined;
+    if (operator === 'is null') return isNull;
+    if (operator === 'is not null') return !isNull;
+    const value = match[4] ? new Date() : param;
+    if (operator === '=') {
+      // Timestamp params arrive driver-mapped (ISO strings).
+      return current instanceof Date ? current.getTime() === epoch(value) : current === value;
+    }
+    // Compare timestamps as epoch ms; NULL compares false, as in SQL.
+    if (isNull) return false;
+    return operator === '>' ? epoch(current) > epoch(value) : epoch(current) < epoch(value);
+  };
+}
+
 function compile(table: Table, condition: SQL | undefined): (row: Row) => boolean {
   if (!condition) return () => true;
   const { sql, params } = dialect.sqlToQuery(condition);
-  const keys = columnKeyByName(table);
-  const clauses = sql
-    .replace(/^\(|\)$/g, '')
-    .split(/ and /i)
-    .map((clause) => {
-      const match = clause.match(/"(\w+)"\s*(=|>|<|is null)\s*(\$(\d+))?/i);
-      if (!match) throw new Error(`fake-drizzle cannot evaluate: ${clause}`);
-      const key = keys.get(match[1]);
-      if (!key) throw new Error(`fake-drizzle unknown column ${match[1]}`);
-      const operator = match[2].toLowerCase();
-      const value = match[4] ? params[Number(match[4]) - 1] : undefined;
-      return (row: Row) => {
-        const current = row[key];
-        if (operator === 'is null') return current === null || current === undefined;
-        if (operator === '=') {
-          // Timestamp params arrive driver-mapped (ISO strings).
-          return current instanceof Date
-            ? current.getTime() === Date.parse(String(value))
-            : current === value;
-        }
-        // Compare timestamps as epoch ms.
-        const left = current instanceof Date ? current.getTime() : Date.parse(String(current));
-        const right = value instanceof Date ? value.getTime() : Date.parse(String(value));
-        return operator === '>' ? left > right : left < right;
-      };
-    });
-  return (row) => clauses.every((clause) => clause(row));
+  return compileExpression(sql, params, columnKeyByName(table));
+}
+
+/** Evaluates SQL values in `set` that the fake understands: `now()` (+ N seconds). */
+function resolveSetValues(values: Row): Row {
+  return Object.fromEntries(
+    Object.entries(values).map(([key, value]) => {
+      if (!is(value, SQL)) return [key, value];
+      const { sql } = dialect.sqlToQuery(value);
+      const match = sql.match(/now\(\)(?:\s*\+\s*interval\s*'(\d+) seconds')?/i);
+      if (!match) throw new Error(`fake-drizzle cannot evaluate set value: ${sql}`);
+      return [key, new Date(Date.now() + Number(match[1] ?? 0) * 1000)];
+    }),
+  );
 }
 
 export function createFakeDrizzle() {
@@ -120,7 +184,8 @@ export function createFakeDrizzle() {
         where: (condition?: SQL) => {
           const run = () => {
             const matches = rowsOf(table).filter(compile(table, condition));
-            for (const row of matches) Object.assign(row, values);
+            const resolved = resolveSetValues(values);
+            for (const row of matches) Object.assign(row, resolved);
             return matches;
           };
           return {

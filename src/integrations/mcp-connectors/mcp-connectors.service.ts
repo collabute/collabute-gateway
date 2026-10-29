@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { and, eq, gt, isNull, lt } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -52,6 +52,13 @@ const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const CLAIM_TTL_MS = 10 * 60 * 1000;
 const METADATA_CACHE_TTL_MS = 60 * 60 * 1000;
 const REFRESH_SKEW_MS = 60_000;
+/** Budget for one refresh token request, body included. */
+const REFRESH_TIMEOUT_MS = 10_000;
+/** How long a refresh lease lasts; well past REFRESH_TIMEOUT_MS. Millisecond precision so it can be compared exactly. */
+const REFRESH_LEASE_UNTIL = sql`date_trunc('milliseconds', now() + interval '45 seconds')`;
+/** How long a caller waits for another instance's refresh before giving up (retryable). */
+const REFRESH_LEASE_WAIT_MS = 10_000;
+const REFRESH_LEASE_POLL_MS = 200;
 const DESKTOP_RETURN_MARKER = '.desktop';
 /** OAuth errors on refresh that mean the grant is gone; anything else is transient. */
 const TERMINAL_REFRESH_ERRORS = new Set(['invalid_grant', 'invalid_client']);
@@ -90,6 +97,8 @@ type RefreshOutcome =
   | { kind: 'token'; accessToken: string }
   | { kind: 'not_connected' }
   | { kind: 'reconnect_required'; marked: boolean };
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Per-user OAuth connections to vendors' remote MCP servers: discovery, client
@@ -133,6 +142,11 @@ export class McpConnectorsService {
       allowLoopback: this.config.get('NODE_ENV') !== 'production',
       resolveHost: this.resolveHost,
     };
+  }
+
+  /** Refreshes run on a request path and other callers wait on them: keep them short. */
+  private get refreshPolicy(): RemoteMcpNetworkPolicy {
+    return { ...this.networkPolicy, timeoutMs: Math.min(this.timeoutMs, REFRESH_TIMEOUT_MS) };
   }
 
   listProviders(): readonly McpConnectorProviderDefinition[] {
@@ -206,7 +220,7 @@ export class McpConnectorsService {
     const configurationError = this.getConfigurationError(provider);
     if (configurationError) throw new McpConnectorConfigurationError(configurationError);
 
-    await this.cleanUpExpired(userId);
+    await this.sweepExpired(userId);
 
     const metadata = await this.getAuthorizationMetadata(provider);
     if (
@@ -399,17 +413,32 @@ export class McpConnectorsService {
       status: 'connected',
       lastError: null,
       revision: createId(),
+      refreshLockUntil: null,
       connectedAt: new Date(),
       updatedAt: new Date(),
     };
-    await this.drizzle.db
-      .insert(userMcpConnections)
-      .values({ userId, provider: provider.id, ...values })
-      .onConflictDoUpdate({
-        target: [userMcpConnections.userId, userMcpConnections.provider],
-        set: values,
-      });
+    // The row lock makes `previous` the tokens actually replaced: a refresh
+    // that writes after this commits fails its revision guard instead.
+    const previous = await this.drizzle.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(userMcpConnections)
+        .where(
+          and(eq(userMcpConnections.userId, userId), eq(userMcpConnections.provider, provider.id)),
+        )
+        .for('update');
+      await tx
+        .insert(userMcpConnections)
+        .values({ userId, provider: provider.id, ...values })
+        .onConflictDoUpdate({
+          target: [userMcpConnections.userId, userMcpConnections.provider],
+          set: values,
+        });
+      return existing;
+    });
     this.notifyChanged(userId, provider.id);
+    // The replaced grant is no longer reachable; revoke what isn't reused.
+    if (previous) await this.revokeTokens(provider, [previous], this.tokensOf(pending));
 
     const statuses = await this.getStatuses(userId);
     return statuses.find((status) => status.provider === provider.id)!;
@@ -420,9 +449,10 @@ export class McpConnectorsService {
     const connection = await this.findConnection(userId, provider.id);
     if (!connection) return;
 
-    // Delete first and revoke what the delete returned: a refresh holding the
-    // row lock finishes before the delete, so the returned row has the newest
-    // tokens. The tokens read above are revoked too in case they were rotated.
+    // Delete first and revoke what the delete returned, which has the newest
+    // stored tokens; the tokens read above are revoked too in case they were
+    // rotated meanwhile. A refresh still in flight finds no row to write to and
+    // revokes the tokens it got.
     const deleted = await this.drizzle.db
       .delete(userMcpConnections)
       .where(eq(userMcpConnections.id, connection.id))
@@ -461,7 +491,7 @@ export class McpConnectorsService {
       return this.getAccessToken(userId, provider);
     }
 
-    // Saves a round trip when calls in this process race; the row lock in
+    // Saves a round trip when calls in this process race; the lease in
     // `refresh` is what keeps processes from refreshing the same grant twice.
     const key = `${userId}:${provider.id}`;
     const pending = this.inflightRefresh.get(key);
@@ -474,41 +504,110 @@ export class McpConnectorsService {
   }
 
   /**
-   * Refreshes under `SELECT … FOR UPDATE` on the connection row, so only one
-   * refresh per grant runs at a time across gateway instances. After taking
-   * the lock the row is re-read: if someone else already rotated the tokens,
-   * their access token is used and no refresh is made. Writes are guarded by
-   * the `revision` that was read.
+   * Refreshes under a lease on the connection row (`refresh_lock_until`), so
+   * only one refresh per grant runs at a time across gateway instances, without
+   * holding a transaction or pool connection over the token request. A caller
+   * that can't take the lease polls the row for up to REFRESH_LEASE_WAIT_MS and
+   * uses the rotated token, or fails with a retryable error. Writes are guarded
+   * by the `revision` that was leased.
    */
   private async refresh(
     stale: UserMcpConnection,
     provider: McpConnectorProviderDefinition,
   ): Promise<string> {
-    const outcome = await this.drizzle.db.transaction(async (tx): Promise<RefreshOutcome> => {
-      const [current] = await tx
+    const outcome = await this.refreshOutcome(stale, provider);
+    switch (outcome.kind) {
+      case 'token':
+        return outcome.accessToken;
+      case 'not_connected':
+        throw new McpConnectorNotConnectedError(provider.id);
+      case 'reconnect_required':
+        if (outcome.marked) this.notifyChanged(stale.userId, stale.provider);
+        throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
+    }
+  }
+
+  private async refreshOutcome(
+    stale: UserMcpConnection,
+    provider: McpConnectorProviderDefinition,
+  ): Promise<RefreshOutcome> {
+    const deadline = Date.now() + REFRESH_LEASE_WAIT_MS;
+    for (;;) {
+      const [leased] = await this.drizzle.db
+        .update(userMcpConnections)
+        .set({ refreshLockUntil: REFRESH_LEASE_UNTIL })
+        .where(
+          and(
+            eq(userMcpConnections.id, stale.id),
+            or(
+              isNull(userMcpConnections.refreshLockUntil),
+              lt(userMcpConnections.refreshLockUntil, sql`now()`),
+            ),
+          ),
+        )
+        .returning();
+      if (leased) return this.refreshUnderLease(leased, stale, provider);
+
+      // Another instance is refreshing (or the row is gone): see what it left.
+      const [current] = await this.drizzle.db
         .select()
         .from(userMcpConnections)
-        .where(eq(userMcpConnections.id, stale.id))
-        .for('update');
-      if (!current) return { kind: 'not_connected' };
-      if (current.status !== 'connected') return { kind: 'reconnect_required', marked: false };
-      if (current.revision !== stale.revision && !this.isExpired(current)) {
-        return {
-          kind: 'token',
-          accessToken: this.tokenEncryption.decrypt(current.accessTokenEncrypted),
-        };
+        .where(eq(userMcpConnections.id, stale.id));
+      const settled = this.settledWithoutRefresh(current, stale);
+      if (settled) return settled;
+      if (Date.now() >= deadline) {
+        this.logger.warn(
+          `${provider.displayName} MCP token refresh is still running elsewhere; retry later`,
+        );
+        throw new McpConnectorUnavailableError(provider.id);
       }
-      if (!current.refreshTokenEncrypted) return { kind: 'reconnect_required', marked: false };
+      await sleep(REFRESH_LEASE_POLL_MS);
+    }
+  }
+
+  /** The outcome when no refresh is needed (or possible), or null to refresh. */
+  private settledWithoutRefresh(
+    current: UserMcpConnection | undefined,
+    stale: UserMcpConnection,
+  ): RefreshOutcome | null {
+    if (!current) return { kind: 'not_connected' };
+    if (current.status !== 'connected') return { kind: 'reconnect_required', marked: false };
+    // Someone else already rotated the tokens.
+    if (current.revision !== stale.revision && !this.isExpired(current)) {
+      return {
+        kind: 'token',
+        accessToken: this.tokenEncryption.decrypt(current.accessTokenEncrypted),
+      };
+    }
+    if (!current.refreshTokenEncrypted) return { kind: 'reconnect_required', marked: false };
+    return null;
+  }
+
+  private async refreshUnderLease(
+    current: UserMcpConnection,
+    stale: UserMcpConnection,
+    provider: McpConnectorProviderDefinition,
+  ): Promise<RefreshOutcome> {
+    // Set once a revision-guarded write has cleared the lease itself.
+    let leaseCleared = false;
+    try {
+      const settled = this.settledWithoutRefresh(current, stale);
+      if (settled) return settled;
 
       const metadata = current.oauthMetadata as McpConnectorOAuthMetadata;
       const client = this.decryptClient(current);
       let token: TokenResponse;
       try {
-        token = await this.tokenRequest(metadata.tokenEndpoint, client, {
-          grant_type: 'refresh_token',
-          refresh_token: this.tokenEncryption.decrypt(current.refreshTokenEncrypted),
-          resource: metadata.resource ?? current.serverUrl,
-        });
+        token = await this.tokenRequest(
+          metadata.tokenEndpoint,
+          client,
+          {
+            grant_type: 'refresh_token',
+            refresh_token: this.tokenEncryption.decrypt(current.refreshTokenEncrypted!),
+            resource: metadata.resource ?? current.serverUrl,
+          },
+          this.refreshPolicy,
+        );
       } catch (error) {
         if (!(error instanceof OAuthTokenError) || !error.terminal) {
           this.logger.warn(
@@ -524,27 +623,24 @@ export class McpConnectorsService {
             client.clientId,
           );
         }
-        const marked = await tx
+        const marked = await this.drizzle.db
           .update(userMcpConnections)
           .set({
             status: 'error',
             lastError: error.oauthError ?? 'refresh_failed',
             revision: createId(),
+            refreshLockUntil: null,
             updatedAt: new Date(),
           })
-          .where(
-            and(
-              eq(userMcpConnections.id, current.id),
-              eq(userMcpConnections.revision, current.revision),
-            ),
-          )
+          .where(this.sameRevision(current))
           .returning({ id: userMcpConnections.id });
-        if (marked.length > 0) return { kind: 'reconnect_required', marked: true };
+        leaseCleared = marked.length > 0;
+        if (leaseCleared) return { kind: 'reconnect_required', marked: true };
         // The grant was replaced meanwhile (a reconnect): use the new one.
-        return this.latestUsableToken(tx, current.id);
+        return this.usableOutcome(await this.readConnection(current.id));
       }
 
-      const updated = await tx
+      const updated = await this.drizzle.db
         .update(userMcpConnections)
         .set({
           accessTokenEncrypted: this.tokenEncryption.encrypt(token.access_token),
@@ -556,40 +652,69 @@ export class McpConnectorsService {
           scopes: this.scopesFrom(token.scope, current.scopes),
           lastError: null,
           revision: createId(),
+          refreshLockUntil: null,
           updatedAt: new Date(),
         })
-        .where(
-          and(
-            eq(userMcpConnections.id, current.id),
-            eq(userMcpConnections.revision, current.revision),
-          ),
-        )
+        .where(this.sameRevision(current))
         .returning({ id: userMcpConnections.id });
-      if (updated.length > 0) return { kind: 'token', accessToken: token.access_token };
+      leaseCleared = updated.length > 0;
+      if (leaseCleared) return { kind: 'token', accessToken: token.access_token };
 
-      // The row moved on under us (a newer grant): keep it and use its token.
-      return this.latestUsableToken(tx, current.id);
-    });
-
-    switch (outcome.kind) {
-      case 'token':
-        return outcome.accessToken;
-      case 'not_connected':
-        throw new McpConnectorNotConnectedError(provider.id);
-      case 'reconnect_required':
-        if (outcome.marked) this.notifyChanged(stale.userId, stale.provider);
-        throw new McpConnectorNotConnectedError(provider.id, 'reconnect_required');
+      // The row moved on under us (a reconnect or disconnect). The tokens just
+      // issued were never stored, so revoke them, and use the newer grant.
+      const latest = await this.readConnection(current.id);
+      await this.revokeTokens(
+        provider,
+        [
+          {
+            ...current,
+            accessTokenEncrypted: this.tokenEncryption.encrypt(token.access_token),
+            refreshTokenEncrypted: token.refresh_token
+              ? this.tokenEncryption.encrypt(token.refresh_token)
+              : null,
+          },
+        ],
+        latest ? this.tokensOf(latest) : undefined,
+      );
+      return this.usableOutcome(latest);
+    } finally {
+      if (!leaseCleared) await this.releaseLease(current);
     }
   }
 
-  private async latestUsableToken(
-    tx: Pick<DrizzleService['db'], 'select'>,
-    connectionId: string,
-  ): Promise<RefreshOutcome> {
-    const [latest] = await tx
+  /** Clears the lease `leased` holds; a no-op once it lapsed and someone else took it. */
+  private async releaseLease(leased: UserMcpConnection): Promise<void> {
+    if (!leased.refreshLockUntil) return;
+    await this.drizzle.db
+      .update(userMcpConnections)
+      .set({ refreshLockUntil: null })
+      .where(
+        and(
+          eq(userMcpConnections.id, leased.id),
+          eq(userMcpConnections.refreshLockUntil, leased.refreshLockUntil),
+        ),
+      )
+      .catch((error) =>
+        this.logger.warn(`Releasing MCP refresh lease ${leased.id} failed: ${String(error)}`),
+      );
+  }
+
+  private sameRevision(connection: UserMcpConnection): SQL | undefined {
+    return and(
+      eq(userMcpConnections.id, connection.id),
+      eq(userMcpConnections.revision, connection.revision),
+    );
+  }
+
+  private async readConnection(connectionId: string): Promise<UserMcpConnection | undefined> {
+    const [row] = await this.drizzle.db
       .select()
       .from(userMcpConnections)
       .where(eq(userMcpConnections.id, connectionId));
+    return row;
+  }
+
+  private usableOutcome(latest: UserMcpConnection | undefined): RefreshOutcome {
     if (!latest) return { kind: 'not_connected' };
     return latest.status === 'connected' && !this.isExpired(latest)
       ? { kind: 'token', accessToken: this.tokenEncryption.decrypt(latest.accessTokenEncrypted) }
@@ -627,19 +752,27 @@ export class McpConnectorsService {
   }
 
   /**
-   * Cheap housekeeping on each connect: drops the user's expired OAuth states
-   * and expired pending grants (revoking the latter).
+   * Deletes expired or consumed OAuth states and expired pending grants,
+   * revoking the latter. Runs for one user on each connect and for everyone
+   * from McpConnectorsMaintenanceService. Each pending grant is revoked by the
+   * caller whose delete returned it, so concurrent sweeps never double-revoke.
    */
-  private async cleanUpExpired(userId: string): Promise<void> {
+  async sweepExpired(userId?: string): Promise<{ states: number; pendingGrants: number }> {
     const now = new Date();
-    await this.drizzle.db
+    const states = await this.drizzle.db
       .delete(userMcpOAuthStates)
-      .where(and(eq(userMcpOAuthStates.userId, userId), lt(userMcpOAuthStates.expiresAt, now)));
+      .where(
+        and(
+          userId ? eq(userMcpOAuthStates.userId, userId) : undefined,
+          or(lt(userMcpOAuthStates.expiresAt, now), isNotNull(userMcpOAuthStates.consumedAt)),
+        ),
+      )
+      .returning({ id: userMcpOAuthStates.id });
     const expired = await this.drizzle.db
       .delete(userMcpPendingConnections)
       .where(
         and(
-          eq(userMcpPendingConnections.userId, userId),
+          userId ? eq(userMcpPendingConnections.userId, userId) : undefined,
           lt(userMcpPendingConnections.expiresAt, now),
         ),
       )
@@ -648,6 +781,7 @@ export class McpConnectorsService {
       const provider = this.getProvider(pending.provider);
       if (provider) await this.revokeTokens(provider, [pending]);
     }
+    return { states: states.length, pendingGrants: expired.length };
   }
 
   private async findConnection(
@@ -759,7 +893,7 @@ export class McpConnectorsService {
       },
       this.networkPolicy,
     );
-    const text = await response.text();
+    const text = response.text;
     if (!response.ok) throw new Error(`Client registration failed (${response.status})`);
     let body: {
       client_id?: string;
@@ -821,15 +955,16 @@ export class McpConnectorsService {
     tokenEndpoint: string,
     client: McpConnectorClientCredentials,
     params: Record<string, string>,
+    policy: RemoteMcpNetworkPolicy = this.networkPolicy,
   ): Promise<TokenResponse> {
     const { body, headers } = this.clientAuthenticatedForm(client, params);
     const response = await remoteFetch(
       tokenEndpoint,
       'token_endpoint',
       { method: 'POST', headers, body },
-      this.networkPolicy,
+      policy,
     );
-    const text = await response.text();
+    const text = response.text;
     let parsed: Record<string, unknown> | null = null;
     try {
       const value = JSON.parse(text) as unknown;
@@ -850,12 +985,16 @@ export class McpConnectorsService {
     return parsed as unknown as TokenResponse;
   }
 
-  /** Best-effort revocation of each row's refresh and access tokens (deduplicated). */
+  /**
+   * Best-effort revocation of each row's refresh and access tokens
+   * (deduplicated), skipping any in `keep`.
+   */
   private async revokeTokens(
     provider: McpConnectorProviderDefinition,
     rows: Array<UserMcpConnection | UserMcpPendingConnection>,
+    keep: Iterable<string> = [],
   ): Promise<void> {
-    const seen = new Set<string>();
+    const seen = new Set<string>(keep);
     for (const row of rows) {
       const metadata = row.oauthMetadata as McpConnectorOAuthMetadata;
       if (!metadata.revocationEndpoint) continue;
@@ -929,7 +1068,7 @@ export class McpConnectorsService {
         this.networkPolicy,
       );
       if (!response.ok) return null;
-      const payload = (await response.json()) as Record<string, unknown>;
+      const payload = JSON.parse(response.text) as Record<string, unknown>;
       for (const key of ['email', 'name', 'preferred_username']) {
         const value = payload[key];
         if (typeof value === 'string' && value.trim()) return value.trim();
@@ -938,6 +1077,13 @@ export class McpConnectorsService {
     } catch {
       return null;
     }
+  }
+
+  /** A row's decrypted refresh and access tokens. */
+  private tokensOf(row: UserMcpConnection | UserMcpPendingConnection): string[] {
+    return [row.refreshTokenEncrypted, row.accessTokenEncrypted]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => this.tokenEncryption.decrypt(value));
   }
 
   private decryptClient(connection: UserMcpConnection): McpConnectorClientCredentials {

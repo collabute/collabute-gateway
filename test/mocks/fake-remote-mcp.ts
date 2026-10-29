@@ -9,6 +9,8 @@ export interface RecordedRequest {
   method: string;
   headers: Record<string, string>;
   body: string;
+  /** The caller's abort signal, for handlers that stall until it fires. */
+  signal?: AbortSignal;
 }
 
 export type RouteHandler = (request: RecordedRequest) => Response | Promise<Response>;
@@ -37,6 +39,7 @@ export function createFakeFetch(routes: Record<string, RouteHandler>) {
       method: init.method ?? 'GET',
       headers,
       body: init.body === undefined || init.body === null ? '' : String(init.body),
+      signal: init.signal ?? undefined,
     };
     requests.push(request);
     const handler = routes[url];
