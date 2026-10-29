@@ -491,9 +491,55 @@ describe('McpConnectorsService', () => {
       await service.claim('user-1', LINEAR, 'same-claim');
       expect(revocations).toHaveLength(0);
     });
+
+    it('revokes the grant a concurrent first-time claim overwrote', async () => {
+      const { service, drizzle, revocations } = setup();
+      const first = await authorize(service, 'user-1');
+      const second = await authorize(service, 'user-1');
+
+      await Promise.all([
+        service.claim('user-1', LINEAR, claimFrom(first)),
+        service.claim('user-1', LINEAR, claimFrom(second)),
+      ]);
+
+      // Claims for the same (user, provider) are serialized, so the later one
+      // sees the earlier one's row even though neither found a row up front.
+      expect(drizzle.executed()).toEqual([
+        'SELECT pg_advisory_xact_lock(hashtext(mcp_connector_claim:user-1:linear))',
+        'SELECT pg_advisory_xact_lock(hashtext(mcp_connector_claim:user-1:linear))',
+      ]);
+      expect(drizzle.rows(userMcpConnections)).toHaveLength(1);
+      expect(drizzle.rows(userMcpConnections)[0]).toMatchObject({
+        accessTokenEncrypted: 'enc:linear-access-2',
+      });
+      expect(revocations.map((body) => body.get('token'))).toEqual([
+        'linear-refresh-1',
+        'linear-access-1',
+      ]);
+    });
   });
 
   describe('cleanup', () => {
+    it('sweeps in bounded batches and leaves the rest for the next run', async () => {
+      const { service, drizzle } = setup();
+      const expiredState = (index: number) => ({
+        id: `state-${index}`,
+        userId: 'user-1',
+        provider: 'linear',
+        expiresAt: new Date(Date.now() - 1000),
+        consumedAt: null,
+      });
+      drizzle
+        .rows(userMcpOAuthStates)
+        .push(...Array.from({ length: 1_050 }, (_value, index) => expiredState(index)));
+
+      // At most 10 batches of 100 per run.
+      await expect(service.sweepExpired()).resolves.toEqual({ states: 1_000, pendingGrants: 0 });
+      expect(drizzle.rows(userMcpOAuthStates)).toHaveLength(50);
+      await expect(service.sweepExpired()).resolves.toEqual({ states: 50, pendingGrants: 0 });
+      expect(drizzle.rows(userMcpOAuthStates)).toHaveLength(0);
+    });
+
     it("drops the user's expired states and pending grants on a new connect", async () => {
       const { service, drizzle, revocations } = setup();
       await authorize(service, 'user-1');
@@ -530,9 +576,7 @@ describe('McpConnectorsService', () => {
       await expect(service.sweepExpired()).resolves.toEqual({ states: 2, pendingGrants: 1 });
 
       expect(drizzle.rows(userMcpOAuthStates).map((row) => row.userId)).toEqual(['user-3']);
-      expect(drizzle.rows(userMcpPendingConnections).map((row) => row.userId)).toEqual([
-        'user-1',
-      ]);
+      expect(drizzle.rows(userMcpPendingConnections).map((row) => row.userId)).toEqual(['user-1']);
       expect(revocations.map((body) => body.get('token'))).toEqual([
         'linear-refresh-2',
         'linear-access-2',
@@ -619,9 +663,7 @@ describe('McpConnectorsService', () => {
         });
       }, 300);
 
-      await expect(service.getAccessToken('user-1', LINEAR)).resolves.toBe(
-        'other-instance-access',
-      );
+      await expect(service.getAccessToken('user-1', LINEAR)).resolves.toBe('other-instance-access');
       expect(tokenRequests).toHaveLength(0);
     });
 
@@ -704,12 +746,14 @@ describe('McpConnectorsService', () => {
     it('never lets a refresh of an older grant overwrite a newer reconnect', async () => {
       const fixture = setup({
         tokenHandler: () => {
-          // A reconnect lands while the refresh is in flight.
+          // A reconnect (a claim) lands while the refresh is in flight.
           Object.assign(fixture.drizzle.rows(userMcpConnections)[0], {
             accessTokenEncrypted: 'enc:reconnected-access',
             refreshTokenEncrypted: 'enc:reconnected-refresh',
             expiresAt: new Date(Date.now() + 3_600_000),
             revision: 'rev-reconnected',
+            refreshLockUntil: null,
+            connectedAt: new Date(Date.now() + 1_000),
           });
           return jsonResponse({ access_token: 'stale-access', refresh_token: 'stale-refresh' });
         },
@@ -729,6 +773,78 @@ describe('McpConnectorsService', () => {
         'stale-refresh',
         'stale-access',
       ]);
+    });
+
+    it('keeps the grant when its lease lapsed and another instance refreshed it', async () => {
+      const fixture = setup({
+        tokenHandler: () => {
+          // Our lease ran out; another instance refreshed the same grant and
+          // stored its tokens. connectedAt is unchanged: no reconnect.
+          Object.assign(fixture.drizzle.rows(userMcpConnections)[0], {
+            accessTokenEncrypted: 'enc:other-instance-access',
+            refreshTokenEncrypted: 'enc:other-instance-refresh',
+            expiresAt: new Date(Date.now() + 3_600_000),
+            revision: 'rev-other-instance',
+            refreshLockUntil: null,
+          });
+          return jsonResponse({ access_token: 'late-access', refresh_token: 'late-refresh' });
+        },
+      });
+      fixture.seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
+
+      await expect(fixture.service.getAccessToken('user-1', LINEAR)).resolves.toBe(
+        'other-instance-access',
+      );
+      // Revoking the late tokens could revoke the grant both instances share.
+      expect(fixture.revocations).toHaveLength(0);
+      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
+        accessTokenEncrypted: 'enc:other-instance-access',
+        refreshTokenEncrypted: 'enc:other-instance-refresh',
+        status: 'connected',
+      });
+    });
+
+    it('never lets a holder whose lease lapsed clear the lease another instance took', async () => {
+      const newerLease = new Date(Date.now() + 25_000);
+      const fixture = setup({
+        tokenHandler: () => {
+          // Our lease ran out and another instance took it; it hasn't written yet.
+          fixture.drizzle.rows(userMcpConnections)[0].refreshLockUntil = newerLease;
+          return jsonResponse({ access_token: 'late-access', refresh_token: 'late-refresh' });
+        },
+      });
+      fixture.seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
+
+      // Our token is as valid as any: the grant is the same one.
+      await expect(fixture.service.getAccessToken('user-1', LINEAR)).resolves.toBe('late-access');
+      expect(fixture.revocations).toHaveLength(0);
+      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
+        accessTokenEncrypted: 'enc:linear-access',
+        refreshTokenEncrypted: 'enc:linear-refresh',
+        revision: 'rev-user-1',
+        refreshLockUntil: newerLease,
+      });
+    });
+
+    it('never lets a holder whose lease lapsed clear the newer lease on invalid_grant', async () => {
+      const newerLease = new Date(Date.now() + 25_000);
+      const fixture = setup({
+        tokenHandler: () => {
+          fixture.drizzle.rows(userMcpConnections)[0].refreshLockUntil = newerLease;
+          return jsonResponse({ error: 'invalid_grant' }, 400);
+        },
+      });
+      fixture.seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
+
+      await expect(fixture.service.getAccessToken('user-1', LINEAR)).rejects.toMatchObject({
+        reason: 'reconnect_required',
+      });
+      // The current holder decides; this one neither marks the row nor drops the lease.
+      expect(fixture.drizzle.rows(userMcpConnections)[0]).toMatchObject({
+        status: 'connected',
+        revision: 'rev-user-1',
+        refreshLockUntil: newerLease,
+      });
     });
 
     it('re-reads before marking reconnect on invalid_grant', async () => {
@@ -793,22 +909,20 @@ describe('McpConnectorsService', () => {
       });
       seedLinearConnection('user-1', { expiresAt: new Date(Date.now() - 1000) });
       const redirectUri = 'https://api.example.com/api/mcp-connectors/linear/oauth/callback';
-      drizzle
-        .rows(remoteMcpClientRegistrations)
-        .push(
-          {
-            provider: 'linear',
-            issuer: 'https://mcp.linear.app',
-            redirectUri,
-            clientId: 'dcr-client-1',
-          },
-          {
-            provider: 'linear',
-            issuer: 'https://mcp.linear.app',
-            redirectUri: 'x',
-            clientId: 'other',
-          },
-        );
+      drizzle.rows(remoteMcpClientRegistrations).push(
+        {
+          provider: 'linear',
+          issuer: 'https://mcp.linear.app',
+          redirectUri,
+          clientId: 'dcr-client-1',
+        },
+        {
+          provider: 'linear',
+          issuer: 'https://mcp.linear.app',
+          redirectUri: 'x',
+          clientId: 'other',
+        },
+      );
 
       await expect(service.getAccessToken('user-1', LINEAR)).rejects.toMatchObject({
         reason: 'reconnect_required',

@@ -1,5 +1,5 @@
 {
-  "id": "4ea82a37-f6ad-4483-876f-bf6672dfe299",
+  "id": "63af30ea-beeb-4467-82cd-2acdbfeef6ef",
   "prevId": "30a96ce7-ff47-4a62-899f-ae5fbfe526c9",
   "version": "7",
   "dialect": "postgresql",
@@ -29811,6 +29811,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "user_mcp_oauth_states_expires_idx": {
+          "name": "user_mcp_oauth_states_expires_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -29950,6 +29965,21 @@
               "asc": true,
               "nulls": "last"
             },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "user_mcp_pending_connections_expires_idx": {
+          "name": "user_mcp_pending_connections_expires_idx",
+          "columns": [
             {
               "expression": "expires_at",
               "isExpression": false,

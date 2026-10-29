@@ -11,6 +11,7 @@ import {
   remoteFetch,
   RemoteMcpHttpError,
   RemoteMcpResponseTooLargeError,
+  RemoteMcpTimeoutError,
   type RemoteMcpNetworkPolicy,
 } from './remote-mcp.client';
 
@@ -345,10 +346,42 @@ describe('remote MCP client', () => {
       });
 
       const started = Date.now();
-      await expect(
-        remoteFetch(url, 'url', { method: 'GET' }, loopback({ timeoutMs: 300 })),
-      ).rejects.toThrow(/timed out after 300ms/);
+      const error = await remoteFetch(url, 'url', { method: 'GET' }, loopback({ timeoutMs: 300 }))
+        .then(() => null)
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(RemoteMcpTimeoutError);
+      expect(error).toMatchObject({ message: 'Remote request timed out after 300ms' });
       expect(Date.now() - started).toBeLessThan(5_000);
+    });
+
+    it('counts the DNS check against the same timeout', async () => {
+      const fetchMock = jest.fn();
+      global.fetch = fetchMock as unknown as typeof fetch;
+      // A resolver that never answers (dns.lookup can't be cancelled).
+      const resolveHost = () => new Promise<string[]>(() => undefined);
+
+      const started = Date.now();
+      await expect(
+        remoteFetch(
+          'https://slow-dns.test/mcp',
+          'url',
+          {},
+          policy({ timeoutMs: 200, resolveHost }),
+        ),
+      ).rejects.toBeInstanceOf(RemoteMcpTimeoutError);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('strips a UTF-8 byte order mark, like response.text()', async () => {
+      const url = await listen((_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"ok":"é"}')]));
+      });
+
+      const response = await remoteFetch(url, 'url', {}, loopback());
+      expect(response.text).toBe('{"ok":"é"}');
+      expect(JSON.parse(response.text)).toEqual({ ok: 'é' });
     });
 
     it('returns status, headers and the whole body when it arrives in time', async () => {

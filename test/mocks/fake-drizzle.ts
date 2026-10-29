@@ -4,7 +4,8 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 /**
  * Minimal in-memory stand-in for DrizzleService.db, enough for services that
  * use select/insert/update/delete (with `returning`) and `and`/`or` of `eq`,
- * `isNull`, `isNotNull`, `gt` and `lt` (against a param or `now()`).
+ * `inArray`, `isNull`, `isNotNull`, `gt` and `lt` (against a param or `now()`).
+ * `execute` only records the statement (see `executed`).
  * Conditions are rendered with the real Postgres dialect and evaluated here. Each statement runs atomically in one microtask, and
  * `transaction` runs one callback at a time, standing in for row locks.
  */
@@ -70,6 +71,14 @@ function compileExpression(
   if (allOf.length > 1) {
     const parts = allOf.map((part) => compileExpression(part, params, keys));
     return (row) => parts.every((part) => part(row));
+  }
+
+  const list = text.match(/"(\w+)"\s+in\s*\(([^)]*)\)$/i);
+  if (list) {
+    const key = keys.get(list[1]);
+    if (!key) throw new Error(`fake-drizzle unknown column ${list[1]}`);
+    const values = list[2].split(',').map((param) => params[Number(param.trim().slice(1)) - 1]);
+    return (row: Row) => values.includes(row[key]);
   }
 
   const match = text.match(/"(\w+)"\s*(=|>|<|is not null|is null)\s*(?:\$(\d+)|(now\(\)))?$/i);
@@ -140,6 +149,7 @@ export function createFakeDrizzle() {
 
   let transactions: Promise<unknown> = Promise.resolve();
   let transactionCount = 0;
+  const executed: string[] = [];
 
   const db = {
     select: (projection?: Record<string, { name: string }>) => ({
@@ -215,6 +225,14 @@ export function createFakeDrizzle() {
         };
       },
     }),
+    execute: (statement: SQL) =>
+      thenable(() => {
+        const { sql, params } = dialect.sqlToQuery(statement);
+        executed.push(
+          sql.replace(/\$(\d+)/g, (_match, index: string) => String(params[Number(index) - 1])),
+        );
+        return { rows: [] };
+      }),
     transaction: <T>(callback: (tx: unknown) => Promise<T>): Promise<T> => {
       const result = transactions.then(() => {
         transactionCount += 1;
@@ -229,5 +247,7 @@ export function createFakeDrizzle() {
     db,
     rows: (table: Table) => rowsOf(table),
     transactionCount: () => transactionCount,
+    /** Statements passed to `execute`, with params inlined. */
+    executed: () => [...executed],
   };
 }

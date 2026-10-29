@@ -1,1 +1,3 @@
-ALTER TABLE "user_mcp_connections" ADD COLUMN IF NOT EXISTS "refresh_lock_until" timestamp with time zone;
+ALTER TABLE "user_mcp_connections" ADD COLUMN IF NOT EXISTS "refresh_lock_until" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "user_mcp_oauth_states_expires_idx" ON "user_mcp_oauth_states" USING btree ("expires_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "user_mcp_pending_connections_expires_idx" ON "user_mcp_pending_connections" USING btree ("expires_at");

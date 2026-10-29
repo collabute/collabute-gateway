@@ -77,7 +77,7 @@ export const userMcpConnections = pgTable(
      */
     revision: text('revision').notNull().$defaultFn(createId),
     /**
-     * Refresh lease. The instance refreshing this grant sets it to now() + 45s
+     * Refresh lease. The instance refreshing this grant sets it to now() + 20s
      * and clears it when it writes the result; others wait for the rotated
      * token instead of refreshing. No transaction is held over the token call.
      */
@@ -146,6 +146,8 @@ export const userMcpPendingConnections = pgTable(
       table.userId,
       table.expiresAt,
     ),
+    // For the all-users sweep (McpConnectorsMaintenanceService).
+    expiresIdx: index('user_mcp_pending_connections_expires_idx').on(table.expiresAt),
   }),
 );
 
@@ -183,6 +185,8 @@ export const userMcpOAuthStates = pgTable(
       table.userId,
       table.createdAt,
     ),
+    // For the all-users sweep (McpConnectorsMaintenanceService).
+    expiresIdx: index('user_mcp_oauth_states_expires_idx').on(table.expiresAt),
   }),
 );
 

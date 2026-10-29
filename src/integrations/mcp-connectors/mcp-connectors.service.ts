@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { and, eq, gt, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -52,13 +52,16 @@ const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const CLAIM_TTL_MS = 10 * 60 * 1000;
 const METADATA_CACHE_TTL_MS = 60 * 60 * 1000;
 const REFRESH_SKEW_MS = 60_000;
-/** Budget for one refresh token request, body included. */
+/** Budget for one refresh token request: DNS check, connect and body. */
 const REFRESH_TIMEOUT_MS = 10_000;
 /** How long a refresh lease lasts; well past REFRESH_TIMEOUT_MS. Millisecond precision so it can be compared exactly. */
-const REFRESH_LEASE_UNTIL = sql`date_trunc('milliseconds', now() + interval '45 seconds')`;
+const REFRESH_LEASE_UNTIL = sql`date_trunc('milliseconds', now() + interval '20 seconds')`;
 /** How long a caller waits for another instance's refresh before giving up (retryable). */
 const REFRESH_LEASE_WAIT_MS = 10_000;
 const REFRESH_LEASE_POLL_MS = 200;
+/** Rows one sweep statement deletes, and how many such batches one sweep runs. */
+const SWEEP_BATCH_SIZE = 100;
+const SWEEP_MAX_BATCHES = 10;
 const DESKTOP_RETURN_MARKER = '.desktop';
 /** OAuth errors on refresh that mean the grant is gone; anything else is transient. */
 const TERMINAL_REFRESH_ERRORS = new Set(['invalid_grant', 'invalid_client']);
@@ -418,8 +421,14 @@ export class McpConnectorsService {
       updatedAt: new Date(),
     };
     // The row lock makes `previous` the tokens actually replaced: a refresh
-    // that writes after this commits fails its revision guard instead.
+    // that writes after this commits fails its revision guard instead. FOR
+    // UPDATE locks nothing when there is no row yet, so the advisory lock
+    // serializes claims for the same (user, provider): a second first-time
+    // claim sees the first one's row and revokes its tokens.
     const previous = await this.drizzle.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`mcp_connector_claim:${userId}:${provider.id}`}))`,
+      );
       const [existing] = await tx
         .select()
         .from(userMcpConnections)
@@ -509,7 +518,8 @@ export class McpConnectorsService {
    * holding a transaction or pool connection over the token request. A caller
    * that can't take the lease polls the row for up to REFRESH_LEASE_WAIT_MS and
    * uses the rotated token, or fails with a retryable error. Writes are guarded
-   * by the `revision` that was leased.
+   * by the `revision` and the lease value that were leased, so a holder whose
+   * lease lapsed never clears a lease another instance has taken since.
    */
   private async refresh(
     stale: UserMcpConnection,
@@ -632,7 +642,7 @@ export class McpConnectorsService {
             refreshLockUntil: null,
             updatedAt: new Date(),
           })
-          .where(this.sameRevision(current))
+          .where(this.sameRevisionAndLease(current))
           .returning({ id: userMcpConnections.id });
         leaseCleared = marked.length > 0;
         if (leaseCleared) return { kind: 'reconnect_required', marked: true };
@@ -655,27 +665,36 @@ export class McpConnectorsService {
           refreshLockUntil: null,
           updatedAt: new Date(),
         })
-        .where(this.sameRevision(current))
+        .where(this.sameRevisionAndLease(current))
         .returning({ id: userMcpConnections.id });
       leaseCleared = updated.length > 0;
       if (leaseCleared) return { kind: 'token', accessToken: token.access_token };
 
-      // The row moved on under us (a reconnect or disconnect). The tokens just
-      // issued were never stored, so revoke them, and use the newer grant.
       const latest = await this.readConnection(current.id);
-      await this.revokeTokens(
-        provider,
-        [
-          {
-            ...current,
-            accessTokenEncrypted: this.tokenEncryption.encrypt(token.access_token),
-            refreshTokenEncrypted: token.refresh_token
-              ? this.tokenEncryption.encrypt(token.refresh_token)
-              : null,
-          },
-        ],
-        latest ? this.tokensOf(latest) : undefined,
-      );
+      if (!latest || latest.connectedAt.getTime() !== current.connectedAt.getTime()) {
+        // A disconnect or reconnect replaced this grant: the tokens just issued
+        // belong to nothing stored, so revoke them, and use the newer grant.
+        await this.revokeTokens(
+          provider,
+          [
+            {
+              ...current,
+              accessTokenEncrypted: this.tokenEncryption.encrypt(token.access_token),
+              refreshTokenEncrypted: token.refresh_token
+                ? this.tokenEncryption.encrypt(token.refresh_token)
+                : null,
+            },
+          ],
+          latest ? this.tokensOf(latest) : undefined,
+        );
+        return this.usableOutcome(latest);
+      }
+      // Same grant: our lease lapsed and another instance took it over. Revoking
+      // here could revoke the grant both share, so don't. Use what it stored,
+      // or our token while it hasn't stored anything yet.
+      if (latest.status === 'connected' && latest.revision === current.revision) {
+        return { kind: 'token', accessToken: token.access_token };
+      }
       return this.usableOutcome(latest);
     } finally {
       if (!leaseCleared) await this.releaseLease(current);
@@ -699,10 +718,14 @@ export class McpConnectorsService {
       );
   }
 
-  private sameRevision(connection: UserMcpConnection): SQL | undefined {
+  /** Matches `leased` only while it has the same revision and still holds its lease. */
+  private sameRevisionAndLease(leased: UserMcpConnection): SQL | undefined {
     return and(
-      eq(userMcpConnections.id, connection.id),
-      eq(userMcpConnections.revision, connection.revision),
+      eq(userMcpConnections.id, leased.id),
+      eq(userMcpConnections.revision, leased.revision),
+      leased.refreshLockUntil
+        ? eq(userMcpConnections.refreshLockUntil, leased.refreshLockUntil)
+        : isNull(userMcpConnections.refreshLockUntil),
     );
   }
 
@@ -754,34 +777,70 @@ export class McpConnectorsService {
   /**
    * Deletes expired or consumed OAuth states and expired pending grants,
    * revoking the latter. Runs for one user on each connect and for everyone
-   * from McpConnectorsMaintenanceService. Each pending grant is revoked by the
-   * caller whose delete returned it, so concurrent sweeps never double-revoke.
+   * from McpConnectorsMaintenanceService. Works in batches of SWEEP_BATCH_SIZE,
+   * at most SWEEP_MAX_BATCHES per table, so one run has bounded work; the next
+   * run picks up the rest. Each pending grant is revoked by the caller whose
+   * delete returned it, so concurrent sweeps never double-revoke.
    */
   async sweepExpired(userId?: string): Promise<{ states: number; pendingGrants: number }> {
     const now = new Date();
-    const states = await this.drizzle.db
-      .delete(userMcpOAuthStates)
-      .where(
-        and(
-          userId ? eq(userMcpOAuthStates.userId, userId) : undefined,
-          or(lt(userMcpOAuthStates.expiresAt, now), isNotNull(userMcpOAuthStates.consumedAt)),
-        ),
-      )
-      .returning({ id: userMcpOAuthStates.id });
-    const expired = await this.drizzle.db
-      .delete(userMcpPendingConnections)
-      .where(
-        and(
-          userId ? eq(userMcpPendingConnections.userId, userId) : undefined,
-          lt(userMcpPendingConnections.expiresAt, now),
-        ),
-      )
-      .returning();
-    for (const pending of expired) {
-      const provider = this.getProvider(pending.provider);
-      if (provider) await this.revokeTokens(provider, [pending]);
+    let states = 0;
+    for (let batch = 0; batch < SWEEP_MAX_BATCHES; batch += 1) {
+      const ids = await this.drizzle.db
+        .select({ id: userMcpOAuthStates.id })
+        .from(userMcpOAuthStates)
+        .where(
+          and(
+            userId ? eq(userMcpOAuthStates.userId, userId) : undefined,
+            or(lt(userMcpOAuthStates.expiresAt, now), isNotNull(userMcpOAuthStates.consumedAt)),
+          ),
+        )
+        .limit(SWEEP_BATCH_SIZE);
+      if (ids.length === 0) break;
+      const deleted = await this.drizzle.db
+        .delete(userMcpOAuthStates)
+        .where(
+          inArray(
+            userMcpOAuthStates.id,
+            ids.map((row) => row.id),
+          ),
+        )
+        .returning({ id: userMcpOAuthStates.id });
+      states += deleted.length;
+      if (ids.length < SWEEP_BATCH_SIZE) break;
     }
-    return { states: states.length, pendingGrants: expired.length };
+
+    let pendingGrants = 0;
+    for (let batch = 0; batch < SWEEP_MAX_BATCHES; batch += 1) {
+      const ids = await this.drizzle.db
+        .select({ id: userMcpPendingConnections.id })
+        .from(userMcpPendingConnections)
+        .where(
+          and(
+            userId ? eq(userMcpPendingConnections.userId, userId) : undefined,
+            lt(userMcpPendingConnections.expiresAt, now),
+          ),
+        )
+        .limit(SWEEP_BATCH_SIZE);
+      if (ids.length === 0) break;
+      // A claim may have deleted some meanwhile; revoke only what this delete got.
+      const expired = await this.drizzle.db
+        .delete(userMcpPendingConnections)
+        .where(
+          inArray(
+            userMcpPendingConnections.id,
+            ids.map((row) => row.id),
+          ),
+        )
+        .returning();
+      for (const pending of expired) {
+        const provider = this.getProvider(pending.provider);
+        if (provider) await this.revokeTokens(provider, [pending]);
+      }
+      pendingGrants += expired.length;
+      if (ids.length < SWEEP_BATCH_SIZE) break;
+    }
+    return { states, pendingGrants };
   }
 
   private async findConnection(

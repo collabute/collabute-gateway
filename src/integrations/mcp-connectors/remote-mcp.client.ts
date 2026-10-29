@@ -74,6 +74,13 @@ export class RemoteMcpResponseTooLargeError extends Error {
   }
 }
 
+/** The request (DNS check, connect, headers and body) ran past the policy's timeoutMs. */
+export class RemoteMcpTimeoutError extends Error {
+  constructor(public readonly timeoutMs: number) {
+    super(`Remote request timed out after ${timeoutMs}ms`);
+  }
+}
+
 /** A fully read response: status, headers and the (size-capped) body text. */
 export interface RemoteResponse {
   status: number;
@@ -136,29 +143,14 @@ export function createPkcePair(): PkcePair {
   };
 }
 
-/**
- * Fetches and reads the whole body under one timer, so a server that sends
- * headers and then stalls the body still hits the timeout. Bodies larger than
- * `maxBytes` are cut off and rejected.
- */
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-  maxBytes: number,
-): Promise<RemoteResponse> {
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(new Error(`Remote request timed out after ${timeoutMs}ms`)),
-    timeoutMs,
-  );
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
-    const text = await readBody(response, maxBytes, controller);
-    return { status: response.status, ok: response.ok, headers: response.headers, text };
-  } finally {
-    clearTimeout(timeout);
-  }
+/** Rejects with the signal's reason once it aborts, for work that can't be cancelled (dns.lookup). */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason as Error);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason as Error);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 async function readBody(
@@ -186,7 +178,8 @@ async function readBody(
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  // Like response.text(): UTF-8, with a leading BOM stripped.
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 async function defaultResolveHost(hostname: string): Promise<string[]> {
@@ -249,7 +242,9 @@ export async function assertSafeUrl(
 }
 
 /**
- * Fetches a checked URL and reads its body within `policy.timeoutMs` and
+ * Checks a URL, fetches it and reads its body, all under one timer of
+ * `policy.timeoutMs` (so slow DNS or a body that stalls after the headers
+ * still times out, with RemoteMcpTimeoutError), and within
  * `policy.maxResponseBytes`. Redirects are never followed: a 3xx comes back as
  * a non-ok response, so credentials can't be forwarded to another host.
  */
@@ -259,13 +254,28 @@ export async function remoteFetch(
   init: RequestInit,
   policy: RemoteMcpNetworkPolicy,
 ): Promise<RemoteResponse> {
-  const url = await assertSafeUrl(value, label, policy);
-  return fetchWithTimeout(
-    url.toString(),
-    { ...init, redirect: 'manual' },
-    policy.timeoutMs,
-    policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
-  );
+  const controller = new AbortController();
+  const timedOut = new RemoteMcpTimeoutError(policy.timeoutMs);
+  const timeout = setTimeout(() => controller.abort(timedOut), policy.timeoutMs);
+  try {
+    const url = await untilAborted(assertSafeUrl(value, label, policy), controller.signal);
+    const response = await fetch(url.toString(), {
+      ...init,
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    const text = await readBody(
+      response,
+      policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+      controller,
+    );
+    return { status: response.status, ok: response.ok, headers: response.headers, text };
+  } catch (error) {
+    if (controller.signal.reason === timedOut) throw timedOut;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
