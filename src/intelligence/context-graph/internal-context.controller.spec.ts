@@ -107,6 +107,41 @@ describe('InternalContextController memory endpoints', () => {
     expect(result.memoryIndex).toEqual({ entries: [], text: '', total: 0, truncated: false });
   });
 
+  it('answers 503 when forgetting fails, so meeting-service keeps the chat', async () => {
+    const { controller, agentMemory } = createController();
+    agentMemory.forgetConversation.mockRejectedValue(new Error('Memgraph timed out'));
+
+    await expect(
+      controller.forgetConversation(KEY, {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        conversationId: 'chat_1',
+      }),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('accepts a background purpose and rejects unknown ones', async () => {
+    const { controller, memoryInjector } = createController();
+
+    await controller.getMemory(KEY, {
+      userId: 'user_1',
+      organizationId: 'org_1',
+      intentType: 'qa',
+      purpose: 'background',
+    });
+    expect(memoryInjector.inject).toHaveBeenCalledWith(
+      expect.objectContaining({ purpose: 'background' }),
+    );
+    await expect(
+      controller.getMemory(KEY, {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        intentType: 'qa',
+        purpose: 'sometimes' as never,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
   it('requires the internal key', async () => {
     const { controller } = createController();
 

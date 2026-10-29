@@ -1,10 +1,18 @@
 # Copying Flow's memories from Memgraph to Postgres
 
-Flow's per-user memories have moved from Memgraph (`AgentMemory` nodes) to the
-`user_memories` table in Postgres. The gateway reads and writes them through
-`UserMemoryService` when `MEMORY_STORE_BACKEND=postgres`, which is the default.
-Memories saved before that switch are still only in Memgraph.
-`scripts/copy-memgraph-memories.ts` copies them over.
+Flow's per-user memories are moving from Memgraph (`AgentMemory` nodes) to
+the `user_memories` table in Postgres. `MEMORY_STORE_BACKEND` decides which
+store the gateway serves them from:
+
+- `memgraph` is **the default in this release**. Deploying it changes nothing
+  for users.
+- `postgres` reads and writes through `UserMemoryService`. It also turns on
+  the MCP `memory.list`, `memory.read`, `memory.write` and `memory.delete`
+  tools, which are hidden and refused on `memgraph`.
+
+`scripts/copy-memgraph-memories.ts` copies the Memgraph memories into
+Postgres. A follow-up PR flips the code default to `postgres` once PROD has
+run on it.
 
 **Memgraph must not be shut down until this copy has run in PROD and `--verify`
 passes.** This is precondition 2 in collabute-infra
@@ -17,60 +25,115 @@ passes.** This is precondition 2 in collabute-infra
   It writes to `DATABASE_URL`. Both are already set inside the gateway
   container.
 - It inserts one `user_memories` row per node, keyed by `legacy_memgraph_id`.
-  It keeps type, source, confidence, `createdAt`, `lastReferencedAt`,
-  `expiresAt` and `conversationId`. Name, title and description are derived
-  from the content.
+  It keeps the organization, type, source, confidence, `createdAt`,
+  `lastReferencedAt`, `expiresAt` and `conversationId`. Name, title and
+  description are derived from the content.
 - It skips:
-  - users that no longer exist;
+  - users that no longer exist, including users deleted while it runs;
   - nodes with no id, user or content;
-  - memories that have already expired.
-- **It is idempotent.** Nodes copied by an earlier run count as "already present"
-  and are not rewritten. Re-run it as often as you like.
-- It does not merge near-identical memories, so `--verify` can compare counts
+  - memories that have already expired;
+  - **tombstoned memories**: copied memories that were later removed from
+    Postgres.
+- **It keeps each user at the 500-memory cap**, as the live store does. After
+  copying a user's memories, it keeps the 500 most recently used (by
+  `last_referenced_at`, then `updated_at`) and removes the rest. Removed
+  copies are tombstoned, so a later run doesn't add them back. They are
+  reported as `cappedOut` and as `OVER_CAP` lines.
+- It does not merge near-identical memories, so `--verify` can compare ids
   one for one. The live store dedupes them later, on the next write.
-- It prints JSON counts:
-  - `read`: nodes read;
-  - `usersWithMemories`;
-  - `copied`;
-  - `alreadyPresent`;
-  - `skipped` by reason;
-  - `perType`.
+
+### Tombstones: why re-runs are safe
+
+Whenever a copied row (one with a `legacy_memgraph_id`) is removed from
+`user_memories`, its Memgraph id goes into `user_memory_legacy_tombstones`
+(`legacy_memgraph_id`, `user_id`, `reason`, `deleted_at`) in the same
+transaction. A row can be removed in four ways:
+
+| Reason | Cause |
+| --- | --- |
+| `deleted` | MCP `memory.delete` |
+| `forgotten` | Forget-conversation, when the user deletes a chat |
+| `evicted` | The 500-per-user cap, live or during the copy |
+| `expired` | The row's `expires_at` passed |
+
+The copy never inserts a tombstoned id. So you can re-run it at any time,
+including after the switch to `postgres`, and it only adds memories that
+are in Memgraph and were never copied. Tombstones are deleted with their
+user.
+
+Forget-conversation deletes the chat's memories from Postgres and from
+Memgraph on either backend. When Memgraph is configured and its delete fails
+or takes longer than 15 s, the endpoint answers 503. Meeting-service then
+keeps the chat and can retry. Both deletes are idempotent.
+
+## Modes
 
 | Command | Effect |
 | --- | --- |
-| `pnpm exec tsx scripts/copy-memgraph-memories.ts --dry-run` | Reads both stores and prints what a copy would do. Writes nothing. |
-| `pnpm exec tsx scripts/copy-memgraph-memories.ts` | Copies everything not copied yet. |
-| `pnpm exec tsx scripts/copy-memgraph-memories.ts --verify` | Compares, per user, the memories that should have been copied (valid, unexpired, existing user) with the copied rows still active in Postgres. Prints any mismatches and exits 1 if there are any. |
+| `pnpm exec tsx scripts/copy-memgraph-memories.ts` | **Dry run (the default).** Reads both stores and prints what a copy would do, including `OVER_CAP` users and how many memories each would lose. Writes nothing. |
+| `… --apply --confirm=<postgres host>` | Copies everything not yet copied or tombstoned, then enforces the cap. |
+| `… --verify` | Compares id sets per user. Prints `MISSING` and `ORPHANED` lines and exits 1 if there are any. |
+
+Every run first prints its target: the mode, `NODE_ENV`, the Postgres host
+and database, and the Memgraph host. It never prints passwords. `--apply`
+refuses to write to a Postgres host other than localhost unless
+`--confirm=<host>` names that exact host, as printed by the header. Without
+it, or when the host doesn't match, it exits 2 before connecting. So: dry-run
+first, read the `Postgres: host=…` line, then pass that host to `--confirm`.
 
 `--batch-size=N` sets how many nodes are read per Memgraph query (default 500).
+
+### What `--verify` checks
+
+- **MISSING**: every Memgraph node the copy should have made must have a row
+  in Postgres or a tombstone. These nodes are valid, unexpired and belong to
+  an existing user. Memories the cap removed are tombstoned, so they count as
+  accounted for. Any node left over is missing. Usually it was added to
+  Memgraph after the last `--apply`. Run `--apply` again.
+- **ORPHANED**: every active copied row in Postgres must still have its
+  Memgraph node. This also catches users who have copied rows in Postgres
+  but no Memgraph nodes at all. An orphan means the node was deleted in
+  Memgraph by some path that didn't also delete in Postgres. Look at the
+  listed ids before going further.
+
+Both lists must be empty. The JSON summary also reports `present` (copied
+rows still in Postgres) and `tombstoned` (removed since the copy).
 
 In a checkout, the script loads the TypeScript in `src/`. The gateway image has
 only `dist/`, so inside the container it loads the compiled build.
 
-## When to run it
+## Rollout order
 
-1. **Deploy the gateway release that contains this change.**
-   - Its migration creates `user_memories` when the container starts.
-   - Once it is live, chat injections read memories from Postgres. Until the
-     copy runs, Flow won't see memories saved before the switch.
-   - So run the copy right after the deploy.
-   - To avoid even that gap: set `MEMORY_STORE_BACKEND=memgraph` for the
-     gateway, deploy, copy and verify, then remove the setting and redeploy.
-     After that last deploy, run the copy again: it picks up anything saved in
-     Memgraph in the meantime.
-2. `--dry-run` and check the counts.
-3. Run the copy.
-4. `--verify`. It must exit 0.
-5. Record the counts in the release PR or the decommission checklist.
+1. **Deploy the gateway release that contains this change.** Its migration
+   creates `user_memories` and `user_memory_legacy_tombstones` when the
+   container starts. The default `MEMORY_STORE_BACKEND` is still `memgraph`,
+   so users see no change.
+2. **Copy and verify while Memgraph still serves:**
+   1. Dry run. Check the counts and the `OVER_CAP` users, and note the
+      `Postgres: host=…` line.
+   2. `--apply --confirm=<that host>`.
+   3. `--verify`. If anything is `MISSING`, run `--apply` again, then
+      `--verify` again, until it exits 0. Investigate any `ORPHANED` before
+      moving on.
+3. **Switch to Postgres.** Set `MEMORY_STORE_BACKEND=postgres` for the
+   gateway in SSM:
+   - DEV: `/collabute/dev/gateway/MEMORY_STORE_BACKEND`
+   - PROD: `/collabute/prod/gateway/MEMORY_STORE_BACKEND`
 
-On a mismatch, run the copy again and verify again. A mismatch that persists
-means one of two things:
+   collabute-infra `scripts/ssm-secret.sh` writes these. Then redeploy the
+   gateway.
+4. **Delta copy.** Run `--apply --confirm=<host>` again, then `--verify`. This
+   picks up memories saved in Memgraph between step 2 and the switch.
+   Tombstones keep anything deleted, forgotten or evicted in Postgres from
+   coming back.
+5. **Smoke test recall.** In Flow, ask about something the user told Flow
+   before the switch, such as a known preference. Check that it's recalled.
+   Also check that the internal `/internal/context/memory` response has a
+   `memoryIndex`, which only Postgres sets.
+6. Record the counts from steps 2 and 4 in the release PR or the
+   decommission checklist.
 
-- memories were deleted in Postgres after the copy (for example, the user
-  deleted a chat, or the 500-per-user cap evicted them);
-- memories were added in Memgraph after the copy.
-
-The `MISMATCH` lines show which users differ.
+A follow-up PR flips the code default to `postgres`.
 
 ## DEV (docker compose host)
 
@@ -83,9 +146,10 @@ host=$(aws ssm get-parameter --name /collabute/dev/_host/instance-id --query Par
 aws ssm start-session --target "$host"
 
 # on the host
-sudo docker exec -it collabute-gateway-1 sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts --dry-run'
-sudo docker exec -it collabute-gateway-1 sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts'
-sudo docker exec -it collabute-gateway-1 sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts --verify'
+run() { sudo docker exec -it collabute-gateway-1 sh -lc "cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts $*"; }
+run                                  # dry run; note "Postgres: host=…"
+run --apply --confirm=<postgres host>
+run --verify
 ```
 
 ## PROD (ECS Fargate)
@@ -95,13 +159,13 @@ access `pnpm run graph --ecs` uses:
 
 ```bash
 task=$(aws ecs list-tasks --cluster collabute-prod --service-name gateway --desired-status RUNNING --query 'taskArns[0]' --output text)
-
-aws ecs execute-command --cluster collabute-prod --task "$task" --container app --interactive \
-  --command "sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts --dry-run'"
-aws ecs execute-command --cluster collabute-prod --task "$task" --container app --interactive \
-  --command "sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts'"
-aws ecs execute-command --cluster collabute-prod --task "$task" --container app --interactive \
-  --command "sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts --verify'"
+run() {
+  aws ecs execute-command --cluster collabute-prod --task "$task" --container app --interactive \
+    --command "sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts $*'"
+}
+run                                  # dry run; note "Postgres: host=…"
+run --apply --confirm=<postgres host>
+run --verify
 ```
 
 Run it from one task only. Writes for one user hold a per-user advisory lock,
@@ -110,6 +174,18 @@ just count the other run's rows as already present.
 
 ## Rolling back
 
-Set `MEMORY_STORE_BACKEND=memgraph` for the gateway and redeploy. The internal
-memory endpoints switch back to the Memgraph `AgentMemory` nodes. Memories saved
-in Postgres while it was the backend are not written back to Memgraph.
+Set `MEMORY_STORE_BACKEND=memgraph` for the gateway (or remove the parameter
+while `memgraph` is still the default) and redeploy. The internal memory
+endpoints switch back to the Memgraph `AgentMemory` nodes, and the MCP
+`memory.*` tools are hidden again. Memories saved in Postgres while it was the
+backend are not written back to Memgraph. Forget-conversation keeps deleting
+from both stores.
+
+## Background reads
+
+`POST /internal/context/memory` accepts `purpose: "background"` for reads no
+one is waiting on, such as meeting-prep facts and briefings. On Postgres,
+these return memories without marking them used, so background jobs don't
+keep stale memories from being evicted. The default is `interactive`.
+Meeting-service's `meeting-prep-facts` `qa` call should send it. That is a
+follow-up in meeting-service.

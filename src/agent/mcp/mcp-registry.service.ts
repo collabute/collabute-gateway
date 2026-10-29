@@ -4,10 +4,12 @@ import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
 import {
   MEMORY_BODY_MAX_BYTES,
+  UserMemoryNameConflictError,
   UserMemoryService,
   userMemoryNameSchema,
   userMemoryWriteSchema,
 } from '@/intelligence/user-memory/user-memory.service';
+import { MemoryStoreBackendService } from '@/intelligence/user-memory/memory-store-backend.service';
 import { USER_MEMORY_TYPES } from '@/database/schema';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
@@ -121,6 +123,18 @@ const memoryListArgsSchema = z.object({}).strict();
 const memoryNameArgsSchema = z.object({ name: userMemoryNameSchema }).strict();
 
 const memoryWriteArgsSchema = userMemoryWriteSchema.strict();
+
+/**
+ * Tools over the Postgres memory store. Listed and callable only when
+ * MEMORY_STORE_BACKEND is `postgres`: on `memgraph`, Flow's memories live in
+ * Memgraph and these tools would read and write a store nothing else uses.
+ */
+const POSTGRES_MEMORY_TOOLS: ReadonlySet<string> = new Set([
+  'memory.list',
+  'memory.read',
+  'memory.write',
+  'memory.delete',
+]);
 
 const linearSearchArgsSchema = z.object({
   query: z.string().trim().min(1).optional(),
@@ -690,6 +704,7 @@ export class McpRegistryService {
     private readonly config: ConfigService,
     private readonly connectorTools: McpConnectorToolsService,
     private readonly userMemory: UserMemoryService,
+    private readonly memoryBackend: MemoryStoreBackendService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -1881,13 +1896,17 @@ export class McpRegistryService {
       },
     ];
 
+    const enabled = this.memoryBackend.usesPostgres()
+      ? tools
+      : tools.filter((tool) => !POSTGRES_MEMORY_TOOLS.has(tool.name));
+
     if (!availableScopes || availableScopes.length === 0) {
-      return { tools };
+      return { tools: enabled };
     }
 
     const set = new Set(availableScopes);
     return {
-      tools: tools.filter((tool) => {
+      tools: enabled.filter((tool) => {
         const requiredScope = TOOL_SCOPE_REQUIREMENTS[tool.name];
         return !requiredScope || set.has(requiredScope);
       }),
@@ -1967,6 +1986,9 @@ export class McpRegistryService {
     auth: McpAuthContext;
   }): Promise<Record<string, unknown>> {
     this.assertScopeForTool(input.name, input.auth.scopes);
+    if (POSTGRES_MEMORY_TOOLS.has(input.name) && !this.memoryBackend.usesPostgres()) {
+      return this.fail('MCP_TOOL_UNAVAILABLE', `Tool ${input.name} is not available yet.`);
+    }
     if (input.name.startsWith('posthog.')) {
       await this.assertIntegrationUse(input.auth, 'posthog');
     }
@@ -2000,7 +2022,7 @@ export class McpRegistryService {
       case 'memory.read':
         return this.memoryRead(memoryNameArgsSchema.parse(input.args), input.auth);
       case 'memory.write':
-        return this.ok(await this.memoryWrite(memoryWriteArgsSchema.parse(input.args), input.auth));
+        return this.memoryWrite(memoryWriteArgsSchema.parse(input.args), input.auth);
       case 'memory.delete':
         return this.ok(await this.memoryDelete(memoryNameArgsSchema.parse(input.args), input.auth));
       case 'meeting.list_recent':
@@ -2869,9 +2891,12 @@ export class McpRegistryService {
     return result as unknown as Record<string, unknown>;
   }
 
-  /** The token user's memory index. Memories are never shared across users. */
+  /**
+   * The token user's memory index. Memories are never shared across users;
+   * each tool sees the memories of the token's org and those with no org.
+   */
   private async memoryList(auth: McpAuthContext): Promise<Record<string, unknown>> {
-    const index = await this.userMemory.getIndex(auth.userId);
+    const index = await this.userMemory.getIndex(auth.userId, auth.organizationId);
     return {
       total: index.total,
       truncated: index.truncated,
@@ -2884,7 +2909,7 @@ export class McpRegistryService {
     args: z.infer<typeof memoryNameArgsSchema>,
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
-    const memory = await this.userMemory.read(auth.userId, args.name);
+    const memory = await this.userMemory.read(auth.userId, auth.organizationId, args.name);
     if (!memory) {
       return this.fail('MCP_NOT_FOUND', `No memory named ${args.name}.`);
     }
@@ -2895,15 +2920,26 @@ export class McpRegistryService {
     args: z.infer<typeof memoryWriteArgsSchema>,
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
-    const { entry, created } = await this.userMemory.write(auth.userId, auth.organizationId, args);
-    return { created, memory: entry };
+    try {
+      const { entry, created } = await this.userMemory.write(
+        auth.userId,
+        auth.organizationId,
+        args,
+      );
+      return this.ok({ created, memory: entry });
+    } catch (error) {
+      if (error instanceof UserMemoryNameConflictError) {
+        return this.fail('MCP_CONFLICT', error.message);
+      }
+      throw error;
+    }
   }
 
   private async memoryDelete(
     args: z.infer<typeof memoryNameArgsSchema>,
     auth: McpAuthContext,
   ): Promise<Record<string, unknown>> {
-    const deleted = await this.userMemory.delete(auth.userId, args.name);
+    const deleted = await this.userMemory.delete(auth.userId, auth.organizationId, args.name);
     return { name: args.name, deleted };
   }
 

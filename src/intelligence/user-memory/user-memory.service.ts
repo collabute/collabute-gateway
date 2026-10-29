@@ -13,7 +13,11 @@ import type {
   AgentMemoryStoreRequest,
 } from '@/intelligence/context-graph/interfaces/agent-memory.interface';
 import { buildMemoryIndex, rankMemories } from './user-memory.ranking';
-import { UserMemoryRepository, type UserMemoryStore } from './user-memory.repository';
+import {
+  UserMemoryRepository,
+  type MemoryOrgScope,
+  type UserMemoryStore,
+} from './user-memory.repository';
 import {
   MEMORY_DESCRIPTION_MAX_LENGTH,
   MEMORY_NAME_MAX_LENGTH,
@@ -27,7 +31,12 @@ import {
   memoryFingerprint,
   singleLine,
 } from './user-memory.text';
-import type { UserMemoryEntry, UserMemoryIndex, UserMemoryWriteInput } from './user-memory.types';
+import type {
+  MemoryReadPurpose,
+  UserMemoryEntry,
+  UserMemoryIndex,
+  UserMemoryWriteInput,
+} from './user-memory.types';
 
 /** Active memories kept per user; past it the least recently used are evicted. */
 export const USER_MEMORY_CAP = 500;
@@ -85,6 +94,17 @@ export class UserMemoryTooLargeError extends Error {
   }
 }
 
+/** The user already has a memory by this name, learned in another organization. */
+export class UserMemoryNameConflictError extends Error {
+  constructor(readonly memoryName: string) {
+    super(`A memory named ${memoryName} belongs to another organization; choose another name`);
+  }
+}
+
+function visibleIn(row: UserMemory, org: MemoryOrgScope): boolean {
+  return org === null || row.organizationId === null || row.organizationId === org;
+}
+
 function isMemoryType(value: string): value is UserMemoryType {
   return (USER_MEMORY_TYPES as readonly string[]).includes(value);
 }
@@ -111,8 +131,10 @@ function clampConfidence(value: number): number {
  * Flow's per-user memories in Postgres: one short markdown note each, named by
  * a kebab-case slug. Replaces the Memgraph AgentMemory nodes (see
  * AgentMemoryService) behind the same internal endpoints, and backs the MCP
- * memory.* tools. Every method is scoped to one user; organization is kept
- * for provenance only, since memories belong to the person.
+ * memory.* tools. Every method is scoped to one user. Reads, rewrites and
+ * deletes made for an organization see only memories learned in that org or
+ * in none (`organization_id IS NULL OR organization_id = :org`); the per-user
+ * cap and forgetting a chat span all of the user's orgs.
  */
 @Injectable()
 export class UserMemoryService {
@@ -135,7 +157,11 @@ export class UserMemoryService {
         const body = memory.content.trim();
         if (!body) continue;
         const fingerprint = memoryFingerprint(body);
-        const existing = await store.findByFingerprint(request.userId, fingerprint);
+        const existing = await store.findByFingerprint(
+          request.userId,
+          request.organizationId,
+          fingerprint,
+        );
 
         if (existing) {
           await store.update(
@@ -168,7 +194,7 @@ export class UserMemoryService {
         stored += 1;
       }
 
-      const evicted = await store.enforceCap(request.userId, USER_MEMORY_CAP, now);
+      const { evicted } = await store.enforceCap(request.userId, USER_MEMORY_CAP, now);
       if (evicted > 0) {
         this.logger.log(`Evicted ${evicted} memories for user ${request.userId} past the cap`);
       }
@@ -179,17 +205,21 @@ export class UserMemoryService {
   /**
    * The user's memories for a prompt, best first, plus the compact index.
    * Ranking weighs a Postgres full-text match against `query`, the memory
-   * type, how recently it was used and its confidence. Returned memories are
-   * marked as used now.
+   * type, how recently it was used and its confidence. Only memories of
+   * `organizationId` or of no org are considered. Each memory carries when it
+   * was last used before this read; unless `purpose` is `background`, the
+   * returned memories are then marked as used now.
    */
   async getForInjection(input: {
     userId: string;
     organizationId: string;
     query?: string;
+    purpose?: MemoryReadPurpose;
   }): Promise<{ memories: AgentMemory[]; index: UserMemoryIndex }> {
     const now = new Date();
     const candidates = await this.store.listCandidates(
       input.userId,
+      input.organizationId,
       buildKeywordQuery(input.query),
       now,
     );
@@ -203,30 +233,37 @@ export class UserMemoryService {
       (await this.store.getByIds(input.userId, ids)).map((row) => [row.id, row]),
     );
 
-    try {
-      await this.store.touch(input.userId, ids, now);
-    } catch (error) {
-      this.logger.warn(`Failed to mark memories as used for user ${input.userId}`, error);
-    }
-
+    // Built before the touch, so each memory carries its previous last use.
     const memories = ids.flatMap((id) => {
       const row = rows.get(id);
-      return row ? [this.toAgentMemory(row, input.organizationId, now)] : [];
+      return row ? [this.toAgentMemory(row, input.organizationId)] : [];
     });
+
+    if (input.purpose !== 'background') {
+      try {
+        await this.store.touch(input.userId, ids, now);
+      } catch (error) {
+        this.logger.warn(`Failed to mark memories as used for user ${input.userId}`, error);
+      }
+    }
     return { memories, index };
   }
 
   /** The compact index alone: `name (type): description` per active memory. */
-  async getIndex(userId: string): Promise<UserMemoryIndex> {
-    const candidates = await this.store.listCandidates(userId, null, new Date());
+  async getIndex(userId: string, organizationId: MemoryOrgScope): Promise<UserMemoryIndex> {
+    const candidates = await this.store.listCandidates(userId, organizationId, null, new Date());
     return buildMemoryIndex(
       candidates.map(({ name, description, type }) => ({ name, description, type })),
     );
   }
 
   /** One memory by name, or null. Reading it counts as using it. */
-  async read(userId: string, name: string): Promise<UserMemoryEntry | null> {
-    const row = await this.store.findByName(userId, name);
+  async read(
+    userId: string,
+    organizationId: MemoryOrgScope,
+    name: string,
+  ): Promise<UserMemoryEntry | null> {
+    const row = await this.store.findByName(userId, organizationId, name);
     const now = new Date();
     if (!row || (row.expiresAt && row.expiresAt <= now)) return null;
     await this.store.touch(userId, [row.id], now);
@@ -237,7 +274,10 @@ export class UserMemoryService {
    * Creates or rewrites a memory an agent manages explicitly. With a name that
    * exists, rewrites it. Otherwise content near-identical to an existing
    * memory updates that one (renamed to `name` when given); anything else is
-   * a new memory, named from `name` or the title.
+   * a new memory, named from `name` or the title. An explicit write unties
+   * the memory from the chat it was learned in, so deleting that chat no
+   * longer forgets it. Throws UserMemoryNameConflictError when `name` is
+   * taken by a memory of another org.
    */
   async write(
     userId: string,
@@ -260,15 +300,20 @@ export class UserMemoryService {
         contentFingerprint: fingerprint,
         lastReferencedAt: now,
         expiresAt: null,
+        conversationId: null,
       };
 
       let name = input.name;
       let created = false;
-      const named = name ? await store.findByName(userId, name) : null;
+      // Names are unique per user across orgs, so look the name up unscoped.
+      const named = name ? await store.findByName(userId, null, name) : null;
+      if (named && !visibleIn(named, organizationId)) {
+        throw new UserMemoryNameConflictError(named.name);
+      }
       if (named) {
         await store.update(userId, named.id, fields);
       } else {
-        const duplicate = await store.findByFingerprint(userId, fingerprint);
+        const duplicate = await store.findByFingerprint(userId, organizationId, fingerprint);
         if (duplicate) {
           name = name ?? duplicate.name;
           await store.update(userId, duplicate.id, { ...fields, name });
@@ -282,14 +327,14 @@ export class UserMemoryService {
       }
 
       await store.enforceCap(userId, USER_MEMORY_CAP, now);
-      const row = await store.findByName(userId, name as string);
+      const row = await store.findByName(userId, null, name as string);
       if (!row) throw new Error(`Memory ${name} was not saved`);
       return { entry: this.toEntry(row), created };
     });
   }
 
-  async delete(userId: string, name: string): Promise<boolean> {
-    return this.store.deleteByName(userId, name);
+  async delete(userId: string, organizationId: MemoryOrgScope, name: string): Promise<boolean> {
+    return this.store.deleteByName(userId, organizationId, name);
   }
 
   /** Forgets every memory extracted from one chat. Returns how many were deleted. */
@@ -325,7 +370,7 @@ export class UserMemoryService {
   }
 
   /** The legacy AgentMemory shape meeting-service reads from /internal/context/memory. */
-  private toAgentMemory(row: UserMemory, organizationId: string, now: Date): AgentMemory {
+  private toAgentMemory(row: UserMemory, organizationId: string): AgentMemory {
     const content =
       row.body.length > INJECTED_CONTENT_MAX_CHARS
         ? `${row.body.slice(0, INJECTED_CONTENT_MAX_CHARS - 1)}…`
@@ -341,7 +386,7 @@ export class UserMemoryService {
       confidence: row.confidence,
       ...(row.expiresAt ? { expiresAt: row.expiresAt.toISOString() } : {}),
       createdAt: row.createdAt.toISOString(),
-      lastReferencedAt: now.toISOString(),
+      lastReferencedAt: row.lastReferencedAt.toISOString(),
     };
   }
 

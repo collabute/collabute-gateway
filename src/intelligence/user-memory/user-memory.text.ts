@@ -12,6 +12,24 @@ const DERIVED_DESCRIPTION_MAX_LENGTH = 160;
 const KEYWORD_QUERY_MAX_TERMS = 24;
 
 /**
+ * Common English words dropped from keyword queries before the term limit,
+ * so a long message keeps its meaningful words. Postgres' `english` config
+ * would ignore them anyway; `or`, `and` and `not` would also be read as
+ * websearch operators.
+ */
+const KEYWORD_STOPWORDS = new Set(
+  (
+    'a about above after again against all am an and any are as at be because been before being ' +
+    'below between both but by can could did do does doing down during each few for from further ' +
+    'had has have having he her here hers herself him himself his how if in into is it its itself ' +
+    'just me more most my myself no nor not now of off on once only or other our ours ourselves ' +
+    'out over own same she should so some such than that the their theirs them themselves then ' +
+    'there these they this those through to too under until up very was we were what when where ' +
+    'which while who whom why will with would you your yours yourself yourselves'
+  ).split(' '),
+);
+
+/**
  * Text reduced to what makes two memories "the same": Unicode-normalized,
  * lowercased, punctuation dropped and whitespace collapsed. "The user prefers
  * dark mode." and "the user prefers  dark mode" normalize to the same string.
@@ -86,7 +104,8 @@ export function deriveMemoryDescription(content: string): string {
 /**
  * A `websearch_to_tsquery` input that matches any word of the text. A chat
  * message passed as-is would AND every word together and almost never match,
- * so words are OR-ed. Returns null when the text has no searchable words.
+ * so words are OR-ed. Stopwords are dropped before the first 24 distinct
+ * words are kept. Returns null when the text has no searchable words.
  */
 export function buildKeywordQuery(text: string | undefined | null): string | null {
   if (!text) return null;
@@ -96,7 +115,7 @@ export function buildKeywordQuery(text: string | undefined | null): string | nul
     .toLowerCase()
     .matchAll(/[\p{L}\p{N}]{2,}/gu)) {
     const term = match[0];
-    if (term === 'or' || term === 'and' || term === 'not') continue;
+    if (KEYWORD_STOPWORDS.has(term)) continue;
     terms.add(term);
     if (terms.size >= KEYWORD_QUERY_MAX_TERMS) break;
   }

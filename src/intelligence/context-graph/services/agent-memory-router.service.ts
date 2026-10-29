@@ -1,20 +1,32 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { MemoryStoreBackendService } from '@/intelligence/user-memory/memory-store-backend.service';
 import { UserMemoryService } from '@/intelligence/user-memory/user-memory.service';
-import type { UserMemoryIndex } from '@/intelligence/user-memory/user-memory.types';
+import type {
+  MemoryReadPurpose,
+  UserMemoryIndex,
+} from '@/intelligence/user-memory/user-memory.types';
 import { GraphDbService } from '../graph-db.service';
 import type { AgentMemory, AgentMemoryStoreRequest } from '../interfaces/agent-memory.interface';
 import { AgentMemoryService } from './agent-memory.service';
 
+/** How long forgetting a chat may wait on Memgraph before the request fails. */
+export const MEMGRAPH_FORGET_TIMEOUT_MS = 15_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Sends Flow's per-user memory reads and writes to the store chosen by
- * MEMORY_STORE_BACKEND: Postgres (UserMemoryService, the default) or the
- * Memgraph AgentMemory nodes (AgentMemoryService, kept for rollback).
+ * MEMORY_STORE_BACKEND: the Memgraph AgentMemory nodes (AgentMemoryService,
+ * the default for this release) or Postgres (UserMemoryService).
  */
 @Injectable()
 export class AgentMemoryRouterService {
-  private readonly logger = new Logger(AgentMemoryRouterService.name);
-
   constructor(
     private readonly backend: MemoryStoreBackendService,
     private readonly userMemory: UserMemoryService,
@@ -37,6 +49,7 @@ export class AgentMemoryRouterService {
     userId: string;
     organizationId: string;
     query?: string;
+    purpose?: MemoryReadPurpose;
   }): Promise<{ memories: AgentMemory[]; memoryIndex?: UserMemoryIndex }> {
     if (!this.usesPostgres()) {
       return {
@@ -48,37 +61,34 @@ export class AgentMemoryRouterService {
   }
 
   /**
-   * Forgets what was learned from one chat. On Postgres, the graph still holds
-   * the chat's AI traces and any memories stored there before the switch, and
-   * the Memgraph copy job would bring those memories back, so they are
-   * deleted too while Memgraph runs. That part is best effort: Memgraph is
-   * being retired and must not block chat deletion.
+   * Forgets what was learned from one chat, in both stores whatever the
+   * backend: Postgres holds copied (or, on `postgres`, new) memories, and
+   * Memgraph holds the chat's AI traces and the memories the copy reads.
+   * When Memgraph is configured, a failed or timed-out delete there rejects,
+   * so the caller (meeting-service) keeps the chat and can retry; both
+   * deletes are idempotent. Memgraph is skipped only when it isn't configured.
    */
   async forgetConversation(request: {
     userId: string;
     organizationId: string;
     conversationId: string;
   }): Promise<{ memories: number; traces: number }> {
-    if (!this.usesPostgres()) {
-      return this.agentMemory.forgetConversation(request);
-    }
-
-    const memories = await this.userMemory.forgetConversation(
+    const postgresMemories = await this.userMemory.forgetConversation(
       request.userId,
       request.conversationId,
     );
-    let traces = 0;
-    if (this.graphDb.isAvailable()) {
-      try {
-        const legacy = await this.agentMemory.forgetConversation(request);
-        traces = legacy.traces;
-      } catch (error) {
-        this.logger.warn(
-          `Forgetting conversation in Memgraph failed for user ${request.userId}`,
-          error,
-        );
-      }
+    if (!this.graphDb.isAvailable()) {
+      return { memories: postgresMemories, traces: 0 };
     }
-    return { memories, traces };
+
+    const legacy = await withTimeout(
+      this.agentMemory.forgetConversation(request),
+      MEMGRAPH_FORGET_TIMEOUT_MS,
+      'Forgetting the conversation in Memgraph',
+    );
+    return {
+      memories: this.usesPostgres() ? postgresMemories : legacy.memories,
+      traces: legacy.traces,
+    };
   }
 }

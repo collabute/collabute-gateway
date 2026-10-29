@@ -11,7 +11,6 @@ import { AgentPreferencesService } from '@/agent/agent-preferences/agent-prefere
 import { OrgContextService, type OrganizationContextData } from './org-context.service';
 import { EmbeddingService } from './embedding.service';
 import { UserPreferenceService } from './user-preference.service';
-import { AgentMemoryService } from './agent-memory.service';
 import { AgentMemoryRouterService } from './agent-memory-router.service';
 import type { UserMemoryIndex } from '@/intelligence/user-memory/user-memory.types';
 import { CompanyBrainService, type CompanyBrainSearchResult } from './company-brain.service';
@@ -64,13 +63,12 @@ export class MemoryInjectorService {
     private readonly graphRAG: GraphRAGService,
     private readonly userPreference: UserPreferenceService,
     private readonly agentPreferences: AgentPreferencesService,
-    private readonly agentMemory: AgentMemoryService,
+    private readonly memoryRouter: AgentMemoryRouterService,
     private readonly companyBrain: CompanyBrainService,
     private readonly drizzle: DrizzleService,
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningReader,
     private readonly analytics: PosthogAnalyticsService,
-    private readonly memoryRouter?: AgentMemoryRouterService,
   ) {}
 
   async inject(request: MemoryInjectionRequest): Promise<MemoryInjectionResponse> {
@@ -129,16 +127,12 @@ export class MemoryInjectorService {
   /** The user's durable memories from the configured store; empty on failure. */
   private async loadDurableMemories(request: MemoryInjectionRequest): Promise<DurableMemories> {
     try {
-      if (this.memoryRouter) {
-        return await this.memoryRouter.getForInjection({
-          userId: request.userId,
-          organizationId: request.organizationId,
-          query: request.query,
-        });
-      }
-      return {
-        memories: await this.agentMemory.getForUser(request.userId, request.organizationId),
-      };
+      return await this.memoryRouter.getForInjection({
+        userId: request.userId,
+        organizationId: request.organizationId,
+        query: request.query,
+        ...(request.purpose ? { purpose: request.purpose } : {}),
+      });
     } catch (error) {
       this.logger.warn(`Failed to load durable agent memories for user ${request.userId}`, error);
       return { memories: [] };

@@ -7,8 +7,12 @@ interface CapturedQuery {
   values: unknown[];
 }
 
-/** A pg client that records every query and returns no rows. */
-function capturingStore() {
+/**
+ * A pg client that records every query and returns no rows, or the rows
+ * `respond` gives for a query (as arrays, in select order, the way drizzle
+ * asks pg for them).
+ */
+function capturingStore(respond: (text: string) => unknown[][] = () => []) {
   const queries: CapturedQuery[] = [];
   const client = {
     query: async (config: string | { text: string; values?: unknown[] }, values?: unknown[]) => {
@@ -17,7 +21,8 @@ function capturingStore() {
         text,
         values: values ?? (typeof config === 'string' ? [] : config.values) ?? [],
       });
-      return { rows: [], rowCount: 0, fields: [], command: '' };
+      const rows = respond(text);
+      return { rows, rowCount: rows.length, fields: [], command: '' };
     },
   };
   const db = drizzle({ client: client as never, schema });
@@ -30,7 +35,7 @@ describe('DrizzleUserMemoryStore SQL', () => {
   it('ranks candidates with Postgres full-text search, scoped to the user and unexpired', async () => {
     const { store, queries } = capturingStore();
 
-    await store.listCandidates('user_1', 'launch or budget', NOW);
+    await store.listCandidates('user_1', null, 'launch or budget', NOW);
 
     const [query] = queries;
     expect(query.text).toContain('to_tsvector($');
@@ -46,16 +51,35 @@ describe('DrizzleUserMemoryStore SQL', () => {
   it('skips full-text search when there is no query', async () => {
     const { store, queries } = capturingStore();
 
-    await store.listCandidates('user_1', null, NOW);
+    await store.listCandidates('user_1', null, null, NOW);
 
     expect(queries[0].text).not.toContain('websearch_to_tsquery');
+    expect(queries[0].text).not.toContain('organization_id');
+  });
+
+  it('shows the org’s memories and those with no org when the org is known', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.listCandidates('user_1', 'org_1', null, NOW);
+    await store.findByName('user_1', 'org_1', 'prefers-tea');
+    await store.findByFingerprint('user_1', 'org_1', 'fp');
+    await store.deleteByName('user_1', 'org_1', 'prefers-tea');
+
+    const scoped = queries.filter((query) => /^(select|delete)/.test(query.text));
+    expect(scoped).toHaveLength(4);
+    for (const query of scoped) {
+      expect(query.text).toContain(
+        '("user_memories"."organization_id" is null or "user_memories"."organization_id" = $',
+      );
+      expect(query.values).toContain('org_1');
+    }
   });
 
   it('serializes writes for one user with a transaction-scoped advisory lock', async () => {
     const { store, queries } = capturingStore();
 
     await store.withUserLock('user_1', async (tx) => {
-      await tx.findByName('user_1', 'prefers-tea');
+      await tx.findByName('user_1', null, 'prefers-tea');
     });
 
     expect(queries.map((query) => query.text.trim().split(/\s+/)[0].toLowerCase())).toEqual([
@@ -71,17 +95,62 @@ describe('DrizzleUserMemoryStore SQL', () => {
   it('evicts expired memories, then all but the most recently used past the cap', async () => {
     const { store, queries } = capturingStore();
 
-    await store.enforceCap('user_1', 500, NOW);
+    await expect(store.enforceCap('user_1', 500, NOW)).resolves.toEqual({
+      expired: 0,
+      evicted: 0,
+    });
 
-    expect(queries).toHaveLength(2);
-    expect(queries[0].text).toMatch(/^delete from "user_memories" where/);
-    expect(queries[0].text).toContain('"user_memories"."expires_at" <= $');
-    expect(queries[1].text).toMatch(/^delete from "user_memories" where/);
-    expect(queries[1].text).toContain(
+    const deletes = queries.filter((query) => query.text.startsWith('delete'));
+    expect(deletes).toHaveLength(2);
+    expect(deletes[0].text).toMatch(/^delete from "user_memories" where/);
+    expect(deletes[0].text).toContain('"user_memories"."expires_at" <= $');
+    expect(deletes[1].text).toMatch(/^delete from "user_memories" where/);
+    expect(deletes[1].text).toContain(
       'order by "user_memories"."last_referenced_at" desc, "user_memories"."updated_at" desc',
     );
-    expect(queries[1].text).toMatch(/offset \$\d+/);
-    expect(queries[1].values).toEqual(expect.arrayContaining(['user_1', 500]));
+    expect(deletes[1].text).toMatch(/offset \$\d+/);
+    expect(deletes[1].values).toEqual(expect.arrayContaining(['user_1', 500]));
+  });
+
+  it.each([
+    ['deleted', (store: DrizzleUserMemoryStore) => store.deleteByName('user_1', null, 'tea')],
+    ['forgotten', (store: DrizzleUserMemoryStore) => store.deleteByConversation('user_1', 'c')],
+    ['evicted', (store: DrizzleUserMemoryStore) => store.enforceCap('user_1', 500, NOW)],
+  ])(
+    'tombstones copied memories it removes (%s) in the same transaction',
+    async (reason, remove) => {
+      const { store, queries } = capturingStore((text) =>
+        text.startsWith('delete') && (reason !== 'evicted' || text.includes('offset'))
+          ? [
+              ['user_1', 'mg_1'],
+              ['user_1', null],
+            ]
+          : [],
+      );
+
+      await remove(store);
+
+      const verbs = queries.map((query) => query.text.trim().split(/\s+/)[0].toLowerCase());
+      const insertAt = verbs.indexOf('insert');
+      expect(verbs.slice(insertAt - 2, insertAt + 2)).toEqual([
+        'begin',
+        'delete',
+        'insert',
+        'commit',
+      ]);
+      const insert = queries[insertAt];
+      expect(insert.text).toContain('insert into "user_memory_legacy_tombstones"');
+      expect(insert.text).toContain('on conflict do nothing');
+      expect(insert.values).toEqual(['mg_1', 'user_1', reason]);
+      expect(queries[insertAt - 1].text).toContain('returning "user_id", "legacy_memgraph_id"');
+    },
+  );
+
+  it('reads tombstoned legacy ids', async () => {
+    const { store, queries } = capturingStore(() => [['mg_2']]);
+
+    await expect(store.tombstonedLegacyIds(['mg_1', 'mg_2'])).resolves.toEqual(new Set(['mg_2']));
+    expect(queries[0].text).toContain('from "user_memory_legacy_tombstones"');
   });
 
   it('marks memories used without changing updated_at', async () => {

@@ -7,7 +7,7 @@ import {
   type UserMemoryType,
 } from '@/database/schema';
 import type { LegacyMemoryCopyTarget } from './user-memory.repository';
-import { uniqueMemoryName } from './user-memory.service';
+import { USER_MEMORY_CAP, uniqueMemoryName } from './user-memory.service';
 import {
   deriveMemoryDescription,
   deriveMemoryName,
@@ -16,13 +16,16 @@ import {
 } from './user-memory.text';
 
 /**
- * The one-off copy of Flow's memories from Memgraph (AgentMemory nodes) into
- * `user_memories`. Keyed by `legacy_memgraph_id`, so re-running only copies
- * what is missing. Run through scripts/copy-memgraph-memories.ts; see
- * docs/memgraph-memory-copy.md.
+ * The copy of Flow's memories from Memgraph (AgentMemory nodes) into
+ * `user_memories`. Keyed by `legacy_memgraph_id`: re-running copies only
+ * what is missing, and skips memories removed from Postgres after they were
+ * copied (tombstoned in `user_memory_legacy_tombstones`). Run through
+ * scripts/copy-memgraph-memories.ts; see docs/memgraph-memory-copy.md.
  */
 
 export const DEFAULT_COPY_BATCH_SIZE = 500;
+/** How many ids each MISSING/ORPHANED report line lists. */
+const REPORTED_IDS_PER_USER = 20;
 
 /** The part of a neo4j/Memgraph session the copy uses. */
 export interface GraphSessionLike {
@@ -206,6 +209,21 @@ export function mapLegacyMemory(record: LegacyMemoryRecord, now: Date): LegacyMa
   };
 }
 
+export interface CopySkips extends Record<LegacySkipReason, number> {
+  /** The user no longer exists. */
+  missingUser: number;
+  /** The user was deleted while the copy ran (foreign key violation on insert). */
+  userDeleted: number;
+  /** Removed from Postgres after an earlier copy (deleted, forgotten, expired or evicted). */
+  tombstoned: number;
+}
+
+export interface UserOverCap {
+  userId: string;
+  /** Memories removed (in a dry run: that would be removed) to keep the user at the cap. */
+  removed: number;
+}
+
 export interface CopyStats {
   dryRun: boolean;
   /** AgentMemory nodes read from Memgraph. */
@@ -216,49 +234,75 @@ export interface CopyStats {
   copied: number;
   /** Already in Postgres from an earlier run. */
   alreadyPresent: number;
-  skipped: { missingUser: number } & Record<LegacySkipReason, number>;
+  /**
+   * Memories removed by the per-user cap (USER_MEMORY_CAP) after copying (in a dry
+   * run: that would be removed). Copied ones are tombstoned.
+   */
+  cappedOut: number;
+  usersOverCap: UserOverCap[];
+  skipped: CopySkips;
   /** Copied plus already present, per memory type. */
   perType: Record<string, number>;
 }
 
-function groupByUser(rows: LegacyCopyRow[]): Map<string, LegacyCopyRow[]> {
-  const byUser = new Map<string, LegacyCopyRow[]>();
+function emptySkips(): CopySkips {
+  return { missingUser: 0, userDeleted: 0, tombstoned: 0, invalid: 0, empty: 0, expired: 0 };
+}
+
+function groupByUser<T extends { userId: string }>(rows: T[]): Map<string, T[]> {
+  const byUser = new Map<string, T[]>();
   for (const row of rows) {
-    byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row]);
+    const list = byUser.get(row.userId);
+    if (list) list.push(row);
+    else byUser.set(row.userId, [row]);
   }
   return byUser;
 }
 
+/** A Postgres foreign key violation, e.g. inserting a memory for a user deleted mid-run. */
+export function isForeignKeyViolation(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 5; depth += 1) {
+    if ((current as { code?: unknown }).code === '23503') return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /**
  * Users that exist and the memories to copy for them, for one batch; counts
- * skips into `stats`.
+ * skips into `skipped`.
  */
 async function eligibleRows(
   batch: LegacyMemoryRecord[],
   target: LegacyMemoryCopyTarget,
   now: Date,
-  stats: CopyStats,
+  skipped: CopySkips,
 ): Promise<LegacyCopyRow[]> {
   const rows: LegacyCopyRow[] = [];
   for (const record of batch) {
     const mapped = mapLegacyMemory(record, now);
-    if (mapped.kind === 'skip') stats.skipped[mapped.reason] += 1;
+    if (mapped.kind === 'skip') skipped[mapped.reason] += 1;
     else rows.push(mapped.row);
   }
 
   const existing = await target.existingUserIds([...new Set(rows.map((row) => row.userId))]);
   return rows.filter((row) => {
     if (existing.has(row.userId)) return true;
-    stats.skipped.missingUser += 1;
+    skipped.missingUser += 1;
     return false;
   });
 }
 
 /**
- * Copies every AgentMemory node into `user_memories`. Idempotent: nodes
- * already copied (same `legacy_memgraph_id`) are counted, not rewritten.
- * Near-identical memories are not merged, so the copy can be verified count
- * for count. With `dryRun`, reads both stores and writes nothing.
+ * Copies every AgentMemory node into `user_memories`, keeping its org.
+ * Idempotent: nodes already copied (same `legacy_memgraph_id`) are counted,
+ * not rewritten, and tombstoned nodes (removed from Postgres after an
+ * earlier copy) are skipped. After each user's inserts the per-user cap runs
+ * as it does live, keeping the USER_MEMORY_CAP most recently used memories
+ * and tombstoning copied ones it removes. Near-identical memories are not
+ * merged, so the copy can be verified id for id. A user deleted mid-run is
+ * skipped and counted. With `dryRun`, reads both stores, writes nothing, and
+ * projects who would go over the cap.
  */
 export async function copyMemgraphMemories(input: {
   session: GraphSessionLike;
@@ -275,26 +319,35 @@ export async function copyMemgraphMemories(input: {
     usersWithMemories: 0,
     copied: 0,
     alreadyPresent: 0,
-    skipped: { missingUser: 0, invalid: 0, empty: 0, expired: 0 },
+    cappedOut: 0,
+    usersOverCap: [],
+    skipped: emptySkips(),
     perType: {},
   };
   const users = new Set<string>();
+  const removedByUser = new Map<string, number>();
+  const toCopyByUser = new Map<string, number>();
   const countType = (row: LegacyCopyRow) => {
     stats.perType[row.type] = (stats.perType[row.type] ?? 0) + 1;
   };
 
   for await (const batch of readLegacyMemories(input.session, input.batchSize)) {
     stats.read += batch.length;
-    const rows = await eligibleRows(batch, input.target, now, stats);
-    const present = await input.target.legacyIdsPresent(rows.map((row) => row.legacyMemgraphId));
+    const rows = await eligibleRows(batch, input.target, now, stats.skipped);
+    const ids = rows.map((row) => row.legacyMemgraphId);
+    const present = await input.target.legacyIdsPresent(ids);
+    const tombstoned = await input.target.tombstonedLegacyIds(ids);
 
     const missing: LegacyCopyRow[] = [];
     for (const row of rows) {
-      users.add(row.userId);
       if (present.has(row.legacyMemgraphId)) {
+        users.add(row.userId);
         stats.alreadyPresent += 1;
         countType(row);
+      } else if (tombstoned.has(row.legacyMemgraphId)) {
+        stats.skipped.tombstoned += 1;
       } else {
+        users.add(row.userId);
         missing.push(row);
       }
     }
@@ -302,42 +355,97 @@ export async function copyMemgraphMemories(input: {
     if (dryRun) {
       stats.copied += missing.length;
       missing.forEach(countType);
+      for (const row of missing) {
+        toCopyByUser.set(row.userId, (toCopyByUser.get(row.userId) ?? 0) + 1);
+      }
       continue;
     }
 
     for (const [userId, userRows] of groupByUser(missing)) {
-      await input.target.withUserLock(userId, async (store) => {
-        for (const row of userRows) {
-          const name = await uniqueMemoryName(
-            store,
-            userId,
-            deriveMemoryName(row.body),
-            row.contentFingerprint,
-          );
-          if (await store.insertLegacy({ ...row, name })) stats.copied += 1;
-          else stats.alreadyPresent += 1;
-          countType(row);
+      try {
+        const result = await input.target.withUserLock(userId, async (store) => {
+          let copied = 0;
+          for (const row of userRows) {
+            const name = await uniqueMemoryName(
+              store,
+              userId,
+              deriveMemoryName(row.body),
+              row.contentFingerprint,
+            );
+            if (await store.insertLegacy({ ...row, name })) copied += 1;
+          }
+          const { evicted } = await store.enforceCap(userId, USER_MEMORY_CAP, now);
+          return { copied, evicted };
+        });
+        stats.copied += result.copied;
+        stats.alreadyPresent += userRows.length - result.copied;
+        userRows.forEach(countType);
+        if (result.evicted > 0) {
+          removedByUser.set(userId, (removedByUser.get(userId) ?? 0) + result.evicted);
         }
-      });
+      } catch (error) {
+        if (!isForeignKeyViolation(error)) throw error;
+        users.delete(userId);
+        stats.skipped.userDeleted += userRows.length;
+      }
     }
   }
 
+  if (dryRun) {
+    const active = await input.target.countActiveByUser([...toCopyByUser.keys()], now);
+    for (const [userId, toCopy] of toCopyByUser) {
+      const over = (active.get(userId) ?? 0) + toCopy - USER_MEMORY_CAP;
+      if (over > 0) removedByUser.set(userId, over);
+    }
+  }
+
+  stats.usersOverCap = [...removedByUser]
+    .map(([userId, removed]) => ({ userId, removed }))
+    .sort((a, b) => b.removed - a.removed || a.userId.localeCompare(b.userId));
+  stats.cappedOut = stats.usersOverCap.reduce((sum, entry) => sum + entry.removed, 0);
   stats.usersWithMemories = users.size;
   return stats;
 }
 
+export interface VerifyUserIds {
+  userId: string;
+  count: number;
+  /** The first few Memgraph ids, for the report. */
+  legacyIds: string[];
+}
+
 export interface VerifyResult {
+  /** Existing users with at least one memory that should be in Postgres. */
   users: number;
-  memgraphTotal: number;
-  postgresTotal: number;
-  mismatches: Array<{ userId: string; memgraph: number; postgres: number }>;
-  skipped: CopyStats['skipped'];
+  /** Memgraph nodes that should be in Postgres: valid, unexpired, existing user. */
+  memgraphEligible: number;
+  /** Of those, copied rows present in Postgres. */
+  present: number;
+  /** Of those, removed from Postgres after the copy (including by the cap). */
+  tombstoned: number;
+  /** Eligible Memgraph ids neither in Postgres nor tombstoned. Must be empty. */
+  missing: VerifyUserIds[];
+  /** Active copied rows in Postgres whose Memgraph node no longer exists. Must be empty. */
+  orphaned: VerifyUserIds[];
+  skipped: CopySkips;
+}
+
+function reportByUser(entries: Array<{ userId: string; legacyMemgraphId: string }>) {
+  return [...groupByUser(entries)]
+    .map(([userId, rows]) => ({
+      userId,
+      count: rows.length,
+      legacyIds: rows.slice(0, REPORTED_IDS_PER_USER).map((row) => row.legacyMemgraphId),
+    }))
+    .sort((a, b) => b.count - a.count || a.userId.localeCompare(b.userId));
 }
 
 /**
- * Compares, per user, the memories the copy should have made (Memgraph nodes
- * that are valid, unexpired and belong to an existing user) with the copied
- * rows still active in Postgres.
+ * Compares id sets, per user. Every Memgraph node the copy should have made
+ * (valid, unexpired, existing user) must be in Postgres or tombstoned (which
+ * covers memories the cap removed); whatever is left is `missing`. Every
+ * copied row still active in Postgres must still have its Memgraph node;
+ * otherwise it is `orphaned`. Both must be empty.
  */
 export async function verifyMemgraphCopy(input: {
   session: GraphSessionLike;
@@ -346,33 +454,42 @@ export async function verifyMemgraphCopy(input: {
   now?: Date;
 }): Promise<VerifyResult> {
   const now = input.now ?? new Date();
-  const stats: CopyStats = {
-    dryRun: true,
-    read: 0,
-    usersWithMemories: 0,
-    copied: 0,
-    alreadyPresent: 0,
-    skipped: { missingUser: 0, invalid: 0, empty: 0, expired: 0 },
-    perType: {},
-  };
-  const expected = new Map<string, number>();
+  const skipped = emptySkips();
+  const memgraphIds = new Set<string>();
+  const users = new Set<string>();
+  const missing: LegacyCopyRow[] = [];
+  let memgraphEligible = 0;
+  let present = 0;
+  let tombstoned = 0;
 
   for await (const batch of readLegacyMemories(input.session, input.batchSize)) {
-    for (const row of await eligibleRows(batch, input.target, now, stats)) {
-      expected.set(row.userId, (expected.get(row.userId) ?? 0) + 1);
+    for (const record of batch) {
+      if (typeof record.id === 'string') memgraphIds.add(record.id.trim());
+    }
+    const rows = await eligibleRows(batch, input.target, now, skipped);
+    const ids = rows.map((row) => row.legacyMemgraphId);
+    const inPostgres = await input.target.legacyIdsPresent(ids);
+    const removed = await input.target.tombstonedLegacyIds(ids);
+    memgraphEligible += rows.length;
+    for (const row of rows) {
+      users.add(row.userId);
+      if (inPostgres.has(row.legacyMemgraphId)) present += 1;
+      else if (removed.has(row.legacyMemgraphId)) tombstoned += 1;
+      else missing.push(row);
     }
   }
 
-  const actual = await input.target.countActiveLegacyByUser([...expected.keys()], now);
-  const mismatches = [...expected]
-    .map(([userId, memgraph]) => ({ userId, memgraph, postgres: actual.get(userId) ?? 0 }))
-    .filter((entry) => entry.memgraph !== entry.postgres);
+  const orphaned = (await input.target.listActiveLegacy(now)).filter(
+    (row) => !memgraphIds.has(row.legacyMemgraphId),
+  );
 
   return {
-    users: expected.size,
-    memgraphTotal: [...expected.values()].reduce((sum, value) => sum + value, 0),
-    postgresTotal: [...actual.values()].reduce((sum, value) => sum + value, 0),
-    mismatches,
-    skipped: stats.skipped,
+    users: users.size,
+    memgraphEligible,
+    present,
+    tombstoned,
+    missing: reportByUser(missing),
+    orphaned: reportByUser(orphaned),
+    skipped,
   };
 }

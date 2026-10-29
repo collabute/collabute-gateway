@@ -19,6 +19,8 @@ export type UserMemorySource = (typeof USER_MEMORY_SOURCES)[number];
  * rewrite or delete a memory; `description` is the one line shown in the
  * memory index every turn. Replaces the AgentMemory nodes in Memgraph;
  * `legacy_memgraph_id` keys the one-off copy so it can be re-run safely.
+ * `organization_id` is the org the memory was learned in; reads made for an
+ * org see that org's memories and those with no org.
  */
 export const userMemories = pgTable(
   'user_memories',
@@ -70,3 +72,34 @@ export const userMemories = pgTable(
 
 export type UserMemory = InferSelectModel<typeof userMemories>;
 export type NewUserMemory = InferInsertModel<typeof userMemories>;
+
+export const USER_MEMORY_TOMBSTONE_REASONS = [
+  'deleted',
+  'forgotten',
+  'expired',
+  'evicted',
+] as const;
+export type UserMemoryTombstoneReason = (typeof USER_MEMORY_TOMBSTONE_REASONS)[number];
+
+/**
+ * Memgraph ids of copied memories that were later removed from
+ * `user_memories`: deleted by name, forgotten with their chat, expired, or
+ * evicted by the per-user cap (including by the copy itself). The Memgraph
+ * copy skips these, so re-running it never brings a removed memory back.
+ */
+export const userMemoryLegacyTombstones = pgTable(
+  'user_memory_legacy_tombstones',
+  {
+    legacyMemgraphId: text('legacy_memgraph_id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    reason: text('reason').notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userIdx: index('user_memory_legacy_tombstones_user_idx').on(table.userId),
+  }),
+);
+
+export type UserMemoryLegacyTombstone = InferSelectModel<typeof userMemoryLegacyTombstones>;

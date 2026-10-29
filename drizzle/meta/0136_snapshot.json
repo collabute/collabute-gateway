@@ -1,5 +1,5 @@
 {
-  "id": "b1045856-0c2f-4861-8aa6-57a387c3aae2",
+  "id": "1b92f222-a7bc-488c-b0ab-a1df1f15782e",
   "prevId": "63af30ea-beeb-4467-82cd-2acdbfeef6ef",
   "version": "7",
   "dialect": "postgresql",
@@ -30259,6 +30259,74 @@
         "user_memories_user_id_user_id_fk": {
           "name": "user_memories_user_id_user_id_fk",
           "tableFrom": "user_memories",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.user_memory_legacy_tombstones": {
+      "name": "user_memory_legacy_tombstones",
+      "schema": "",
+      "columns": {
+        "legacy_memgraph_id": {
+          "name": "legacy_memgraph_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "user_memory_legacy_tombstones_user_idx": {
+          "name": "user_memory_legacy_tombstones_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "user_memory_legacy_tombstones_user_id_user_id_fk": {
+          "name": "user_memory_legacy_tombstones_user_id_user_id_fk",
+          "tableFrom": "user_memory_legacy_tombstones",
           "tableTo": "user",
           "columnsFrom": [
             "user_id"

@@ -1,6 +1,9 @@
-import type { NewUserMemory, UserMemory } from '@/database/schema';
+import type { NewUserMemory, UserMemory, UserMemoryTombstoneReason } from '@/database/schema';
 import type {
+  ActiveLegacyMemory,
+  CapResult,
   LegacyMemoryCopyTarget,
+  MemoryOrgScope,
   UserMemoryCandidate,
   UserMemoryStore,
 } from '@/intelligence/user-memory/user-memory.repository';
@@ -8,14 +11,21 @@ import { normalizeMemoryText } from '@/intelligence/user-memory/user-memory.text
 
 /**
  * In-memory UserMemoryStore for unit tests. Mirrors the Drizzle store's
- * contract: per-user scoping, unique (user, name) and legacy id, active =
- * not expired, candidates newest-used first. Keyword rank stands in for
- * Postgres `ts_rank`: the share of query terms found in the memory text.
+ * contract: per-user scoping, org visibility (the org's memories plus those
+ * with no org), unique (user, name) and legacy id, active = not expired,
+ * candidates newest-used first, and a tombstone for every deleted copied
+ * memory. Keyword rank stands in for Postgres `ts_rank`: the share of query
+ * terms found in the memory text. With `foreignKeys`, inserts for unknown
+ * users fail like Postgres does (code 23503).
  */
 export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTarget {
   rows: UserMemory[] = [];
   users = new Set<string>();
   lockedUsers: string[] = [];
+  tombstones = new Map<string, { userId: string; reason: UserMemoryTombstoneReason }>();
+  foreignKeys = false;
+  /** Called before each insert, e.g. to delete a user mid-run. */
+  beforeInsert?: (row: NewUserMemory) => void;
   private nextId = 1;
 
   constructor(users: string[] = []) {
@@ -30,16 +40,26 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     return fn(this);
   }
 
-  async findByFingerprint(userId: string, fingerprint: string): Promise<UserMemory | null> {
+  async findByFingerprint(
+    userId: string,
+    org: MemoryOrgScope,
+    fingerprint: string,
+  ): Promise<UserMemory | null> {
     return (
       this.rows
-        .filter((row) => row.userId === userId && row.contentFingerprint === fingerprint)
+        .filter(
+          (row) =>
+            row.userId === userId && visible(row, org) && row.contentFingerprint === fingerprint,
+        )
         .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0] ?? null
     );
   }
 
-  async findByName(userId: string, name: string): Promise<UserMemory | null> {
-    return this.rows.find((row) => row.userId === userId && row.name === name) ?? null;
+  async findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null> {
+    return (
+      this.rows.find((row) => row.userId === userId && visible(row, org) && row.name === name) ??
+      null
+    );
   }
 
   async namesLike(userId: string, base: string): Promise<string[]> {
@@ -50,6 +70,12 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
   }
 
   async insert(row: NewUserMemory): Promise<UserMemory> {
+    this.beforeInsert?.(row);
+    if (this.foreignKeys && !this.users.has(row.userId)) {
+      throw Object.assign(new Error('violates foreign key constraint user_memories_user_id'), {
+        code: '23503',
+      });
+    }
     if (
       this.rows.some((existing) => existing.userId === row.userId && existing.name === row.name)
     ) {
@@ -90,10 +116,10 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     if (row) Object.assign(row, patch, { updatedAt: new Date() });
   }
 
-  async enforceCap(userId: string, cap: number, now: Date): Promise<number> {
-    const before = this.rows.length;
-    this.rows = this.rows.filter(
-      (row) => row.userId !== userId || !row.expiresAt || row.expiresAt > now,
+  async enforceCap(userId: string, cap: number, now: Date): Promise<CapResult> {
+    const expired = this.remove(
+      (row) => row.userId === userId && row.expiresAt !== null && row.expiresAt <= now,
+      'expired',
     );
     const keep = new Set(
       this.rows
@@ -107,17 +133,19 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
         .slice(0, cap)
         .map((row) => row.id),
     );
-    this.rows = this.rows.filter((row) => row.userId !== userId || keep.has(row.id));
-    return before - this.rows.length;
+    const evicted = this.remove((row) => row.userId === userId && !keep.has(row.id), 'evicted');
+    return { expired, evicted };
   }
 
   async listCandidates(
     userId: string,
+    org: MemoryOrgScope,
     keywordQuery: string | null,
     now: Date,
   ): Promise<UserMemoryCandidate[]> {
     const terms = keywordQuery ? keywordQuery.split(' or ') : [];
     return this.active(userId, now)
+      .filter((row) => visible(row, org))
       .sort((a, b) => b.lastReferencedAt.getTime() - a.lastReferencedAt.getTime())
       .map((row) => {
         const words = new Set(
@@ -147,17 +175,19 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
   }
 
   async deleteByConversation(userId: string, conversationId: string): Promise<number> {
-    const before = this.rows.length;
-    this.rows = this.rows.filter(
-      (row) => row.userId !== userId || row.conversationId !== conversationId,
+    return this.remove(
+      (row) => row.userId === userId && row.conversationId === conversationId,
+      'forgotten',
     );
-    return before - this.rows.length;
   }
 
-  async deleteByName(userId: string, name: string): Promise<boolean> {
-    const before = this.rows.length;
-    this.rows = this.rows.filter((row) => row.userId !== userId || row.name !== name);
-    return this.rows.length < before;
+  async deleteByName(userId: string, org: MemoryOrgScope, name: string): Promise<boolean> {
+    return (
+      this.remove(
+        (row) => row.userId === userId && visible(row, org) && row.name === name,
+        'deleted',
+      ) > 0
+    );
   }
 
   async existingUserIds(userIds: string[]): Promise<Set<string>> {
@@ -172,6 +202,10 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     );
   }
 
+  async tombstonedLegacyIds(legacyIds: string[]): Promise<Set<string>> {
+    return new Set(legacyIds.filter((id) => this.tombstones.has(id)));
+  }
+
   async insertLegacy(row: NewUserMemory & { legacyMemgraphId: string }): Promise<boolean> {
     if (this.rows.some((existing) => existing.legacyMemgraphId === row.legacyMemgraphId)) {
       return false;
@@ -180,17 +214,43 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     return true;
   }
 
-  async countActiveLegacyByUser(userIds: string[], now: Date): Promise<Map<string, number>> {
+  async countActiveByUser(userIds: string[], now: Date): Promise<Map<string, number>> {
     const counts = new Map<string, number>();
     for (const userId of userIds) {
-      const total = this.active(userId, now).filter((row) => row.legacyMemgraphId).length;
+      const total = this.active(userId, now).length;
       if (total > 0) counts.set(userId, total);
     }
     return counts;
   }
 
+  async listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
+    return this.rows
+      .filter((row) => row.legacyMemgraphId && (!row.expiresAt || row.expiresAt > now))
+      .map((row) => ({ userId: row.userId, legacyMemgraphId: row.legacyMemgraphId as string }));
+  }
+
   forUser(userId: string): UserMemory[] {
     return this.rows.filter((row) => row.userId === userId);
+  }
+
+  /** Deletes a user the way the `user` FK cascade does. */
+  deleteUser(userId: string): void {
+    this.users.delete(userId);
+    this.rows = this.rows.filter((row) => row.userId !== userId);
+    for (const [id, tombstone] of this.tombstones) {
+      if (tombstone.userId === userId) this.tombstones.delete(id);
+    }
+  }
+
+  private remove(match: (row: UserMemory) => boolean, reason: UserMemoryTombstoneReason): number {
+    const removed = this.rows.filter(match);
+    this.rows = this.rows.filter((row) => !match(row));
+    for (const row of removed) {
+      if (row.legacyMemgraphId && !this.tombstones.has(row.legacyMemgraphId)) {
+        this.tombstones.set(row.legacyMemgraphId, { userId: row.userId, reason });
+      }
+    }
+    return removed.length;
   }
 
   private active(userId: string, now: Date): UserMemory[] {
@@ -198,4 +258,8 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
       (row) => row.userId === userId && (!row.expiresAt || row.expiresAt > now),
     );
   }
+}
+
+function visible(row: UserMemory, org: MemoryOrgScope): boolean {
+  return org === null || row.organizationId === null || row.organizationId === org;
 }

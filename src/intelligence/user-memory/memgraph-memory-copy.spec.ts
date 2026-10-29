@@ -1,15 +1,17 @@
 import neo4j from 'neo4j-driver';
 import { FakeUserMemoryStore } from '../../../test/mocks/user-memory-store.fake';
-import { parseCopyCliArgs } from './memgraph-memory-copy.cli';
+import { applyRefusal, describeCopyTarget, parseCopyCliArgs } from './memgraph-memory-copy.cli';
 import {
   READ_LEGACY_MEMORIES_CYPHER,
   copyMemgraphMemories,
+  isForeignKeyViolation,
   legacyDate,
   mapLegacyMemory,
   verifyMemgraphCopy,
   type GraphSessionLike,
   type LegacyMemoryRecord,
 } from './memgraph-memory-copy';
+import { USER_MEMORY_CAP, UserMemoryService } from './user-memory.service';
 
 const NOW = new Date('2026-10-29T12:00:00Z');
 
@@ -125,6 +127,15 @@ describe('mapLegacyMemory', () => {
   });
 });
 
+const NO_SKIPS = {
+  missingUser: 0,
+  userDeleted: 0,
+  tombstoned: 0,
+  invalid: 0,
+  empty: 0,
+  expired: 0,
+};
+
 describe('copyMemgraphMemories', () => {
   function fixture() {
     const session = new FakeGraphSession([
@@ -151,7 +162,9 @@ describe('copyMemgraphMemories', () => {
       usersWithMemories: 2,
       copied: 4,
       alreadyPresent: 0,
-      skipped: { missingUser: 1, invalid: 0, empty: 1, expired: 1 },
+      cappedOut: 0,
+      usersOverCap: [],
+      skipped: { ...NO_SKIPS, missingUser: 1, empty: 1, expired: 1 },
       perType: { preference: 1, fact: 3 },
     });
     expect(session.calls).toEqual([
@@ -166,6 +179,23 @@ describe('copyMemgraphMemories', () => {
       ['mg_4', 'user_2', 'same-leading-words-as-another-memory-really'],
     ]);
     expect(target.forUser('deleted_user')).toHaveLength(0);
+  });
+
+  it('keeps each memory’s organization', async () => {
+    const session = new FakeGraphSession([
+      node('mg_1', { organizationId: 'org_a' }),
+      node('mg_2', { organizationId: 'org_b' }),
+      node('mg_3', { organizationId: null }),
+    ]);
+    const target = new FakeUserMemoryStore(['user_1']);
+
+    await copyMemgraphMemories({ session, target, now: NOW });
+
+    expect(target.rows.map((row) => [row.legacyMemgraphId, row.organizationId])).toEqual([
+      ['mg_1', 'org_a'],
+      ['mg_2', 'org_b'],
+      ['mg_3', null],
+    ]);
   });
 
   it('is idempotent: a second run copies nothing new', async () => {
@@ -186,12 +216,83 @@ describe('copyMemgraphMemories', () => {
     const again = await copyMemgraphMemories({ session, target, now: NOW });
 
     expect(again).toMatchObject({ copied: 1, alreadyPresent: 4 });
-    // Not merged with its near-identical twin, so verify can compare counts.
+    // Not merged with its near-identical twin, so verify can compare ids.
     expect(target.forUser('user_1').map((row) => row.name)).toEqual([
       'memory-mg-1',
       'memory-mg-2',
       'memory-mg-1-2',
     ]);
+  });
+
+  it('never brings back memories deleted, forgotten or evicted after the copy', async () => {
+    const session = new FakeGraphSession([
+      node('mg_del', { content: 'Delete me by name' }),
+      node('mg_chat', { content: 'Learned in a deleted chat', conversationId: 'chat_gone' }),
+      node('mg_old', {
+        content: 'Least recently used',
+        lastReferencedAt: '2020-01-01T00:00:00Z',
+      }),
+      node('mg_keep', { content: 'Keep me' }),
+    ]);
+    const target = new FakeUserMemoryStore(['user_1']);
+    const service = new UserMemoryService(target);
+    await copyMemgraphMemories({ session, target, now: NOW });
+    expect(target.rows).toHaveLength(4);
+
+    // memory.delete, forget-conversation, then the cap evicting mg_old.
+    await service.delete('user_1', 'org_1', 'delete-me-by-name');
+    await service.forgetConversation('user_1', 'chat_gone');
+    const filler = Array.from({ length: USER_MEMORY_CAP - 1 }, (_, i) =>
+      node(`fill_${i}`, { content: `Native memory ${i}` }),
+    );
+    for (const memory of filler) {
+      await service.storeAgentMemories({
+        userId: 'user_1',
+        organizationId: 'org_1',
+        memories: [
+          {
+            id: String(memory.id),
+            userId: 'user_1',
+            organizationId: 'org_1',
+            type: 'fact',
+            content: String(memory.content),
+            source: 'conversation',
+            confidence: 1,
+            createdAt: NOW.toISOString(),
+            lastReferencedAt: NOW.toISOString(),
+          },
+        ],
+      });
+    }
+    const remaining = new Set(target.rows.map((row) => row.legacyMemgraphId));
+    expect(remaining.has('mg_old')).toBe(false);
+    expect(remaining.has('mg_keep')).toBe(true);
+    expect(Object.fromEntries(target.tombstones)).toEqual({
+      mg_del: { userId: 'user_1', reason: 'deleted' },
+      mg_chat: { userId: 'user_1', reason: 'forgotten' },
+      mg_old: { userId: 'user_1', reason: 'evicted' },
+    });
+
+    const dryRun = await copyMemgraphMemories({ session, target, dryRun: true, now: NOW });
+    const again = await copyMemgraphMemories({ session, target, now: NOW });
+
+    expect(dryRun).toMatchObject({ copied: 0, skipped: { tombstoned: 3 } });
+    expect(again).toMatchObject({
+      copied: 0,
+      alreadyPresent: 1,
+      cappedOut: 0,
+      skipped: { tombstoned: 3 },
+    });
+    const legacyLeft = target.rows.flatMap((row) =>
+      row.legacyMemgraphId ? [row.legacyMemgraphId] : [],
+    );
+    expect(legacyLeft).toEqual(['mg_keep']);
+    await expect(verifyMemgraphCopy({ session, target, now: NOW })).resolves.toMatchObject({
+      missing: [],
+      orphaned: [],
+      present: 1,
+      tombstoned: 3,
+    });
   });
 
   it('writes nothing in a dry run', async () => {
@@ -204,14 +305,119 @@ describe('copyMemgraphMemories', () => {
       copied: 4,
       alreadyPresent: 0,
       usersWithMemories: 2,
+      usersOverCap: [],
     });
     expect(target.rows).toHaveLength(0);
     expect(target.lockedUsers).toHaveLength(0);
   });
+
+  describe(`the ${USER_MEMORY_CAP}-memory cap`, () => {
+    /** `extra` more memories than the cap for user_1, oldest first; one for user_2. */
+    function overCap(extra: number) {
+      const nodes = Array.from({ length: USER_MEMORY_CAP + extra }, (_, i) =>
+        node(`mg_${String(i).padStart(4, '0')}`, {
+          content: `Memory number ${i}`,
+          lastReferencedAt: new Date(Date.UTC(2025, 0, 1) + i * 60_000).toISOString(),
+        }),
+      );
+      nodes.push(node('mg_user2', { userId: 'user_2' }));
+      return {
+        session: new FakeGraphSession(nodes),
+        target: new FakeUserMemoryStore(['user_1', 'user_2']),
+      };
+    }
+
+    it('reports users over the cap in a dry run, counting what Postgres already has', async () => {
+      const { session, target } = overCap(3);
+      await target.insert({
+        userId: 'user_1',
+        name: 'native',
+        title: 'Native',
+        description: 'Written in Postgres',
+        type: 'fact',
+        body: 'Written in Postgres',
+        source: 'user_explicit',
+        contentFingerprint: 'fp',
+      });
+
+      const stats = await copyMemgraphMemories({ session, target, dryRun: true, now: NOW });
+
+      expect(stats).toMatchObject({
+        copied: USER_MEMORY_CAP + 4,
+        cappedOut: 4,
+        usersOverCap: [{ userId: 'user_1', removed: 4 }],
+      });
+      expect(target.rows).toHaveLength(1);
+    });
+
+    it('keeps the most recently used, tombstones the rest and does not re-add them', async () => {
+      const { session, target } = overCap(3);
+
+      const stats = await copyMemgraphMemories({ session, target, batchSize: 200, now: NOW });
+
+      expect(stats).toMatchObject({
+        copied: USER_MEMORY_CAP + 4,
+        cappedOut: 3,
+        usersOverCap: [{ userId: 'user_1', removed: 3 }],
+      });
+      expect(target.forUser('user_1')).toHaveLength(USER_MEMORY_CAP);
+      expect(target.forUser('user_2')).toHaveLength(1);
+      expect([...target.tombstones.keys()].sort()).toEqual(['mg_0000', 'mg_0001', 'mg_0002']);
+      expect(new Set([...target.tombstones.values()].map((t) => t.reason))).toEqual(
+        new Set(['evicted']),
+      );
+
+      const again = await copyMemgraphMemories({ session, target, now: NOW });
+      expect(again).toMatchObject({
+        copied: 0,
+        cappedOut: 0,
+        alreadyPresent: USER_MEMORY_CAP + 1,
+        skipped: { tombstoned: 3 },
+      });
+      await expect(verifyMemgraphCopy({ session, target, now: NOW })).resolves.toMatchObject({
+        memgraphEligible: USER_MEMORY_CAP + 4,
+        present: USER_MEMORY_CAP + 1,
+        tombstoned: 3,
+        missing: [],
+        orphaned: [],
+      });
+    });
+  });
+
+  it('skips a user deleted while the copy runs and carries on', async () => {
+    const session = new FakeGraphSession([
+      node('mg_1', { userId: 'user_1' }),
+      node('mg_2', { userId: 'user_2' }),
+      node('mg_3', { userId: 'user_2' }),
+      node('mg_4', { userId: 'user_3' }),
+    ]);
+    const target = new FakeUserMemoryStore(['user_1', 'user_2', 'user_3']);
+    target.foreignKeys = true;
+    target.beforeInsert = (row) => {
+      if (row.userId === 'user_2') target.deleteUser('user_2');
+    };
+
+    const stats = await copyMemgraphMemories({ session, target, now: NOW });
+
+    expect(stats).toMatchObject({
+      copied: 2,
+      usersWithMemories: 2,
+      skipped: { userDeleted: 2 },
+    });
+    expect(target.rows.map((row) => row.userId)).toEqual(['user_1', 'user_3']);
+  });
+
+  it('recognizes foreign key violations, also when wrapped', () => {
+    expect(isForeignKeyViolation({ code: '23503' })).toBe(true);
+    const wrapped = Object.assign(new Error('query failed'), { cause: { code: '23503' } });
+    expect(isForeignKeyViolation(wrapped)).toBe(true);
+    expect(isForeignKeyViolation({ code: '23505' })).toBe(false);
+    expect(isForeignKeyViolation(null)).toBe(false);
+  });
 });
 
 describe('verifyMemgraphCopy', () => {
-  it('passes when every user has the same number of memories in both stores', async () => {
+  it('passes when every eligible Memgraph id is in Postgres', async () => {
     const session = new FakeGraphSession([node('mg_1'), node('mg_2', { userId: 'user_2' })]);
     const target = new FakeUserMemoryStore(['user_1', 'user_2']);
     await copyMemgraphMemories({ session, target, now: NOW });
@@ -220,14 +426,16 @@ describe('verifyMemgraphCopy', () => {
 
     expect(result).toEqual({
       users: 2,
-      memgraphTotal: 2,
-      postgresTotal: 2,
-      mismatches: [],
-      skipped: { missingUser: 0, invalid: 0, empty: 0, expired: 0 },
+      memgraphEligible: 2,
+      present: 2,
+      tombstoned: 0,
+      missing: [],
+      orphaned: [],
+      skipped: NO_SKIPS,
     });
   });
 
-  it('reports users whose counts differ', async () => {
+  it('reports the ids missing from Postgres per user, even when counts would match', async () => {
     const session = new FakeGraphSession([
       node('mg_1'),
       node('mg_2'),
@@ -236,14 +444,42 @@ describe('verifyMemgraphCopy', () => {
     const target = new FakeUserMemoryStore(['user_1', 'user_2']);
     await copyMemgraphMemories({ session, target, now: NOW });
     session.nodes.push(node('mg_4', { userId: 'user_2' }));
-    await target.deleteByName('user_1', 'memory-mg-1');
+    // Same count for user_1 as before, but mg_1 is gone without a tombstone.
+    target.rows = target.rows.filter((row) => row.legacyMemgraphId !== 'mg_1');
+    await target.insert({
+      userId: 'user_1',
+      name: 'stray',
+      title: 'Stray',
+      description: 'Stray',
+      type: 'fact',
+      body: 'Stray',
+      source: 'conversation',
+      contentFingerprint: 'fp',
+      legacyMemgraphId: 'mg_unknown',
+    });
 
     const result = await verifyMemgraphCopy({ session, target, now: NOW });
 
-    expect(result.mismatches).toEqual([
-      { userId: 'user_1', memgraph: 2, postgres: 1 },
-      { userId: 'user_2', memgraph: 2, postgres: 1 },
+    expect(result.missing).toEqual([
+      { userId: 'user_1', count: 1, legacyIds: ['mg_1'] },
+      { userId: 'user_2', count: 1, legacyIds: ['mg_4'] },
     ]);
+    expect(result.orphaned).toEqual([{ userId: 'user_1', count: 1, legacyIds: ['mg_unknown'] }]);
+  });
+
+  it('reports users with copied rows in Postgres but no Memgraph nodes', async () => {
+    const session = new FakeGraphSession([node('mg_1'), node('mg_2', { userId: 'user_2' })]);
+    const target = new FakeUserMemoryStore(['user_1', 'user_2']);
+    await copyMemgraphMemories({ session, target, now: NOW });
+    session.nodes = session.nodes.filter((n) => n.userId !== 'user_2');
+
+    const result = await verifyMemgraphCopy({ session, target, now: NOW });
+
+    expect(result).toMatchObject({
+      users: 1,
+      missing: [],
+      orphaned: [{ userId: 'user_2', count: 1, legacyIds: ['mg_2'] }],
+    });
   });
 
   it('ignores memories of deleted users and memories written outside the copy', async () => {
@@ -263,20 +499,83 @@ describe('verifyMemgraphCopy', () => {
 
     const result = await verifyMemgraphCopy({ session, target, now: NOW });
 
-    expect(result).toMatchObject({ users: 1, mismatches: [], skipped: { missingUser: 1 } });
+    expect(result).toMatchObject({
+      users: 1,
+      missing: [],
+      orphaned: [],
+      skipped: { missingUser: 1 },
+    });
   });
 });
 
-describe('copy CLI arguments', () => {
-  it('parses modes and batch size', () => {
-    expect(parseCopyCliArgs([])).toEqual({ mode: 'copy', batchSize: 500 });
+/**
+ * A DATABASE_URL for `host`. Credentials are set on the URL object, not
+ * written as a literal URL, so the secret scanner stays quiet.
+ */
+function databaseUrl(host: string, database: string, credentials?: [string, string]): string {
+  const url = new URL(`postgres://${host}/${database}`);
+  if (credentials) [url.username, url.password] = credentials;
+  return url.toString();
+}
+
+describe('copy CLI', () => {
+  it('defaults to a dry run and writes only with --apply', () => {
+    expect(parseCopyCliArgs([])).toEqual({ mode: 'dry-run', batchSize: 500, confirmHost: null });
     expect(parseCopyCliArgs(['--dry-run', '--batch-size=50'])).toEqual({
       mode: 'dry-run',
       batchSize: 50,
+      confirmHost: null,
     });
-    expect(parseCopyCliArgs(['--dry-run', '--verify'])).toEqual({ mode: 'verify', batchSize: 500 });
-    expect(parseCopyCliArgs(['--verify', '--dry-run'])).toEqual({ mode: 'verify', batchSize: 500 });
+    expect(parseCopyCliArgs(['--apply', '--confirm=db.example.com'])).toEqual({
+      mode: 'apply',
+      batchSize: 500,
+      confirmHost: 'db.example.com',
+    });
+    expect(parseCopyCliArgs(['--verify'])).toMatchObject({ mode: 'verify' });
+    expect(() => parseCopyCliArgs(['--apply', '--verify'])).toThrow('Use only one of');
+    expect(() => parseCopyCliArgs(['--dry-run', '--apply'])).toThrow('Use only one of');
     expect(() => parseCopyCliArgs(['--batch-size=0'])).toThrow('Invalid --batch-size=0');
     expect(() => parseCopyCliArgs(['--force'])).toThrow('Unknown argument --force');
+  });
+
+  it('describes the target without credentials', () => {
+    const target = describeCopyTarget({
+      databaseUrl: `${databaseUrl('db.prod.internal:5432', 'collabute', ['app', 's3cret'])}?sslmode=require`,
+      memgraphUri: 'bolt://memgraph.internal:7687',
+      nodeEnv: 'production',
+    });
+
+    expect(target).toEqual({
+      nodeEnv: 'production',
+      postgresHost: 'db.prod.internal',
+      postgresDatabase: 'collabute',
+      memgraphHost: 'memgraph.internal',
+    });
+    expect(JSON.stringify(target)).not.toContain('s3cret');
+    expect(JSON.stringify(target)).not.toContain('app');
+  });
+
+  it('needs --confirm naming the Postgres host to write anywhere but localhost', () => {
+    const remote = describeCopyTarget({
+      databaseUrl: databaseUrl('db.prod.internal', 'collabute', ['u', 'p']),
+      memgraphUri: 'bolt://memgraph:7687',
+      nodeEnv: 'production',
+    });
+    const local = describeCopyTarget({
+      databaseUrl: databaseUrl('localhost:5432', 'collabute', ['u', 'p']),
+      memgraphUri: 'bolt://localhost:7687',
+      nodeEnv: 'development',
+    });
+
+    expect(applyRefusal(local, null)).toBeNull();
+    expect(applyRefusal(remote, null)).toContain('--confirm=db.prod.internal');
+    expect(applyRefusal(remote, 'db.dev.internal')).toContain('does not match');
+    expect(applyRefusal(remote, 'db.prod.internal')).toBeNull();
+    expect(
+      applyRefusal(
+        describeCopyTarget({ databaseUrl: 'not a url', memgraphUri: 'x', nodeEnv: undefined }),
+        '(unparseable)',
+      ),
+    ).not.toBeNull();
   });
 });

@@ -7,7 +7,10 @@ import type {
 } from '../services/graph-rag.service';
 import type { BehaviorAdaptationProfile } from './behavior-learning.interface';
 import type { AgentMemory, AgentMemoryUserContext } from './agent-memory.interface';
-import type { UserMemoryIndex } from '@/intelligence/user-memory/user-memory.types';
+import type {
+  MemoryReadPurpose,
+  UserMemoryIndex,
+} from '@/intelligence/user-memory/user-memory.types';
 
 export const MEMORY_INTENTS = [
   'chat',
@@ -34,6 +37,12 @@ export interface MemoryInjectionRequest {
   embedding?: number[];
   meetingId?: string;
   channelId?: string;
+  /**
+   * `background` for reads no person is waiting on (briefings, meeting-prep
+   * facts): durable memories are returned but not marked as used, so they
+   * still age out of the per-user cap. Defaults to `interactive`.
+   */
+  purpose?: MemoryReadPurpose;
 }
 
 export interface UserPatternData {

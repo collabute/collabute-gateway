@@ -4,6 +4,7 @@ import {
   INJECTED_MEMORY_LIMIT,
   MEMORY_BODY_MAX_BYTES,
   USER_MEMORY_CAP,
+  UserMemoryNameConflictError,
   UserMemoryService,
   UserMemoryTooLargeError,
   userMemoryWriteSchema,
@@ -255,15 +256,38 @@ describe('UserMemoryService.getForInjection', () => {
     });
   });
 
-  it('marks returned memories as used', async () => {
+  it('marks returned memories as used, returning when each was used before', async () => {
     const { store, service } = await seeded();
     const stale = new Date('2026-01-01T00:00:00Z');
     store.rows.forEach((row) => (row.lastReferencedAt = stale));
 
-    await service.getForInjection({ userId: 'user_1', organizationId: 'org_1' });
+    const { memories } = await service.getForInjection({
+      userId: 'user_1',
+      organizationId: 'org_1',
+    });
 
+    expect(memories.map((memory) => memory.lastReferencedAt)).toEqual(
+      memories.map(() => stale.toISOString()),
+    );
     expect(store.forUser('user_1').every((row) => row.lastReferencedAt > stale)).toBe(true);
     expect(store.forUser('user_2')[0].lastReferencedAt).toEqual(stale);
+  });
+
+  it('does not mark memories as used for background reads', async () => {
+    const { store, service } = await seeded();
+    const stale = new Date('2026-01-01T00:00:00Z');
+    store.rows.forEach((row) => (row.lastReferencedAt = stale));
+
+    const { memories } = await service.getForInjection({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      purpose: 'background',
+    });
+
+    expect(memories).toHaveLength(3);
+    expect(store.rows.every((row) => row.lastReferencedAt.getTime() === stale.getTime())).toBe(
+      true,
+    );
   });
 
   it(`returns at most ${INJECTED_MEMORY_LIMIT} memories but indexes every one`, async () => {
@@ -361,10 +385,12 @@ describe('UserMemoryService explicit memories', () => {
       source: 'user_explicit',
       confidence: 1,
     });
-    await expect(service.read('user_1', 'prefers-morning-meetings')).resolves.toMatchObject({
+    await expect(
+      service.read('user_1', 'org_1', 'prefers-morning-meetings'),
+    ).resolves.toMatchObject({
       body: 'Prefers meetings before noon.',
     });
-    await expect(service.read('user_2', 'prefers-morning-meetings')).resolves.toBeNull();
+    await expect(service.read('user_2', 'org_1', 'prefers-morning-meetings')).resolves.toBeNull();
   });
 
   it('rewrites a memory by name, and renames a duplicate to the requested name', async () => {
@@ -392,8 +418,8 @@ describe('UserMemoryService explicit memories', () => {
     const { store, service } = setup();
     await service.write('user_1', 'org_1', { ...input, name: 'meetings' });
 
-    await expect(service.delete('user_2', 'meetings')).resolves.toBe(false);
-    await expect(service.delete('user_1', 'meetings')).resolves.toBe(true);
+    await expect(service.delete('user_2', 'org_1', 'meetings')).resolves.toBe(false);
+    await expect(service.delete('user_1', 'org_1', 'meetings')).resolves.toBe(true);
     expect(store.rows).toHaveLength(0);
   });
 
@@ -416,7 +442,7 @@ describe('UserMemoryService explicit memories', () => {
     await service.write('user_1', 'org_1', input);
     await service.write('user_2', 'org_1', { ...input, title: 'Someone else' });
 
-    const index = await service.getIndex('user_1');
+    const index = await service.getIndex('user_1', 'org_1');
 
     expect(index.entries).toEqual([
       {
@@ -424,6 +450,121 @@ describe('UserMemoryService explicit memories', () => {
         description: 'Schedule meetings before noon',
         type: 'preference',
       },
+    ]);
+  });
+
+  it('unties a rewritten memory from the chat it was learned in', async () => {
+    const { store, service } = setup();
+    await service.storeAgentMemories({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      conversationId: 'chat_1',
+      memories: [extracted('Prefers meetings before noon')],
+    });
+    const [learned] = store.forUser('user_1');
+    expect(learned.conversationId).toBe('chat_1');
+
+    await service.write('user_1', 'org_1', { ...input, name: learned.name, body: 'Mornings.' });
+
+    expect(store.forUser('user_1')[0]).toMatchObject({
+      conversationId: null,
+      source: 'user_explicit',
+    });
+    await expect(service.forgetConversation('user_1', 'chat_1')).resolves.toBe(0);
+    expect(store.forUser('user_1')).toHaveLength(1);
+  });
+});
+
+describe('UserMemoryService organization scoping', () => {
+  const input = {
+    title: 'Prefers morning meetings',
+    description: 'Schedule meetings before noon',
+    type: 'preference' as const,
+    body: 'Prefers meetings before noon.',
+  };
+
+  async function seeded() {
+    const { store, service } = setup();
+    await service.write('user_1', 'org_a', { ...input, name: 'org-a-note', body: 'Org A note' });
+    await service.write('user_1', 'org_b', { ...input, name: 'org-b-note', body: 'Org B note' });
+    await store.insert({
+      userId: 'user_1',
+      organizationId: null,
+      name: 'personal-note',
+      title: 'Personal note',
+      description: 'Not tied to an org',
+      type: 'fact',
+      body: 'Personal note',
+      source: 'conversation',
+      contentFingerprint: memoryFingerprint('Personal note'),
+    });
+    return { store, service };
+  }
+
+  it('injects only memories of the request org or of no org', async () => {
+    const { service } = await seeded();
+
+    const { memories, index } = await service.getForInjection({
+      userId: 'user_1',
+      organizationId: 'org_a',
+    });
+
+    expect(memories.map((memory) => memory.content).sort()).toEqual([
+      'Org A note',
+      'Personal note',
+    ]);
+    expect(index.entries.map((entry) => entry.name).sort()).toEqual([
+      'org-a-note',
+      'personal-note',
+    ]);
+  });
+
+  it('lists, reads and deletes only within the org', async () => {
+    const { store, service } = await seeded();
+
+    const index = await service.getIndex('user_1', 'org_a');
+    expect(index.entries.map((entry) => entry.name).sort()).toEqual([
+      'org-a-note',
+      'personal-note',
+    ]);
+    await expect(service.read('user_1', 'org_a', 'org-b-note')).resolves.toBeNull();
+    await expect(service.delete('user_1', 'org_a', 'org-b-note')).resolves.toBe(false);
+    expect(store.forUser('user_1')).toHaveLength(3);
+    // An unknown org sees everything.
+    await expect(service.getIndex('user_1', null)).resolves.toMatchObject({ total: 3 });
+  });
+
+  it('does not rewrite or merge into another org’s memory', async () => {
+    const { store, service } = await seeded();
+
+    await expect(
+      service.write('user_1', 'org_a', { ...input, name: 'org-b-note', body: 'Hijack' }),
+    ).rejects.toBeInstanceOf(UserMemoryNameConflictError);
+
+    const { created, entry } = await service.write('user_1', 'org_a', {
+      ...input,
+      body: 'Org B note',
+    });
+    expect(created).toBe(true);
+    expect(entry.name).not.toBe('org-b-note');
+    expect(store.rows.find((row) => row.name === 'org-b-note')).toMatchObject({
+      organizationId: 'org_b',
+      body: 'Org B note',
+    });
+  });
+
+  it('does not merge extracted memories across orgs', async () => {
+    const { store, service } = await seeded();
+
+    await service.storeAgentMemories({
+      userId: 'user_1',
+      organizationId: 'org_a',
+      memories: [extracted('Org B note')],
+    });
+
+    expect(store.rows.filter((row) => row.body === 'Org B note')).toEqual([
+      expect.objectContaining({ organizationId: 'org_b' }),
+      expect.objectContaining({ organizationId: 'org_a' }),
     ]);
   });
 });

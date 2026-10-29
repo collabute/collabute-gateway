@@ -3,8 +3,8 @@ import { MemoryInjectorService } from './memory-injector.service';
 
 describe('MemoryInjectorService durable memories', () => {
   it('preserves built context when durable memory retrieval fails', async () => {
-    const agentMemory = {
-      getForUser: jest.fn().mockRejectedValue(new Error('AgentMemory query failed')),
+    const memoryRouter = {
+      getForInjection: jest.fn().mockRejectedValue(new Error('AgentMemory query failed')),
     };
     const agentPreferences = {
       getBehaviorPromptAddendum: jest.fn().mockResolvedValue(''),
@@ -17,7 +17,7 @@ describe('MemoryInjectorService durable memories', () => {
       {} as never,
       {} as never,
       agentPreferences as never,
-      agentMemory as never,
+      memoryRouter as never,
       { search: jest.fn().mockResolvedValue([]) } as never,
       {} as never,
       {} as never,
@@ -52,7 +52,11 @@ describe('MemoryInjectorService durable memories', () => {
       memories: [],
       userContext: null,
     });
-    expect(agentMemory.getForUser).toHaveBeenCalledWith('user_1', 'org_1');
+    expect(memoryRouter.getForInjection).toHaveBeenCalledWith({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      query: undefined,
+    });
   });
 });
 
@@ -78,7 +82,6 @@ describe('MemoryInjectorService with the Postgres memory store', () => {
   };
 
   function createService(handler: jest.Mock) {
-    const agentMemory = { getForUser: jest.fn() };
     const memoryRouter = {
       getForInjection: jest.fn().mockResolvedValue({ memories: [memory], memoryIndex }),
     };
@@ -90,12 +93,11 @@ describe('MemoryInjectorService with the Postgres memory store', () => {
       {} as never,
       {} as never,
       { getBehaviorPromptAddendum: jest.fn().mockResolvedValue('') } as never,
-      agentMemory as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
       memoryRouter as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
     );
     const internals = service as unknown as {
       getCachedOrgContext: jest.Mock;
@@ -105,11 +107,11 @@ describe('MemoryInjectorService with the Postgres memory store', () => {
     internals.getCachedOrgContext = jest.fn().mockResolvedValue(null);
     internals.getAccessibleMeetingIds = jest.fn().mockResolvedValue([]);
     internals.getHandler = jest.fn(() => handler);
-    return { service, agentMemory, memoryRouter };
+    return { service, memoryRouter };
   }
 
   it('returns ranked memories and the memory index for chat', async () => {
-    const { service, agentMemory, memoryRouter } = createService(
+    const { service, memoryRouter } = createService(
       jest.fn().mockResolvedValue({
         systemPromptAddendum: '# Context',
         structuredContext: {},
@@ -131,12 +133,38 @@ describe('MemoryInjectorService with the Postgres memory store', () => {
       organizationId: 'org_1',
       query: 'how should you answer?',
     });
-    expect(agentMemory.getForUser).not.toHaveBeenCalled();
     expect(result.memories).toEqual([memory]);
     expect(result.memoryIndex).toEqual(memoryIndex);
     expect(result.systemPromptAddendum).toBe(
       '# Context\n\nRemembered about this user:\n- Prefers short answers',
     );
+  });
+
+  it('passes a background purpose through so the read does not mark memories used', async () => {
+    const { service, memoryRouter } = createService(
+      jest.fn().mockResolvedValue({
+        systemPromptAddendum: '',
+        structuredContext: {},
+        confidence: 0,
+        sources: [],
+        traces: [],
+      }),
+    );
+
+    await service.inject({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      intentType: 'qa',
+      query: 'Acme acme.com',
+      purpose: 'background',
+    });
+
+    expect(memoryRouter.getForInjection).toHaveBeenCalledWith({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      query: 'Acme acme.com',
+      purpose: 'background',
+    });
   });
 
   it('keeps the memories when the graph context fails', async () => {

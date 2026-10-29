@@ -42,6 +42,7 @@ import {
   type TrustOutcomeInput,
 } from './interfaces/behavior-learning.interface';
 import { AgentMemoryRouterService } from './services/agent-memory-router.service';
+import { MEMORY_READ_PURPOSES } from '@/intelligence/user-memory/user-memory.types';
 import { CompanyBrainService, type CompanyBrainSourceType } from './services/company-brain.service';
 
 const companyBrainIngestSchema = z.object({
@@ -638,6 +639,13 @@ export class InternalContextController {
 
     if (!MEMORY_INTENTS.includes(body.intentType)) {
       throw new HttpException(`Unsupported intentType: ${body.intentType}`, HttpStatus.BAD_REQUEST);
+    }
+
+    if (body.purpose !== undefined && !MEMORY_READ_PURPOSES.includes(body.purpose)) {
+      throw new HttpException(
+        `Unsupported purpose: ${String(body.purpose)}`,
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     try {

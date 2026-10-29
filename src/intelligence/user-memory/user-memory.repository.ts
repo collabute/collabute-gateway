@@ -12,11 +12,19 @@ import {
   lte,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DrizzleService } from '@/database/drizzle.service';
 import type * as schema from '@/database/schema';
-import { user, userMemories, type NewUserMemory, type UserMemory } from '@/database/schema';
+import {
+  user,
+  userMemories,
+  userMemoryLegacyTombstones,
+  type NewUserMemory,
+  type UserMemory,
+  type UserMemoryTombstoneReason,
+} from '@/database/schema';
 
 type Database = NodePgDatabase<typeof schema>;
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -38,28 +46,60 @@ export interface UserMemoryCandidate {
   keywordRank: number;
 }
 
-/** What UserMemoryService needs from storage. Every call is scoped to one user. */
+/**
+ * The organization a read or write is made for. Memories learned in that org
+ * and memories with no org are visible; `null` means the org is unknown and
+ * every memory of the user is visible.
+ */
+export type MemoryOrgScope = string | null;
+
+/** Rows removed by one cap pass: expired ones, then the least recently used past the cap. */
+export interface CapResult {
+  expired: number;
+  evicted: number;
+}
+
+/**
+ * What UserMemoryService needs from storage. Every call is scoped to one user.
+ * Every delete records the Memgraph id of a copied memory as a tombstone, so
+ * the Memgraph copy never brings it back.
+ */
 export interface UserMemoryStore {
   /** Runs `fn` in a transaction holding a per-user lock, so writes for one user never interleave. */
   withUserLock<T>(userId: string, fn: (store: UserMemoryStore) => Promise<T>): Promise<T>;
-  findByFingerprint(userId: string, fingerprint: string): Promise<UserMemory | null>;
-  findByName(userId: string, name: string): Promise<UserMemory | null>;
+  findByFingerprint(
+    userId: string,
+    org: MemoryOrgScope,
+    fingerprint: string,
+  ): Promise<UserMemory | null>;
+  findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null>;
   /** Names equal to `base` or starting with `base-`. */
   namesLike(userId: string, base: string): Promise<string[]>;
   insert(row: NewUserMemory): Promise<UserMemory>;
   update(userId: string, id: string, patch: Partial<NewUserMemory>): Promise<void>;
-  /** Deletes expired memories, then all but the `cap` most recently used. Returns rows deleted. */
-  enforceCap(userId: string, cap: number, now: Date): Promise<number>;
+  /**
+   * Deletes expired memories, then all but the `cap` most recently used
+   * (by last use, then last change), across every org of the user.
+   */
+  enforceCap(userId: string, cap: number, now: Date): Promise<CapResult>;
   /** Active memories, without bodies, ranked against `keywordQuery` (websearch syntax) when given. */
   listCandidates(
     userId: string,
+    org: MemoryOrgScope,
     keywordQuery: string | null,
     now: Date,
   ): Promise<UserMemoryCandidate[]>;
   getByIds(userId: string, ids: string[]): Promise<UserMemory[]>;
   touch(userId: string, ids: string[], at: Date): Promise<void>;
+  /** Every memory from one chat, whatever its org: chat ids are unique. */
   deleteByConversation(userId: string, conversationId: string): Promise<number>;
-  deleteByName(userId: string, name: string): Promise<boolean>;
+  deleteByName(userId: string, org: MemoryOrgScope, name: string): Promise<boolean>;
+}
+
+/** A copied memory still active in Postgres. */
+export interface ActiveLegacyMemory {
+  userId: string;
+  legacyMemgraphId: string;
 }
 
 /** What the one-off Memgraph copy needs from storage. */
@@ -69,15 +109,26 @@ export interface LegacyMemoryCopyTarget {
     fn: (store: UserMemoryStore & LegacyMemoryCopyTarget) => Promise<T>,
   ): Promise<T>;
   existingUserIds(userIds: string[]): Promise<Set<string>>;
+  /** Legacy ids that have a row in `user_memories`, active or not. */
   legacyIdsPresent(legacyIds: string[]): Promise<Set<string>>;
+  /** Legacy ids removed from `user_memories` after they were copied. */
+  tombstonedLegacyIds(legacyIds: string[]): Promise<Set<string>>;
   /** Inserts unless a row already has this `legacyMemgraphId`. Returns whether it inserted. */
   insertLegacy(row: NewUserMemory & { legacyMemgraphId: string }): Promise<boolean>;
-  /** Copied memories still active, per user. */
-  countActiveLegacyByUser(userIds: string[], now: Date): Promise<Map<string, number>>;
+  /** Active memories per user, copied or not. */
+  countActiveByUser(userIds: string[], now: Date): Promise<Map<string, number>>;
+  /** Every copied memory still active. */
+  listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]>;
 }
 
 function activeAt(now: Date) {
   return or(isNull(userMemories.expiresAt), gt(userMemories.expiresAt, now));
+}
+
+/** `organization_id IS NULL OR organization_id = :org`, or no filter when the org is unknown. */
+function visibleTo(org: MemoryOrgScope): SQL | undefined {
+  if (org === null) return undefined;
+  return or(isNull(userMemories.organizationId), eq(userMemories.organizationId, org));
 }
 
 function escapeLike(value: string): string {
@@ -101,21 +152,31 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     });
   }
 
-  async findByFingerprint(userId: string, fingerprint: string): Promise<UserMemory | null> {
+  async findByFingerprint(
+    userId: string,
+    org: MemoryOrgScope,
+    fingerprint: string,
+  ): Promise<UserMemory | null> {
     const [row] = await this.db
       .select()
       .from(userMemories)
-      .where(and(eq(userMemories.userId, userId), eq(userMemories.contentFingerprint, fingerprint)))
+      .where(
+        and(
+          eq(userMemories.userId, userId),
+          visibleTo(org),
+          eq(userMemories.contentFingerprint, fingerprint),
+        ),
+      )
       .orderBy(desc(userMemories.updatedAt))
       .limit(1);
     return row ?? null;
   }
 
-  async findByName(userId: string, name: string): Promise<UserMemory | null> {
+  async findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null> {
     const [row] = await this.db
       .select()
       .from(userMemories)
-      .where(and(eq(userMemories.userId, userId), eq(userMemories.name, name)))
+      .where(and(eq(userMemories.userId, userId), visibleTo(org), eq(userMemories.name, name)))
       .limit(1);
     return row ?? null;
   }
@@ -145,17 +206,15 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
       .where(and(eq(userMemories.userId, userId), eq(userMemories.id, id)));
   }
 
-  async enforceCap(userId: string, cap: number, now: Date): Promise<number> {
-    const expired = await this.db
-      .delete(userMemories)
-      .where(
-        and(
-          eq(userMemories.userId, userId),
-          isNotNull(userMemories.expiresAt),
-          lte(userMemories.expiresAt, now),
-        ),
-      )
-      .returning({ id: userMemories.id });
+  async enforceCap(userId: string, cap: number, now: Date): Promise<CapResult> {
+    const expired = await this.deleteWithTombstones(
+      and(
+        eq(userMemories.userId, userId),
+        isNotNull(userMemories.expiresAt),
+        lte(userMemories.expiresAt, now),
+      ),
+      'expired',
+    );
 
     const beyondCap = this.db
       .select({ id: userMemories.id })
@@ -167,16 +226,17 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
         desc(userMemories.id),
       )
       .offset(cap);
-    const evicted = await this.db
-      .delete(userMemories)
-      .where(and(eq(userMemories.userId, userId), inArray(userMemories.id, beyondCap)))
-      .returning({ id: userMemories.id });
+    const evicted = await this.deleteWithTombstones(
+      and(eq(userMemories.userId, userId), inArray(userMemories.id, beyondCap)),
+      'evicted',
+    );
 
-    return expired.length + evicted.length;
+    return { expired, evicted };
   }
 
   async listCandidates(
     userId: string,
+    org: MemoryOrgScope,
     keywordQuery: string | null,
     now: Date,
   ): Promise<UserMemoryCandidate[]> {
@@ -200,7 +260,7 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
         keywordRank,
       })
       .from(userMemories)
-      .where(and(eq(userMemories.userId, userId), activeAt(now)))
+      .where(and(eq(userMemories.userId, userId), visibleTo(org), activeAt(now)))
       .orderBy(desc(userMemories.lastReferencedAt), desc(userMemories.id))
       .limit(MAX_CANDIDATES);
   }
@@ -223,19 +283,46 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
   }
 
   async deleteByConversation(userId: string, conversationId: string): Promise<number> {
-    const deleted = await this.db
-      .delete(userMemories)
-      .where(and(eq(userMemories.userId, userId), eq(userMemories.conversationId, conversationId)))
-      .returning({ id: userMemories.id });
-    return deleted.length;
+    return this.deleteWithTombstones(
+      and(eq(userMemories.userId, userId), eq(userMemories.conversationId, conversationId)),
+      'forgotten',
+    );
   }
 
-  async deleteByName(userId: string, name: string): Promise<boolean> {
-    const deleted = await this.db
-      .delete(userMemories)
-      .where(and(eq(userMemories.userId, userId), eq(userMemories.name, name)))
-      .returning({ id: userMemories.id });
-    return deleted.length > 0;
+  async deleteByName(userId: string, org: MemoryOrgScope, name: string): Promise<boolean> {
+    const deleted = await this.deleteWithTombstones(
+      and(eq(userMemories.userId, userId), visibleTo(org), eq(userMemories.name, name)),
+      'deleted',
+    );
+    return deleted > 0;
+  }
+
+  /**
+   * Deletes the matching rows and, in the same transaction, tombstones the
+   * Memgraph ids of those that were copied. Returns rows deleted.
+   */
+  private async deleteWithTombstones(
+    where: SQL | undefined,
+    reason: UserMemoryTombstoneReason,
+  ): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(userMemories)
+        .where(where)
+        .returning({
+          userId: userMemories.userId,
+          legacyMemgraphId: userMemories.legacyMemgraphId,
+        });
+      const tombstones = deleted.flatMap((row) =>
+        row.legacyMemgraphId
+          ? [{ legacyMemgraphId: row.legacyMemgraphId, userId: row.userId, reason }]
+          : [],
+      );
+      if (tombstones.length > 0) {
+        await tx.insert(userMemoryLegacyTombstones).values(tombstones).onConflictDoNothing();
+      }
+      return deleted.length;
+    });
   }
 
   async existingUserIds(userIds: string[]): Promise<Set<string>> {
@@ -253,6 +340,15 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     return new Set(rows.flatMap((row) => (row.legacyMemgraphId ? [row.legacyMemgraphId] : [])));
   }
 
+  async tombstonedLegacyIds(legacyIds: string[]): Promise<Set<string>> {
+    if (legacyIds.length === 0) return new Set();
+    const rows = await this.db
+      .select({ legacyMemgraphId: userMemoryLegacyTombstones.legacyMemgraphId })
+      .from(userMemoryLegacyTombstones)
+      .where(inArray(userMemoryLegacyTombstones.legacyMemgraphId, legacyIds));
+    return new Set(rows.map((row) => row.legacyMemgraphId));
+  }
+
   async insertLegacy(row: NewUserMemory & { legacyMemgraphId: string }): Promise<boolean> {
     const inserted = await this.db
       .insert(userMemories)
@@ -262,20 +358,25 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     return inserted.length > 0;
   }
 
-  async countActiveLegacyByUser(userIds: string[], now: Date): Promise<Map<string, number>> {
+  async countActiveByUser(userIds: string[], now: Date): Promise<Map<string, number>> {
     if (userIds.length === 0) return new Map();
     const rows = await this.db
       .select({ userId: userMemories.userId, total: count() })
       .from(userMemories)
-      .where(
-        and(
-          inArray(userMemories.userId, userIds),
-          isNotNull(userMemories.legacyMemgraphId),
-          activeAt(now),
-        ),
-      )
+      .where(and(inArray(userMemories.userId, userIds), activeAt(now)))
       .groupBy(userMemories.userId);
     return new Map(rows.map((row) => [row.userId, Number(row.total)]));
+  }
+
+  async listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
+    const rows = await this.db
+      .select({ userId: userMemories.userId, legacyMemgraphId: userMemories.legacyMemgraphId })
+      .from(userMemories)
+      .where(and(isNotNull(userMemories.legacyMemgraphId), activeAt(now)))
+      .orderBy(userMemories.userId, userMemories.legacyMemgraphId);
+    return rows.flatMap((row) =>
+      row.legacyMemgraphId ? [{ userId: row.userId, legacyMemgraphId: row.legacyMemgraphId }] : [],
+    );
   }
 }
 

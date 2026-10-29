@@ -46,10 +46,18 @@ describe('user memory text helpers', () => {
   });
 
   it('builds an OR-ed websearch query from free text', () => {
-    expect(buildKeywordQuery('What about the launch, or the budget?')).toBe(
-      'what or about or the or launch or budget',
-    );
+    expect(buildKeywordQuery('What about the launch, or the budget?')).toBe('launch or budget');
     expect(buildKeywordQuery('?! a')).toBeNull();
+    expect(buildKeywordQuery('what is it and when')).toBeNull();
     expect(buildKeywordQuery(undefined)).toBeNull();
+  });
+
+  it('drops stopwords before keeping the first 24 words', () => {
+    const words = Array.from({ length: 30 }, (_, i) => `topic${i}`);
+    const message = words.map((word) => `the ${word} and`).join(' ');
+
+    const terms = buildKeywordQuery(message)?.split(' or ');
+
+    expect(terms).toEqual(words.slice(0, 24));
   });
 });
