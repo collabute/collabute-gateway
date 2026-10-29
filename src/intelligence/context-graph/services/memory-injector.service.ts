@@ -12,6 +12,8 @@ import { OrgContextService, type OrganizationContextData } from './org-context.s
 import { EmbeddingService } from './embedding.service';
 import { UserPreferenceService } from './user-preference.service';
 import { AgentMemoryService } from './agent-memory.service';
+import { AgentMemoryRouterService } from './agent-memory-router.service';
+import type { UserMemoryIndex } from '@/intelligence/user-memory/user-memory.types';
 import { CompanyBrainService, type CompanyBrainSearchResult } from './company-brain.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { meetings } from '@/database/schema/meetings';
@@ -38,6 +40,14 @@ import {
 } from '../interfaces/behavior-learning.interface';
 import type { UserPreferenceData } from '../interfaces/user-preference.interface';
 
+/** Intents whose prompts carry the user's durable memories. */
+const DURABLE_MEMORY_INTENTS: readonly MemoryIntentType[] = ['chat', 'qa'];
+
+interface DurableMemories {
+  memories: AgentMemory[];
+  memoryIndex?: UserMemoryIndex;
+}
+
 /** Cache TTLs in seconds */
 const ORG_CONTEXT_TTL = 60;
 const USER_CONTEXT_TTL = 30;
@@ -60,10 +70,16 @@ export class MemoryInjectorService {
     @Inject(BEHAVIOR_LEARNING_SERVICE)
     private readonly behaviorLearning: BehaviorLearningReader,
     private readonly analytics: PosthogAnalyticsService,
+    private readonly memoryRouter?: AgentMemoryRouterService,
   ) {}
 
   async inject(request: MemoryInjectionRequest): Promise<MemoryInjectionResponse> {
     const { organizationId, intentType } = request;
+    // Durable memories don't depend on the graph context below, so they load
+    // alongside it and survive when it fails. This never rejects.
+    const durable: Promise<DurableMemories> = DURABLE_MEMORY_INTENTS.includes(intentType)
+      ? this.loadDurableMemories(request)
+      : Promise.resolve({ memories: [] });
 
     try {
       // Fetch org context (cached)
@@ -88,25 +104,44 @@ export class MemoryInjectorService {
         accessibleMeetingIds,
       });
 
-      let memories: AgentMemory[] = [];
-      if (['chat', 'qa'].includes(intentType)) {
-        try {
-          memories = await this.agentMemory.getForUser(request.userId, organizationId);
-        } catch (error) {
-          this.logger.warn(
-            `Failed to load durable agent memories for user ${request.userId}`,
-            error,
-          );
-        }
-      }
-
+      const { memories, memoryIndex } = await durable;
       return await this.withAiBehaviorPreferences(
-        { ...this.appendAgentMemories(result, memories), memories, userContext: null },
+        {
+          ...this.appendAgentMemories(result, memories),
+          memories,
+          userContext: null,
+          ...(memoryIndex ? { memoryIndex } : {}),
+        },
         request,
       );
     } catch (error) {
       this.logger.error(`Memory injection failed for intent=${intentType}`, error);
-      return this.emptyResponse();
+      const { memories, memoryIndex } = await durable;
+      if (memories.length === 0 && !memoryIndex) return this.emptyResponse();
+      return {
+        ...this.appendAgentMemories(this.emptyResponse(), memories),
+        memories,
+        ...(memoryIndex ? { memoryIndex } : {}),
+      };
+    }
+  }
+
+  /** The user's durable memories from the configured store; empty on failure. */
+  private async loadDurableMemories(request: MemoryInjectionRequest): Promise<DurableMemories> {
+    try {
+      if (this.memoryRouter) {
+        return await this.memoryRouter.getForInjection({
+          userId: request.userId,
+          organizationId: request.organizationId,
+          query: request.query,
+        });
+      }
+      return {
+        memories: await this.agentMemory.getForUser(request.userId, request.organizationId),
+      };
+    } catch (error) {
+      this.logger.warn(`Failed to load durable agent memories for user ${request.userId}`, error);
+      return { memories: [] };
     }
   }
 

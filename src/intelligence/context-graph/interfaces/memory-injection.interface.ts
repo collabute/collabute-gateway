@@ -7,6 +7,7 @@ import type {
 } from '../services/graph-rag.service';
 import type { BehaviorAdaptationProfile } from './behavior-learning.interface';
 import type { AgentMemory, AgentMemoryUserContext } from './agent-memory.interface';
+import type { UserMemoryIndex } from '@/intelligence/user-memory/user-memory.types';
 
 export const MEMORY_INTENTS = [
   'chat',
@@ -72,4 +73,11 @@ export interface MemoryInjectionResponse {
   /** Durable user-specific memories extracted from earlier conversations. */
   memories?: AgentMemory[];
   userContext?: AgentMemoryUserContext | null;
+  /**
+   * Every memory the user has, one line each (`name (type): description`),
+   * capped at about 200 entries / 25 KB so callers can put it in the prompt
+   * every turn and fetch full bodies by name. Only set by the Postgres memory
+   * store, for chat and qa intents.
+   */
+  memoryIndex?: UserMemoryIndex;
 }
