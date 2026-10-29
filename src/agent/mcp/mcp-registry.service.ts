@@ -48,6 +48,18 @@ import {
 } from '@/integrations/coding-agents/coding-agents.types';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
 import {
+  McpConnectorNotConnectedError,
+  McpConnectorToolsService,
+  McpConnectorUnavailableError,
+  type McpConnectorProviderDefinition,
+  type McpConnectorTool,
+} from '@/integrations/mcp-connectors';
+import {
+  RemoteMcpHttpError,
+  RemoteMcpRpcError,
+  RemoteMcpUrlError,
+} from '@/integrations/mcp-connectors/remote-mcp.client';
+import {
   NotionApiService,
   NotionNotConnectedError,
   NotionOauthService,
@@ -657,6 +669,7 @@ export class McpRegistryService {
     private readonly notionApi: NotionApiService,
     private readonly gmailOAuth: GmailOAuthService,
     private readonly config: ConfigService,
+    private readonly connectorTools: McpConnectorToolsService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -1061,8 +1074,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.search_issues',
-        description:
-          'Search GitHub issues available to the connected GitHub App installation.',
+        description: 'Search GitHub issues available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1102,7 +1114,8 @@ export class McpRegistryService {
       },
       {
         name: 'github.search_pull_requests',
-        description: 'Search GitHub pull requests available to the connected GitHub App installation.',
+        description:
+          'Search GitHub pull requests available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1181,8 +1194,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.propose_action',
-        description:
-          `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
+        description: `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1696,8 +1708,7 @@ export class McpRegistryService {
       },
       {
         name: 'coding.propose_implementation',
-        description:
-          `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
+        description: `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1807,13 +1818,49 @@ export class McpRegistryService {
     const unavailablePrefixes = [...prefixConnected]
       .filter(([, connected]) => !connected)
       .map(([prefix]) => prefix);
-    if (unavailablePrefixes.length === 0) return listed;
+    const tools = listed.tools.filter(
+      (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
+    );
 
-    return {
-      tools: listed.tools.filter(
-        (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
-      ),
-    };
+    // Remote MCP connector tools are appended after the prefix filter above:
+    // `linear.<tool>` from the user's own Linear MCP connection must not be
+    // hidden just because the org-level Linear integration is not connected.
+    return { tools: [...tools, ...(await this.listConnectorTools(auth))] };
+  }
+
+  /**
+   * Tools from the user's remote MCP connectors. Read-only tools need the
+   * provider's read scope; every other tool needs its write scope. The write
+   * scope is never in DEFAULT_AGENT_TOKEN_SCOPES: a token carries it only when
+   * it was asked for by name (a PAT created with it, an OAuth client whose
+   * consent page listed it, or an internal token meeting-service mints for one
+   * confirmed write). This registry checks the scope; it does not ask the user.
+   */
+  private async listConnectorTools(auth: McpAuthContext): Promise<McpToolDefinition[]> {
+    const scopes = new Set(auth.scopes);
+    const providers = this.connectorTools
+      .listProviders()
+      .filter((provider) => scopes.has(provider.readScope));
+    if (providers.length === 0) return [];
+
+    const staticNames = new Set(this.listTools().tools.map((tool) => tool.name));
+    const connectorTools = await this.connectorTools
+      .listToolsForUser(auth.userId)
+      .catch((error): McpConnectorTool[] => {
+        this.logger.warn(`Listing MCP connector tools failed: ${String(error)}`);
+        return [];
+      });
+
+    return connectorTools
+      .filter((tool) => providers.includes(tool.provider))
+      .filter((tool) => !staticNames.has(tool.name))
+      .filter((tool) => tool.readOnly || scopes.has(tool.provider.writeScope))
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: tool.annotations,
+      }));
   }
 
   async callTool(input: {
@@ -2218,8 +2265,95 @@ export class McpRegistryService {
           ),
         );
       default:
-        return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+        return (
+          (await this.callConnectorTool(input)) ??
+          this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`)
+        );
     }
+  }
+
+  /**
+   * Proxies `<provider>.<tool>` to the user's remote MCP connector. Returns
+   * null when the name does not belong to a connector provider.
+   */
+  private async callConnectorTool(input: {
+    name: string;
+    args: Record<string, unknown>;
+    auth: McpAuthContext;
+  }): Promise<Record<string, unknown> | null> {
+    const target = this.connectorTools.resolveName(input.name);
+    if (!target) return null;
+    const { provider, upstreamName } = target;
+
+    if (!input.auth.scopes.includes(provider.readScope)) {
+      throw new McpScopeError(provider.readScope, input.name);
+    }
+
+    try {
+      const tool = await this.connectorTools.findTool(input.auth.userId, provider, upstreamName);
+      if (!tool) return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+      if (!tool.readOnly && !input.auth.scopes.includes(provider.writeScope)) {
+        throw new McpScopeError(provider.writeScope, input.name);
+      }
+      return await this.connectorTools.callTool(
+        input.auth.userId,
+        provider,
+        upstreamName,
+        input.args,
+      );
+    } catch (error) {
+      if (error instanceof McpConnectorNotConnectedError) {
+        return this.connectorNotConnected(provider, error.reason);
+      }
+      if (error instanceof McpConnectorUnavailableError || error instanceof RemoteMcpUrlError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} is not reachable right now. Try again in a moment.`,
+          { integrationType: `mcp_${provider.id}`, retryable: true },
+        );
+      }
+      if (error instanceof RemoteMcpHttpError || error instanceof RemoteMcpRpcError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} could not run ${upstreamName}.`,
+          {
+            integrationType: `mcp_${provider.id}`,
+            upstreamMessage: error.message.slice(0, 500),
+          },
+        );
+      }
+      throw error;
+    }
+  }
+
+  private connectorNotConnected(
+    provider: McpConnectorProviderDefinition,
+    reason: 'not_connected' | 'reconnect_required',
+  ): Record<string, unknown> {
+    const name = provider.displayName;
+    const reconnect = reason === 'reconnect_required';
+    return this.fail(
+      reconnect ? 'MCP_RECONNECT_REQUIRED' : 'MCP_NOT_CONNECTED',
+      reconnect ? `Reconnect ${name} to continue.` : `${name} is not connected.`,
+      {
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: `mcp_${provider.id}`,
+        integrationName: name,
+        reason,
+        requiredAction: reconnect ? 'reconnect' : 'connect',
+        scope: provider.readScope,
+        message: reconnect
+          ? `I can help with that, but ${name} needs to be reconnected. Reconnect it and I'll continue.`
+          : `I can help with that, but ${name} isn't connected yet. Connect it and I'll continue.`,
+      },
+    );
   }
 
   private assertScopeForTool(toolName: string, scopes: string[]): void {
@@ -2534,9 +2668,12 @@ export class McpRegistryService {
       },
       'coding.propose_implementation': {
         scope: 'write:propose',
-        whenToUse:
-          `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
-        exampleArgs: { title: 'Add typecheck', prompt: 'Add a typecheck command', provider: 'cursor' },
+        whenToUse: `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
+        exampleArgs: {
+          title: 'Add typecheck',
+          prompt: 'Add a typecheck command',
+          provider: 'cursor',
+        },
       },
       'integration.propose_action': {
         scope: 'write:propose',
@@ -3894,7 +4031,8 @@ export class McpRegistryService {
     if (!taskId && !title && !prompt) {
       throw new BadRequestException('Describe the work to implement.');
     }
-    const repo = typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
+    const repo =
+      typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
     const branch =
       typeof payload?.branch === 'string' && payload.branch.trim() ? payload.branch : undefined;
     return {

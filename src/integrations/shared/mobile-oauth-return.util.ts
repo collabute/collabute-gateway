@@ -1,5 +1,7 @@
-export type MobileOAuthProvider = 'posthog' | 'notion' | 'teams';
-export type OAuthCompletionStatus = 'success' | 'error';
+// `mcp_<id>` covers per-user remote MCP connectors (mcp_linear, ...).
+export type MobileOAuthProvider = 'posthog' | 'notion' | 'teams' | `mcp_${string}`;
+// `pending`: the grant is parked until the app claims it (remote MCP connectors).
+export type OAuthCompletionStatus = 'success' | 'error' | 'pending';
 
 const SAFE_ERROR_CODES = new Set([
   'access_denied',
@@ -23,8 +25,9 @@ export function mobileOAuthCompletionUri(
   provider: MobileOAuthProvider,
   status: OAuthCompletionStatus,
   error?: string,
+  extra: Record<string, string> = {},
 ): string {
-  const params = new URLSearchParams({ provider, status });
+  const params = new URLSearchParams({ provider, status, ...extra });
   if (status === 'error') {
     params.set('error', safeOAuthErrorCode(error));
   }

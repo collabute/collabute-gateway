@@ -22,6 +22,7 @@ const SCOPE_LABELS: Record<string, string> = {
   'meeting:read': 'Read meetings, notes and transcripts',
   'meeting:write': 'Create and update meetings',
   'linear:read': 'Read Linear issues',
+  'linear:write': 'Create and change Linear issues for you in your Linear account',
   'jira:read': 'Read Jira issues',
   'slack:read': 'Read Slack messages Collabute can see',
   'calendar:read': 'Read your calendar',

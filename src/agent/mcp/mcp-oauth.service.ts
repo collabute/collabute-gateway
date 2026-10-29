@@ -13,6 +13,7 @@ import {
 import { ConfigService } from '@/core/config/config.service';
 import {
   AGENT_TOKEN_SCOPES,
+  DEFAULT_AGENT_TOKEN_SCOPES,
   type AgentTokenScope,
 } from '@/agent/agent-tokens/agent-tokens.service';
 
@@ -637,7 +638,9 @@ export class McpOAuthService {
 
   getBearerAuthenticateHeader(): string {
     const base = this.issuer();
-    const scope = AGENT_TOKEN_SCOPES.join(' ');
+    // Clients copy this into their authorize request, so it lists only the
+    // default scopes; connector write scopes must be asked for by name.
+    const scope = DEFAULT_AGENT_TOKEN_SCOPES.join(' ');
     return `Bearer realm="collabute-mcp", error="invalid_token", resource_metadata="${base}/.well-known/oauth-protected-resource", scope="${scope}"`;
   }
 
@@ -742,7 +745,7 @@ export class McpOAuthService {
   }
 
   normalizeScopesFromScopeString(scope?: string): AgentTokenScope[] {
-    if (!scope?.trim()) return [...AGENT_TOKEN_SCOPES];
+    if (!scope?.trim()) return [...DEFAULT_AGENT_TOKEN_SCOPES];
 
     const scopes = scope
       .split(/\s+/)
@@ -955,8 +958,9 @@ export class McpOAuthService {
     }
   }
 
+  /** Validates requested scopes; an empty request gets the defaults, never connector write scopes. */
   private normalizeScopes(scopes?: string[]): AgentTokenScope[] {
-    const fallback = [...AGENT_TOKEN_SCOPES];
+    const fallback = [...DEFAULT_AGENT_TOKEN_SCOPES];
     if (!scopes || scopes.length === 0) return fallback;
 
     const normalized = Array.from(new Set(scopes.map((scope) => scope.trim()).filter(Boolean)));
