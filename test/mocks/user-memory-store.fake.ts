@@ -9,6 +9,15 @@ import type {
 } from '@/intelligence/user-memory/user-memory.repository';
 import { normalizeMemoryText } from '@/intelligence/user-memory/user-memory.text';
 
+/** A copied row unchanged since the copy, as the Drizzle store's untouchedLegacy(). */
+function untouchedLegacy(row: UserMemory): boolean {
+  return (
+    row.legacyMemgraphId !== null &&
+    row.updatedAt.getTime() === row.createdAt.getTime() &&
+    row.source !== 'user_explicit'
+  );
+}
+
 /**
  * In-memory UserMemoryStore for unit tests. Mirrors the Drizzle store's
  * contract: per-user scoping, org visibility (the org's memories plus those
@@ -223,13 +232,13 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     return counts;
   }
 
-  async listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
+  async listUntouchedLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
     return this.rows
-      .filter((row) => row.legacyMemgraphId && (!row.expiresAt || row.expiresAt > now))
+      .filter((row) => untouchedLegacy(row) && (!row.expiresAt || row.expiresAt > now))
       .map((row) => ({ userId: row.userId, legacyMemgraphId: row.legacyMemgraphId as string }));
   }
 
-  async deleteLegacy(
+  async deleteUntouchedLegacy(
     userId: string,
     legacyIds: string[],
     reason: UserMemoryTombstoneReason,
@@ -237,8 +246,8 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
     return this.remove(
       (row) =>
         row.userId === userId &&
-        row.legacyMemgraphId !== null &&
-        legacyIds.includes(row.legacyMemgraphId),
+        untouchedLegacy(row) &&
+        legacyIds.includes(row.legacyMemgraphId as string),
       reason,
     );
   }

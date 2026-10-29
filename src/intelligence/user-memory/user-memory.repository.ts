@@ -10,6 +10,7 @@ import {
   isNull,
   like,
   lte,
+  ne,
   or,
   sql,
   type SQL,
@@ -96,7 +97,7 @@ export interface UserMemoryStore {
   deleteByName(userId: string, org: MemoryOrgScope, name: string): Promise<boolean>;
 }
 
-/** A copied memory still active in Postgres. */
+/** A copied memory still active in Postgres and untouched since the copy. */
 export interface ActiveLegacyMemory {
   userId: string;
   legacyMemgraphId: string;
@@ -117,14 +118,31 @@ export interface LegacyMemoryCopyTarget {
   insertLegacy(row: NewUserMemory & { legacyMemgraphId: string }): Promise<boolean>;
   /** Active memories per user, copied or not. */
   countActiveByUser(userIds: string[], now: Date): Promise<Map<string, number>>;
-  /** Every copied memory still active. */
-  listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]>;
-  /** Deletes the user's rows copied from these Memgraph ids, tombstoning them. Returns rows deleted. */
-  deleteLegacy(
+  /** Every copied memory still active and untouched since the copy (see untouchedLegacy). */
+  listUntouchedLegacy(now: Date): Promise<ActiveLegacyMemory[]>;
+  /**
+   * Deletes the user's rows copied from these Memgraph ids, tombstoning them,
+   * unless they changed since the copy. Returns rows deleted.
+   */
+  deleteUntouchedLegacy(
     userId: string,
     legacyIds: string[],
     reason: UserMemoryTombstoneReason,
   ): Promise<number>;
+}
+
+/**
+ * Copied rows nothing has changed since the copy: the copy writes
+ * `updated_at = created_at`, and `update()` (a write to an existing name or
+ * fingerprint, or a memory re-learned in a newer chat) bumps `updated_at`.
+ * Rows the user saved explicitly are never treated as untouched.
+ */
+function untouchedLegacy() {
+  return and(
+    isNotNull(userMemories.legacyMemgraphId),
+    eq(userMemories.updatedAt, userMemories.createdAt),
+    ne(userMemories.source, 'user_explicit'),
+  );
 }
 
 function activeAt(now: Date) {
@@ -374,23 +392,27 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     return new Map(rows.map((row) => [row.userId, Number(row.total)]));
   }
 
-  async deleteLegacy(
+  async deleteUntouchedLegacy(
     userId: string,
     legacyIds: string[],
     reason: UserMemoryTombstoneReason,
   ): Promise<number> {
     if (legacyIds.length === 0) return 0;
     return this.deleteWithTombstones(
-      and(eq(userMemories.userId, userId), inArray(userMemories.legacyMemgraphId, legacyIds)),
+      and(
+        eq(userMemories.userId, userId),
+        inArray(userMemories.legacyMemgraphId, legacyIds),
+        untouchedLegacy(),
+      ),
       reason,
     );
   }
 
-  async listActiveLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
+  async listUntouchedLegacy(now: Date): Promise<ActiveLegacyMemory[]> {
     const rows = await this.db
       .select({ userId: userMemories.userId, legacyMemgraphId: userMemories.legacyMemgraphId })
       .from(userMemories)
-      .where(and(isNotNull(userMemories.legacyMemgraphId), activeAt(now)))
+      .where(and(untouchedLegacy(), activeAt(now)))
       .orderBy(userMemories.userId, userMemories.legacyMemgraphId);
     return rows.flatMap((row) =>
       row.legacyMemgraphId ? [{ userId: row.userId, legacyMemgraphId: row.legacyMemgraphId }] : [],

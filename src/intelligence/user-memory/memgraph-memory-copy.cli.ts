@@ -23,20 +23,26 @@ const USAGE = `Copy Flow's memories from Memgraph into Postgres (user_memories).
 
 Usage: tsx scripts/copy-memgraph-memories.ts
          [--dry-run | --apply | --verify | --prune-orphans]
-         [--confirm=<postgres host>] [--batch-size=N]
+         [--confirm=<postgres host>] [--confirm-memgraph=<memgraph host>]
+         [--max-prune=N] [--batch-size=N]
 
-  --dry-run        (default) read both stores and print what a copy would do,
-                   including users over the 500-memory cap and orphans it
-                   would prune; writes nothing
-  --apply          copy every AgentMemory node not copied or tombstoned yet,
-                   keep each user at the cap, then prune orphans. Needs
-                   --confirm=<postgres host> unless Postgres is on localhost
-  --verify         compare Memgraph and Postgres id sets per user; exits 1 if
-                   anything is missing or orphaned
-  --prune-orphans  only delete (and tombstone) copied rows whose Memgraph node
-                   is gone. Needs --confirm like --apply
-  --confirm        the Postgres host this run writes to, as printed in the header
-  --batch-size     Memgraph nodes read per query (default ${DEFAULT_COPY_BATCH_SIZE})
+  --dry-run           (default) read both stores and print what a copy would
+                      do, including users over the 500-memory cap and copied
+                      rows whose Memgraph node is gone; writes nothing
+  --apply             copy every AgentMemory node not copied or tombstoned
+                      yet, keep each user at the cap, then prune the rows this
+                      run inserted whose Memgraph node is gone by the end.
+                      Needs --confirm and --confirm-memgraph off localhost
+  --verify            compare Memgraph and Postgres id sets per user; exits 1
+                      if anything is missing or orphaned
+  --prune-orphans     only delete (and tombstone) copied rows untouched since
+                      the copy whose Memgraph node is gone. Needs the same
+                      confirmations as --apply
+  --confirm           the Postgres host this run writes to, as printed in the header
+  --confirm-memgraph  the Memgraph host the run reads, as printed in the header
+  --max-prune         allow pruning up to N orphans when that is more than
+                      max(50, 2% of the copied rows checked)
+  --batch-size        Memgraph nodes read per query (default ${DEFAULT_COPY_BATCH_SIZE})
 
 Reads GRAPH_DB_* (as the gateway does) and DATABASE_URL (with the PGHOST,
 PGPORT and PGDATABASE fallbacks node-postgres uses) from the environment.
@@ -51,20 +57,31 @@ export interface CopyCliOptions {
   mode: CopyMode | 'help';
   batchSize: number;
   confirmHost: string | null;
+  confirmMemgraphHost: string | null;
+  maxPrune: number | null;
 }
 
 export function parseCopyCliArgs(argv: string[]): CopyCliOptions {
   const modes = new Set<CopyMode>();
   let batchSize = DEFAULT_COPY_BATCH_SIZE;
   let confirmHost: string | null = null;
+  let confirmMemgraphHost: string | null = null;
+  let maxPrune: number | null = null;
   for (const arg of argv) {
-    if (arg === '--help' || arg === '-h') return { mode: 'help', batchSize, confirmHost };
-    else if (arg === '--dry-run') modes.add('dry-run');
+    if (arg === '--help' || arg === '-h') {
+      return { mode: 'help', batchSize, confirmHost, confirmMemgraphHost, maxPrune };
+    } else if (arg === '--dry-run') modes.add('dry-run');
     else if (arg === '--apply') modes.add('apply');
     else if (arg === '--verify') modes.add('verify');
     else if (arg === '--prune-orphans') modes.add('prune-orphans');
     else if (arg.startsWith('--confirm=')) {
       confirmHost = arg.slice('--confirm='.length).trim() || null;
+    } else if (arg.startsWith('--confirm-memgraph=')) {
+      confirmMemgraphHost = arg.slice('--confirm-memgraph='.length).trim() || null;
+    } else if (arg.startsWith('--max-prune=')) {
+      const raw = arg.slice('--max-prune='.length);
+      maxPrune = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+      if (!Number.isSafeInteger(maxPrune)) throw new Error(`Invalid ${arg}: use a whole number`);
     } else if (arg.startsWith('--batch-size=')) {
       batchSize = Number.parseInt(arg.slice('--batch-size='.length), 10);
       if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 10_000) {
@@ -77,7 +94,13 @@ export function parseCopyCliArgs(argv: string[]): CopyCliOptions {
   if (modes.size > 1) {
     throw new Error(`Use only one of --dry-run, --apply, --verify and --prune-orphans\n\n${USAGE}`);
   }
-  return { mode: [...modes][0] ?? 'dry-run', batchSize, confirmHost };
+  return {
+    mode: [...modes][0] ?? 'dry-run',
+    batchSize,
+    confirmHost,
+    confirmMemgraphHost,
+    maxPrune,
+  };
 }
 
 const UNPARSEABLE = '(unparseable)';
@@ -92,7 +115,7 @@ export interface CopyTarget {
   memgraphHost: string;
 }
 
-/** Modes that write to Postgres, and so need --confirm off localhost. */
+/** Modes that write to Postgres, and so need --confirm and --confirm-memgraph off localhost. */
 export function writesToPostgres(mode: CopyCliOptions['mode']): boolean {
   return mode === 'apply' || mode === 'prune-orphans';
 }
@@ -155,6 +178,24 @@ export function applyRefusal(target: CopyTarget, confirmHost: string | null): st
     : `Postgres is not on localhost: rerun with --confirm=${target.postgresHost} to write to it.`;
 }
 
+/**
+ * Why a writing run may not trust this Memgraph, or null when it may: what
+ * the copy and the prune write depends on what Memgraph holds, so a host
+ * other than localhost must be named with --confirm-memgraph. Host names
+ * compare case-insensitively.
+ */
+export function memgraphRefusal(target: CopyTarget, confirmHost: string | null): string | null {
+  if (target.memgraphHost === UNPARSEABLE) {
+    return 'GRAPH_DB_URI could not be parsed, so its host cannot be confirmed; nothing was written.';
+  }
+  const host = target.memgraphHost.toLowerCase();
+  if (LOCAL_HOSTS.has(host)) return null;
+  if (confirmHost?.toLowerCase() === host) return null;
+  return confirmHost
+    ? `--confirm-memgraph=${confirmHost} does not match the Memgraph host ${target.memgraphHost}; nothing was written.`
+    : `Memgraph is not on localhost: rerun with --confirm-memgraph=${target.memgraphHost} to write based on it.`;
+}
+
 function printTarget(target: CopyTarget, mode: CopyCliOptions['mode'], tls: boolean): void {
   console.log(
     `Mode:     ${mode}${writesToPostgres(mode) ? ' (writes to Postgres)' : ' (read-only)'}`,
@@ -195,7 +236,9 @@ export async function runCopyCli(argv: string[]): Promise<number> {
   });
   printTarget(target, options.mode, Boolean(graphConfig.caCert));
   if (writesToPostgres(options.mode)) {
-    const refusal = applyRefusal(target, options.confirmHost);
+    const refusal =
+      applyRefusal(target, options.confirmHost) ??
+      memgraphRefusal(target, options.confirmMemgraphHost);
     if (refusal) {
       console.error(refusal);
       return USAGE_EXIT_CODE;
@@ -254,20 +297,27 @@ export async function runCopyCli(argv: string[]): Promise<number> {
         session,
         target: store,
         batchSize: options.batchSize,
+        maxPrune: options.maxPrune,
       });
       console.log(
         JSON.stringify(
           {
             mode: options.mode,
             checked: result.checked,
+            orphaned: result.orphaned.reduce((sum, entry) => sum + entry.count, 0),
             pruned: result.pruned,
             users: result.orphaned.length,
+            refusal: result.refusal,
           },
           null,
           2,
         ),
       );
-      printVerifyLines('PRUNED', result.orphaned);
+      printVerifyLines(result.refusal ? 'ORPHANED' : 'PRUNED', result.orphaned);
+      if (result.refusal) {
+        console.error(result.refusal);
+        return 1;
+      }
       return 0;
     }
 
@@ -276,6 +326,7 @@ export async function runCopyCli(argv: string[]): Promise<number> {
       target: store,
       dryRun: options.mode === 'dry-run',
       batchSize: options.batchSize,
+      maxPrune: options.maxPrune,
     });
     console.log(
       JSON.stringify(
@@ -283,7 +334,8 @@ export async function runCopyCli(argv: string[]): Promise<number> {
           mode: options.mode,
           ...stats,
           usersOverCap: stats.usersOverCap.length,
-          orphans: stats.orphans.length,
+          orphans: stats.orphans.reduce((sum, entry) => sum + entry.count, 0),
+          standingOrphans: stats.standingOrphans.reduce((sum, entry) => sum + entry.count, 0),
         },
         null,
         2,
@@ -294,7 +346,13 @@ export async function runCopyCli(argv: string[]): Promise<number> {
         `OVER_CAP user=${entry.userId} ${options.mode === 'apply' ? 'removed' : 'would_remove'}=${entry.removed}`,
       );
     }
-    printVerifyLines(options.mode === 'apply' ? 'PRUNED' : 'WOULD_PRUNE', stats.orphans);
+    printVerifyLines(stats.orphansPruned > 0 ? 'PRUNED' : 'ORPHANED', stats.orphans);
+    printVerifyLines('ORPHANED', stats.standingOrphans);
+    if (stats.refusal) {
+      console.error(stats.refusal);
+      // A dry run only reports what --apply would do.
+      return options.mode === 'apply' ? 1 : 0;
+    }
     return 0;
   } finally {
     await session.close().catch(() => undefined);

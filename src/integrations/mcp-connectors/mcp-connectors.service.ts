@@ -734,6 +734,16 @@ export class McpConnectorsService {
       }
       // Same grant, changed by another instance whose lease outlived ours.
       // Revoking here could revoke the grant both share, so don't; use what it stored.
+      //
+      // One rare race remains: our lease lapsed mid-request, another instance
+      // took it, sent the refresh token we had just spent, got invalid_grant
+      // and marked the row reconnect_required. Our fresh tokens are then
+      // dropped and the user has to reconnect. Accepted: the lease outlasts
+      // the request timeout, so it takes a stalled process plus a concurrent
+      // refresh in that window; the result is a visible reconnect prompt, not
+      // a leaked or wrong token; and writing tokens over an error row could
+      // revive a grant that really was revoked (many providers also revoke
+      // the whole grant on refresh token reuse, which would kill ours anyway).
       return this.usableOutcome(latest);
     } finally {
       if (!leaseCleared) await this.releaseLease(current);

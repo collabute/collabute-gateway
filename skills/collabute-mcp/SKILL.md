@@ -51,8 +51,8 @@ Do not use this skill for generic coding questions that do not require workspace
   - General memory-first retrieval across org context.
 - `memory.get_bundle` (`memory:read`)
   - Intent-specific context packaging.
-- `linear.search_tasks` / `linear.get_task` (`linear:read`)
-  - Linear task lookup.
+- `linear.<tool>` (`linear:read`; `linear:write` for tools that change Linear)
+  - Linear tools come from the user's own Linear connector: the tools of Linear's MCP server, namespaced `linear.` (for example `linear.list_issues`). They appear in `tools/list` only after the user connects Linear in Settings › Connectors; if they're missing, ask the user to connect it there.
 - `slack.search_threads` / `slack.list_suggestions` (`slack:read`)
   - Slack retrieval.
 - `vercel.list_projects` / `vercel.list_deployments` / `vercel.get_deployment` (`vercel:read`)
