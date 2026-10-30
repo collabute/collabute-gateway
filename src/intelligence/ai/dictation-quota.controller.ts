@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Header, Post } from '@nestjs/common';
+import { Controller, Get, Header, Post } from '@nestjs/common';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { DictationQuotaService } from './dictation-quota.service';
@@ -13,19 +13,10 @@ export class DictationQuotaController {
     return this.quota.allowance(user);
   }
 
+  /** Kept for desktop builds that still report each take; words are no longer counted. */
   @Post('record')
   @Header('Cache-Control', 'no-store')
-  record(@CurrentUser() user: RequestUser, @Body() body: unknown) {
-    const transcript = readTranscript(body);
-    if (!transcript) throw new BadRequestException('transcript is required');
-    return this.quota.record(user, transcript);
+  record(@CurrentUser() user: RequestUser) {
+    return this.quota.allowance(user);
   }
-}
-
-function readTranscript(body: unknown): string | null {
-  if (!body || typeof body !== 'object') return null;
-  const transcript = (body as { transcript?: unknown }).transcript;
-  if (typeof transcript !== 'string') return null;
-  const text = transcript.trim();
-  return text.length > 0 ? text : null;
 }
