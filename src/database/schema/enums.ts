@@ -106,6 +106,7 @@ export const userNotificationTypeEnum = pgEnum('UserNotificationType', [
   'INTEGRATION_CONNECTED',
   'INTEGRATION_DISCONNECTED',
   'UPGRADE_REQUESTED',
+  'AGENT_MESSAGE',
 ]);
 
 export const NOTIFICATION_CATEGORIES = [
@@ -114,6 +115,7 @@ export const NOTIFICATION_CATEGORIES = [
   'BLOCKER_ALERT',
   'INTEGRATIONS',
   'PRODUCT_TIPS',
+  'AGENT_MESSAGES',
 ] as const;
 
 export const NOTIFICATION_DELIVERY_MODES = ['IMMEDIATE', 'BATCHED', 'OFF'] as const;
@@ -124,6 +126,7 @@ export const notificationSourceTypeEnum = pgEnum('NotificationSourceType', [
   'SUGGESTION',
   'EXTERNAL_TASK',
   'SYSTEM',
+  'AGENT',
 ]);
 
 export const meetingQualityScoreEnum = pgEnum('MeetingQualityScore', [

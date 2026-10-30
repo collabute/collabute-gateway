@@ -33,6 +33,8 @@ export const AGENT_TOKEN_SCOPES = [
   'notion:read',
   'notion:write',
   'write:propose',
+  // Default-on (not in EXPLICIT_ONLY below): it only posts to the token owner's own inbox, rate limited.
+  'notify:write',
 ] as const;
 
 export type AgentTokenScope = (typeof AGENT_TOKEN_SCOPES)[number];
