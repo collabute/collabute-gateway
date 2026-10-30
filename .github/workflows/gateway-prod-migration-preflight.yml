@@ -9,7 +9,7 @@ permissions:
 jobs:
   prod-migration-preflight:
     name: Validate Branch Against PROD DB
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     environment: production
     env:

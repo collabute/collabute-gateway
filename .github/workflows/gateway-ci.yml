@@ -18,7 +18,7 @@ on:
 jobs:
   validate:
     name: Validate Code + Migrations
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     env:
       NODE_OPTIONS: --max-old-space-size=4096
