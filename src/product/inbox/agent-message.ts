@@ -16,31 +16,51 @@ export const FALLBACK_AGENT_LABEL = 'Connected agent';
 /**
  * Look-alikes folded onto the Latin letter they imitate, used only to compare
  * a label against the reserved names. Keys are lower case: labels are
- * lower-cased before folding.
+ * lower-cased before folding. Neither reserved name has an `i`, so `i` and
+ * everything shaped like it (`I`, `1`, `|`) folds onto `l`.
  */
 const AGENT_LABEL_CONFUSABLES: Readonly<Record<string, string>> = {
   // Cyrillic
-  а: 'a', в: 'b', с: 'c', ԁ: 'd', е: 'e', ё: 'e', һ: 'h', і: 'i', ї: 'i', ј: 'j',
-  к: 'k', ӏ: 'l', м: 'm', п: 'n', о: 'o', р: 'p', ԛ: 'q', ѕ: 's', т: 't', ц: 'u',
-  ѵ: 'v', ԝ: 'w', ш: 'w', щ: 'w', х: 'x', у: 'y', ү: 'y',
+  а: 'a', в: 'b', ь: 'b', с: 'c', ԁ: 'd', е: 'e', ё: 'e', ҽ: 'e', ғ: 'f', һ: 'h', і: 'l',
+  ї: 'l', ј: 'j', к: 'k', ӏ: 'l', м: 'm', п: 'n', о: 'o', р: 'p', ԛ: 'q', ѕ: 's', т: 't',
+  ц: 'u', ѵ: 'v', ԝ: 'w', ш: 'w', щ: 'w', ѡ: 'w', х: 'x', у: 'y', ү: 'y',
   // Greek
-  α: 'a', β: 'b', ϲ: 'c', ε: 'e', η: 'n', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p',
+  α: 'a', β: 'b', ϲ: 'c', ε: 'e', ϝ: 'f', η: 'n', ι: 'l', κ: 'k', ν: 'v', ο: 'o', ρ: 'p',
   τ: 't', υ: 'u', ω: 'w', χ: 'x', γ: 'y', ϳ: 'j',
-  // Latin and digits
-  ı: 'i', ł: 'l', ɩ: 'i', ɑ: 'a', ɡ: 'g', '0': 'o', '1': 'l', '|': 'l',
+  // Armenian, Coptic, Canadian syllabics
+  ա: 'w', օ: 'o', ս: 'u', ⲟ: 'o', ᖴ: 'f',
+  // Latin small capitals and extended letters
+  ᴀ: 'a', ɑ: 'a', ʙ: 'b', ƀ: 'b', ɓ: 'b', ᴄ: 'c', ƈ: 'c', ȼ: 'c', ᴇ: 'e', ɛ: 'e', ɇ: 'e',
+  ꜰ: 'f', ƒ: 'f', ꞙ: 'f', ɡ: 'g', i: 'l', ı: 'l', ɩ: 'l', ʟ: 'l', ł: 'l', ƚ: 'l', ɫ: 'l',
+  ɬ: 'l', ɭ: 'l', ǀ: 'l', ᴏ: 'o', ø: 'o', ɵ: 'o', ᴛ: 't', ƫ: 't', ƭ: 't', ŧ: 't', ᴜ: 'u',
+  ʉ: 'u', ᴡ: 'w', ɯ: 'w',
+  // Digits and symbols
+  '0': 'o', '1': 'l', '|': 'l',
 };
 
-/** Names only Collabute's own agents may sign agent messages with, matched as words. */
-const RESERVED_AGENT_LABEL_PATTERN = /(?<![a-z0-9])(?:flow|collabute)(?![a-z0-9])/;
+/** ZWJ and ZWNJ: kept in the displayed label (emoji sequences, Persian and Indic names). */
+const AGENT_LABEL_JOINERS = /[\u200C\u200D]/gu;
+
+/** Breaks between camel-case words and between letters and digits: `FlowBot`, `Flow2`. */
+const AGENT_LABEL_WORD_BREAKS = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu;
+
+/** A run of single letters split by spaces or punctuation: `F l o w`, `F.l.o.w`. */
+const AGENT_LABEL_SPACED_LETTERS =
+  /(?<![\p{L}\p{N}])\p{L}(?:[^\p{L}\p{N}]+\p{L})+(?![\p{L}\p{N}])/gu;
+
+/** `flow` as a word; `collabute` is matched anywhere in the letters of a label. */
+const RESERVED_FLOW_PATTERN = /(?<![\p{L}\p{N}])flow(?![\p{L}\p{N}])/u;
+const RESERVED_COLLABUTE = 'collabute';
 
 /**
- * The display form of an agent label: NFKC, format and control characters
- * (zero-width, bidi overrides …) removed, whitespace collapsed.
+ * The display form of an agent label: NFKC, format, control and default
+ * ignorable characters (zero-width, bidi overrides, Hangul fillers …) removed
+ * except ZWJ and ZWNJ, whitespace collapsed.
  */
 export function normalizeAgentLabel(raw: string): string {
   return raw
     .normalize('NFKC')
-    .replace(/\p{Cf}/gu, '')
+    .replace(/(?![\u200C\u200D])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
     .replace(/\s+/gu, ' ')
     .replace(/\p{Cc}/gu, '')
     .trim();
@@ -51,9 +71,39 @@ function foldAgentLabel(label: string): string {
   return Array.from(lower, (char) => AGENT_LABEL_CONFUSABLES[char] ?? char).join('');
 }
 
+/** True when a word mixes Latin letters with letters or digits of another script (`Flօw`). */
+function mixesLatinWithAnotherScript(label: string): boolean {
+  return label
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .some(
+      (word) =>
+        /\p{Script=Latin}/u.test(word) && /(?![\p{Script=Latin}0-9])[\p{L}\p{Nd}]/u.test(word),
+    );
+}
+
+/**
+ * The forms a label is compared in: as written and with camel-case and digit
+ * breaks, each folded, with and without runs of spaced single letters joined.
+ */
+function agentLabelComparisonForms(label: string): string[] {
+  const forms = new Set<string>();
+  for (const variant of [label, label.replace(AGENT_LABEL_WORD_BREAKS, ' ')]) {
+    const folded = foldAgentLabel(variant);
+    const joined = folded.replace(AGENT_LABEL_SPACED_LETTERS, (run) => run.replace(/\P{L}/gu, ''));
+    forms.add(folded.replace(/vv/g, 'w'));
+    forms.add(joined.replace(/vv/g, 'w'));
+  }
+  return [...forms];
+}
+
 /** True when a label names Flow or Collabute, including look-alike spellings. */
 export function isReservedAgentLabel(label: string): boolean {
-  return RESERVED_AGENT_LABEL_PATTERN.test(foldAgentLabel(normalizeAgentLabel(label)));
+  const base = normalizeAgentLabel(label).replace(AGENT_LABEL_JOINERS, '');
+  if (mixesLatinWithAnotherScript(base)) return true;
+  return agentLabelComparisonForms(base).some(
+    (form) =>
+      RESERVED_FLOW_PATTERN.test(form) || form.replace(/\P{L}/gu, '').includes(RESERVED_COLLABUTE),
+  );
 }
 
 /**
@@ -68,7 +118,10 @@ export function resolveAgentLabel(...candidates: Array<string | null | undefined
       .join('')
       .trim();
     if (!label) continue;
-    return isReservedAgentLabel(label) ? FALLBACK_AGENT_LABEL : label;
+    // Check the label exactly as displayed, and again without the joiners it keeps.
+    const reserved =
+      isReservedAgentLabel(label) || isReservedAgentLabel(label.replace(AGENT_LABEL_JOINERS, ''));
+    return reserved ? FALLBACK_AGENT_LABEL : label;
   }
   return FALLBACK_AGENT_LABEL;
 }

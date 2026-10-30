@@ -89,18 +89,49 @@ describe('agent labels', () => {
     ['full-width letters', '\uFF26\uFF4C\uFF4F\uFF57'],
     ['accented letter', 'Fl\u00F6w bot'],
     ['hyphenated', 'flow-bot'],
+    ['Hangul choseong filler', 'Fl\u115Fow'],
+    ['Hangul filler', 'Fl\u3164ow'],
+    ['half-width Hangul filler', 'Fl\uFFA0ow'],
+    ['capital I for l', 'FIow'],
+    ['capital I for both l', 'CoIIabute'],
+    ['digit 1 for l', 'F1ow'],
+    ['reserved word glued to a suffix', 'CollabuteAI'],
+    ['two reserved words glued together', 'CollabuteFlow'],
+    ['camel case', 'FlowBot'],
+    ['trailing digit', 'Flow2'],
+    ['trademark sign', 'Flow\u2122'],
+    ['Latin f with hook', '\u0192low'],
+    ['capital F with hook', '\u0191low'],
+    ['small capitals', '\uA730\u029F\u1D0F\u1D21'],
+    ['Greek digamma', '\u03DClow'],
+    ['Armenian o', 'Fl\u0585w'],
+    ['Canadian syllabics', '\u15B4low'],
+    ['vv for w', 'Flovv'],
+    ['spaced letters', 'F l o w'],
+    ['hyphenated letters', 'F-l-o-w'],
+    ['dotted letters', 'F.l.o.w'],
+    ['zero-width joiner', 'Fl\u200Dow'],
+    ['zero-width non-joiner', 'Collab\u200Cute'],
   ])('replaces a label impersonating Flow or Collabute: %s', (_case, label) => {
     expect(isReservedAgentLabel(label)).toBe(true);
     expect(resolveAgentLabel(label)).toBe(FALLBACK_AGENT_LABEL);
   });
 
-  it.each(['Claude Code', 'Workflow runner', 'Codex', 'Cursor (acme/web)'])(
-    'keeps a normal label: %s',
-    (label) => {
-      expect(isReservedAgentLabel(label)).toBe(false);
-      expect(resolveAgentLabel(label)).toBe(label);
-    },
-  );
+  it.each([
+    'Claude Code',
+    'Workflow runner',
+    'Overflow',
+    'Flowise',
+    'Codex',
+    'Implementation agent',
+    'Cursor',
+    'Cursor (acme/web)',
+    '\u{1F469}\u200D\u{1F4BB} Dev',
+    '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+  ])('keeps a normal label: %s', (label) => {
+    expect(isReservedAgentLabel(label)).toBe(false);
+    expect(resolveAgentLabel(label)).toBe(label);
+  });
 
   it('stores the normalised label without format characters', () => {
     expect(normalizeAgentLabel('  Claude\u200B\u202E  Code\n ')).toBe('Claude Code');
@@ -179,7 +210,9 @@ describe('createNotificationSchema with AGENT_MESSAGE', () => {
 describe('InboxController.createInternal with AGENT_MESSAGE', () => {
   function controller() {
     const inboxService = { create: jest.fn(async () => ({ notification: { id: 'notif_1' } })) };
-    const config = { get: (key: string) => (key === 'INTERNAL_SERVICE_KEY' ? 'secret' : undefined) };
+    const config = {
+      get: (key: string) => (key === 'INTERNAL_SERVICE_KEY' ? 'secret' : undefined),
+    };
     return {
       inboxService,
       controller: new InboxController(inboxService as never, config as never),
@@ -239,9 +272,9 @@ describe('InboxController.createInternal with AGENT_MESSAGE', () => {
   ])('rejects %s', async (_case, override) => {
     const { controller: ctrl, inboxService } = controller();
 
-    await expect(ctrl.createInternal('secret', { ...agentBody, ...override })).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
+    await expect(
+      ctrl.createInternal('secret', { ...agentBody, ...override }),
+    ).rejects.toBeInstanceOf(BadRequestException);
     expect(inboxService.create).not.toHaveBeenCalled();
   });
 
