@@ -1,5 +1,35 @@
 import type { ConfigService } from '@/core/config/config.service';
-import { ImessagePhotonBridge, type PhotonSpace } from './imessage-photon.bridge';
+import {
+  ImessagePhotonBridge,
+  INIT_RETRY_BACKOFF_MS,
+  loadSpectrumModules,
+  type PhotonSpace,
+} from './imessage-photon.bridge';
+
+const CONFIGURED = { PHOTON_PROJECT_ID: 'id', PHOTON_PROJECT_SECRET: 'secret' };
+
+/**
+ * Stub the Spectrum modules: Jest can't run the bridge's real ESM import. The
+ * fake Spectrum() registers SIGTERM/SIGINT handlers the way the real one does.
+ */
+function stubSpectrum(bridge: ImessagePhotonBridge, spectrum: jest.Mock) {
+  const modules = {
+    imessage: { imessage: Object.assign(jest.fn(), { config: jest.fn(() => ({})) }) },
+    spectrum: { Spectrum: spectrum },
+  };
+  return jest
+    .spyOn(bridge as unknown as { loadModules: () => Promise<unknown> }, 'loadModules')
+    .mockResolvedValue(modules);
+}
+
+function spectrumAddingSignalHandlers(result: () => Promise<unknown>) {
+  return jest.fn(async () => {
+    const handleSignal = () => process.exit(0);
+    process.on('SIGINT', handleSignal);
+    process.on('SIGTERM', handleSignal);
+    return result();
+  });
+}
 
 function createBridge(values: Record<string, string | undefined> = {}) {
   const configService = {
@@ -89,6 +119,154 @@ describe('ImessagePhotonBridge', () => {
       );
       expect(send).toHaveBeenCalledTimes(1);
       expect(sleep).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Spectrum signal handlers', () => {
+    it('removes the SIGTERM/SIGINT handlers Spectrum adds so Nest owns shutdown', async () => {
+      const before = {
+        SIGINT: process.listenerCount('SIGINT'),
+        SIGTERM: process.listenerCount('SIGTERM'),
+      };
+      const stop = jest.fn().mockResolvedValue(undefined);
+      const bridge = createBridge(CONFIGURED);
+      const spectrum = spectrumAddingSignalHandlers(async () => ({ messages: [], stop }));
+      stubSpectrum(bridge, spectrum);
+
+      await bridge.getApp();
+
+      expect(spectrum).toHaveBeenCalledTimes(1);
+      expect(process.listenerCount('SIGTERM')).toBe(before.SIGTERM);
+      expect(process.listenerCount('SIGINT')).toBe(before.SIGINT);
+
+      await bridge.onModuleDestroy();
+      expect(stop).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps handlers that were registered before Spectrum started', async () => {
+      const existing = jest.fn();
+      process.on('SIGTERM', existing);
+      try {
+        const bridge = createBridge(CONFIGURED);
+        stubSpectrum(
+          bridge,
+          spectrumAddingSignalHandlers(async () => ({ messages: [], stop: jest.fn() })),
+        );
+
+        await bridge.getApp();
+
+        expect(process.listeners('SIGTERM')).toContain(existing);
+      } finally {
+        process.removeListener('SIGTERM', existing);
+      }
+    });
+
+    it('removes the handlers when Spectrum() rejects after adding them', async () => {
+      const before = {
+        SIGINT: process.listenerCount('SIGINT'),
+        SIGTERM: process.listenerCount('SIGTERM'),
+      };
+      const bridge = createBridge(CONFIGURED);
+      stubSpectrum(
+        bridge,
+        spectrumAddingSignalHandlers(() => Promise.reject(new Error('connect failed'))),
+      );
+
+      await expect(bridge.getApp()).rejects.toThrow('connect failed');
+
+      expect(process.listenerCount('SIGTERM')).toBe(before.SIGTERM);
+      expect(process.listenerCount('SIGINT')).toBe(before.SIGINT);
+    });
+  });
+
+  describe('init backoff', () => {
+    let now: number;
+
+    beforeEach(() => {
+      now = 1_000_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('reuses a successful init', async () => {
+      const bridge = createBridge(CONFIGURED);
+      const app = { messages: [], stop: jest.fn() };
+      const spectrum = jest.fn().mockResolvedValue(app);
+      stubSpectrum(bridge, spectrum);
+
+      await expect(bridge.getApp()).resolves.toBe(app);
+      await expect(bridge.getApp()).resolves.toBe(app);
+      expect(spectrum).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a rejected init for the backoff window instead of retrying', async () => {
+      const bridge = createBridge(CONFIGURED);
+      const spectrum = jest.fn().mockRejectedValue(new Error('photon down'));
+      stubSpectrum(bridge, spectrum);
+
+      await expect(bridge.getApp()).rejects.toThrow('photon down');
+      now += INIT_RETRY_BACKOFF_MS - 1;
+      await expect(bridge.getApp()).rejects.toThrow('photon down');
+
+      expect(spectrum).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries after createApp rejects once the backoff window has passed', async () => {
+      const bridge = createBridge(CONFIGURED);
+      const app = { messages: [], stop: jest.fn() };
+      const spectrum = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('photon down'))
+        .mockResolvedValueOnce(app);
+      stubSpectrum(bridge, spectrum);
+
+      await expect(bridge.getApp()).rejects.toThrow('photon down');
+      now += INIT_RETRY_BACKOFF_MS;
+
+      await expect(bridge.getApp()).resolves.toBe(app);
+      expect(spectrum).toHaveBeenCalledTimes(2);
+    });
+
+    it('has nothing to stop on shutdown after a failed init', async () => {
+      const bridge = createBridge(CONFIGURED);
+      stubSpectrum(bridge, jest.fn().mockRejectedValue(new Error('photon down')));
+      const warn = jest.spyOn(
+        (bridge as unknown as { logger: { warn: () => void } }).logger,
+        'warn',
+      );
+
+      await expect(bridge.getApp()).rejects.toThrow('photon down');
+      await bridge.onModuleDestroy();
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('waits 30 to 60 seconds between attempts', () => {
+      expect(INIT_RETRY_BACKOFF_MS).toBeGreaterThanOrEqual(30_000);
+      expect(INIT_RETRY_BACKOFF_MS).toBeLessThanOrEqual(60_000);
+    });
+  });
+
+  describe('loadSpectrumModules', () => {
+    it('does not cache a failed import', async () => {
+      // Jest can't run the real ESM import, so every attempt rejects here.
+      const first = loadSpectrumModules();
+      await expect(first).rejects.toThrow();
+
+      const second = loadSpectrumModules();
+      expect(second).not.toBe(first);
+      await expect(second).rejects.toThrow();
+    });
+
+    it('shares one in-flight import between callers', async () => {
+      const first = loadSpectrumModules();
+      const second = loadSpectrumModules();
+
+      expect(second).toBe(first);
+      await expect(first).rejects.toThrow();
     });
   });
 });

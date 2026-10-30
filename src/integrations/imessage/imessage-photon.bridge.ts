@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
 
-type SpectrumModule = typeof import('spectrum-ts');
+type SpectrumModule = typeof import('@spectrum-ts/core');
 
 interface ImessageProviderModule {
   imessage: {
@@ -50,23 +50,58 @@ export interface PhotonApp {
   stop(): Promise<void>;
 }
 
-// spectrum-ts is ESM-only and the gateway compiles to CommonJS, where TypeScript
-// rewrites `import()` to `require()`. Building the import through `new Function`
-// keeps it a real dynamic import at runtime.
+// The @spectrum-ts packages are ESM-only and the gateway compiles to CommonJS,
+// where TypeScript rewrites `import()` to `require()`. Building the import
+// through `new Function` keeps it a real dynamic import at runtime.
 const dynamicImport = new Function('specifier', 'return import(specifier)') as <T>(
   specifier: string,
 ) => Promise<T>;
 const SEND_RETRY_DELAYS_MS = [750, 1500, 3000];
+/** How long a failed Photon init is remembered before another attempt. */
+export const INIT_RETRY_BACKOFF_MS = 30_000;
+const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
 
 let modulesPromise: Promise<SpectrumModules> | null = null;
 
 export function loadSpectrumModules(): Promise<SpectrumModules> {
   modulesPromise ??= Promise.all([
-    dynamicImport<SpectrumModule>('spectrum-ts'),
-    dynamicImport<ImessageProviderModule>('spectrum-ts/providers/imessage'),
-  ]).then(([spectrum, imessage]) => ({ imessage, spectrum }));
+    dynamicImport<SpectrumModule>('@spectrum-ts/core'),
+    dynamicImport<ImessageProviderModule>('@spectrum-ts/imessage'),
+  ])
+    .then(([spectrum, imessage]) => ({ imessage, spectrum }))
+    .catch((error: unknown) => {
+      // Don't cache a failed import; the next caller tries again.
+      modulesPromise = null;
+      throw error;
+    });
 
   return modulesPromise;
+}
+
+/**
+ * Spectrum() registers SIGTERM/SIGINT handlers that stop Spectrum and call
+ * process.exit, which would cut Nest's graceful shutdown short. Remove any
+ * handler added since the snapshot; onModuleDestroy stops the app instead.
+ */
+function snapshotSignalListeners(): Map<NodeJS.Signals, Set<(...args: unknown[]) => void>> {
+  return new Map(
+    SHUTDOWN_SIGNALS.map((signal) => [
+      signal,
+      new Set(process.listeners(signal) as Array<(...args: unknown[]) => void>),
+    ]),
+  );
+}
+
+function removeAddedSignalListeners(
+  before: Map<NodeJS.Signals, Set<(...args: unknown[]) => void>>,
+): void {
+  for (const [signal, existing] of before) {
+    for (const listener of process.listeners(signal)) {
+      if (!existing.has(listener as (...args: unknown[]) => void)) {
+        process.removeListener(signal, listener);
+      }
+    }
+  }
 }
 
 /**
@@ -78,6 +113,7 @@ export function loadSpectrumModules(): Promise<SpectrumModules> {
 export class ImessagePhotonBridge implements OnModuleDestroy {
   private readonly logger = new Logger(ImessagePhotonBridge.name);
   private appPromise: Promise<PhotonApp> | null = null;
+  private appInitFailedAt: number | null = null;
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -94,17 +130,29 @@ export class ImessagePhotonBridge implements OnModuleDestroy {
       throw new Error('Photon iMessage integration is not configured');
     }
 
-    this.appPromise ??= this.createApp().catch((error: unknown) => {
-      // Let the next send retry initialization instead of caching the failure.
+    // Keep a failed init for INIT_RETRY_BACKOFF_MS so sends during a Photon
+    // outage fail fast instead of each retrying initialization.
+    if (
+      this.appInitFailedAt !== null &&
+      Date.now() - this.appInitFailedAt >= INIT_RETRY_BACKOFF_MS
+    ) {
       this.appPromise = null;
-      throw error;
-    });
+      this.appInitFailedAt = null;
+    }
+
+    if (!this.appPromise) {
+      const appPromise = this.createApp();
+      this.appPromise = appPromise;
+      appPromise.catch(() => {
+        if (this.appPromise === appPromise) this.appInitFailedAt = Date.now();
+      });
+    }
     return this.appPromise;
   }
 
   async getSpace(spaceId: string, phone?: string | null): Promise<PhotonSpace> {
     const app = await this.getApp();
-    const modules = await loadSpectrumModules();
+    const modules = await this.loadModules();
     const imessageInstance = modules.imessage.imessage(app as never);
 
     return phone
@@ -146,6 +194,12 @@ export class ImessagePhotonBridge implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     if (!this.appPromise) return;
+    if (this.appInitFailedAt !== null) {
+      // Init failed: there is no runtime to stop.
+      this.appPromise = null;
+      this.appInitFailedAt = null;
+      return;
+    }
 
     try {
       const app = await this.appPromise;
@@ -154,6 +208,7 @@ export class ImessagePhotonBridge implements OnModuleDestroy {
       this.logger.warn('Failed to stop Photon runtime', error);
     } finally {
       this.appPromise = null;
+      this.appInitFailedAt = null;
     }
   }
 
@@ -164,20 +219,31 @@ export class ImessagePhotonBridge implements OnModuleDestroy {
       throw new Error('Photon iMessage integration is not configured');
     }
 
-    const modules = await loadSpectrumModules();
+    const modules = await this.loadModules();
 
-    const app = await modules.spectrum.Spectrum({
-      projectId,
-      projectSecret,
-      providers: [modules.imessage.imessage.config() as never],
-      options: {
-        logLevel: process.env.NODE_ENV === 'production' ? 'info' : 'warn',
-      },
-      telemetry: false,
-    });
+    const signalListeners = snapshotSignalListeners();
+    let app: Awaited<ReturnType<SpectrumModule['Spectrum']>>;
+    try {
+      app = await modules.spectrum.Spectrum({
+        projectId,
+        projectSecret,
+        providers: [modules.imessage.imessage.config() as never],
+        options: {
+          logLevel: process.env.NODE_ENV === 'production' ? 'info' : 'warn',
+        },
+        telemetry: false,
+      });
+    } finally {
+      removeAddedSignalListeners(signalListeners);
+    }
 
     this.logger.log('Photon iMessage runtime initialized');
     return app as unknown as PhotonApp;
+  }
+
+  /** Seam for tests: Jest can't run the real ESM dynamic import. */
+  private loadModules(): Promise<SpectrumModules> {
+    return loadSpectrumModules();
   }
 
   private async sendTextOnce(space: PhotonSpace, text: string): Promise<PhotonMessage | undefined> {

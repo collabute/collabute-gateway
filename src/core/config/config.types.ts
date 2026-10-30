@@ -209,7 +209,7 @@ export const ConfigSchema = z
     LINEAR_CLIENT_ID: z.string().optional(),
     LINEAR_CLIENT_SECRET: z.string().optional(),
 
-    // Photon (spectrum-ts) iMessage agent. Without a project id and secret the
+    // Photon (@spectrum-ts) iMessage agent. Without a project id and secret the
     // iMessage API reports `configured: false` and sends return
     // `integration_not_configured`. SPECTRUM_* and PROJECT_* are the fallback
     // names the communication service accepted.

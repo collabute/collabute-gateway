@@ -5,9 +5,14 @@ packages:
 allowBuilds:
   '@google/genai': true
   '@nestjs/core': true
-  better-sqlite3: false
   esbuild: true
   protobufjs: true
+
+# @photon-ai/imessage-kit (via @spectrum-ts/imessage) lists better-sqlite3 as an
+# optional dependency for reading a local Messages database. The gateway only
+# uses Photon's cloud client, and imessage-kit loads the driver lazily.
+ignoredOptionalDependencies:
+  - better-sqlite3
 
 minimumReleaseAgeExclude:
   - '@hono/node-server@2.0.12'
