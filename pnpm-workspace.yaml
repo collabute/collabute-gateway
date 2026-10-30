@@ -5,6 +5,7 @@ packages:
 allowBuilds:
   '@google/genai': true
   '@nestjs/core': true
+  better-sqlite3: false
   esbuild: true
   protobufjs: true
 

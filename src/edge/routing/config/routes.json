@@ -186,10 +186,6 @@
       "service": "communication"
     },
     {
-      "pattern": "/api/imessage*",
-      "service": "communication"
-    },
-    {
       "pattern": "/slack*",
       "service": "communication"
     },

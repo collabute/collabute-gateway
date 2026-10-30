@@ -137,12 +137,11 @@ describe('StaticRouteRegistryService', () => {
       '/api/imessage/setup-code',
       '/api/imessage/settings',
       '/api/imessage/disable',
-    ])('should route iMessage Agent API request %s to communication service', (path) => {
+    ])('should not route iMessage Agent API request %s to the communication service', (path) => {
+      // The gateway serves /api/imessage/* itself (ImessageController).
       const match = service.getRouteMatch(path);
       expect(match.isPublic).toBe(false);
-      expect(match.handlerType).toBe('standard');
-      expect(match.service).toBe('communication');
-      expect(match.backendUrl).toBe('http://localhost:3003');
+      expect(match.service).not.toBe('communication');
     });
 
     it('should treat Microsoft Teams webhook as a public communication webhook', () => {
