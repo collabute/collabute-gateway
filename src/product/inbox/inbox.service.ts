@@ -42,9 +42,14 @@ export class InboxService {
     const db = this.drizzle.db;
 
     try {
-      const deliveryMode = input.category
+      const storedMode = input.category
         ? await this.preferences.getDeliveryMode(input.userId, input.category)
         : 'IMMEDIATE';
+      // The digest would flatten agent messages into "N notification updates",
+      // dropping the sender and link, so BATCHED (still accepted from the
+      // preferences API) delivers them immediately.
+      const deliveryMode =
+        storedMode === 'BATCHED' && input.category === 'AGENT_MESSAGES' ? 'IMMEDIATE' : storedMode;
 
       if (deliveryMode === 'OFF') {
         this.logger.log(`Skipped notification for user ${input.userId}: ${input.category} is off`);
@@ -180,8 +185,7 @@ export class InboxService {
 
     await this.pushProducer.deliver({
       userId: input.userId,
-      title: input.title,
-      body: input.description ?? ' ',
+      ...pushAlert(input),
       collapseId: `inbox:${notificationId}`,
       type: 'inbox',
       userInfo,
@@ -286,4 +290,20 @@ function getDigestNotificationType(category: string): UserNotificationType {
   if (category === 'MEETING_SUMMARY') return 'MEETING_COMPLETED';
   if (category === 'TICKET_UPDATE') return 'TASK_UPDATED';
   return 'SYNC_COMPLETED';
+}
+
+/** Agent messages name their sender: the agent label is the title, its message the body. */
+function pushAlert(input: CreateNotificationInput): { title: string; body: string } {
+  if (input.type === 'AGENT_MESSAGE') {
+    const label = agentLabelFromMetadata(input.metadata);
+    if (label) return { title: label, body: input.title || input.description || ' ' };
+  }
+  return { title: input.title, body: input.description ?? ' ' };
+}
+
+function agentLabelFromMetadata(metadata: Record<string, unknown> | undefined): string | null {
+  const agent = metadata?.agent;
+  if (!agent || typeof agent !== 'object') return null;
+  const label = (agent as { label?: unknown }).label;
+  return typeof label === 'string' && label.trim() ? label.trim() : null;
 }

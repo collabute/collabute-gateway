@@ -35,6 +35,7 @@ const SCOPE_LABELS: Record<string, string> = {
   'notion:read': 'Read Notion pages',
   'notion:write': 'Create and update Notion pages',
   'write:propose': 'Propose changes for you to approve',
+  'notify:write': 'Send you messages in your Collabute inbox',
 };
 
 /** Hosts and URL schemes of MCP clients we can name when they don't send client_name. */

@@ -160,6 +160,8 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       }),
     });
 
+    const createToken = jest.fn().mockResolvedValue({ token: 'clbt_pat_fresh' });
+
     const service = new ImplementationLaunchService(
       {
         db: {
@@ -214,7 +216,7 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       } as never,
       { get: () => ({ acceptsMcpServers: true, launch, followUp }) } as never,
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
-      { createToken: jest.fn().mockResolvedValue({ token: 'clbt_pat_fresh' }) } as never,
+      { createToken } as never,
       { resolveMcpUrl: jest.fn().mockReturnValue('https://api.collabute.ai/api/mcp') } as never,
       silentTracker as never,
     );
@@ -242,6 +244,11 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       }),
     );
     expect(launch).not.toHaveBeenCalled();
+    expect(createToken).toHaveBeenCalledWith('user_1', 'org_1', {
+      name: 'Implementation agent',
+      expiresInDays: 1,
+      scopes: expect.arrayContaining(['write:propose', 'notify:write']),
+    });
   });
 
   it('still returns the run when tracker In Progress fails', async () => {

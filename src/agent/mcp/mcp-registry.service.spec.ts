@@ -54,6 +54,7 @@ function createService(overrides?: {
   connectorTools?: Record<string, unknown>;
   userMemory?: UserMemoryService;
   memoryBackend?: { usesPostgres: () => boolean };
+  agentMessages?: { send: (...args: unknown[]) => unknown | Promise<unknown> };
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -126,6 +127,7 @@ function createService(overrides?: {
     }) as never,
     (overrides?.userMemory ?? {}) as never,
     (overrides?.memoryBackend ?? { usesPostgres: () => true }) as never,
+    (overrides?.agentMessages ?? {}) as never,
   );
 }
 
@@ -1209,5 +1211,216 @@ describe('McpRegistryService Flow memory tools', () => {
       service.callTool({ name: 'memory.read', args: { name: 'x', userId: 'usr_2' }, auth }),
     ).rejects.toThrow();
     expect(store.rows).toHaveLength(0);
+  });
+});
+
+describe('McpRegistryService notify.user', () => {
+  function labelDb(row: Record<string, unknown> | undefined) {
+    const limit = jest.fn(async () => (row ? [row] : []));
+    const where = jest.fn(() => ({ limit }));
+    return {
+      db: {
+        select: jest.fn(() => ({
+          from: () => ({ where, innerJoin: () => ({ where }) }),
+        })),
+      },
+    };
+  }
+
+  function delivered() {
+    return jest.fn(async () => ({
+      status: 'delivered',
+      notification: { id: 'notif_1' },
+    }));
+  }
+
+  function notifyAuth(overrides: Partial<McpAuthContext> = {}): McpAuthContext {
+    return { ...auth(['notify:write']), tokenId: 'pat_tok_1', ...overrides };
+  }
+
+  it('is listed only when notify:write is granted, and notify:write is a default scope', () => {
+    const service = createService();
+    expect(service.listTools(['notify:write']).tools.map((t) => t.name)).toContain('notify.user');
+    expect(service.listTools(['memory:read']).tools.map((t) => t.name)).not.toContain(
+      'notify.user',
+    );
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).toContain('notify:write');
+  });
+
+  it('rejects calls without notify:write', async () => {
+    const service = createService({ agentMessages: { send: delivered() } });
+    await expect(
+      service.callTool({ name: 'notify.user', args: { title: 'Hi' }, auth: auth(['memory:read']) }),
+    ).rejects.toBeInstanceOf(McpScopeError);
+  });
+
+  it('labels the message with the API key name, not anything from the input', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ name: 'Claude Code' }) as never,
+      agentMessages: { send },
+    });
+
+    const result = await service.callTool({
+      name: 'notify.user',
+      args: { title: '  Build finished  ', body: 'All green', priority: 'high' },
+      auth: notifyAuth(),
+    });
+
+    expect(result).toMatchObject({ data: { delivered: true, notificationId: 'notif_1' } });
+    expect(send).toHaveBeenCalledWith({
+      userId: 'usr_1',
+      organizationId: 'org_1',
+      title: 'Build finished',
+      body: 'All green',
+      priority: 'high',
+      agent: { id: 'pat_tok_1', label: 'Claude Code' },
+    });
+  });
+
+  it('labels OAuth clients with the grant client name and id', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName: 'Codex' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'codex-cli' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: { id: 'codex-cli', label: 'Codex' },
+        priority: 'normal',
+      }),
+    );
+  });
+
+  it('does not let a client name itself Flow', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName: '  FLOW ' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'evil' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'evil', label: 'Connected agent' } }),
+    );
+  });
+
+  it.each([
+    ['zero-width space', 'Fl\u200Bow'],
+    ['Cyrillic o', 'Fl\u043Ew'],
+    ['reserved word in a longer name', 'Flow (Collabute)'],
+  ])('does not let a client sign as Flow with a %s', async (_case, clientName) => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'evil' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'evil', label: 'Connected agent' } }),
+    );
+  });
+
+  it('passes a normal name through, without format characters', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ name: '  Claude\u200B  Code ' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({ name: 'notify.user', args: { title: 'Done' }, auth: notifyAuth() });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'pat_tok_1', label: 'Claude Code' } }),
+    );
+  });
+
+  it('falls back to "Connected agent" when the API key row is missing', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb(undefined) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({ name: 'notify.user', args: { title: 'Done' }, auth: notifyAuth() });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'pat_tok_1', label: 'Connected agent' } }),
+    );
+  });
+
+  it.each([
+    [{ title: '' }],
+    [{ title: 'x'.repeat(121) }],
+    [{ title: 'Hi', body: 'x'.repeat(2001) }],
+    [{ title: 'Hi', actionUrl: 'http://example.com' }],
+    [{ title: 'Hi', actionUrl: 'javascript:alert(1)' }],
+    [{ title: 'Hi', actionUrl: '//evil.example.com' }],
+    [{ title: 'Hi', actionUrl: 'https://collabute.ai@evil.example/' }],
+    [{ title: 'Hi', priority: 'urgent' }],
+    [{ title: 'Hi', agent: { label: 'Flow' } }],
+    [{ title: 'Hi', label: 'Flow' }],
+  ])('rejects invalid arguments %j without writing', async (args) => {
+    const send = delivered();
+    const service = createService({ agentMessages: { send } });
+
+    const result = await service.callTool({ name: 'notify.user', args, auth: notifyAuth() });
+
+    expect(result).toMatchObject({ isError: true, data: { code: 'MCP_INVALID_ARGUMENTS' } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('returns a clear error when the user is over the rate limit', async () => {
+    const service = createService({
+      drizzle: labelDb({ name: 'Claude Code' }) as never,
+      agentMessages: {
+        send: async () => ({ status: 'rate_limited', limit: 30, retryAfterSeconds: 1200 }),
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Again' },
+      auth: notifyAuth(),
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      data: { code: 'MCP_RATE_LIMITED', retryAfterSeconds: 1200 },
+    });
+    expect(JSON.stringify(result)).toContain('30 messages per hour');
+  });
+
+  it('reports a skipped message when the user turned agent messages off', async () => {
+    const service = createService({
+      drizzle: labelDb({ name: 'Claude Code' }) as never,
+      agentMessages: { send: async () => ({ status: 'skipped', reason: 'delivery_mode_off' }) },
+    });
+
+    const result = await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth(),
+    });
+
+    expect(result).toMatchObject({ isError: false, data: { delivered: false } });
   });
 });

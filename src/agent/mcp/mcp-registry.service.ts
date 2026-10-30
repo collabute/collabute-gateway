@@ -13,6 +13,7 @@ import { MemoryStoreBackendService } from '@/intelligence/user-memory/memory-sto
 import { USER_MEMORY_TYPES } from '@/database/schema';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
+  agentAccessTokens,
   bookingProviderConnections,
   caldavAccounts,
   externalTasks,
@@ -22,6 +23,8 @@ import {
   meetings,
   meetingParticipants,
   meetingSummaries,
+  mcpOauthAccessTokens,
+  mcpOauthGrants,
   members,
   notionConnections,
   slackMessageBuffer,
@@ -81,6 +84,8 @@ import {
   GmailOAuthService,
 } from '@/integrations/gmail-oauth/gmail-oauth.service';
 import type { AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
+import { notifyUserArgsSchema, resolveAgentLabel } from '@/product/inbox/agent-message';
+import { AgentMessagesService } from '@/product/inbox/agent-messages.service';
 import type {
   McpAuthContext,
   McpPromptDefinition,
@@ -446,6 +451,7 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'memory.read': 'memory:read',
   'memory.write': 'memory:write',
   'memory.delete': 'memory:write',
+  'notify.user': 'notify:write',
   'meeting.list_recent': 'meeting:read',
   'meeting.get': 'meeting:read',
   'meeting.get_transcript': 'meeting:read',
@@ -687,6 +693,7 @@ export class McpRegistryService {
     private readonly connectorTools: McpConnectorToolsService,
     private readonly userMemory: UserMemoryService,
     private readonly memoryBackend: MemoryStoreBackendService,
+    private readonly agentMessages: AgentMessagesService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -822,6 +829,32 @@ export class McpRegistryService {
           readOnlyHint: false,
           destructiveHint: true,
           idempotentHint: true,
+        },
+      },
+      {
+        name: 'notify.user',
+        description:
+          "Send the user a message in their Collabute inbox (Activity › Inbox), pushed live to the desktop app. Use when a long task finishes, needs the user's input, or found something they should see. The message is signed with this connection's name. At most 30 per hour.",
+        inputSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Short headline, 1-120 characters.' },
+            body: { type: 'string', description: 'Optional detail, up to 2000 characters.' },
+            actionUrl: {
+              type: 'string',
+              description:
+                'Optional link opened from the message: an app path starting with "/", a collabute:// URL, or an https:// URL.',
+            },
+            priority: { type: 'string', enum: ['normal', 'high'] },
+          },
+          required: ['title'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Notify User',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
         },
       },
       {
@@ -1970,6 +2003,8 @@ export class McpRegistryService {
         return this.memoryWrite(memoryWriteArgsSchema.parse(input.args), input.auth);
       case 'memory.delete':
         return this.ok(await this.memoryDelete(memoryNameArgsSchema.parse(input.args), input.auth));
+      case 'notify.user':
+        return this.notifyUser(input.args, input.auth);
       case 'meeting.list_recent':
         return this.ok(
           await this.meetingListRecent(meetingListRecentArgsSchema.parse(input.args), input.auth),
@@ -2740,6 +2775,18 @@ export class McpRegistryService {
         whenToUse: 'The user asks Flow to forget something, or a memory is wrong.',
         exampleArgs: { name: 'prefers-morning-meetings' },
       },
+      'notify.user': {
+        scope: 'notify:write',
+        whenToUse:
+          'Tell the user something worth their attention: a long task finished, needs their input, or failed.',
+        avoidWhen: 'Do not send progress chatter; at most 30 messages per hour per user.',
+        exampleArgs: {
+          title: 'Refactor finished: 12 files changed',
+          body: 'Tests pass. The PR is ready for review.',
+          actionUrl: 'https://github.com/acme/app/pull/42',
+          priority: 'normal',
+        },
+      },
       'slack.search_threads': {
         scope: 'slack:read',
         whenToUse: 'Find conversation context and decisions in Slack threads.',
@@ -2867,6 +2914,85 @@ export class McpRegistryService {
   ): Promise<Record<string, unknown>> {
     const deleted = await this.userMemory.delete(auth.userId, auth.organizationId, args.name);
     return { name: args.name, deleted };
+  }
+
+  private async notifyUser(
+    rawArgs: Record<string, unknown>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const parsed = notifyUserArgsSchema.safeParse(rawArgs);
+    if (!parsed.success) {
+      return this.fail('MCP_INVALID_ARGUMENTS', 'Invalid notify.user arguments.', {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+
+    const result = await this.agentMessages.send({
+      ...parsed.data,
+      userId: auth.userId,
+      organizationId: auth.organizationId,
+      agent: await this.resolveNotifyingAgent(auth),
+    });
+
+    switch (result.status) {
+      case 'rate_limited':
+        return this.fail(
+          'MCP_RATE_LIMITED',
+          `notify.user is limited to ${result.limit} messages per hour per user. Retry after ${result.retryAfterSeconds}s.`,
+          { retryAfterSeconds: result.retryAfterSeconds },
+        );
+      case 'skipped':
+        return this.ok({
+          delivered: false,
+          reason:
+            result.reason === 'delivery_mode_off'
+              ? 'The user has turned off agent messages.'
+              : 'The user or workspace no longer exists.',
+        });
+      case 'queued':
+        return this.ok({ delivered: false, queued: true, reason: 'Batched into the user digest.' });
+      case 'delivered':
+        return this.ok({ delivered: true, notificationId: result.notification.id });
+    }
+  }
+
+  /**
+   * Who sends a notify.user message comes from the authenticated token alone
+   * (an API key's name, or the OAuth client's registered name), never from
+   * tool input, so an agent cannot sign its message as Flow.
+   */
+  private async resolveNotifyingAgent(
+    auth: McpAuthContext,
+  ): Promise<{ id: string; label: string }> {
+    let name: string | null | undefined;
+    if (auth.tokenId.startsWith('pat_')) {
+      const [row] = await this.drizzle.db
+        .select({ name: agentAccessTokens.name })
+        .from(agentAccessTokens)
+        .where(
+          and(
+            eq(agentAccessTokens.id, auth.tokenId.slice('pat_'.length)),
+            eq(agentAccessTokens.userId, auth.userId),
+          ),
+        )
+        .limit(1);
+      name = row?.name;
+    } else if (auth.tokenId.startsWith('oauth_')) {
+      const [row] = await this.drizzle.db
+        .select({ clientName: mcpOauthGrants.clientName })
+        .from(mcpOauthAccessTokens)
+        .innerJoin(mcpOauthGrants, eq(mcpOauthGrants.id, mcpOauthAccessTokens.grantId))
+        .where(eq(mcpOauthAccessTokens.id, auth.tokenId.slice('oauth_'.length)))
+        .limit(1);
+      name = row?.clientName;
+    }
+
+    // Normalised, and replaced when it names Flow or Collabute (look-alikes included).
+    const label = resolveAgentLabel(name, auth.clientId);
+    return { id: (auth.clientId ?? auth.tokenId).slice(0, 200), label };
   }
 
   private async memoryGetBundle(

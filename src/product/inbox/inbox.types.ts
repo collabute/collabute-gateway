@@ -8,6 +8,12 @@ import {
   type UserNotification,
   type NotificationCategory,
 } from '@/database/schema';
+import {
+  agentMessageActionUrlSchema,
+  agentMessageBodySchema,
+  agentMessageMetadataSchema,
+  agentMessageTitleSchema,
+} from './agent-message';
 
 export interface InboxNotificationResponse {
   id: string;
@@ -49,20 +55,65 @@ export const markReadSchema = z.object({
 
 export type MarkReadDto = z.infer<typeof markReadSchema>;
 
-export const createNotificationSchema = z.object({
-  userId: z.string(),
-  organizationId: z.string(),
-  // Derived from the schema enums (rather than hand-copied) so this can
-  // never silently drift from `src/database/schema/enums.ts` again.
-  type: z.enum(userNotificationTypeEnum.enumValues),
-  category: z.enum(NOTIFICATION_CATEGORIES).optional(),
-  title: z.string(),
-  description: z.string().optional(),
-  sourceType: z.enum(notificationSourceTypeEnum.enumValues).optional(),
-  sourceId: z.string().optional(),
-  actionUrl: z.string().optional(),
-  metadata: z.record(z.unknown()).optional(),
-});
+export const createNotificationSchema = z
+  .object({
+    userId: z.string(),
+    organizationId: z.string(),
+    // Derived from the schema enums (rather than hand-copied) so this can
+    // never silently drift from `src/database/schema/enums.ts` again.
+    type: z.enum(userNotificationTypeEnum.enumValues),
+    category: z.enum(NOTIFICATION_CATEGORIES).optional(),
+    title: z.string(),
+    description: z.string().optional(),
+    sourceType: z.enum(notificationSourceTypeEnum.enumValues).optional(),
+    sourceId: z.string().optional(),
+    actionUrl: z.string().optional(),
+    metadata: z.record(z.unknown()).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.type !== 'AGENT_MESSAGE') return;
+    const checks = [
+      ['title', agentMessageTitleSchema, data.title],
+      ['description', agentMessageBodySchema.optional(), data.description],
+      ['actionUrl', agentMessageActionUrlSchema.optional(), data.actionUrl],
+      ['metadata', agentMessageMetadataSchema, data.metadata],
+    ] as const;
+    for (const [field, schema, value] of checks) {
+      const result = schema.safeParse(value);
+      if (!result.success) {
+        for (const issue of result.error.issues) {
+          ctx.addIssue({ ...issue, path: [field, ...issue.path] });
+        }
+      }
+    }
+    if (data.sourceType && data.sourceType !== 'AGENT') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sourceType'],
+        message: 'AGENT_MESSAGE notifications must have sourceType AGENT',
+      });
+    }
+    if (data.category && data.category !== 'AGENT_MESSAGES') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['category'],
+        message: 'AGENT_MESSAGE notifications must have category AGENT_MESSAGES',
+      });
+    }
+  })
+  .transform((data) => {
+    if (data.type !== 'AGENT_MESSAGE') return data;
+    // Same normalisation notify.user applies, so both paths store identical rows.
+    return {
+      ...data,
+      title: data.title.trim(),
+      description: agentMessageBodySchema.optional().parse(data.description),
+      actionUrl: data.actionUrl?.trim(),
+      category: 'AGENT_MESSAGES' as const,
+      sourceType: 'AGENT' as const,
+      metadata: agentMessageMetadataSchema.parse(data.metadata),
+    };
+  });
 
 export type CreateNotificationDto = z.infer<typeof createNotificationSchema>;
 
