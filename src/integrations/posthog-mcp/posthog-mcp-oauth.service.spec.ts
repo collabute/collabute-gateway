@@ -2,7 +2,10 @@ import { createHash } from 'crypto';
 import type { ConfigService } from '@/core/config/config.service';
 import type { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
 import type { DrizzleService } from '@/database/drizzle.service';
-import { PosthogMcpOAuthService } from './posthog-mcp-oauth.service';
+import {
+  PosthogMcpOAuthService,
+  PosthogReconnectRequiredError,
+} from './posthog-mcp-oauth.service';
 
 describe('PosthogMcpOAuthService OAuth callbacks', () => {
   const insertValues = jest.fn();
@@ -330,6 +333,38 @@ describe('PosthogMcpOAuthService OAuth callbacks', () => {
         posthogOrganizationName: 'Collabute',
       }),
     );
+  });
+
+  it('marks the integration for reconnect when the refresh token is rejected', async () => {
+    jest.spyOn(service as never, 'getConfigOrThrow').mockResolvedValue({
+      posthogAccessToken: 'enc:stale-access-token',
+      posthogRefreshToken: 'enc:refresh-token',
+      posthogExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+      posthogMcpResource: 'https://mcp.posthog.example',
+      posthogOAuthClientId: 'client-1',
+    } as never);
+    jest
+      .spyOn(service as never, 'getOAuthMetadata')
+      .mockResolvedValue({ token_endpoint: 'https://oauth.posthog.example/token' } as never);
+    const upsert = jest
+      .spyOn(service as never, 'upsertConfig')
+      .mockResolvedValue(undefined as never);
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () =>
+        '{"error":"invalid_request","error_description":"Unable to determine region"}',
+    } as never);
+
+    await expect(service.getAccessToken('org-1')).rejects.toBeInstanceOf(
+      PosthogReconnectRequiredError,
+    );
+    expect(upsert).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({ posthogLastValidationError: 'Reconnect PostHog to restore access' }),
+    );
+
+    fetchMock.mockRestore();
   });
 
   it('grants all organization roles access on new PostHog connections', async () => {

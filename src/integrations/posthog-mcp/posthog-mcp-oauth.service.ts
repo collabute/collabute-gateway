@@ -18,6 +18,7 @@ import {
 import type { PosthogMcpConfig, PosthogMcpStatus, PosthogProjectOption } from './posthog-mcp.types';
 
 const INTEGRATION_TYPE = 'posthog';
+const RECONNECT_MESSAGE = 'Reconnect PostHog to restore access';
 const DESKTOP_RETURN_MARKER = '.desktop';
 type PosthogOAuthReturnTarget = OAuthReturnTarget | 'desktop';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -55,6 +56,29 @@ const REQUIRED_OAUTH_SCOPES = [
   'llm_analytics:read',
   'web_analytics:read',
 ];
+
+/**
+ * Raised when the stored refresh token can no longer be redeemed. The MCP
+ * layer turns this into a reconnect prompt rather than leaking the upstream
+ * OAuth error body to the tool caller.
+ */
+export class PosthogReconnectRequiredError extends Error {
+  constructor(message: string = RECONNECT_MESSAGE) {
+    super(message);
+    this.name = 'PosthogReconnectRequiredError';
+  }
+}
+
+/** Carries the upstream HTTP status so callers can branch on it. */
+class PosthogOAuthHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`${status} ${body}`);
+    this.name = 'PosthogOAuthHttpError';
+  }
+}
 
 interface OAuthServerMetadata {
   authorization_endpoint: string;
@@ -397,7 +421,7 @@ export class PosthogMcpOAuthService {
 
     const metadata = await this.getOAuthMetadata();
     const refreshToken = this.tokenEncryption.decrypt(config.posthogRefreshToken);
-    const refreshed = await this.refreshToken(metadata, {
+    const refreshed = await this.refreshAccessToken(organizationId, config, metadata, {
       refreshToken,
       clientId: config.posthogOAuthClientId,
       clientSecret: config.posthogOAuthClientSecret
@@ -422,6 +446,39 @@ export class PosthogMcpOAuthService {
     });
 
     return refreshed.access_token;
+  }
+
+  /**
+   * Refreshes the access token and converts a rejected refresh token into a
+   * reconnect prompt. A 400 or 401 from the OAuth issuer means the stored
+   * refresh token can no longer be redeemed, so the integration is flipped to
+   * `error` and the caller receives a clean reconnect error, not the raw
+   * upstream body.
+   */
+  private async refreshAccessToken(
+    organizationId: string,
+    config: PosthogMcpConfig,
+    metadata: OAuthServerMetadata,
+    input: { refreshToken: string; clientId?: string; clientSecret?: string; resource: string },
+  ): Promise<TokenResponse> {
+    try {
+      return await this.refreshToken(metadata, input);
+    } catch (error) {
+      if (
+        error instanceof PosthogOAuthHttpError &&
+        (error.status === 400 || error.status === 401)
+      ) {
+        await this.upsertConfig(organizationId, {
+          ...config,
+          posthogLastValidationError: RECONNECT_MESSAGE,
+        });
+        this.logger.warn(
+          `PostHog token refresh rejected (${error.status}); integration marked for reconnect`,
+        );
+        throw new PosthogReconnectRequiredError();
+      }
+      throw error;
+    }
   }
 
   private async resolveProjectForTool(
@@ -752,7 +809,7 @@ export class PosthogMcpOAuthService {
       const response = await fetch(url, { ...init, signal: controller.signal });
       const text = await response.text();
       if (!response.ok) {
-        throw new Error(`${response.status} ${text.slice(0, 500)}`);
+        throw new PosthogOAuthHttpError(response.status, text.slice(0, 500));
       }
       return JSON.parse(text) as T;
     } finally {

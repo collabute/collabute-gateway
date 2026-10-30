@@ -32,6 +32,7 @@ import {
   McpRegistryService,
   McpScopeError,
 } from './mcp-registry.service';
+import { PosthogReconnectRequiredError } from '@/integrations/posthog-mcp';
 import { MCP_ERROR_CODES, type McpAuthContext, type McpJsonRpcRequest } from './mcp.types';
 import { McpAuditService } from './mcp-audit.service';
 import { negotiateMcpProtocolVersion } from './mcp-protocol';
@@ -128,6 +129,17 @@ export class McpController {
           reason: 'permission_denied',
           requiredAction: 'ask_admin',
           message: `I can help with that, but you don't have access to ${integrationName} yet. Ask an admin to enable it for this workspace.`,
+        });
+      } else if (error instanceof PosthogReconnectRequiredError) {
+        response = this.error(id, MCP_ERROR_CODES.UPSTREAM_ERROR, error.message, {
+          type: 'reconnect_prompt',
+          notConnected: false,
+          integrationType: 'posthog',
+          integrationName: 'PostHog',
+          reason: 'reconnect_required',
+          requiredAction: 'connect',
+          message:
+            "Your PostHog connection expired and can't refresh. Reconnect PostHog and I'll continue.",
         });
       } else {
         const posthogRequirement =
