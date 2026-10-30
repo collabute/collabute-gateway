@@ -76,6 +76,7 @@ import {
 import {
   NotionApiService,
   NotionNotConnectedError,
+  NotionObjectNotFoundError,
   NotionOauthService,
 } from '@/integrations/notion';
 import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
@@ -4647,6 +4648,17 @@ export class McpRegistryService {
     } catch (error) {
       if (error instanceof NotionNotConnectedError) {
         return this.integrationNotConnected('notion');
+      }
+      // "Object not found" is an expected config condition (the page/database
+      // isn't shared with the integration), not a bug. Hand it back to the
+      // agent as a graceful, actionable tool result instead of throwing, which
+      // would otherwise surface as error-tracking noise.
+      if (error instanceof NotionObjectNotFoundError) {
+        return this.fail(
+          'NOTION_OBJECT_NOT_FOUND',
+          'The requested Notion page or database could not be found. It may not exist, or it may not be shared with the Collabute integration. Open the page/database in Notion, use the "..." menu → "Connections" to share it with Collabute, then try again.',
+          { reason: 'object_not_found' },
+        );
       }
       throw error;
     }

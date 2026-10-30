@@ -3,6 +3,7 @@ import { NotionMarkdownService, type NotionBlock } from './notion-markdown.servi
 import { NotionOauthService } from './notion-oauth.service';
 import {
   NotionNotConnectedError,
+  NotionObjectNotFoundError,
   type NotionDataSourceSchema,
   type NotionPageContent,
   type NotionQueryResult,
@@ -374,6 +375,15 @@ export class NotionApiService {
       this.logger.warn(
         `Notion API ${options.method} ${options.path} failed: ${response.status} ${payload.code ?? ''} ${payload.message ?? ''}`,
       );
+      // A 404 object_not_found is an expected, user-recoverable condition: the
+      // page/database usually just isn't shared with the integration. Surface
+      // it as a typed error so callers can return a graceful, actionable tool
+      // result rather than letting it escalate into error tracking noise.
+      if (response.status === 404 || payload.code === 'object_not_found') {
+        throw new NotionObjectNotFoundError(
+          payload.message ?? 'Notion could not find the requested object',
+        );
+      }
       throw new Error(payload.message ?? `Notion API request failed with ${response.status}`);
     }
 
