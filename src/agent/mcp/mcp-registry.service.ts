@@ -84,7 +84,7 @@ import {
   GmailOAuthService,
 } from '@/integrations/gmail-oauth/gmail-oauth.service';
 import type { AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
-import { AGENT_LABEL_MAX, notifyUserArgsSchema } from '@/product/inbox/agent-message';
+import { notifyUserArgsSchema, resolveAgentLabel } from '@/product/inbox/agent-message';
 import { AgentMessagesService } from '@/product/inbox/agent-messages.service';
 import type {
   McpAuthContext,
@@ -140,10 +140,6 @@ const POSTGRES_MEMORY_TOOLS: ReadonlySet<string> = new Set([
   'memory.write',
   'memory.delete',
 ]);
-
-/** Names only Collabute's own agents may sign notify.user messages with. */
-const RESERVED_AGENT_LABELS: ReadonlySet<string> = new Set(['flow', 'collabute', 'collabute flow']);
-const FALLBACK_AGENT_LABEL = 'Connected agent';
 
 const jiraSearchArgsSchema = z.object({
   query: z.string().trim().min(1).optional(),
@@ -2994,13 +2990,8 @@ export class McpRegistryService {
       name = row?.clientName;
     }
 
-    let label = (name?.trim() || auth.clientId?.trim() || FALLBACK_AGENT_LABEL).slice(
-      0,
-      AGENT_LABEL_MAX,
-    );
-    if (RESERVED_AGENT_LABELS.has(label.toLowerCase().replace(/\s+/g, ' '))) {
-      label = FALLBACK_AGENT_LABEL;
-    }
+    // Normalised, and replaced when it names Flow or Collabute (look-alikes included).
+    const label = resolveAgentLabel(name, auth.clientId);
     return { id: (auth.clientId ?? auth.tokenId).slice(0, 200), label };
   }
 

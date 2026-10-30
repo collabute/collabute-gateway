@@ -261,7 +261,9 @@ export class ImplementationLaunchService {
     if (!mcpUrl) return undefined;
 
     const created = await this.agentTokens.createToken(userId, organizationId, {
-      name: `implementation ${new Date().toISOString()}`,
+      // Display-only: listed in Settings and signs the agent's notify.user messages.
+      // Not "Collabute …": notify.user replaces labels naming Collabute or Flow.
+      name: 'Implementation agent',
       expiresInDays: 1,
       scopes: [
         'memory:read',
@@ -270,6 +272,7 @@ export class ImplementationLaunchService {
         'jira:read',
         'github:read',
         'write:propose',
+        'notify:write',
       ],
     });
 

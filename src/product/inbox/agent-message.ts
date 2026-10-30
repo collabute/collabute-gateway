@@ -11,13 +11,79 @@ export const AGENT_MESSAGE_BODY_MAX = 2000;
 export const AGENT_MESSAGE_ACTION_URL_MAX = 2048;
 export const AGENT_LABEL_MAX = 80;
 
+export const FALLBACK_AGENT_LABEL = 'Connected agent';
+
+/**
+ * Look-alikes folded onto the Latin letter they imitate, used only to compare
+ * a label against the reserved names. Keys are lower case: labels are
+ * lower-cased before folding.
+ */
+const AGENT_LABEL_CONFUSABLES: Readonly<Record<string, string>> = {
+  // Cyrillic
+  а: 'a', в: 'b', с: 'c', ԁ: 'd', е: 'e', ё: 'e', һ: 'h', і: 'i', ї: 'i', ј: 'j',
+  к: 'k', ӏ: 'l', м: 'm', п: 'n', о: 'o', р: 'p', ԛ: 'q', ѕ: 's', т: 't', ц: 'u',
+  ѵ: 'v', ԝ: 'w', ш: 'w', щ: 'w', х: 'x', у: 'y', ү: 'y',
+  // Greek
+  α: 'a', β: 'b', ϲ: 'c', ε: 'e', η: 'n', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p',
+  τ: 't', υ: 'u', ω: 'w', χ: 'x', γ: 'y', ϳ: 'j',
+  // Latin and digits
+  ı: 'i', ł: 'l', ɩ: 'i', ɑ: 'a', ɡ: 'g', '0': 'o', '1': 'l', '|': 'l',
+};
+
+/** Names only Collabute's own agents may sign agent messages with, matched as words. */
+const RESERVED_AGENT_LABEL_PATTERN = /(?<![a-z0-9])(?:flow|collabute)(?![a-z0-9])/;
+
+/**
+ * The display form of an agent label: NFKC, format and control characters
+ * (zero-width, bidi overrides …) removed, whitespace collapsed.
+ */
+export function normalizeAgentLabel(raw: string): string {
+  return raw
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/gu, ' ')
+    .replace(/\p{Cc}/gu, '')
+    .trim();
+}
+
+function foldAgentLabel(label: string): string {
+  const lower = label.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  return Array.from(lower, (char) => AGENT_LABEL_CONFUSABLES[char] ?? char).join('');
+}
+
+/** True when a label names Flow or Collabute, including look-alike spellings. */
+export function isReservedAgentLabel(label: string): boolean {
+  return RESERVED_AGENT_LABEL_PATTERN.test(foldAgentLabel(normalizeAgentLabel(label)));
+}
+
+/**
+ * The label an agent message is signed with: the first non-empty candidate,
+ * normalised and cut to AGENT_LABEL_MAX. A label that impersonates Flow or
+ * Collabute becomes FALLBACK_AGENT_LABEL.
+ */
+export function resolveAgentLabel(...candidates: Array<string | null | undefined>): string {
+  for (const candidate of candidates) {
+    const label = Array.from(normalizeAgentLabel(candidate ?? ''))
+      .slice(0, AGENT_LABEL_MAX)
+      .join('')
+      .trim();
+    if (!label) continue;
+    return isReservedAgentLabel(label) ? FALLBACK_AGENT_LABEL : label;
+  }
+  return FALLBACK_AGENT_LABEL;
+}
+
 export const AGENT_MESSAGE_PRIORITIES = ['normal', 'high'] as const;
 export type AgentMessagePriority = (typeof AGENT_MESSAGE_PRIORITIES)[number];
 
+/** Desktop deep-link schemes: PROD and the DEV build. */
+const AGENT_ACTION_URL_APP_PROTOCOLS: ReadonlySet<string> = new Set(['collabute:', 'collabute-dev:']);
+
 /**
- * An app-relative path (`/meetings/abc`), a `collabute://` deep link, or an
- * `https://` URL. Protocol-relative `//host` paths and every other scheme
- * (`http:`, `javascript:`, `file:` …) are rejected.
+ * An app-relative path (`/meetings/abc`), a `collabute://` (or DEV
+ * `collabute-dev://`) deep link, or an `https://` URL. Protocol-relative
+ * `//host` paths, URLs carrying credentials (`https://collabute.ai@evil.example/`)
+ * and every other scheme (`http:`, `javascript:`, `file:` …) are rejected.
  */
 export function isAllowedAgentActionUrl(value: string): boolean {
   if (value.length === 0 || value.length > AGENT_MESSAGE_ACTION_URL_MAX) return false;
@@ -32,8 +98,9 @@ export function isAllowedAgentActionUrl(value: string): boolean {
   } catch {
     return false;
   }
+  if (url.username || url.password) return false;
   if (url.protocol === 'https:') return url.hostname.length > 0;
-  return url.protocol === 'collabute:';
+  return AGENT_ACTION_URL_APP_PROTOCOLS.has(url.protocol);
 }
 
 export const agentMessageTitleSchema = z.string().trim().min(1).max(AGENT_MESSAGE_TITLE_MAX);
@@ -48,7 +115,8 @@ export const agentMessageActionUrlSchema = z
   .string()
   .trim()
   .refine(isAllowedAgentActionUrl, {
-    message: 'actionUrl must be an app path starting with "/", a collabute:// URL, or an https:// URL',
+    message:
+      'actionUrl must be an app path starting with "/", a collabute:// URL, or an https:// URL without credentials',
   });
 
 export const agentMessagePrioritySchema = z.enum(AGENT_MESSAGE_PRIORITIES);
@@ -61,7 +129,7 @@ export const agentMessageMetadataSchema = z
         label: z.string().trim().min(1).max(AGENT_LABEL_MAX),
       })
       .strict(),
-    priority: agentMessagePrioritySchema,
+    priority: agentMessagePrioritySchema.default('normal'),
   })
   .strict();
 

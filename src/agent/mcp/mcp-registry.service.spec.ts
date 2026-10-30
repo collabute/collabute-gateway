@@ -1318,12 +1318,63 @@ describe('McpRegistryService notify.user', () => {
   });
 
   it.each([
+    ['zero-width space', 'Fl\u200Bow'],
+    ['Cyrillic o', 'Fl\u043Ew'],
+    ['reserved word in a longer name', 'Flow (Collabute)'],
+  ])('does not let a client sign as Flow with a %s', async (_case, clientName) => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'evil' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'evil', label: 'Connected agent' } }),
+    );
+  });
+
+  it('passes a normal name through, without format characters', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ name: '  Claude\u200B  Code ' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({ name: 'notify.user', args: { title: 'Done' }, auth: notifyAuth() });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'pat_tok_1', label: 'Claude Code' } }),
+    );
+  });
+
+  it('falls back to "Connected agent" when the API key row is missing', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb(undefined) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({ name: 'notify.user', args: { title: 'Done' }, auth: notifyAuth() });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'pat_tok_1', label: 'Connected agent' } }),
+    );
+  });
+
+  it.each([
     [{ title: '' }],
     [{ title: 'x'.repeat(121) }],
     [{ title: 'Hi', body: 'x'.repeat(2001) }],
     [{ title: 'Hi', actionUrl: 'http://example.com' }],
     [{ title: 'Hi', actionUrl: 'javascript:alert(1)' }],
     [{ title: 'Hi', actionUrl: '//evil.example.com' }],
+    [{ title: 'Hi', actionUrl: 'https://collabute.ai@evil.example/' }],
     [{ title: 'Hi', priority: 'urgent' }],
     [{ title: 'Hi', agent: { label: 'Flow' } }],
     [{ title: 'Hi', label: 'Flow' }],

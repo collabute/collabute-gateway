@@ -1,7 +1,15 @@
 import { BadRequestException } from '@nestjs/common';
-import { isAllowedAgentActionUrl, notifyUserArgsSchema } from './agent-message';
+import {
+  FALLBACK_AGENT_LABEL,
+  isAllowedAgentActionUrl,
+  isReservedAgentLabel,
+  normalizeAgentLabel,
+  notifyUserArgsSchema,
+  resolveAgentLabel,
+} from './agent-message';
 import { createNotificationSchema } from './inbox.types';
 import { InboxController } from './inbox.controller';
+import { InboxService } from './inbox.service';
 
 describe('notifyUserArgsSchema', () => {
   it('trims the title and defaults priority to normal', () => {
@@ -42,6 +50,7 @@ describe('isAllowedAgentActionUrl', () => {
     '/meetings/abc',
     '/',
     'collabute://inbox/notif_1',
+    'collabute-dev://inbox/notif_1',
     'https://github.com/acme/app/pull/42',
   ])('allows %s', (url) => {
     expect(isAllowedAgentActionUrl(url)).toBe(true);
@@ -59,8 +68,50 @@ describe('isAllowedAgentActionUrl', () => {
     'https://',
     'https://exa mple.com',
     `/${'x'.repeat(2048)}`,
+    'https://collabute.ai@evil.example/',
+    'https://user:pass@github.com/acme/app',
+    'https://:secret@github.com/',
+    'collabute://user@inbox/notif_1',
+    'collabute-dev://user:pass@inbox/notif_1',
+    'collabute-staging://inbox/notif_1',
   ])('rejects %s', (url) => {
     expect(isAllowedAgentActionUrl(url)).toBe(false);
+  });
+});
+
+describe('agent labels', () => {
+  it.each([
+    ['zero-width space', 'Fl\u200Bow'],
+    ['Cyrillic o', 'Fl\u043Ew'],
+    ['reserved word in a longer label', 'Flow (Collabute)'],
+    ['bidi override', '\u202Ecollabute'],
+    ['Greek omicron and upper case', 'FL\u039FW'],
+    ['full-width letters', '\uFF26\uFF4C\uFF4F\uFF57'],
+    ['accented letter', 'Fl\u00F6w bot'],
+    ['hyphenated', 'flow-bot'],
+  ])('replaces a label impersonating Flow or Collabute: %s', (_case, label) => {
+    expect(isReservedAgentLabel(label)).toBe(true);
+    expect(resolveAgentLabel(label)).toBe(FALLBACK_AGENT_LABEL);
+  });
+
+  it.each(['Claude Code', 'Workflow runner', 'Codex', 'Cursor (acme/web)'])(
+    'keeps a normal label: %s',
+    (label) => {
+      expect(isReservedAgentLabel(label)).toBe(false);
+      expect(resolveAgentLabel(label)).toBe(label);
+    },
+  );
+
+  it('stores the normalised label without format characters', () => {
+    expect(normalizeAgentLabel('  Claude\u200B\u202E  Code\n ')).toBe('Claude Code');
+    expect(resolveAgentLabel('Claude\u200B Code\u0007')).toBe('Claude Code');
+    expect(resolveAgentLabel('\uFF23laude')).toBe('Claude');
+  });
+
+  it('uses the next candidate when one is blank, and caps the length', () => {
+    expect(resolveAgentLabel('\u200B ', undefined, 'codex-cli')).toBe('codex-cli');
+    expect(resolveAgentLabel(null, undefined)).toBe(FALLBACK_AGENT_LABEL);
+    expect(resolveAgentLabel('x'.repeat(200))).toHaveLength(80);
   });
 });
 
@@ -95,10 +146,22 @@ describe('createNotificationSchema with AGENT_MESSAGE', () => {
     ['missing metadata', { metadata: undefined }],
     ['bad priority', { metadata: { agent: { id: 'flow', label: 'Flow' }, priority: 'urgent' } }],
     ['missing agent label', { metadata: { agent: { id: 'flow' }, priority: 'normal' } }],
+    [
+      'extra metadata key',
+      { metadata: { agent: { id: 'flow', label: 'Flow' }, priority: 'normal', icon: 'x' } },
+    ],
     ['wrong sourceType', { sourceType: 'MEETING' }],
     ['wrong category', { category: 'MEETING_SUMMARY' }],
   ])('rejects %s', (_label, override) => {
     expect(createNotificationSchema.safeParse({ ...valid, ...override }).success).toBe(false);
+  });
+
+  it('defaults metadata.priority to normal', () => {
+    const parsed = createNotificationSchema.parse({
+      ...valid,
+      metadata: { agent: { id: 'flow', label: 'Flow' } },
+    });
+    expect(parsed.metadata).toEqual({ agent: { id: 'flow', label: 'Flow' }, priority: 'normal' });
   });
 
   it('leaves other notification types unchanged', () => {
@@ -146,6 +209,78 @@ describe('InboxController.createInternal with AGENT_MESSAGE', () => {
         metadata: { agent: { id: 'flow', label: 'Flow' }, priority: 'normal' },
       }),
     );
+  });
+
+  const agentBody = {
+    userId: 'user_1',
+    organizationId: 'org_1',
+    type: 'AGENT_MESSAGE',
+    title: 'Flow finished your brief',
+    metadata: { agent: { id: 'flow', label: 'Flow' }, priority: 'normal' },
+  };
+
+  it.each([
+    ['missing metadata', { metadata: undefined }],
+    ['wrong category', { category: 'MEETING_SUMMARY' }],
+    ['wrong sourceType', { sourceType: 'MEETING' }],
+    [
+      'extra metadata keys',
+      { metadata: { agent: { id: 'flow', label: 'Flow' }, priority: 'normal', avatar: 'x' } },
+    ],
+    [
+      'extra agent keys',
+      { metadata: { agent: { id: 'flow', label: 'Flow', verified: true }, priority: 'normal' } },
+    ],
+    [
+      'label over 80 characters',
+      { metadata: { agent: { id: 'flow', label: 'x'.repeat(81) }, priority: 'normal' } },
+    ],
+    ['title over 120 characters', { title: 'x'.repeat(121) }],
+  ])('rejects %s', async (_case, override) => {
+    const { controller: ctrl, inboxService } = controller();
+
+    await expect(ctrl.createInternal('secret', { ...agentBody, ...override })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(inboxService.create).not.toHaveBeenCalled();
+  });
+
+  it('never calls the live push (meeting-service emits its own socket event)', async () => {
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn(async () => ({ ok: true, status: 200 }));
+    global.fetch = fetchMock as never;
+    try {
+      const values = jest.fn().mockReturnValue({
+        returning: jest.fn().mockResolvedValue([
+          {
+            id: 'notif_1',
+            ...agentBody,
+            category: 'AGENT_MESSAGES',
+            sourceType: 'AGENT',
+            read: false,
+            createdAt: new Date('2026-10-30T10:00:00Z'),
+          },
+        ]),
+      });
+      const inbox = new InboxService(
+        { db: { insert: jest.fn().mockReturnValue({ values }) } } as never,
+        { getDeliveryMode: jest.fn(async () => 'IMMEDIATE') } as never,
+      );
+      const create = jest.spyOn(inbox, 'create');
+      const config = {
+        get: (key: string) =>
+          ({ INTERNAL_SERVICE_KEY: 'secret', MEETING_SERVICE_URL: 'http://meeting:3001' })[key],
+      };
+      const ctrl = new InboxController(inbox, config as never);
+
+      await ctrl.createInternal('secret', agentBody);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+    }
   });
 
   it('rejects an AGENT_MESSAGE with a disallowed actionUrl', async () => {

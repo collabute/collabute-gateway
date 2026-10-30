@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { AgentMessagesService, AGENT_MESSAGE_RATE_LIMIT } from './agent-messages.service';
+import { notificationDigestQueue, userNotifications } from '@/database/schema';
 import { InboxService } from './inbox.service';
 
 const notificationRow = {
@@ -25,7 +27,10 @@ const input = {
   agent: { id: 'pat_tok_1', label: 'Claude Code' },
 };
 
-function makeInbox(deliveryMode: 'IMMEDIATE' | 'BATCHED' | 'OFF' = 'IMMEDIATE') {
+function makeInbox(
+  deliveryMode: 'IMMEDIATE' | 'BATCHED' | 'OFF' = 'IMMEDIATE',
+  pushProducer?: { deliver: jest.Mock },
+) {
   const values = jest.fn().mockReturnValue({
     returning: jest.fn().mockResolvedValue([notificationRow]),
   });
@@ -33,9 +38,13 @@ function makeInbox(deliveryMode: 'IMMEDIATE' | 'BATCHED' | 'OFF' = 'IMMEDIATE') 
   const inbox = new InboxService(
     { db: { insert } } as never,
     { getDeliveryMode: jest.fn(async () => deliveryMode) } as never,
+    pushProducer as never,
   );
   return { inbox, insert, values };
 }
+
+const hashedKey = (userId: string) =>
+  `agent-message:user:${createHash('sha256').update(userId).digest('hex')}`;
 
 const config = {
   get: (key: string) =>
@@ -172,12 +181,105 @@ describe('AgentMessagesService', () => {
     const result = await service.send(input);
 
     expect(redis.consumeFixedWindow).toHaveBeenCalledWith(
-      'agent-message:user:user_1',
+      hashedKey('user_1'),
       AGENT_MESSAGE_RATE_LIMIT,
       3600,
     );
     expect(result).toEqual({ status: 'rate_limited', limit: 30, retryAfterSeconds: 600 });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('fails open onto the local limit when Redis throws', async () => {
+    const { inbox } = makeInbox();
+    const create = jest.spyOn(inbox, 'create');
+    const redis = {
+      isAvailable: () => true,
+      consumeFixedWindow: jest.fn(async () => {
+        throw new Error('ECONNRESET');
+      }),
+    };
+    const service = new AgentMessagesService(inbox, config as never, redis as never);
+
+    for (let i = 0; i < AGENT_MESSAGE_RATE_LIMIT; i++) {
+      await expect(service.send(input)).resolves.toMatchObject({ status: 'delivered' });
+    }
+    await expect(service.send(input)).resolves.toMatchObject({ status: 'rate_limited' });
+
+    expect(redis.consumeFixedWindow).toHaveBeenCalledTimes(AGENT_MESSAGE_RATE_LIMIT + 1);
+    expect(create).toHaveBeenCalledTimes(AGENT_MESSAGE_RATE_LIMIT);
+    const buckets = (service as unknown as { localBuckets: Map<string, unknown> }).localBuckets;
+    expect([...buckets.keys()]).toEqual([hashedKey('user_1')]);
+  });
+
+  it('drops expired local windows', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-30T10:00:00Z'), doNotFake: ['setImmediate'] });
+    try {
+      const { inbox } = makeInbox();
+      const service = new AgentMessagesService(inbox, config as never);
+      const buckets = (service as unknown as { localBuckets: Map<string, unknown> }).localBuckets;
+
+      await service.send(input);
+      await service.send({ ...input, userId: 'user_2' });
+      expect(buckets.size).toBe(2);
+
+      jest.setSystemTime(new Date('2026-10-30T11:00:01Z'));
+      await service.send({ ...input, userId: 'user_3' });
+
+      expect([...buckets.keys()]).toEqual([hashedKey('user_3')]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('delivers immediately when AGENT_MESSAGES is stored as BATCHED', async () => {
+    const { inbox, insert } = makeInbox('BATCHED');
+    const service = new AgentMessagesService(inbox, config as never);
+
+    const result = await service.send(input);
+    await flush();
+
+    expect(result).toMatchObject({ status: 'delivered', notification: { id: 'notif_1' } });
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledWith(userNotifications);
+    expect(insert).not.toHaveBeenCalledWith(notificationDigestQueue);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the agent in the iOS push: label as title, message as body', async () => {
+    const deliver = jest.fn(async () => undefined);
+    const { inbox } = makeInbox('IMMEDIATE', { deliver });
+    const service = new AgentMessagesService(inbox, config as never);
+
+    await service.send(input);
+    await flush();
+
+    expect(deliver).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'user_1',
+        title: 'Claude Code',
+        body: 'Build finished',
+        collapseId: 'inbox:notif_1',
+      }),
+    );
+  });
+
+  it('keeps title and description for other notification types in the iOS push', async () => {
+    const deliver = jest.fn(async () => undefined);
+    const { inbox } = makeInbox('IMMEDIATE', { deliver });
+
+    await inbox.create({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      type: 'TASK_CREATED',
+      title: 'New task',
+      description: 'Fix login',
+      metadata: { agent: { id: 'x', label: 'Ignored' } },
+    });
+    await flush();
+
+    expect(deliver).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'New task', body: 'Fix login' }),
+    );
   });
 
   it('skips the live push when INTERNAL_SERVICE_KEY is not configured', async () => {

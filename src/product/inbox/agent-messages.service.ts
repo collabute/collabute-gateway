@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
 import { RedisService } from '@/core/redis/redis.service';
@@ -8,6 +9,12 @@ import type { AgentMessageMetadata, NotifyUserArgs } from './agent-message';
 export const AGENT_MESSAGE_RATE_LIMIT = 30;
 export const AGENT_MESSAGE_RATE_WINDOW_SECONDS = 60 * 60;
 const LIVE_PUSH_TIMEOUT_MS = 5_000;
+/** Upper bound on the in-memory fallback; past it, the oldest windows are dropped. */
+const LOCAL_BUCKETS_MAX = 10_000;
+
+function hashIdentifier(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
 
 export interface SendAgentMessageInput extends NotifyUserArgs {
   userId: string;
@@ -82,7 +89,7 @@ export class AgentMessagesService {
   private async consumeRateLimit(
     userId: string,
   ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
-    const key = `agent-message:user:${userId}`;
+    const key = `agent-message:user:${hashIdentifier(userId)}`;
     if (this.redis?.isAvailable()) {
       try {
         return await this.redis.consumeFixedWindow(
@@ -91,6 +98,7 @@ export class AgentMessagesService {
           AGENT_MESSAGE_RATE_WINDOW_SECONDS,
         );
       } catch (error) {
+        // Degraded mode: fail open onto a per-instance limit rather than block messages.
         this.logger.warn(
           `Redis rate limit failed, using local limit: ${
             error instanceof Error ? error.message : String(error)
@@ -100,8 +108,10 @@ export class AgentMessagesService {
     }
 
     const now = Date.now();
+    this.pruneLocalBuckets(now);
     const bucket = this.localBuckets.get(key);
     if (!bucket || bucket.resetAt <= now) {
+      this.localBuckets.delete(key);
       this.localBuckets.set(key, {
         count: 1,
         resetAt: now + AGENT_MESSAGE_RATE_WINDOW_SECONDS * 1000,
@@ -113,6 +123,17 @@ export class AgentMessagesService {
       allowed: bucket.count <= AGENT_MESSAGE_RATE_LIMIT,
       retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
     };
+  }
+
+  /**
+   * Drops expired windows, then the oldest ones while over the cap. Every
+   * window has the same length, so Map insertion order is expiry order.
+   */
+  private pruneLocalBuckets(now: number): void {
+    for (const [key, bucket] of this.localBuckets) {
+      if (bucket.resetAt > now && this.localBuckets.size < LOCAL_BUCKETS_MAX) break;
+      this.localBuckets.delete(key);
+    }
   }
 
   /** Meeting-service owns the desktop socket; ask it to emit the new item. */
