@@ -1,4 +1,3 @@
-import { timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   Body,
@@ -12,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { Public } from '@/core/common/decorators/public.decorator';
 import { ConfigService } from '@/core/config/config.service';
+import { isValidInternalKey } from '@/edge/gateway/integration-access';
 import { ImessageService } from './imessage.service';
 import type {
   ImessageDirectMessageReason,
@@ -89,14 +89,7 @@ export class InternalImessageController {
    * change. Drop it once every caller sends `x-internal-key`.
    */
   private validateInternalKey(providedKey: string | undefined): void {
-    const expectedKey = this.configService.get('INTERNAL_SERVICE_KEY');
-    if (!expectedKey || !providedKey) {
-      throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
-    }
-
-    const expected = Buffer.from(expectedKey);
-    const provided = Buffer.from(providedKey);
-    if (expected.length !== provided.length || !timingSafeEqual(expected, provided)) {
+    if (!isValidInternalKey(providedKey, this.configService.get('INTERNAL_SERVICE_KEY'))) {
       throw new HttpException('Unauthorized', HttpStatus.UNAUTHORIZED);
     }
   }

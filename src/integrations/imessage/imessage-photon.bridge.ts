@@ -63,10 +63,15 @@ const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
 
 let modulesPromise: Promise<SpectrumModules> | null = null;
 
-export function loadSpectrumModules(): Promise<SpectrumModules> {
+/** Loads an ESM module by specifier; tests pass a fake. */
+export type SpectrumImporter = <T>(specifier: string) => Promise<T>;
+
+export function loadSpectrumModules(
+  importer: SpectrumImporter = dynamicImport,
+): Promise<SpectrumModules> {
   modulesPromise ??= Promise.all([
-    dynamicImport<SpectrumModule>('@spectrum-ts/core'),
-    dynamicImport<ImessageProviderModule>('@spectrum-ts/imessage'),
+    importer<SpectrumModule>('@spectrum-ts/core'),
+    importer<ImessageProviderModule>('@spectrum-ts/imessage'),
   ])
     .then(([spectrum, imessage]) => ({ imessage, spectrum }))
     .catch((error: unknown) => {
@@ -79,9 +84,10 @@ export function loadSpectrumModules(): Promise<SpectrumModules> {
 }
 
 /**
- * Spectrum() registers SIGTERM/SIGINT handlers that stop Spectrum and call
- * process.exit, which would cut Nest's graceful shutdown short. Remove any
- * handler added since the snapshot; onModuleDestroy stops the app instead.
+ * Spectrum() registers one handler on both SIGTERM and SIGINT that stops
+ * Spectrum and calls process.exit, which would cut Nest's graceful shutdown
+ * short. Remove a handler added since the snapshot only if it was added to
+ * both signals, so other code's handlers stay; onModuleDestroy stops the app.
  */
 function snapshotSignalListeners(): Map<NodeJS.Signals, Set<(...args: unknown[]) => void>> {
   return new Map(
@@ -95,11 +101,20 @@ function snapshotSignalListeners(): Map<NodeJS.Signals, Set<(...args: unknown[])
 function removeAddedSignalListeners(
   before: Map<NodeJS.Signals, Set<(...args: unknown[]) => void>>,
 ): void {
-  for (const [signal, existing] of before) {
-    for (const listener of process.listeners(signal)) {
-      if (!existing.has(listener as (...args: unknown[]) => void)) {
-        process.removeListener(signal, listener);
-      }
+  const addedPerSignal = SHUTDOWN_SIGNALS.map((signal) => {
+    const existing = before.get(signal) ?? new Set();
+    return process
+      .listeners(signal)
+      .filter((listener) => !existing.has(listener as (...args: unknown[]) => void));
+  });
+  const [addedToFirst, ...addedToRest] = addedPerSignal;
+  const addedToAll = addedToFirst.filter((listener) =>
+    addedToRest.every((added) => added.includes(listener)),
+  );
+
+  for (const listener of addedToAll) {
+    for (const signal of SHUTDOWN_SIGNALS) {
+      process.removeListener(signal, listener);
     }
   }
 }
@@ -241,7 +256,7 @@ export class ImessagePhotonBridge implements OnModuleDestroy {
     return app as unknown as PhotonApp;
   }
 
-  /** Seam for tests: Jest can't run the real ESM dynamic import. */
+  /** Seam for tests, which stub Spectrum instead of loading the real packages. */
   private loadModules(): Promise<SpectrumModules> {
     return loadSpectrumModules();
   }

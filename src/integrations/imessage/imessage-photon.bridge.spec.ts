@@ -2,14 +2,14 @@ import type { ConfigService } from '@/core/config/config.service';
 import {
   ImessagePhotonBridge,
   INIT_RETRY_BACKOFF_MS,
-  loadSpectrumModules,
   type PhotonSpace,
+  type SpectrumImporter,
 } from './imessage-photon.bridge';
 
 const CONFIGURED = { PHOTON_PROJECT_ID: 'id', PHOTON_PROJECT_SECRET: 'secret' };
 
 /**
- * Stub the Spectrum modules: Jest can't run the bridge's real ESM import. The
+ * Stub the Spectrum modules instead of loading the real packages. The
  * fake Spectrum() registers SIGTERM/SIGINT handlers the way the real one does.
  */
 function stubSpectrum(bridge: ImessagePhotonBridge, spectrum: jest.Mock) {
@@ -161,6 +161,31 @@ describe('ImessagePhotonBridge', () => {
       }
     });
 
+    it('keeps a SIGTERM-only handler that other code adds while Spectrum starts', async () => {
+      const other = jest.fn();
+      const bridge = createBridge(CONFIGURED);
+      stubSpectrum(
+        bridge,
+        spectrumAddingSignalHandlers(async () => {
+          process.on('SIGTERM', other);
+          return { messages: [], stop: jest.fn() };
+        }),
+      );
+      const before = {
+        SIGINT: process.listenerCount('SIGINT'),
+        SIGTERM: process.listenerCount('SIGTERM'),
+      };
+      try {
+        await bridge.getApp();
+
+        expect(process.listeners('SIGTERM')).toContain(other);
+        expect(process.listenerCount('SIGTERM')).toBe(before.SIGTERM + 1);
+        expect(process.listenerCount('SIGINT')).toBe(before.SIGINT);
+      } finally {
+        process.removeListener('SIGTERM', other);
+      }
+    });
+
     it('removes the handlers when Spectrum() rejects after adding them', async () => {
       const before = {
         SIGINT: process.listenerCount('SIGINT'),
@@ -251,22 +276,70 @@ describe('ImessagePhotonBridge', () => {
   });
 
   describe('loadSpectrumModules', () => {
-    it('does not cache a failed import', async () => {
-      // Jest can't run the real ESM import, so every attempt rejects here.
-      const first = loadSpectrumModules();
-      await expect(first).rejects.toThrow();
+    type BridgeModule = typeof import('./imessage-photon.bridge');
 
-      const second = loadSpectrumModules();
+    /** A fresh copy of the bridge module, so each test starts with an empty cache. */
+    function freshLoader(): BridgeModule['loadSpectrumModules'] {
+      let loader: BridgeModule['loadSpectrumModules'] | undefined;
+      jest.isolateModules(() => {
+        loader = (jest.requireActual('./imessage-photon.bridge') as BridgeModule)
+          .loadSpectrumModules;
+      });
+      if (!loader) throw new Error('bridge module did not load');
+      return loader;
+    }
+
+    /** Rejects the first import, then resolves every later one. */
+    function importerFailingOnce(): jest.MockedFunction<SpectrumImporter> {
+      let calls = 0;
+      const importer: SpectrumImporter = <T>(specifier: string): Promise<T> => {
+        calls += 1;
+        return calls === 1
+          ? Promise.reject(new Error(`cannot load ${specifier}`))
+          : Promise.resolve({ specifier } as T);
+      };
+      return jest.fn(importer) as unknown as jest.MockedFunction<SpectrumImporter>;
+    }
+
+    it('does not cache a failed import', async () => {
+      const load = freshLoader();
+      const importer = importerFailingOnce();
+
+      const first = load(importer);
+      await expect(first).rejects.toThrow('cannot load @spectrum-ts/core');
+
+      const second = load(importer);
       expect(second).not.toBe(first);
-      await expect(second).rejects.toThrow();
+      await expect(second).resolves.toEqual({
+        imessage: { specifier: '@spectrum-ts/imessage' },
+        spectrum: { specifier: '@spectrum-ts/core' },
+      });
     });
 
     it('shares one in-flight import between callers', async () => {
-      const first = loadSpectrumModules();
-      const second = loadSpectrumModules();
+      const load = freshLoader();
+      const importer = importerFailingOnce();
+
+      const first = load(importer);
+      const second = load(importer);
 
       expect(second).toBe(first);
-      await expect(first).rejects.toThrow();
+      await expect(first).rejects.toThrow('cannot load @spectrum-ts/core');
+      // core and imessage, imported once for both callers.
+      expect(importer).toHaveBeenCalledTimes(2);
+    });
+
+    it('caches a successful import', async () => {
+      const load = freshLoader();
+      const importer = importerFailingOnce();
+      await expect(load(importer)).rejects.toThrow();
+
+      const loaded = load(importer);
+      await expect(loaded).resolves.toBeDefined();
+      const callsAfterLoad = importer.mock.calls.length;
+
+      expect(load(importer)).toBe(loaded);
+      expect(importer).toHaveBeenCalledTimes(callsAfterLoad);
     });
   });
 });
