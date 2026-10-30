@@ -8,7 +8,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
+import { ConfigService } from '@/core/config/config.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
 import type { BillingEntitlement } from '@/commerce/billing/billing.types';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
@@ -30,8 +32,27 @@ export function isSubscriptionEnforcementDisabled(): boolean {
   return truthy.has(value.trim().toLowerCase());
 }
 
-export function hasInternalAuthHeader(request: Request): boolean {
-  return Boolean(request.headers['x-internal-key']);
+/**
+ * Constant-time check of a caller-supplied key against INTERNAL_SERVICE_KEY.
+ * An unset expected key, a missing or repeated header, or a key of a different
+ * length is never internal.
+ */
+export function isValidInternalKey(
+  provided: string | string[] | undefined,
+  expectedKey: string | undefined,
+): boolean {
+  if (!expectedKey || typeof provided !== 'string' || provided.length === 0) return false;
+  const expected = Buffer.from(expectedKey);
+  const actual = Buffer.from(provided);
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+/**
+ * True only when `x-internal-key` matches INTERNAL_SERVICE_KEY. Presence of the
+ * header alone grants nothing: callers use this to skip paid-plan checks.
+ */
+export function hasInternalAuthHeader(request: Request, expectedKey: string | undefined): boolean {
+  return isValidInternalKey(request.headers['x-internal-key'], expectedKey);
 }
 
 export function premiumIntegrationForbidden(
@@ -84,6 +105,7 @@ export class PremiumIntegrationGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly entitlementService: EntitlementService,
     private readonly permissionsService: PermissionsService,
+    private readonly configService: ConfigService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -98,7 +120,8 @@ export class PremiumIntegrationGuard implements CanActivate {
     const organizationId = user?.activeOrganizationId ?? null;
     if (!user || !organizationId) return true;
 
-    if (!hasInternalAuthHeader(request) && !isSubscriptionEnforcementDisabled()) {
+    const internal = hasInternalAuthHeader(request, this.configService.get('INTERNAL_SERVICE_KEY'));
+    if (!internal && !isSubscriptionEnforcementDisabled()) {
       const entitlement = await this.entitlementService.getEntitlement(organizationId);
       if (!entitlement.gates.canUsePremiumIntegrations) {
         throw premiumIntegrationForbidden(entitlement.gates.reason);

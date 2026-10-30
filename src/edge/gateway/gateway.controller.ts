@@ -1,4 +1,13 @@
-import { Controller, All, Req, Res, Inject, Logger, ForbiddenException } from '@nestjs/common';
+import {
+  Controller,
+  All,
+  Req,
+  Res,
+  Inject,
+  Logger,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { BACKEND_PROXY, type IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
@@ -6,6 +15,7 @@ import { PermissionsService } from '@/identity/permissions/permissions.service';
 import { IntegrationType } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { ConfigService } from '@/core/config/config.service';
 import {
   assertCanUseIntegration,
   hasInternalAuthHeader,
@@ -22,7 +32,17 @@ export class GatewayController {
     private readonly backendProxy: IBackendProxy,
     private readonly permissionsService: PermissionsService,
     private readonly entitlementService: EntitlementService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * iMessage is served by ImessageController. Anything under /api/imessage that
+   * reaches the catch-all (an unknown subpath, a wrong method, or the bare
+   * prefix) must not be forwarded to the default backend.
+   */
+  private isGatewayOwnedPath(path: string): boolean {
+    return /^\/api\/imessage(?:\/|$)/i.test(path);
+  }
 
   private isSubscriptionExemptPath(path: string): boolean {
     return (
@@ -72,10 +92,17 @@ export class GatewayController {
   async handleRequest(@Req() request: Request, @Res() response: Response): Promise<void> {
     const requestId = (request.headers['x-request-id'] as string) || randomUUID();
     const user = request.user as RequestUser | undefined;
-    const hasInternalAuth = hasInternalAuthHeader(request);
+    const hasInternalAuth = hasInternalAuthHeader(
+      request,
+      this.configService.get('INTERNAL_SERVICE_KEY'),
+    );
 
     const method = request.method.toUpperCase();
     const path = request.path;
+
+    if (this.isGatewayOwnedPath(path)) {
+      throw new NotFoundException(`Cannot ${method} ${path}`);
+    }
 
     let organizationId: string | null = null;
     if (user?.activeOrganizationId) {

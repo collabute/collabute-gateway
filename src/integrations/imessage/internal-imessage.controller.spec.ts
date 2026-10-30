@@ -66,6 +66,46 @@ describe('InternalImessageController', () => {
       expect(imessageService.sendDirectMessageToUser).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['shorter', KEY.slice(0, -1)],
+      ['longer', `${KEY}x`],
+      ['same-length', 'x'.repeat(KEY.length)],
+    ])('rejects a %s wrong key on either header', async (_label, key) => {
+      const { controller, imessageService } = createController();
+
+      await expectUnauthorized(controller.getStatus(key, undefined, 'org_1'));
+      await expectUnauthorized(controller.getStatus(undefined, key, 'org_1'));
+      expect(imessageService.getInternalStatus).not.toHaveBeenCalled();
+    });
+
+    describe('when both headers are sent with different values', () => {
+      it('rejects a wrong x-internal-key even if x-internal-service-key is right', async () => {
+        const { controller, imessageService } = createController();
+
+        await expectUnauthorized(controller.getStatus('wrong', KEY, 'org_1'));
+        await expectUnauthorized(
+          controller.sendDirectMessage('wrong', KEY, 'org_1', { text: 'hi', userId: 'u' }),
+        );
+        expect(imessageService.getInternalStatus).not.toHaveBeenCalled();
+        expect(imessageService.sendDirectMessageToUser).not.toHaveBeenCalled();
+      });
+
+      it('accepts a right x-internal-key even if x-internal-service-key is wrong', async () => {
+        const { controller, imessageService } = createController();
+
+        await controller.getStatus(KEY, 'wrong', 'org_1');
+        await controller.sendDirectMessage(KEY, 'wrong', 'org_1', { text: 'hi', userId: 'u' });
+
+        expect(imessageService.getInternalStatus).toHaveBeenCalledWith('org_1', undefined);
+        expect(imessageService.sendDirectMessageToUser).toHaveBeenCalledWith(
+          'org_1',
+          'u',
+          'hi',
+          'manual',
+        );
+      });
+    });
+
     it('rejects a missing key', async () => {
       const { controller } = createController();
 

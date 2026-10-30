@@ -6,15 +6,28 @@ import { APP_GUARD, Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { ZodError } from 'zod';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { PUBLIC_KEY } from '@/core/common/decorators/public.decorator';
+import { AuthGuard } from '@/core/common/guards/auth.guard';
+import { ConfigService } from '@/core/config/config.service';
 import { GatewayController } from '@/edge/gateway/gateway.controller';
 import { PremiumIntegrationGuard } from '@/edge/gateway/integration-access';
 import { BACKEND_PROXY } from '@/edge/proxy/interfaces/backend-proxy.interface';
+import { ROUTE_REGISTRY } from '@/edge/routing/interfaces/route-registry.interface';
+import { StaticRouteRegistryService } from '@/edge/routing/services/static-route-registry.service';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import { PERMISSIONS_KEY } from '@/identity/permissions/permissions.guard';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
+import { SessionExtractionService } from '@/identity/session/services/session-extraction.service';
+import { SessionResolverService } from '@/identity/session/services/session-resolver.service';
 import type { RequestUser } from '@/identity/session/types';
 import { ImessageController } from './imessage.controller';
 import { ImessageService } from './imessage.service';
+
+const INTERNAL_KEY = 'internal-service-key-0123456789abcdef';
+
+const configService = {
+  get: jest.fn((key: string) => (key === 'INTERNAL_SERVICE_KEY' ? INTERNAL_KEY : undefined)),
+};
 
 const user = {
   activeOrganizationId: 'org_1',
@@ -132,12 +145,17 @@ describe('ImessageController routing ahead of the catch-all proxy', () => {
         { provide: EntitlementService, useValue: entitlementService },
         { provide: PermissionsService, useValue: permissionsService },
         { provide: BACKEND_PROXY, useValue: backendProxy },
+        { provide: ConfigService, useValue: configService },
       ],
     }).compile();
 
     app = moduleRef.createNestApplication({ logger: false });
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
   });
 
   afterAll(async () => {
@@ -166,6 +184,122 @@ describe('ImessageController routing ahead of the catch-all proxy', () => {
 
     expect(response.status).toBe(403);
     expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('still applies the plan gate when x-internal-key is wrong', async () => {
+    entitlementService.getEntitlement.mockResolvedValueOnce({
+      gates: { canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' },
+    });
+
+    const response = await fetch(`${baseUrl}/api/imessage/status`, {
+      headers: { 'x-internal-key': 'x' },
+    });
+
+    expect(response.status).toBe(403);
+    expect(service.getStatusForUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['GET', '/api/imessage'],
+    ['DELETE', '/api/imessage/status'],
+    ['GET', '/api/imessage/setup-code'],
+    ['POST', '/api/imessage/nope'],
+  ])('returns 404 for %s %s without proxying', async (method, path) => {
+    const response = await fetch(`${baseUrl}${path}`, { method });
+
+    expect(response.status).toBe(404);
+    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('ImessageController authentication', () => {
+  const reflector = new Reflector();
+
+  it.each(['getStatus', 'createSetupCode', 'updateSettings', 'disable'] as const)(
+    'is not @Public on %s',
+    (method) => {
+      expect(
+        reflector.getAllAndOverride(PUBLIC_KEY, [
+          ImessageController.prototype[method],
+          ImessageController,
+        ]),
+      ).toBeUndefined();
+    },
+  );
+
+  describe('behind the real AuthGuard', () => {
+    let app: INestApplication;
+    let baseUrl: string;
+    const service = { getStatusForUser: jest.fn() };
+    const backendProxy = { proxyRequest: jest.fn() };
+    const sessionResolver = { resolveUser: jest.fn().mockResolvedValue(null) };
+
+    beforeAll(async () => {
+      const moduleRef = await Test.createTestingModule({
+        controllers: [ImessageController, GatewayController],
+        providers: [
+          { provide: APP_GUARD, useClass: AuthGuard },
+          { provide: ROUTE_REGISTRY, useClass: StaticRouteRegistryService },
+          { provide: ConfigService, useValue: configService },
+          {
+            provide: SessionExtractionService,
+            useValue: {
+              extractSessionTokenWithSource: jest.fn(
+                (request: { headers: Record<string, string> }) =>
+                  request.headers.authorization
+                    ? { source: 'header', token: request.headers.authorization }
+                    : null,
+              ),
+            },
+          },
+          { provide: SessionResolverService, useValue: sessionResolver },
+          { provide: ImessageService, useValue: service },
+          { provide: EntitlementService, useValue: { getEntitlement: jest.fn() } },
+          { provide: PermissionsService, useValue: { canUseIntegration: jest.fn() } },
+          { provide: BACKEND_PROXY, useValue: backendProxy },
+        ],
+      }).compile();
+
+      app = moduleRef.createNestApplication({ logger: false });
+      await app.listen(0, '127.0.0.1');
+      baseUrl = await app.getUrl();
+    });
+
+    afterAll(async () => {
+      await app.close();
+    });
+
+    it.each([
+      ['GET', '/api/imessage/status'],
+      ['POST', '/api/imessage/setup-code'],
+      ['PATCH', '/api/imessage/settings'],
+      ['POST', '/api/imessage/disable'],
+    ])('rejects %s %s without a session', async (method, path) => {
+      const response = await fetch(`${baseUrl}${path}`, { method });
+
+      expect(response.status).toBe(401);
+      expect(service.getStatusForUser).not.toHaveBeenCalled();
+      expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+    });
+
+    it('rejects an invalid session', async () => {
+      const response = await fetch(`${baseUrl}/api/imessage/status`, {
+        headers: { authorization: 'Bearer expired' },
+      });
+
+      expect(response.status).toBe(401);
+      expect(sessionResolver.resolveUser).toHaveBeenCalledWith('Bearer expired');
+      expect(service.getStatusForUser).not.toHaveBeenCalled();
+    });
+
+    it('does not accept a wrong internal key in place of a session', async () => {
+      const response = await fetch(`${baseUrl}/api/imessage/status`, {
+        headers: { 'x-internal-key': 'x', 'x-organization-id': 'org_1', 'x-user-id': 'user_1' },
+      });
+
+      expect(response.status).toBe(401);
+      expect(service.getStatusForUser).not.toHaveBeenCalled();
+    });
   });
 });
 

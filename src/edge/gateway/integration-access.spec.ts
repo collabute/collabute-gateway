@@ -1,10 +1,13 @@
 import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
+import type { ConfigService } from '@/core/config/config.service';
 import { IntegrationType } from '@/identity/permissions/permissions.constants';
 import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import {
+  hasInternalAuthHeader,
   isSubscriptionEnforcementDisabled,
+  isValidInternalKey,
   premiumIntegrationForbidden,
   PremiumIntegrationGuard,
   RequirePremiumIntegration,
@@ -14,6 +17,8 @@ import {
 class GatedController {
   handler(): void {}
 }
+
+const INTERNAL_KEY = 'internal-service-key-0123456789abcdef';
 
 class UngatedController {
   handler(): void {}
@@ -51,6 +56,7 @@ describe('PremiumIntegrationGuard', () => {
   let entitlementService: jest.Mocked<Pick<EntitlementService, 'getEntitlement'>>;
   let permissionsService: jest.Mocked<Pick<PermissionsService, 'canUseIntegration'>>;
   let guard: PremiumIntegrationGuard;
+  let internalServiceKey: string | undefined;
   const previousEnforcement = process.env.DISABLE_SUBSCRIPTION_ENFORCEMENT;
 
   beforeEach(() => {
@@ -61,10 +67,17 @@ describe('PremiumIntegrationGuard', () => {
       }),
     } as never;
     permissionsService = { canUseIntegration: jest.fn().mockResolvedValue(true) } as never;
+    internalServiceKey = INTERNAL_KEY;
+    const configService = {
+      get: jest.fn((key: string) =>
+        key === 'INTERNAL_SERVICE_KEY' ? internalServiceKey : undefined,
+      ),
+    } as unknown as ConfigService;
     guard = new PremiumIntegrationGuard(
       new Reflector(),
       entitlementService as unknown as EntitlementService,
       permissionsService as unknown as PermissionsService,
+      configService,
     );
   });
 
@@ -135,11 +148,75 @@ describe('PremiumIntegrationGuard', () => {
 
   it('skips the plan check for internal-key calls but still checks integration access', async () => {
     await guard.canActivate(
-      createContext(GatedController, createRequest({ headers: { 'x-internal-key': 'k' } })),
+      createContext(
+        GatedController,
+        createRequest({ headers: { 'x-internal-key': INTERNAL_KEY } }),
+      ),
     );
 
     expect(entitlementService.getEntitlement).not.toHaveBeenCalled();
     expect(permissionsService.canUseIntegration).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a short wrong key', 'x'],
+    ['a same-length wrong key', 'x'.repeat(INTERNAL_KEY.length)],
+    ['a longer key', `${INTERNAL_KEY}0`],
+  ])('still gates a free workspace that sends %s', async (_label, key) => {
+    entitlementService.getEntitlement.mockResolvedValueOnce({
+      gates: { canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' },
+    } as never);
+
+    await expect(
+      guard.canActivate(
+        createContext(GatedController, createRequest({ headers: { 'x-internal-key': key } })),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(entitlementService.getEntitlement).toHaveBeenCalledWith('org_1');
+  });
+
+  it('still gates when INTERNAL_SERVICE_KEY is unset', async () => {
+    internalServiceKey = undefined;
+    entitlementService.getEntitlement.mockResolvedValueOnce({
+      gates: { canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' },
+    } as never);
+
+    await expect(
+      guard.canActivate(
+        createContext(
+          GatedController,
+          createRequest({ headers: { 'x-internal-key': INTERNAL_KEY } }),
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('only trusts x-internal-key when both internal headers are sent with different values', async () => {
+    entitlementService.getEntitlement.mockResolvedValue({
+      gates: { canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' },
+    } as never);
+
+    await expect(
+      guard.canActivate(
+        createContext(
+          GatedController,
+          createRequest({
+            headers: { 'x-internal-key': 'x', 'x-internal-service-key': INTERNAL_KEY },
+          }),
+        ),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    await expect(
+      guard.canActivate(
+        createContext(
+          GatedController,
+          createRequest({
+            headers: { 'x-internal-key': INTERNAL_KEY, 'x-internal-service-key': 'x' },
+          }),
+        ),
+      ),
+    ).resolves.toBe(true);
   });
 
   it('skips the plan check when subscription enforcement is disabled', async () => {
@@ -207,6 +284,31 @@ describe('integration-access helpers', () => {
     else process.env.DISABLE_SUBSCRIPTION_ENFORCEMENT = value;
 
     expect(isSubscriptionEnforcementDisabled()).toBe(expected);
+  });
+
+  it.each([
+    ['matching key', INTERNAL_KEY, INTERNAL_KEY, true],
+    ['wrong key of the same length', 'x'.repeat(INTERNAL_KEY.length), INTERNAL_KEY, false],
+    ['shorter key', INTERNAL_KEY.slice(0, -1), INTERNAL_KEY, false],
+    ['longer key', `${INTERNAL_KEY}0`, INTERNAL_KEY, false],
+    ['any key with INTERNAL_SERVICE_KEY unset', INTERNAL_KEY, undefined, false],
+    ['empty key with INTERNAL_SERVICE_KEY empty', '', '', false],
+    ['missing header', undefined, INTERNAL_KEY, false],
+    ['repeated header', [INTERNAL_KEY, INTERNAL_KEY], INTERNAL_KEY, false],
+  ])('isValidInternalKey: %s', (_label, provided, expected, result) => {
+    expect(isValidInternalKey(provided, expected)).toBe(result);
+  });
+
+  it('hasInternalAuthHeader reads only x-internal-key', () => {
+    const request = (headers: Record<string, string>) => ({ headers }) as never;
+
+    expect(hasInternalAuthHeader(request({ 'x-internal-key': INTERNAL_KEY }), INTERNAL_KEY)).toBe(
+      true,
+    );
+    expect(hasInternalAuthHeader(request({ 'x-internal-key': 'x' }), INTERNAL_KEY)).toBe(false);
+    expect(
+      hasInternalAuthHeader(request({ 'x-internal-service-key': INTERNAL_KEY }), INTERNAL_KEY),
+    ).toBe(false);
   });
 
   it('falls back to the generic premium code', () => {
