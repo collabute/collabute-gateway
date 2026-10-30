@@ -864,7 +864,7 @@ export class McpRegistryService {
         inputSchema: {
           type: 'object',
           properties: {
-            limit: { type: 'number' },
+            limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 },
             since: { type: 'string', format: 'date-time' },
             statuses: {
               type: 'array',
@@ -899,8 +899,8 @@ export class McpRegistryService {
           properties: {
             meetingId: { type: 'string' },
             query: { type: 'string' },
-            evidenceLimit: { type: 'number' },
-            transcriptSnippetLimit: { type: 'number' },
+            evidenceLimit: { type: 'integer', minimum: 1, maximum: 30, default: 12 },
+            transcriptSnippetLimit: { type: 'integer', minimum: 1, maximum: 20, default: 8 },
           },
           required: ['meetingId'],
           additionalProperties: false,
@@ -920,8 +920,8 @@ export class McpRegistryService {
           type: 'object',
           properties: {
             meetingId: { type: 'string' },
-            offset: { type: 'number' },
-            limit: { type: 'number' },
+            offset: { type: 'integer', minimum: 0, default: 0 },
+            limit: { type: 'integer', minimum: 1, maximum: 200, default: 200 },
           },
           required: ['meetingId'],
           additionalProperties: false,
