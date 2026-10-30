@@ -1,6 +1,12 @@
+import { NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import type { Request, Response } from 'express';
 import { StaticRouteRegistryService } from './static-route-registry.service';
 import { ConfigService } from '@/core/config/config.service';
+import type { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { GatewayController } from '@/edge/gateway/gateway.controller';
+import type { IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
+import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import * as routesConfig from '../config/routes.json';
 
 describe('StaticRouteRegistryService', () => {
@@ -133,17 +139,46 @@ describe('StaticRouteRegistryService', () => {
     });
 
     it.each([
-      '/api/imessage/status',
-      '/api/imessage/setup-code',
-      '/api/imessage/settings',
-      '/api/imessage/disable',
-    ])('should route iMessage Agent API request %s to communication service', (path) => {
-      const match = service.getRouteMatch(path);
-      expect(match.isPublic).toBe(false);
-      expect(match.handlerType).toBe('standard');
-      expect(match.service).toBe('communication');
-      expect(match.backendUrl).toBe('http://localhost:3003');
-    });
+      ['GET', '/api/imessage/status'],
+      ['POST', '/api/imessage/setup-code'],
+      ['PATCH', '/api/imessage/settings'],
+      ['POST', '/api/imessage/disable'],
+      ['DELETE', '/api/imessage/status'],
+      ['GET', '/api/imessage'],
+      ['GET', '/api/imessage/'],
+      ['POST', '/api/imessage/unknown/subpath'],
+    ])(
+      'should never forward iMessage Agent API request %s %s to a backend',
+      async (method, path) => {
+        // The gateway serves /api/imessage/* itself (ImessageController). The
+        // registry has no iMessage route, so the catch-all must refuse anything
+        // under the prefix instead of defaulting to the meeting service.
+        const match = service.getRouteMatch(path);
+        expect(match.isPublic).toBe(false);
+        expect(match.service).not.toBe('communication');
+
+        const backendProxy = { proxyRequest: jest.fn() };
+        const entitlementService = { getEntitlement: jest.fn() };
+        const controller = new GatewayController(
+          backendProxy as unknown as IBackendProxy,
+          { canUseIntegration: jest.fn() } as unknown as PermissionsService,
+          entitlementService as unknown as EntitlementService,
+          { get: jest.fn() } as unknown as ConfigService,
+        );
+        const request = {
+          headers: {},
+          method,
+          path,
+          user: { id: 'user_1', activeOrganizationId: 'org_1' },
+        } as unknown as Request;
+
+        await expect(
+          controller.handleRequest(request, { statusCode: 200 } as Response),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+        expect(entitlementService.getEntitlement).not.toHaveBeenCalled();
+      },
+    );
 
     it('should treat Microsoft Teams webhook as a public communication webhook', () => {
       const match = service.getRouteMatch('/api/teams/webhook');

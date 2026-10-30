@@ -1,4 +1,13 @@
-import { Controller, All, Req, Res, Inject, Logger, ForbiddenException } from '@nestjs/common';
+import {
+  Controller,
+  All,
+  Req,
+  Res,
+  Inject,
+  Logger,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { BACKEND_PROXY, type IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
@@ -6,8 +15,13 @@ import { PermissionsService } from '@/identity/permissions/permissions.service';
 import { IntegrationType } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
-
-const truthy = new Set(['1', 'true', 'yes', 'on']);
+import { ConfigService } from '@/core/config/config.service';
+import {
+  assertCanUseIntegration,
+  hasInternalAuthHeader,
+  isSubscriptionEnforcementDisabled,
+  premiumIntegrationForbidden,
+} from './integration-access';
 
 @Controller()
 export class GatewayController {
@@ -18,7 +32,17 @@ export class GatewayController {
     private readonly backendProxy: IBackendProxy,
     private readonly permissionsService: PermissionsService,
     private readonly entitlementService: EntitlementService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * iMessage is served by ImessageController. Anything under /api/imessage that
+   * reaches the catch-all (an unknown subpath, a wrong method, or the bare
+   * prefix) must not be forwarded to the default backend.
+   */
+  private isGatewayOwnedPath(path: string): boolean {
+    return /^\/api\/imessage(?:\/|$)/i.test(path);
+  }
 
   private isSubscriptionExemptPath(path: string): boolean {
     return (
@@ -36,7 +60,6 @@ export class GatewayController {
       /^\/api\/jira(?:\/|$)/i.test(path) ||
       /^\/api\/slack(?:\/|$)/i.test(path) ||
       /^\/api\/teams(?:\/|$)/i.test(path) ||
-      /^\/api\/imessage(?:\/|$)/i.test(path) ||
       /^\/api\/vercel(?:\/|$)/i.test(path) ||
       /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
       /^\/api\/tasks(?:\/|$)/i.test(path) ||
@@ -47,12 +70,6 @@ export class GatewayController {
   private isMeetingUsagePath(method: string, path: string): boolean {
     if (method !== 'POST') return false;
     return /^\/api\/meetings\/quick-start$/i.test(path) || /^\/api\/meetings$/i.test(path);
-  }
-
-  private isSubscriptionEnforcementDisabled(): boolean {
-    const value = process.env.DISABLE_SUBSCRIPTION_ENFORCEMENT;
-    if (!value) return false;
-    return truthy.has(value.trim().toLowerCase());
   }
 
   private isAiUsagePath(method: string, path: string): boolean {
@@ -75,10 +92,17 @@ export class GatewayController {
   async handleRequest(@Req() request: Request, @Res() response: Response): Promise<void> {
     const requestId = (request.headers['x-request-id'] as string) || randomUUID();
     const user = request.user as RequestUser | undefined;
-    const hasInternalAuth = Boolean(request.headers['x-internal-key']);
+    const hasInternalAuth = hasInternalAuthHeader(
+      request,
+      this.configService.get('INTERNAL_SERVICE_KEY'),
+    );
 
     const method = request.method.toUpperCase();
     const path = request.path;
+
+    if (this.isGatewayOwnedPath(path)) {
+      throw new NotFoundException(`Cannot ${method} ${path}`);
+    }
 
     let organizationId: string | null = null;
     if (user?.activeOrganizationId) {
@@ -87,7 +111,7 @@ export class GatewayController {
 
     let entitlement: Awaited<ReturnType<EntitlementService['getEntitlement']>> | null = null;
 
-    const subscriptionEnforcementDisabled = this.isSubscriptionEnforcementDisabled();
+    const subscriptionEnforcementDisabled = isSubscriptionEnforcementDisabled();
 
     if (user && organizationId && !hasInternalAuth && !subscriptionEnforcementDisabled) {
       const isExempt = this.isSubscriptionExemptPath(path);
@@ -100,12 +124,7 @@ export class GatewayController {
         entitlement = await this.entitlementService.getEntitlement(organizationId);
 
         if (isPremiumPath && !entitlement.gates.canUsePremiumIntegrations) {
-          this.throwSubscriptionForbidden(
-            entitlement.gates.reason ?? 'PREMIUM_FEATURE_REQUIRES_PAID_PLAN',
-            entitlement.gates.reason === 'PAST_DUE'
-              ? 'Your workspace billing is past due. Update payment to keep using premium integrations.'
-              : 'This feature requires a paid plan. Upgrade to Teams to continue.',
-          );
+          throw premiumIntegrationForbidden(entitlement.gates.reason);
         }
 
         if (isMeetingUsagePath && !entitlement.gates.canRecord) {
@@ -137,71 +156,36 @@ export class GatewayController {
     }
 
     // Check canUseIntegration for Linear routes proxied to task service
-    if (user && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(path)) {
-      if (organizationId) {
-        const canUse = await this.permissionsService.canUseIntegration(
-          {
-            userId: user.id,
-            organizationId,
-            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
-          },
-          'linear',
-        );
-        if (!canUse) {
-          throw new ForbiddenException('You do not have access to the Linear integration');
-        }
-      }
+    if (user && organizationId && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(path)) {
+      await assertCanUseIntegration(
+        this.permissionsService,
+        user,
+        organizationId,
+        IntegrationType.LINEAR,
+        'Linear',
+      );
     }
 
     // Check canUseIntegration for Slack routes proxied to communication service
-    if (user && /^\/api\/slack(?:\/|$)/i.test(path)) {
-      if (organizationId) {
-        const canUse = await this.permissionsService.canUseIntegration(
-          {
-            userId: user.id,
-            organizationId,
-            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
-          },
-          'slack',
-        );
-        if (!canUse) {
-          throw new ForbiddenException('You do not have access to the Slack integration');
-        }
-      }
+    if (user && organizationId && /^\/api\/slack(?:\/|$)/i.test(path)) {
+      await assertCanUseIntegration(
+        this.permissionsService,
+        user,
+        organizationId,
+        IntegrationType.SLACK,
+        'Slack',
+      );
     }
 
     // Check canUseIntegration for Microsoft Teams routes proxied to communication service
-    if (user && /^\/api\/teams(?:\/|$)/i.test(path)) {
-      if (organizationId) {
-        const canUse = await this.permissionsService.canUseIntegration(
-          {
-            userId: user.id,
-            organizationId,
-            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
-          },
-          'microsoft_teams',
-        );
-        if (!canUse) {
-          throw new ForbiddenException('You do not have access to the Microsoft Teams integration');
-        }
-      }
-    }
-
-    // Check canUseIntegration for iMessage Agent routes proxied to communication service
-    if (user && /^\/api\/imessage(?:\/|$)/i.test(path)) {
-      if (organizationId) {
-        const canUse = await this.permissionsService.canUseIntegration(
-          {
-            userId: user.id,
-            organizationId,
-            role: (user.membership?.role ?? 'member') as 'member' | 'admin' | 'owner',
-          },
-          IntegrationType.IMESSAGE,
-        );
-        if (!canUse) {
-          throw new ForbiddenException('You do not have access to the iMessage integration');
-        }
-      }
+    if (user && organizationId && /^\/api\/teams(?:\/|$)/i.test(path)) {
+      await assertCanUseIntegration(
+        this.permissionsService,
+        user,
+        organizationId,
+        IntegrationType.MICROSOFT_TEAMS,
+        'Microsoft Teams',
+      );
     }
 
     await this.backendProxy.proxyRequest({
