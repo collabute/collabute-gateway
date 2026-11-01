@@ -10,10 +10,12 @@ import { BillingModule } from '@/commerce/billing/billing.module';
 import { ConfigModule } from '@/core/config/config.module';
 import { DictationQuotaController } from './dictation-quota.controller';
 import { DictationQuotaService } from './dictation-quota.service';
+import { DictationCleanController } from './dictation-clean.controller';
+import { DictationCleanService } from './dictation-clean.service';
 
 @Module({
   imports: [ConfigModule, forwardRef(() => BillingModule), forwardRef(() => ContextGraphModule)],
-  controllers: [DictationRouteController, DictationQuotaController],
+  controllers: [DictationRouteController, DictationQuotaController, DictationCleanController],
   providers: [
     VercelAiService,
     FeedbackAiService,
@@ -21,6 +23,7 @@ import { DictationQuotaService } from './dictation-quota.service';
     PosthogAnalyticsService,
     DictationRouteService,
     DictationQuotaService,
+    DictationCleanService,
   ],
   exports: [VercelAiService, FeedbackAiService, RecommendationsAiService, PosthogAnalyticsService],
 })
