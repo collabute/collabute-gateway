@@ -3,12 +3,11 @@ export interface DictationAllowance {
   limited: boolean;
   used: number;
   limit: number | null;
+  /** Kept for older desktop builds that still read it; never set now. */
   reason?: 'PAST_DUE';
 }
 
-export function decideDictationAllowance(input: { paymentBlocked: boolean }): DictationAllowance {
-  if (input.paymentBlocked) {
-    return { allowed: false, limited: true, used: 0, limit: null, reason: 'PAST_DUE' };
-  }
+/** Flow dictation is unlimited on every plan, Free included, and is never blocked by billing. */
+export function decideDictationAllowance(): DictationAllowance {
   return { allowed: true, limited: false, used: 0, limit: null };
 }

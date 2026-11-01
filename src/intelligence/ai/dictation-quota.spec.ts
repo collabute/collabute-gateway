@@ -1,8 +1,9 @@
 import { decideDictationAllowance } from './dictation-quota';
+import { DictationQuotaService } from './dictation-quota.service';
 
 describe('dictation allowance', () => {
   it('leaves dictation unlimited on every plan', () => {
-    expect(decideDictationAllowance({ paymentBlocked: false })).toEqual({
+    expect(decideDictationAllowance()).toEqual({
       allowed: true,
       limited: false,
       used: 0,
@@ -10,10 +11,12 @@ describe('dictation allowance', () => {
     });
   });
 
-  it('blocks dictation when workspace billing is past due', () => {
-    expect(decideDictationAllowance({ paymentBlocked: true })).toMatchObject({
-      allowed: false,
-      reason: 'PAST_DUE',
+  it('never blocks dictation, even when a payment is past due', async () => {
+    await expect(new DictationQuotaService().allowance()).resolves.toEqual({
+      allowed: true,
+      limited: false,
+      used: 0,
+      limit: null,
     });
   });
 });

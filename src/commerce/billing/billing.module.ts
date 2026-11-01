@@ -7,6 +7,8 @@ import { EntitlementCacheService } from './entitlement-cache.service';
 import { BillingMaintenanceService } from './billing-maintenance.service';
 import { UpgradeRequestService } from './upgrade-request.service';
 import { UpgradeRequestDeliveryStore } from './upgrade-request-delivery.store';
+import { PersonalBillingStore } from './personal-billing.store';
+import { PersonalBillingService } from './personal-billing.service';
 import { SessionModule } from '@/identity/session/session.module';
 import { RoutingModule } from '@/edge/routing/routing.module';
 import { EmailModule } from '@/core/email/email.module';
@@ -22,7 +24,9 @@ import { AffiliatesModule } from '@/commerce/affiliates/affiliates.module';
     BillingMaintenanceService,
     UpgradeRequestService,
     UpgradeRequestDeliveryStore,
+    PersonalBillingStore,
+    PersonalBillingService,
   ],
-  exports: [BillingService, EntitlementService],
+  exports: [BillingService, EntitlementService, PersonalBillingService],
 })
 export class BillingModule {}

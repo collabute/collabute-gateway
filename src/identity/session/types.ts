@@ -32,6 +32,21 @@ export interface CaptureSessionContext {
   expiresAt: Date | null;
 }
 
+/** The signed-in user's own plan (personal plans, BILLING_V2=1 only). */
+export interface PersonalBillingSummary {
+  billingModel: 'personal_v2';
+  tier: 'free' | 'lite' | 'pro' | 'ultra';
+  status: string | null;
+  gates: {
+    canDictate: boolean;
+    canTranscribeMeetings: boolean;
+    canUseObvee: boolean;
+    canUseAI: boolean;
+    canUsePremiumIntegrations: boolean;
+    reason?: string;
+  };
+}
+
 export interface RequestUser {
   id: string;
   email: string;
@@ -65,6 +80,8 @@ export interface RequestUser {
   } | null;
   /** Effective permissions for the user based on their role */
   permissions: readonly string[];
+  /** Set only when BILLING_V2 is on: the user's plan, not the organization's. */
+  personalBilling?: PersonalBillingSummary | null;
   slackIdentity: {
     id: string;
     userId: string;

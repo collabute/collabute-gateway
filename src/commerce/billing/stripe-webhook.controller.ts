@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Optional,
   Post,
   Req,
 } from '@nestjs/common';
@@ -14,6 +15,8 @@ import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
 import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
 import { BillingService } from './billing.service';
+import { isBillingV2Enabled } from './billing.types';
+import { PersonalBillingService } from './personal-billing.service';
 import Stripe from 'stripe';
 
 interface RawBodyRequest extends Request {
@@ -30,6 +33,7 @@ export class StripeWebhookController {
     private readonly configService: ConfigService,
     private readonly billingService: BillingService,
     private readonly affiliatesService: AffiliatesService,
+    @Optional() private readonly personalBilling?: PersonalBillingService,
   ) {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
@@ -68,6 +72,11 @@ export class StripeWebhookController {
       );
     } catch (err) {
       throw new BadRequestException(`Webhook signature verification failed: ${err}`);
+    }
+
+    const personal = isBillingV2Enabled() ? (this.personalBilling ?? null) : null;
+    if (personal && (await this.handlePersonalEvent(personal, event))) {
+      return { received: true };
     }
 
     switch (event.type) {
@@ -176,5 +185,45 @@ export class StripeWebhookController {
     }
 
     return { received: true };
+  }
+
+  /**
+   * Personal plans (BILLING_V2). Returns true when the event was handled here;
+   * events for organization subscriptions fall through to the handlers above.
+   */
+  private async handlePersonalEvent(
+    personal: PersonalBillingService,
+    event: Stripe.Event,
+  ): Promise<boolean> {
+    switch (event.type) {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const handled = await personal.handleCheckoutCompleted(session);
+        if (handled) this.logger.log(`Handled personal billing event: ${event.type}`);
+        return handled || event.type === 'checkout.session.async_payment_succeeded';
+      }
+      case 'customer.subscription.created':
+      case 'customer.subscription.updated':
+      case 'customer.subscription.deleted':
+      case 'customer.subscription.trial_will_end': {
+        const subscription = event.data.object as Stripe.Subscription;
+        if (typeof subscription.id !== 'string') return false;
+        if (!(await personal.isPersonalSubscription(subscription))) return false;
+        this.logger.log(`Handling personal billing event: ${event.type}`);
+        if (event.type !== 'customer.subscription.trial_will_end') {
+          await personal.syncSubscription(subscription);
+        }
+        return true;
+      }
+      case 'invoice.payment_failed': {
+        // The subscription.updated event that follows carries past_due.
+        const invoice = event.data.object as Stripe.Invoice;
+        const customerId = typeof invoice.customer === 'string' ? invoice.customer : null;
+        return personal.isPersonalCustomer(customerId);
+      }
+      default:
+        return false;
+    }
   }
 }

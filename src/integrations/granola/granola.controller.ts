@@ -9,6 +9,8 @@ import {
   Post,
 } from '@nestjs/common';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { IntegrationType, Permission } from '@/identity/permissions/permissions.constants';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
@@ -99,6 +101,10 @@ export class GranolaController {
 
   private async requireImportAccess(user: RequestUser): Promise<string> {
     const organizationId = await this.requireAccess(user);
+    if (isBillingV2Enabled()) {
+      assertPersonalGate(await this.entitlements.getUserEntitlement(user.id), 'canUseAI');
+      return organizationId;
+    }
     const entitlement = await this.entitlements.getEntitlement(organizationId);
     if (!entitlement.gates.canUseAI) {
       throw new ForbiddenException({
