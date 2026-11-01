@@ -45,7 +45,7 @@ export class ReferralController {
   async trackReferralSignup(@CurrentUser() user: RequestUser, @Body() body: TrackReferralDto) {
     const parsed = trackReferralSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.referralService.trackReferralSignup(parsed.data.referralCode, user.id);

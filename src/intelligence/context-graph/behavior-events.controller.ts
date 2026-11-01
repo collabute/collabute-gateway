@@ -24,7 +24,7 @@ const behaviorEventSchema = z.object({
   targetId: z.string().trim().min(1).max(160).optional(),
   sessionId: z.string().trim().min(1).max(160).optional(),
   occurredAt: z.string().datetime().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 const recordBehaviorEventsSchema = z.object({
@@ -43,7 +43,7 @@ export class BehaviorEventsController {
     const organizationId = this.requireOrganization(user);
     const parsed = recordBehaviorEventsSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.behaviorLearning.recordEvents(

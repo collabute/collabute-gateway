@@ -219,7 +219,7 @@ const recordTrustOutcomeSchema = z.object({
   targetType: z.string().trim().min(1).max(80).optional(),
   targetId: z.string().trim().min(1).max(160).optional(),
   autoExecuted: z.boolean().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   occurredAt: z.string().datetime().optional(),
 });
 
@@ -674,7 +674,7 @@ export class InternalContextController {
 
     const parsed = agentMemoryStoreSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     const hasTenantMismatch = parsed.data.memories.some(
@@ -704,7 +704,7 @@ export class InternalContextController {
 
     const parsed = forgetConversationSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     try {
@@ -727,7 +727,7 @@ export class InternalContextController {
     this.validateInternalKey(internalKey);
     const parsed = companyBrainIngestSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     return this.companyBrain.ingest({
@@ -746,7 +746,7 @@ export class InternalContextController {
     this.validateInternalKey(internalKey);
     const parsed = companyBrainSearchSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
     return {
       results: await this.companyBrain.search(parsed.data),
@@ -763,7 +763,7 @@ export class InternalContextController {
     this.validateInternalKey(internalKey);
     const parsed = companyBrainGetSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
     const source = await this.companyBrain.getSource(parsed.data);
     if (!source) {
@@ -782,7 +782,7 @@ export class InternalContextController {
     this.validateInternalKey(internalKey);
     const parsed = companyBrainListSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
     return {
       sources: await this.companyBrain.listSources(parsed.data),
@@ -799,7 +799,7 @@ export class InternalContextController {
     this.validateInternalKey(internalKey);
     const parsed = companyBrainRemoveSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
     return this.companyBrain.removeSource(parsed.data);
   }
@@ -818,7 +818,7 @@ export class InternalContextController {
 
     const parsed = recordTrustOutcomeSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     const { userId, organizationId, ...outcome } = parsed.data;
@@ -843,7 +843,7 @@ export class InternalContextController {
 
     const parsed = evaluateTrustSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     const { userId, organizationId, ...input } = parsed.data;
@@ -977,7 +977,7 @@ export class InternalContextController {
 
     const parsed = upsertParticipantsSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     try {
@@ -1013,7 +1013,7 @@ export class InternalContextController {
 
     const parsed = relationshipContextSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     try {
@@ -1050,7 +1050,7 @@ export class InternalContextController {
 
     const parsed = openProblemsSchema.safeParse(body);
     if (!parsed.success) {
-      throw new HttpException(parsed.error.errors, HttpStatus.BAD_REQUEST);
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
     }
 
     const problems = await this.participantContext.getOpenProblemsForAttendees(parsed.data);

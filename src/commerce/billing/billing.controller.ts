@@ -41,7 +41,7 @@ export class BillingController {
   async createCheckout(@CurrentUser() user: RequestUser, @Body() body: CreateCheckoutDto) {
     const parsed = createCheckoutSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
@@ -69,7 +69,7 @@ export class BillingController {
   async createPortalSession(@CurrentUser() user: RequestUser, @Body() body: CreatePortalDto) {
     const parsed = createPortalSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
@@ -89,7 +89,7 @@ export class BillingController {
   async requestUpgrade(@CurrentUser() user: RequestUser, @Body() body: UpgradeRequestDto) {
     const parsed = upgradeRequestSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);

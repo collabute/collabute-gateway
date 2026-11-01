@@ -66,7 +66,7 @@ export class InboxController {
   async markAsRead(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = markReadSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const updated = await this.inboxService.markAsRead(user.id, parsed.data.notificationIds);
@@ -111,7 +111,7 @@ export class InboxController {
 
     const parsed = createNotificationSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const notification = await this.inboxService.create({

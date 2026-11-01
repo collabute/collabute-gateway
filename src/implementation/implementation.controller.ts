@@ -50,7 +50,7 @@ export class ImplementationController {
 
     const parsed = createImplementationBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const allowedProviders = await this.assertCanImplement(user, parsed.data.provider);
@@ -123,7 +123,7 @@ export class ImplementationController {
 
     const parsed = preflightImplementationBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const allowedProviders = await this.assertCanImplement(user, parsed.data.provider);
@@ -164,7 +164,7 @@ export class ImplementationController {
 
     const parsed = reviewImplementationBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const run = await this.implementations.getRun(user.activeOrganizationId, runId.trim());

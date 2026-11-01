@@ -13,7 +13,7 @@ export class EarlyBirdController {
   async createSignup(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const parsed = createEarlyBirdSignupSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const status = await this.earlyBirdService.createSignup(parsed.data);
