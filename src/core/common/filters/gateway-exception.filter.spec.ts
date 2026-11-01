@@ -86,7 +86,7 @@ describe('GatewayExceptionFilter', () => {
     const parsed = z.object({ displayName: z.string().max(3) }).safeParse({ displayName: 'Cursor' });
     if (parsed.success) throw new Error('expected a validation failure');
 
-    filter.catch(new BadRequestException(parsed.error.errors), createMockHost());
+    filter.catch(new BadRequestException(parsed.error.issues), createMockHost());
 
     expect(mockResponse.status).toHaveBeenCalledWith(400);
     const body = mockResponse.json.mock.calls[0][0] as { error: { message: string } };

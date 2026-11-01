@@ -68,7 +68,7 @@ export const createNotificationSchema = z
     sourceType: z.enum(notificationSourceTypeEnum.enumValues).optional(),
     sourceId: z.string().optional(),
     actionUrl: z.string().optional(),
-    metadata: z.record(z.unknown()).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.type !== 'AGENT_MESSAGE') return;

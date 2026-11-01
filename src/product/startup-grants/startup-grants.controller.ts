@@ -26,7 +26,7 @@ export class StartupGrantsController {
   async createApplication(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const parsed = createStartupGrantSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     await this.startupGrantsService.createApplication(parsed.data);
@@ -41,7 +41,7 @@ export class StartupGrantsController {
   async claimGrant(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = claimStartupGrantSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = user.activeOrganizationId;

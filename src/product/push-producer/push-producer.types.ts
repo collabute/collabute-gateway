@@ -11,7 +11,7 @@ export const pushIntentSchema = z.object({
   /** Short stable id for de-dup (e.g. notification:meeting:completed:<meetingId>). */
   collapseId: z.string().max(64).optional(),
   /** Deep-link + domain metadata surfaced to the client's `userInfo`. */
-  userInfo: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+  userInfo: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
   /** Suggested type — shapes icon/color on the client. */
   type: z.enum([
     'inbox',

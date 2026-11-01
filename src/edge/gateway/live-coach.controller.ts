@@ -54,7 +54,7 @@ export class LiveCoachController {
 
     const parsed = judgeBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     if (isBillingV2Enabled()) {

@@ -31,7 +31,7 @@ function organizationIdOf(user: RequestUser): string | null {
 
 function parseBody<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
   const result = schema.safeParse(body ?? {});
-  if (!result.success) throw new BadRequestException(result.error.errors);
+  if (!result.success) throw new BadRequestException(result.error.issues);
   return result.data;
 }
 

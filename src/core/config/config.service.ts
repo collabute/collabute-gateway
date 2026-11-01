@@ -11,7 +11,7 @@ export class ConfigService {
     const result = ConfigSchema.safeParse(process.env);
 
     if (!result.success) {
-      const errors = result.error.errors.map((err) => `${err.path.join('.')}: ${err.message}`);
+      const errors = result.error.issues.map((err) => `${err.path.join('.')}: ${err.message}`);
       throw new Error(`Configuration validation failed:\n${errors.join('\n')}`);
     }
 

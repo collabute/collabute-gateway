@@ -65,7 +65,7 @@ export class SchedulesController {
     }
     const parsed = createScheduleSchema.safeParse(rest);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
     return this.schedulesService.createSchedule(userId, organizationId, parsed.data);
   }
@@ -100,7 +100,7 @@ export class SchedulesController {
     this.assertInternalKey(internalKey);
     const parsed = completeScheduleRunSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
     return this.schedulesService.completeRun(runId, parsed.data);
   }
@@ -115,7 +115,7 @@ export class SchedulesController {
     this.assertInternalKey(internalKey);
     const parsed = updateScheduleIconSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
     return this.schedulesService.updateScheduleIcon(scheduleId, parsed.data.iconUrl);
   }
@@ -130,7 +130,7 @@ export class SchedulesController {
     this.assertInternalKey(internalKey);
     const parsed = deliverScheduleEmailSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
     await this.schedulesService.deliverRunEmail(parsed.data);
     return { queued: true };
@@ -142,7 +142,7 @@ export class SchedulesController {
   async create(@CurrentUser() user: RequestUser, @Body() body: CreateScheduleDto) {
     const parsed = createScheduleSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = user.activeOrganizationId;
@@ -193,7 +193,7 @@ export class SchedulesController {
   ) {
     const parsed = updateScheduleSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.schedulesService.updateSchedule(scheduleId, user.id, parsed.data);

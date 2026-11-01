@@ -60,7 +60,7 @@ export class RepoBindingsController {
   async create(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = createRepoBindingBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
     return this.repoBindings.create(this.requireOrganization(user), parsed.data);
   }
@@ -77,7 +77,7 @@ export class RepoBindingsController {
     }
     const parsed = updateRepoBindingBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
     return this.repoBindings.update(this.requireOrganization(user), id.trim(), parsed.data);
   }

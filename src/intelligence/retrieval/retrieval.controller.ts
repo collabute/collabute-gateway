@@ -44,7 +44,7 @@ export class RetrievalController {
         details: {
           code: RETRIEVAL_ERROR_CODES.INVALID_RETRIEVAL_CONTRACT,
           requestId,
-          issues: parsed.error.errors,
+          issues: parsed.error.issues,
         },
       });
     }
@@ -83,7 +83,7 @@ export class RetrievalController {
         details: {
           code: RETRIEVAL_ERROR_CODES.RETRIEVAL_VALIDATION_FAILED,
           requestId,
-          issues: parsed.error.errors,
+          issues: parsed.error.issues,
         },
       });
     }

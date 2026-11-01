@@ -66,7 +66,7 @@ export class BillingController {
     this.requireOrgPermission(user, Permission.ORG_UPDATE);
     const parsed = createCheckoutSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
@@ -111,7 +111,7 @@ export class BillingController {
     this.requireOrgPermission(user, Permission.ORG_UPDATE);
     const parsed = createPortalSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
@@ -133,7 +133,7 @@ export class BillingController {
     if (this.personal()) throw new NotFoundException();
     const parsed = upgradeRequestSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
