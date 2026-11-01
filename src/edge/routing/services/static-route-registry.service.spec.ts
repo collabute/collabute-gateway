@@ -48,14 +48,13 @@ describe('StaticRouteRegistryService', () => {
       expect(service.isPublicRoute('/api/auth/login')).toBe(true);
       expect(service.isPublicRoute('/api/auth/callback')).toBe(true);
       expect(service.isPublicRoute('/api/calendar/webhooks/google')).toBe(true);
-      expect(service.isPublicRoute('/api/capture/webhooks/recall')).toBe(true);
     });
 
     it('should return false for protected routes', () => {
       expect(service.isPublicRoute('/api/meetings')).toBe(false);
       expect(service.isPublicRoute('/api/tasks')).toBe(false);
       expect(service.isPublicRoute('/api/users')).toBe(false);
-      expect(service.isPublicRoute('/api/capture/webhooks/recall/extra')).toBe(false);
+      expect(service.isPublicRoute('/api/capture/webhooks/recall')).toBe(false);
     });
 
     it('should match wildcard patterns', () => {
@@ -65,14 +64,16 @@ describe('StaticRouteRegistryService', () => {
   });
 
   describe('getRouteMatch', () => {
-    it('declares meeting capture explicitly before the broader meeting routes', () => {
+    it('routes only the desktop speaker-session capture path, never the retired bot API', () => {
       const patterns = routesConfig.routes.map((route) => route.pattern);
-      expect(patterns).toContain('/api/meeting-capture*');
-      expect(patterns.indexOf('/api/meeting-capture*')).toBeLessThan(
-        patterns.indexOf('/api/meetings*'),
+      expect(patterns).toContain('/api/meeting-capture/browser/speaker-sessions*');
+      expect(patterns).not.toContain('/api/meeting-capture*');
+      expect(patterns).not.toContain('/api/capture/webhooks/recall');
+      expect(routesConfig.publicRoutes).not.toContain('/api/capture/webhooks/recall');
+      expect(routesConfig.specialHandlers).not.toHaveProperty('/api/capture/webhooks/recall');
+      expect(routesConfig.publicRoutes.some((route) => route.includes('meeting-capture'))).toBe(
+        false,
       );
-      expect(routesConfig.publicRoutes).not.toContain('/api/meeting-capture*');
-      expect(routesConfig.specialHandlers).not.toHaveProperty('/api/meeting-capture*');
     });
 
     it('should return public standard route match', () => {
@@ -99,20 +100,20 @@ describe('StaticRouteRegistryService', () => {
       expect(match.service).toBe('meeting');
     });
 
-    it.each(['/api/meeting-capture', '/api/meeting-capture/sessions/session-1'])(
-      'routes protected meeting capture path %s as a standard meeting route',
-      (path) => {
-        const match = service.getRouteMatch(path);
-        expect(service.isPublicRoute(path)).toBe(false);
-        expect(match).toMatchObject({
-          isPublic: false,
-          handlerType: 'standard',
-          service: 'meeting',
-          backendUrl: 'http://localhost:3001',
-          timeout: 30000,
-        });
-      },
-    );
+    it.each([
+      '/api/meeting-capture/browser/speaker-sessions/resolve',
+      '/api/meeting-capture/browser/speaker-sessions/session-1/bind',
+    ])('routes protected desktop speaker-session path %s as a standard meeting route', (path) => {
+      const match = service.getRouteMatch(path);
+      expect(service.isPublicRoute(path)).toBe(false);
+      expect(match).toMatchObject({
+        isPublic: false,
+        handlerType: 'standard',
+        service: 'meeting',
+        backendUrl: 'http://localhost:3001',
+        timeout: 30000,
+      });
+    });
 
     it('should return protected standard route match for task service', () => {
       const match = service.getRouteMatch('/api/tasks');
@@ -225,21 +226,6 @@ describe('StaticRouteRegistryService', () => {
       expect(match.handlerType).toBe('standard');
       expect(match.service).toBe('meeting');
       expect(match.backendUrl).toBe('http://localhost:3001');
-    });
-
-    it('routes only the exact Recall capture ingress as a public meeting webhook', () => {
-      const exact = service.getRouteMatch('/api/capture/webhooks/recall');
-      expect(exact).toMatchObject({
-        isPublic: true,
-        handlerType: 'webhook',
-        service: 'meeting',
-        backendUrl: 'http://localhost:3001',
-      });
-
-      const deeper = service.getRouteMatch('/api/capture/webhooks/recall/extra');
-      expect(deeper.isPublic).toBe(false);
-      expect(deeper.handlerType).toBe('standard');
-      expect(deeper.service).toBe('meeting');
     });
 
     it('should return file-upload handler type for pattern match', () => {

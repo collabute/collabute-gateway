@@ -266,40 +266,24 @@ describe('HttpProxyService', () => {
 
   it.each([
     {
-      method: 'GET',
-      path: '/api/meeting-capture/sessions',
-      url: '/api/meeting-capture/sessions?status=ACTIVE&limit=25',
-      target: 'http://localhost:3001/meeting-capture/sessions?status=ACTIVE&limit=25',
-      body: undefined,
+      method: 'POST',
+      path: '/api/meeting-capture/browser/speaker-sessions/resolve',
+      url: '/api/meeting-capture/browser/speaker-sessions/resolve?source=desktop',
+      target:
+        'http://localhost:3001/meeting-capture/browser/speaker-sessions/resolve?source=desktop',
+      body: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
       idempotencyKey: undefined,
     },
     {
       method: 'POST',
-      path: '/api/meeting-capture/manual',
-      url: '/api/meeting-capture/manual?source=dashboard',
-      target: 'http://localhost:3001/meeting-capture/manual?source=dashboard',
-      body: { meetingUrl: 'https://meet.google.com/abc-defg-hij' },
-      idempotencyKey: 'capture-manual-create-1',
-    },
-    {
-      method: 'PUT',
-      path: '/api/meeting-capture/policies/policy-1',
-      url: '/api/meeting-capture/policies/policy-1?expectedVersion=2',
-      target: 'http://localhost:3001/meeting-capture/policies/policy-1?expectedVersion=2',
-      body: { mode: 'AUTO_JOIN' },
-      idempotencyKey: 'capture-policy-update-1',
-    },
-    {
-      method: 'PATCH',
-      path: '/api/meeting-capture/sessions/session-1',
-      url: '/api/meeting-capture/sessions/session-1?action=cancel&source=dashboard',
-      target:
-        'http://localhost:3001/meeting-capture/sessions/session-1?action=cancel&source=dashboard',
-      body: { reasonCode: 'USER_REQUESTED' },
-      idempotencyKey: 'capture-cancel-session-1',
+      path: '/api/meeting-capture/browser/speaker-sessions/session-1/bind',
+      url: '/api/meeting-capture/browser/speaker-sessions/session-1/bind',
+      target: 'http://localhost:3001/meeting-capture/browser/speaker-sessions/session-1/bind',
+      body: { meetingId: 'meeting-1' },
+      idempotencyKey: 'speaker-session-bind-1',
     },
   ])(
-    'proxies protected meeting-capture $method with its query, body, idempotency, and signed context',
+    'proxies protected desktop speaker-session $path with its query, body, idempotency, and signed context',
     async ({ method, path, url, target, body, idempotencyKey }) => {
       mockConfigService.get.mockImplementation((key: string) =>
         key === 'INTERNAL_SERVICE_KEY' ? 'test-internal-secret' : undefined,
@@ -521,12 +505,12 @@ describe('HttpProxyService', () => {
     expect(response.send).toHaveBeenCalledWith(JSON.stringify({ accepted: true }));
   });
 
-  it('forwards the exact Recall raw bytes, query, content type, and signature headers', async () => {
+  it('forwards exact webhook raw bytes, query, content type, and signature headers', async () => {
     mockRouteRegistry.getRouteMatch.mockReturnValue({
       isPublic: true,
       handlerType: 'webhook',
-      service: 'meeting',
-      backendUrl: 'http://meeting-service:3001',
+      service: 'task',
+      backendUrl: 'http://task-service:3004',
       timeout: 30000,
     });
     fetchMock.mockResolvedValue({
@@ -535,22 +519,19 @@ describe('HttpProxyService', () => {
       text: jest.fn().mockResolvedValue(''),
     });
 
-    const rawBody = Buffer.from('{\n  "event": "bot.done",  "data": { "id": "bot_1" }\n}\n');
+    const rawBody = Buffer.from('{\n  "action": "update",  "data": { "id": "issue_1" }\n}\n');
     const request = {
       method: 'POST',
-      path: '/api/capture/webhooks/recall',
-      url: '/api/capture/webhooks/recall?source=recall',
+      path: '/api/webhooks/linear',
+      url: '/api/webhooks/linear?source=linear',
       headers: {
         'content-type': 'application/json; charset=utf-8',
         'content-length': String(rawBody.byteLength),
-        'webhook-id': 'webhook_123',
-        'webhook-timestamp': '1783700000',
-        'webhook-signature': 'v1,webhook-signature',
-        'svix-id': 'svix_123',
-        'svix-timestamp': '1783700000',
-        'svix-signature': 'v1,svix-signature',
+        'linear-delivery': 'delivery_123',
+        'linear-event': 'Issue',
+        'linear-signature': 'linear-signature',
       },
-      body: { event: 'bot.done', data: { id: 'bot_1' } },
+      body: { action: 'update', data: { id: 'issue_1' } },
       rawBody,
       protocol: 'https',
       ip: '127.0.0.1',
@@ -563,20 +544,17 @@ describe('HttpProxyService', () => {
       send: jest.fn(),
     } as unknown as Response;
 
-    await service.proxyRequest({ request, response, requestId: 'req-recall' });
+    await service.proxyRequest({ request, response, requestId: 'req-linear-webhook' });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://meeting-service:3001/capture/webhooks/recall?source=recall',
+      'http://task-service:3004/webhooks/linear?source=linear',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({
           'content-type': 'application/json; charset=utf-8',
-          'webhook-id': 'webhook_123',
-          'webhook-timestamp': '1783700000',
-          'webhook-signature': 'v1,webhook-signature',
-          'svix-id': 'svix_123',
-          'svix-timestamp': '1783700000',
-          'svix-signature': 'v1,svix-signature',
+          'linear-delivery': 'delivery_123',
+          'linear-event': 'Issue',
+          'linear-signature': 'linear-signature',
         }),
       }),
     );

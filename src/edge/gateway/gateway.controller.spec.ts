@@ -156,12 +156,36 @@ describe('GatewayController subscription enforcement', () => {
     ['GET', '/api/imessage'],
     ['DELETE', '/api/imessage/status'],
     ['GET', '/api/imessage/unknown'],
+    // Retired meeting bot (Recall notetaker) API and webhook.
+    ['GET', '/api/meeting-capture'],
+    ['GET', '/api/meeting-capture/policy'],
+    ['PUT', '/api/meeting-capture/policy/organization'],
+    ['GET', '/api/meeting-capture/readiness'],
+    ['POST', '/api/meeting-capture/consent/accept'],
+    ['GET', '/api/meeting-capture/upcoming'],
+    ['POST', '/api/meeting-capture/manual'],
+    ['POST', '/api/meeting-capture/browser'],
+    ['POST', '/api/meeting-capture/browser/speaker-observations'],
+    ['GET', '/api/meeting-capture/commands/cmd_1'],
+    ['GET', '/api/meeting-capture/capture_1'],
+    ['POST', '/api/meeting-capture/capture_1/retry'],
+    ['GET', '/api/Meeting-Capture/capture_1/notes'],
+    ['POST', '/api/capture/webhooks/recall'],
   ])('returns 404 for %s %s instead of forwarding it', async (method, path) => {
     await expect(
       controller.handleRequest(request(method, path), response()),
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '/api/meeting-capture/browser/speaker-sessions/resolve',
+    '/api/meeting-capture/browser/speaker-sessions/session_1/bind',
+  ])('still proxies desktop speaker-session %s', async (path) => {
+    await controller.handleRequest(request('POST', path), response());
+
+    expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
   });
 
   it.each(['/api/linear/teams', '/api/linear/team-members', '/api/linear/sync-users'])(

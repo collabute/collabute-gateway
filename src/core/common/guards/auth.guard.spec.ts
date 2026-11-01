@@ -109,14 +109,16 @@ describe('AuthGuard', () => {
     await expect(guard.canActivate(mockContext)).rejects.toThrow('No session provided');
   });
 
-  it('rejects unsigned meeting-capture access without a user session', async () => {
-    const mockContext = createMockContext('/api/meeting-capture/sessions');
+  it('rejects unsigned speaker-session access without a user session', async () => {
+    const mockContext = createMockContext('/api/meeting-capture/browser/speaker-sessions/resolve');
     (reflector.getAllAndOverride as jest.Mock).mockReturnValue(false);
     routeRegistry.isPublicRoute.mockReturnValue(false);
     sessionExtraction.extractSessionTokenWithSource.mockReturnValue(undefined);
 
     await expect(guard.canActivate(mockContext)).rejects.toThrow('No session provided');
-    expect(routeRegistry.isPublicRoute).toHaveBeenCalledWith('/api/meeting-capture/sessions');
+    expect(routeRegistry.isPublicRoute).toHaveBeenCalledWith(
+      '/api/meeting-capture/browser/speaker-sessions/resolve',
+    );
   });
 
   it('should throw UnauthorizedException when session is invalid', async () => {
