@@ -123,6 +123,11 @@ export const ConfigSchema = z
     OPENROUTER_API_KEY: z.string().min(1).optional(),
     // Vercel AI Gateway — ephemeral streaming transcription tokens and schedule icons
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+    // Obvee realtime voice (api/ai/realtime-voice-token). Model must be on the
+    // zero-data-retention allow-list in realtime-voice.service.ts; default
+    // spacexai/grok-voice-3.0. Empty voice name = the model's default voice.
+    REALTIME_VOICE_MODEL: z.string().optional(),
+    REALTIME_VOICE_NAME: z.string().optional(),
     // ElevenLabs — spoken replies for the voice agent (api/ai/tts)
     ELEVENLABS_API_KEY: z.string().min(1).optional(),
     ELEVENLABS_VOICE_ID: z.string().min(1).optional(),
