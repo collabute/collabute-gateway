@@ -1778,7 +1778,7 @@ export class AuthController {
       return true;
     } catch {
       // Authentication remains backward compatible, but downstream receives
-      // LEGACY and therefore cannot authorize bot capture for this session.
+      // LEGACY and therefore cannot pair the browser companion from this session.
       this.logger.warn(`Capture session provenance unavailable for ${surface}; using LEGACY`);
       return false;
     }

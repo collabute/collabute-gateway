@@ -6,18 +6,21 @@ import {
 } from './permissions.constants';
 
 describe('meeting capture permissions', () => {
-  it('lets members view and use visible capture without managing workspace policy', () => {
-    expect(roleHasPermission(Role.MEMBER, Permission.MEETING_CAPTURE_VIEW)).toBe(true);
-    expect(roleHasPermission(Role.MEMBER, Permission.MEETING_CAPTURE_USE)).toBe(true);
-    expect(roleHasPermission(Role.MEMBER, Permission.MEETING_CAPTURE_MANAGE)).toBe(false);
+  it('lets every role use browser companion speaker labels', () => {
+    for (const role of Object.values(Role)) {
+      expect(roleHasPermission(role, Permission.MEETING_CAPTURE_USE)).toBe(true);
+    }
   });
 
-  it('reserves workspace capture policy management for admins and owners', () => {
-    expect(roleHasPermission(Role.PM, Permission.MEETING_CAPTURE_MANAGE)).toBe(false);
-    expect(roleHasPermission(Role.ADMIN, Permission.MEETING_CAPTURE_MANAGE)).toBe(true);
-    expect(roleHasPermission(Role.OWNER, Permission.MEETING_CAPTURE_MANAGE)).toBe(true);
-    expect(new Set(DefaultRolePermissions[Role.ADMIN]).size).toBe(
-      DefaultRolePermissions[Role.ADMIN].length,
-    );
+  it('no longer grants the retired meeting bot view and policy permissions', () => {
+    const values: string[] = Object.values(Permission);
+    expect(values).not.toContain('meeting_capture:view');
+    expect(values).not.toContain('meeting_capture:manage');
+    for (const role of Object.values(Role)) {
+      const granted = DefaultRolePermissions[role] as readonly string[];
+      expect(granted).not.toContain('meeting_capture:view');
+      expect(granted).not.toContain('meeting_capture:manage');
+      expect(new Set(granted).size).toBe(granted.length);
+    }
   });
 });

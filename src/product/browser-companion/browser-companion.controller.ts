@@ -18,7 +18,6 @@ import { Public } from '@/core/common/decorators/public.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { BrowserCompanionService } from './browser-companion.service';
 import {
-  browserCompanionCaptureSchema,
   browserCompanionSpeakerObservationsSchema,
   exchangeBrowserCompanionPairingSchema,
   parseBrowserCompanionCredential,
@@ -83,18 +82,6 @@ export class BrowserCompanionController {
     const credential = parseBrowserCompanionCredential(authorization);
     if (!credential) throw new UnauthorizedException('Browser companion authentication failed.');
     return this.companion.createAgentSocketTicket(credential);
-  }
-
-  @Post('capture')
-  @Public()
-  @HttpCode(HttpStatus.ACCEPTED)
-  capture(@Headers('authorization') authorization: string | undefined, @Body() body: unknown) {
-    const credential = parseBrowserCompanionCredential(authorization);
-    const parsed = browserCompanionCaptureSchema.safeParse(body);
-    if (!credential || !parsed.success) {
-      throw new UnauthorizedException('Browser companion capture request is invalid.');
-    }
-    return this.companion.capture(credential, parsed.data);
   }
 
   @Post('speaker-observations')

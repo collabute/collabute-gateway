@@ -2,7 +2,6 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organizationUsageCounters } from '@/database/schema/billing';
-import { meetingCaptureUsageEvents } from '@/database/schema/meeting-capture';
 import { BillingService } from './billing.service';
 import { EntitlementCacheService } from './entitlement-cache.service';
 import {
@@ -230,13 +229,8 @@ export class EntitlementService {
         captureSessionsUsed: usage.captureSessionsUsed,
         captureMinutesUsed: usage.captureMinutesUsed,
       },
-      capturePolicy: {
-        gating: 'CORE_ENTITLEMENT',
-        metering: 'METERED_UNCAPPED',
-      },
       gates: {
         canRecord: canUseCoreProduct,
-        canUseMeetingCapture: canUseCoreProduct,
         canUseAI: canUseCoreProduct,
         canUsePremiumIntegrations:
           !paymentRestricted && isBillingTierSufficient(billing.currentTier, 'small_teams'),
@@ -257,83 +251,6 @@ export class EntitlementService {
 
   async incrementAiActionsUsed(organizationId: string): Promise<void> {
     await this.incrementUsageCounter(organizationId, 'aiActions');
-  }
-
-  async incrementCaptureUsage(
-    organizationId: string,
-    sessionId: string,
-    eventKey: string,
-    durationMinutes: number,
-    occurredAt = new Date(),
-  ): Promise<boolean> {
-    const minutes = Math.max(0, Math.ceil(durationMinutes));
-    const now = new Date();
-    const { periodStart, periodEnd } = this.getPeriodBounds(now);
-    const counted = await this.drizzle.db.transaction(async (tx) => {
-      const [claim] = await tx
-        .insert(meetingCaptureUsageEvents)
-        .values({ organizationId, sessionId, eventKey, durationMinutes: minutes, occurredAt })
-        .onConflictDoNothing({
-          target: [
-            meetingCaptureUsageEvents.organizationId,
-            meetingCaptureUsageEvents.sessionId,
-            meetingCaptureUsageEvents.eventKey,
-          ],
-        })
-        .returning({ id: meetingCaptureUsageEvents.id });
-
-      if (!claim) return false;
-
-      await tx
-        .insert(organizationUsageCounters)
-        .values({
-          organizationId,
-          meetingsUsed: 0,
-          aiActionsUsed: 0,
-          captureSessionsUsed: 0,
-          captureMinutesUsed: 0,
-          periodStart,
-          periodEnd,
-          updatedAt: now,
-        })
-        .onConflictDoNothing({ target: organizationUsageCounters.organizationId });
-
-      await tx
-        .update(organizationUsageCounters)
-        .set({
-          captureSessionsUsed: sqlOrNumber`
-            CASE
-              WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN 1
-              ELSE ${organizationUsageCounters.captureSessionsUsed} + 1
-            END
-          `,
-          captureMinutesUsed: sqlOrNumber`
-            CASE
-              WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${minutes}
-              ELSE ${organizationUsageCounters.captureMinutesUsed} + ${minutes}
-            END
-          `,
-          periodStart: sqlOrDate`
-            CASE
-              WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${periodStart}
-              ELSE ${organizationUsageCounters.periodStart}
-            END
-          `,
-          periodEnd: sqlOrDate`
-            CASE
-              WHEN ${organizationUsageCounters.periodEnd} <= ${now} THEN ${periodEnd}
-              ELSE ${organizationUsageCounters.periodEnd}
-            END
-          `,
-          updatedAt: now,
-        })
-        .where(eq(organizationUsageCounters.organizationId, organizationId));
-
-      return true;
-    });
-
-    if (counted) this.entitlementCache.invalidate(organizationId);
-    return counted;
   }
 
   private getPeriodBounds(now: Date): { periodStart: Date; periodEnd: Date } {

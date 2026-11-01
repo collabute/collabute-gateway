@@ -68,13 +68,8 @@ export interface BillingEntitlement {
     captureSessionsUsed: number;
     captureMinutesUsed: number;
   };
-  capturePolicy: {
-    gating: 'CORE_ENTITLEMENT';
-    metering: 'METERED_UNCAPPED';
-  };
   gates: {
     canRecord: boolean;
-    canUseMeetingCapture: boolean;
     canUseAI: boolean;
     canUsePremiumIntegrations: boolean;
     reason?:

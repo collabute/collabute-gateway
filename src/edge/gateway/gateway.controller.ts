@@ -51,6 +51,17 @@ export class GatewayController {
     return /^\/api\/imessage(?:\/|$)/i.test(path);
   }
 
+  /**
+   * The meeting bot (Recall notetaker) is retired: capture happens on-device in
+   * the desktop app. Unmatched paths default to the meeting service, so the old
+   * bot API and Recall webhook are refused here instead of being forwarded. The
+   * desktop still binds browser speaker sessions to its local recordings.
+   */
+  private isRetiredMeetingBotPath(path: string): boolean {
+    if (/^\/api\/meeting-capture\/browser\/speaker-sessions(?:\/|$)/i.test(path)) return false;
+    return /^\/api\/(?:meeting-capture|capture)(?:\/|$)/i.test(path);
+  }
+
   private isSubscriptionExemptPath(path: string): boolean {
     return (
       /^\/api\/auth(?:\/|$)/i.test(path) ||
@@ -164,7 +175,7 @@ export class GatewayController {
     const method = request.method.toUpperCase();
     const path = request.path;
 
-    if (this.isGatewayOwnedPath(path)) {
+    if (this.isGatewayOwnedPath(path) || this.isRetiredMeetingBotPath(path)) {
       throw new NotFoundException(`Cannot ${method} ${path}`);
     }
 

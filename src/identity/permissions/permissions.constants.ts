@@ -34,10 +34,9 @@ export const Permission = {
   MEETING_EXPORT: 'meeting:export',
   MEETING_SHARE: 'meeting:share',
 
-  // Visible meeting-bot capture and workspace auto-join policy controls.
-  MEETING_CAPTURE_VIEW: 'meeting_capture:view',
+  // Browser companion speaker labels for on-device recordings (Google Meet
+  // speaker observations and desktop speaker-session binding).
   MEETING_CAPTURE_USE: 'meeting_capture:use',
-  MEETING_CAPTURE_MANAGE: 'meeting_capture:manage',
 
   // Task management
   TASK_VIEW: 'task:view',
@@ -83,7 +82,6 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.INTEGRATION_VIEW,
     Permission.MEETING_VIEW,
     Permission.MEETING_CREATE,
-    Permission.MEETING_CAPTURE_VIEW,
     Permission.MEETING_CAPTURE_USE,
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
@@ -97,7 +95,6 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.MEETING_CREATE,
     Permission.MEETING_EXPORT,
     Permission.MEETING_SHARE,
-    Permission.MEETING_CAPTURE_VIEW,
     Permission.MEETING_CAPTURE_USE,
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
@@ -125,9 +122,7 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.MEETING_DELETE,
     Permission.MEETING_EXPORT,
     Permission.MEETING_SHARE,
-    Permission.MEETING_CAPTURE_VIEW,
     Permission.MEETING_CAPTURE_USE,
-    Permission.MEETING_CAPTURE_MANAGE,
     Permission.TASK_DELETE,
     Permission.ACTIVITY_VIEW,
     Permission.POLICY_VIEW,
@@ -149,9 +144,7 @@ export const DefaultRolePermissions: Record<RoleValue, readonly PermissionValue[
     Permission.MEETING_DELETE,
     Permission.MEETING_EXPORT,
     Permission.MEETING_SHARE,
-    Permission.MEETING_CAPTURE_VIEW,
     Permission.MEETING_CAPTURE_USE,
-    Permission.MEETING_CAPTURE_MANAGE,
     Permission.TASK_VIEW,
     Permission.TASK_CREATE,
     Permission.TASK_DELETE,
