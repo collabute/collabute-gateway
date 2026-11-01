@@ -59,7 +59,7 @@ export class BillingController {
     const personal = this.personal();
     if (personal) {
       const parsedPersonal = createPersonalCheckoutSchema.safeParse(body);
-      if (!parsedPersonal.success) throw new BadRequestException(parsedPersonal.error.errors);
+      if (!parsedPersonal.success) throw new BadRequestException(parsedPersonal.error.issues);
       return personal.createCheckoutSession(user, parsedPersonal.data);
     }
 
@@ -95,7 +95,7 @@ export class BillingController {
     const personal = this.personal();
     if (!personal) throw new NotFoundException();
     const parsed = createObveeCreditsCheckoutSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return personal.createCreditsCheckoutSession(user, parsed.data);
   }
 
@@ -104,7 +104,7 @@ export class BillingController {
     const personal = this.personal();
     if (personal) {
       const parsedPersonal = createPersonalPortalSchema.safeParse(body);
-      if (!parsedPersonal.success) throw new BadRequestException(parsedPersonal.error.errors);
+      if (!parsedPersonal.success) throw new BadRequestException(parsedPersonal.error.issues);
       return personal.createPortalSession(user, parsedPersonal.data);
     }
 
