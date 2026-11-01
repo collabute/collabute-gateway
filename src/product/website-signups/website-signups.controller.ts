@@ -13,7 +13,7 @@ export class WebsiteSignupsController {
   async createSignup(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     const parsed = createWebsiteSignupSchema.safeParse(body ?? {});
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const status = await this.websiteSignupsService.createSignup(parsed.data);

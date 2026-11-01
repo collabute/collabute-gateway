@@ -80,7 +80,7 @@ export class AgentProposalsController {
 
     const parsed = rejectBodySchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.proposalsService.reject(id, user.activeOrganizationId, user.id, parsed.data.reason);

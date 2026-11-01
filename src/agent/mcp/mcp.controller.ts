@@ -83,7 +83,7 @@ export class McpController {
         error: {
           code: MCP_ERROR_CODES.INVALID_REQUEST,
           message: 'Invalid JSON-RPC request',
-          data: { issues: parsed.error.errors },
+          data: { issues: parsed.error.issues },
         },
       });
     }

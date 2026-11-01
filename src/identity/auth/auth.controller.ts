@@ -272,7 +272,7 @@ export class AuthController {
   async updateTimezone(@CurrentUser() user: RequestUser, @Body() body: { timezone?: string }) {
     const parsed = updateTimezoneSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     try {
@@ -297,7 +297,7 @@ export class AuthController {
   async updateLanguage(@CurrentUser() user: RequestUser, @Body() body: { language?: string }) {
     const parsed = updateLanguageSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     await this.drizzle.db

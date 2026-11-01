@@ -114,7 +114,7 @@ export class McpOAuthController {
       throw new BadRequestException({
         error: 'invalid_request',
         error_description: 'Invalid authorization request',
-        issues: parsed.error.errors,
+        issues: parsed.error.issues,
       });
     }
 
@@ -179,7 +179,7 @@ export class McpOAuthController {
       throw new BadRequestException({
         error: 'invalid_request',
         error_description: 'Invalid authorization decision request',
-        issues: parsed.error.errors,
+        issues: parsed.error.issues,
       });
     }
 
@@ -273,7 +273,7 @@ export class McpOAuthController {
       throw new BadRequestException({
         error: 'invalid_request',
         error_description: 'Invalid device authorization request',
-        issues: parsed.error.errors,
+        issues: parsed.error.issues,
       });
     }
 
@@ -317,7 +317,7 @@ export class McpOAuthController {
       throw new BadRequestException({
         error: 'invalid_request',
         error_description: 'Invalid approval request',
-        issues: parsed.error.errors,
+        issues: parsed.error.issues,
       });
     }
 
@@ -349,7 +349,7 @@ export class McpOAuthController {
       throw new BadRequestException({
         error: 'invalid_request',
         error_description: 'Invalid token request',
-        issues: parsed.error.errors,
+        issues: parsed.error.issues,
       });
     }
 

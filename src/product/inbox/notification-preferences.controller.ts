@@ -32,7 +32,7 @@ export class NotificationPreferencesController {
   async update(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = updateNotificationPreferencesSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.preferences.update(
