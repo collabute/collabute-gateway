@@ -182,7 +182,9 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
       await controller.handleRequest(request('POST', '/api/chat/voice-turn', body), response());
       const keys = [...store.events.keys()];
       expect(keys).toHaveLength(1);
-      expect(keys[0]).toMatch(/^user_1\u0000voice_turn:sha256:[0-9a-f]{64}$/);
+      const [userId, eventKey] = keys[0]!.split(String.fromCharCode(0));
+      expect(userId).toBe('user_1');
+      expect(eventKey).toMatch(/^voice_turn:sha256:[0-9a-f]{64}$/);
     });
 
     it('uses credits after included minutes, then refuses with 402', async () => {
