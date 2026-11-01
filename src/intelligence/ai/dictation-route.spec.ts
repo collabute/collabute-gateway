@@ -1,5 +1,5 @@
 import type { AgentMemoryStoreRequest } from '@/intelligence/context-graph/interfaces/agent-memory.interface';
-import { decideDictation, routeFinishedTranscript } from './dictation-route';
+import { decideDictation, readDictationRouteText, routeFinishedTranscript } from './dictation-route';
 
 const memoryAnswer = {
   model: 'typesafe-ai/jev',
@@ -116,5 +116,32 @@ describe('routeFinishedTranscript', () => {
     });
 
     expect(result).toEqual({ action: 'paste' });
+  });
+});
+
+describe('readDictationRouteText', () => {
+  it('routes on the raw transcript when no cleaned text is sent', () => {
+    expect(readDictationRouteText({ transcript: '  um remember I like tea ' })).toBe(
+      'um remember I like tea',
+    );
+  });
+
+  it('routes on the cleaned text when the desktop sends it', () => {
+    expect(
+      readDictationRouteText({
+        transcript: 'um remember I like uh tea',
+        cleaned: ' Remember I like tea. ',
+      }),
+    ).toBe('Remember I like tea.');
+  });
+
+  it('falls back to the transcript when cleaned is blank or not a string', () => {
+    expect(readDictationRouteText({ transcript: 'hello', cleaned: '  ' })).toBe('hello');
+    expect(readDictationRouteText({ transcript: 'hello', cleaned: 42 })).toBe('hello');
+  });
+
+  it('still requires the transcript', () => {
+    expect(readDictationRouteText({ cleaned: 'Remember I like tea.' })).toBeNull();
+    expect(readDictationRouteText(null)).toBeNull();
   });
 });

@@ -123,6 +123,9 @@ export const ConfigSchema = z
     OPENROUTER_API_KEY: z.string().min(1).optional(),
     // Vercel AI Gateway — ephemeral streaming transcription tokens and schedule icons
     AI_GATEWAY_API_KEY: z.string().min(1).optional(),
+    // Flow dictation clean-up (api/ai/dictation-clean). Overrides DICTATION_CLEAN_MODEL in
+    // model-constants.ts. Requests always ask AI Gateway for zero-data-retention providers only.
+    DICTATION_CLEAN_MODEL: z.string().min(1).optional(),
     // Obvee realtime voice (api/ai/realtime-voice-token). Model must be on the
     // zero-data-retention allow-list in realtime-voice.service.ts; default
     // spacexai/grok-voice-3.0. Empty voice name = the model's default voice.
