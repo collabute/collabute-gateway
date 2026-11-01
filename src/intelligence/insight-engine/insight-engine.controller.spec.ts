@@ -52,7 +52,6 @@ describe('InsightEngineController', () => {
       } as never,
       { getMorningBriefing: jest.fn() } as never,
       { getProactiveDeck: jest.fn() } as never,
-      { prepare: jest.fn(), createSlackDraft: jest.fn() } as never,
       redisMock as never,
       analyticsMock as never,
     );
@@ -106,7 +105,6 @@ describe('InsightEngineController', () => {
       } as never,
       { getMorningBriefing: jest.fn() } as never,
       { getProactiveDeck: jest.fn() } as never,
-      { prepare: jest.fn(), createSlackDraft: jest.fn() } as never,
       redisMock as never,
       analyticsMock as never,
     );
@@ -160,7 +158,6 @@ describe('InsightEngineController', () => {
       } as never,
       morningBriefing as never,
       proactiveDeck as never,
-      { prepare: jest.fn(), createSlackDraft: jest.fn() } as never,
       redisMock as never,
       analyticsMock as never,
     );
@@ -212,7 +209,6 @@ describe('InsightEngineController', () => {
       } as never,
       { getMorningBriefing: jest.fn(), updateUserTimezone: jest.fn() } as never,
       proactiveDeck as never,
-      { prepare: jest.fn(), createSlackDraft: jest.fn() } as never,
       redisMock as never,
       analyticsMock as never,
     );

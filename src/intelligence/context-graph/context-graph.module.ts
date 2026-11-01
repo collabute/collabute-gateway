@@ -21,6 +21,8 @@ import { AgentPreferencesModule } from '@/agent/agent-preferences/agent-preferen
 import { FoldersModule } from '@/product/folders/folders.module';
 import { AgentMemoryService } from './services/agent-memory.service';
 import { CompanyBrainService } from './services/company-brain.service';
+import { AgentMemoryRouterService } from './services/agent-memory-router.service';
+import { UserMemoryModule } from '@/intelligence/user-memory/user-memory.module';
 
 @Global()
 @Module({
@@ -29,6 +31,7 @@ import { CompanyBrainService } from './services/company-brain.service';
     forwardRef(() => AiModule),
     AgentPreferencesModule,
     FoldersModule,
+    UserMemoryModule,
   ],
   controllers: [InternalContextController, BehaviorEventsController],
   providers: [
@@ -44,6 +47,7 @@ import { CompanyBrainService } from './services/company-brain.service';
     EmbeddingService,
     MemoryInjectorService,
     AgentMemoryService,
+    AgentMemoryRouterService,
     CompanyBrainService,
     UserPreferenceService,
     BehaviorLearningService,
@@ -64,6 +68,7 @@ import { CompanyBrainService } from './services/company-brain.service';
     EmbeddingService,
     MemoryInjectorService,
     AgentMemoryService,
+    AgentMemoryRouterService,
     CompanyBrainService,
     UserPreferenceService,
     BehaviorLearningService,

@@ -18,10 +18,12 @@ export type AuthorizePageInput = {
 
 /** What each scope lets the app do, in the words shown on the consent page. */
 const SCOPE_LABELS: Record<string, string> = {
-  'memory:read': 'Read your workspace memory',
+  'memory:read': 'Read your workspace memory and what Flow remembers about you',
+  'memory:write': 'Save, change and delete what Flow remembers about you',
   'meeting:read': 'Read meetings, notes and transcripts',
   'meeting:write': 'Create and update meetings',
   'linear:read': 'Read Linear issues',
+  'linear:write': 'Create and change Linear issues for you in your Linear account',
   'jira:read': 'Read Jira issues',
   'slack:read': 'Read Slack messages Collabute can see',
   'calendar:read': 'Read your calendar',
@@ -33,6 +35,7 @@ const SCOPE_LABELS: Record<string, string> = {
   'notion:read': 'Read Notion pages',
   'notion:write': 'Create and update Notion pages',
   'write:propose': 'Propose changes for you to approve',
+  'notify:write': 'Send you messages in your Collabute inbox',
 };
 
 /** Hosts and URL schemes of MCP clients we can name when they don't send client_name. */

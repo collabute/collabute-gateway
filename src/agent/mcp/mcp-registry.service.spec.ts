@@ -1,6 +1,15 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { McpAuthContext } from './mcp.types';
 import { McpRegistryService, McpScopeError } from './mcp-registry.service';
+import { DEFAULT_AGENT_TOKEN_SCOPES } from '@/agent/agent-tokens/agent-tokens.service';
+import { McpConnectorToolsService } from '@/integrations/mcp-connectors/mcp-connector-tools.service';
+import {
+  RemoteMcpResponseTooLargeError,
+  RemoteMcpTimeoutError,
+} from '@/integrations/mcp-connectors/remote-mcp.client';
+import { createConnectorFixture } from '../../../test/mocks/mcp-connectors-fixture';
+import { FakeUserMemoryStore } from '../../../test/mocks/user-memory-store.fake';
+import { UserMemoryService } from '@/intelligence/user-memory/user-memory.service';
 
 jest.mock('@paralleldrive/cuid2', () => ({
   createId: () => 'mock_id',
@@ -30,9 +39,7 @@ function createService(overrides?: {
     getAccessToken?: (...args: unknown[]) => string | null | Promise<string | null>;
   };
   github?: {
-    getStatus: (
-      ...args: unknown[]
-    ) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
+    getStatus: (...args: unknown[]) => { isConnected: boolean } | Promise<{ isConnected: boolean }>;
     getInstallationAccess?: (...args: unknown[]) => unknown | Promise<unknown>;
     listRepos?: (...args: unknown[]) => unknown | Promise<unknown>;
     githubRequest?: (...args: unknown[]) => unknown | Promise<unknown>;
@@ -44,6 +51,10 @@ function createService(overrides?: {
     getProfileForAgent?: (...args: unknown[]) => unknown | Promise<unknown>;
   };
   config?: { get: (key: string) => string | undefined };
+  connectorTools?: Record<string, unknown>;
+  userMemory?: UserMemoryService;
+  memoryBackend?: { usesPostgres: () => boolean };
+  agentMessages?: { send: (...args: unknown[]) => unknown | Promise<unknown> };
 }) {
   const drizzle =
     overrides?.drizzle ??
@@ -109,6 +120,14 @@ function createService(overrides?: {
     {} as never,
     gmail as never,
     config as never,
+    (overrides?.connectorTools ?? {
+      listProviders: () => [],
+      listToolsForUser: async () => [],
+      resolveName: () => null,
+    }) as never,
+    (overrides?.userMemory ?? {}) as never,
+    (overrides?.memoryBackend ?? { usesPostgres: () => true }) as never,
+    (overrides?.agentMessages ?? {}) as never,
   );
 }
 
@@ -658,7 +677,8 @@ describe('McpRegistryService integration tool filtering', () => {
         integrationName: 'Vercel',
         reason: 'not_connected',
         requiredAction: 'connect',
-        message: 'I can help with that, but Vercel isn\'t connected yet. Connect it and I\'ll continue.',
+        message:
+          "I can help with that, but Vercel isn't connected yet. Connect it and I'll continue.",
       },
     });
   });
@@ -757,5 +777,650 @@ describe('McpRegistryService coding.propose_implementation args', () => {
 
   it('rejects empty payload', () => {
     expect(() => readArgs({})).toThrow('Describe the work to implement.');
+  });
+});
+
+describe('McpRegistryService remote MCP connector tools', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  function setupConnectors() {
+    const fixture = createConnectorFixture();
+    global.fetch = fixture.fetchMock as unknown as typeof fetch;
+    const connectorTools = new McpConnectorToolsService(fixture.config, fixture.createService());
+    const service = createService({
+      connectorTools: connectorTools as unknown as Record<string, unknown>,
+    });
+    return { ...fixture, service, connectorTools };
+  }
+
+  const toolCalls = (rpcLog: Array<{ method: string; params: Record<string, unknown> }>) =>
+    rpcLog.filter((entry) => entry.method === 'tools/call');
+
+  it('lists read-only connector tools with the read scope even without the org Linear integration', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const names = (await service.listToolsForAuth(auth(['linear:read']))).tools.map(
+      (tool) => tool.name,
+    );
+
+    expect(names).toContain('linear.list_issues');
+    expect(names).not.toContain('linear.create_issue');
+    expect(names).not.toContain('linear.update_issue');
+    // The retired gateway tools (linear.search_tasks/get_task, read from the
+    // task-service sync cache) no longer shadow the user's Linear MCP tools.
+    expect(names.filter((name) => name === 'linear.search_tasks')).toHaveLength(1);
+    expect(names).not.toContain('linear.get_task');
+  });
+
+  it('lists write connector tools only with the write scope', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const tools = (await service.listToolsForAuth(auth(['linear:read', 'linear:write']))).tools;
+
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(['linear.list_issues', 'linear.create_issue', 'linear.update_issue']),
+    );
+    expect(tools.find((tool) => tool.name === 'linear.create_issue')?.annotations).toMatchObject({
+      readOnlyHint: false,
+    });
+  });
+
+  it('hides connector tools without the read scope or a connection', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('someone_else');
+
+    const withScope = (await service.listToolsForAuth(auth(['linear:read']))).tools;
+    seedLinearConnection('usr_1');
+    const withoutScope = (await service.listToolsForAuth(auth(['memory:read']))).tools;
+
+    expect(withScope.some((tool) => tool.name === 'linear.list_issues')).toBe(false);
+    expect(withoutScope.some((tool) => tool.name.startsWith('linear.'))).toBe(false);
+  });
+
+  it('calls read-only tools with the read scope and passes the result through', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: { query: 'bug' },
+      auth: auth(['linear:read']),
+    });
+
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'ran list_issues' }],
+      isError: false,
+    });
+    expect(toolCalls(linearServer.rpcLog)[0].params).toEqual({
+      name: 'list_issues',
+      arguments: { query: 'bug' },
+    });
+  });
+
+  it('routes linear.search_tasks to the user’s Linear MCP server, not the retired cache', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const result = await service.callTool({
+      name: 'linear.search_tasks',
+      args: { query: 'launch' },
+      auth: auth(['linear:read']),
+    });
+
+    expect(result).toMatchObject({ isError: false });
+    expect(toolCalls(linearServer.rpcLog)[0].params).toEqual({
+      name: 'search_tasks',
+      arguments: { query: 'launch' },
+    });
+  });
+
+  it('refuses write tools without the write scope and never reaches the server', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    for (const name of ['linear.create_issue', 'linear.update_issue']) {
+      const error = await service
+        .callTool({ name, args: {}, auth: auth(['linear:read', 'write:propose']) })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(McpScopeError);
+      expect(error).toMatchObject({ requiredScope: 'linear:write', toolName: name });
+    }
+    expect(toolCalls(linearServer.rpcLog)).toHaveLength(0);
+  });
+
+  it('keeps write tools away from a token created with the default scopes', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+    const defaultScopes = auth([...DEFAULT_AGENT_TOKEN_SCOPES]);
+
+    const names = (await service.listToolsForAuth(defaultScopes)).tools.map((tool) => tool.name);
+    const error = await service
+      .callTool({ name: 'linear.create_issue', args: {}, auth: defaultScopes })
+      .catch((e: unknown) => e);
+
+    expect(names).toContain('linear.list_issues');
+    expect(names).not.toContain('linear.create_issue');
+    expect(names).not.toContain('linear.update_issue');
+    expect(error).toMatchObject({ requiredScope: 'linear:write' });
+    expect(toolCalls(linearServer.rpcLog)).toHaveLength(0);
+  });
+
+  it('runs write tools once the write scope is granted', async () => {
+    const { service, seedLinearConnection, linearServer } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const result = await service.callTool({
+      name: 'linear.create_issue',
+      args: { title: 'Bug' },
+      auth: auth(['linear:read', 'linear:write']),
+    });
+
+    expect(result.isError).toBe(false);
+    expect(toolCalls(linearServer.rpcLog)).toHaveLength(1);
+  });
+
+  it('requires the read scope for any connector tool', async () => {
+    const { service } = setupConnectors();
+    await expect(
+      service.callTool({ name: 'linear.list_issues', args: {}, auth: auth(['memory:read']) }),
+    ).rejects.toMatchObject({ requiredScope: 'linear:read' });
+  });
+
+  it('returns a connect prompt when the user has not connected the provider', async () => {
+    const { service } = setupConnectors();
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data).toMatchObject({
+      code: 'MCP_NOT_CONNECTED',
+      type: 'connect_prompt',
+      integrationType: 'mcp_linear',
+      requiredAction: 'connect',
+    });
+  });
+
+  it('returns not found for unknown remote tools and keeps the static default', async () => {
+    const { service, seedLinearConnection } = setupConnectors();
+    seedLinearConnection('usr_1');
+
+    const unknownRemote = await service.callTool({
+      name: 'linear.does_not_exist',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+    const unknownStatic = await service.callTool({
+      name: 'nope.tool',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(unknownRemote.data).toMatchObject({ code: 'MCP_TOOL_NOT_FOUND' });
+    expect(unknownStatic.data).toMatchObject({ code: 'MCP_TOOL_NOT_FOUND' });
+  });
+
+  it('maps an oversized upstream response to MCP_UPSTREAM_ERROR', async () => {
+    const { service, seedLinearConnection, connectorTools } = setupConnectors();
+    seedLinearConnection('usr_1');
+    jest
+      .spyOn(connectorTools, 'callTool')
+      .mockRejectedValue(new RemoteMcpResponseTooLargeError(40_000));
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data).toEqual({
+      code: 'MCP_UPSTREAM_ERROR',
+      message: "Linear's response was too large.",
+      integrationType: 'mcp_linear',
+    });
+  });
+
+  it('maps an upstream timeout to a retryable MCP_UPSTREAM_ERROR', async () => {
+    const { service, seedLinearConnection, connectorTools } = setupConnectors();
+    seedLinearConnection('usr_1');
+    jest.spyOn(connectorTools, 'callTool').mockRejectedValue(new RemoteMcpTimeoutError(30_000));
+
+    const result = await service.callTool({
+      name: 'linear.list_issues',
+      args: {},
+      auth: auth(['linear:read']),
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.data).toMatchObject({
+      code: 'MCP_UPSTREAM_ERROR',
+      integrationType: 'mcp_linear',
+      retryable: true,
+    });
+  });
+});
+
+describe('McpRegistryService Flow memory tools', () => {
+  const MEMORY_TOOLS = ['memory.list', 'memory.read', 'memory.write', 'memory.delete'];
+
+  function memoryAuth(userId: string, scopes: string[]): McpAuthContext {
+    return { tokenId: `tok_${userId}`, userId, organizationId: 'org_1', scopes };
+  }
+
+  function setup(backend: 'postgres' | 'memgraph' = 'postgres') {
+    const store = new FakeUserMemoryStore(['usr_1', 'usr_2']);
+    const service = createService({
+      userMemory: new UserMemoryService(store),
+      memoryBackend: { usesPostgres: () => backend === 'postgres' },
+    });
+    return { service, store };
+  }
+
+  const preference = {
+    name: 'prefers-short-answers',
+    title: 'Prefers short answers',
+    description: 'Keep replies to a few sentences',
+    type: 'preference',
+    body: 'Prefers short answers, a few sentences at most.',
+  };
+
+  it('lists read tools for default token scopes but write tools only with memory:write', () => {
+    const service = createService();
+
+    const defaults = service
+      .listTools([...DEFAULT_AGENT_TOKEN_SCOPES])
+      .tools.map((tool) => tool.name);
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).toContain('memory:read');
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).not.toContain('memory:write');
+    expect(defaults).toEqual(expect.arrayContaining(['memory.list', 'memory.read']));
+    expect(defaults).not.toContain('memory.write');
+    expect(defaults).not.toContain('memory.delete');
+
+    const withWrite = service.listTools(['memory:read', 'memory:write']).tools;
+    expect(withWrite.map((tool) => tool.name)).toEqual(expect.arrayContaining(MEMORY_TOOLS));
+    expect(withWrite.find((tool) => tool.name === 'memory.delete')?.annotations).toMatchObject({
+      destructiveHint: true,
+    });
+  });
+
+  it.each([
+    ['memory.list', {}, ['meeting:read'], 'memory:read'],
+    ['memory.read', { name: 'x' }, ['meeting:read'], 'memory:read'],
+    ['memory.write', preference, ['memory:read'], 'memory:write'],
+    ['memory.delete', { name: 'x' }, ['memory:read'], 'memory:write'],
+  ])('rejects %s without its scope', async (name, args, scopes, required) => {
+    const { service, store } = setup();
+
+    const call = service.callTool({ name, args, auth: memoryAuth('usr_1', scopes) });
+
+    await expect(call).rejects.toBeInstanceOf(McpScopeError);
+    await expect(call).rejects.toMatchObject({ requiredScope: required });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('writes, lists, reads and deletes the token user’s memories', async () => {
+    const { service, store } = setup();
+    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+
+    const written = await service.callTool({ name: 'memory.write', args: preference, auth });
+    expect(written).toMatchObject({
+      isError: false,
+      data: { created: true, memory: { name: 'prefers-short-answers', source: 'user_explicit' } },
+    });
+
+    const listed = await service.callTool({ name: 'memory.list', args: {}, auth });
+    expect(listed).toMatchObject({
+      isError: false,
+      data: {
+        total: 1,
+        truncated: false,
+        index: '- prefers-short-answers (preference): Keep replies to a few sentences',
+      },
+    });
+
+    const read = await service.callTool({
+      name: 'memory.read',
+      args: { name: 'prefers-short-answers' },
+      auth,
+    });
+    expect(read).toMatchObject({ isError: false, data: { memory: { body: preference.body } } });
+
+    const deleted = await service.callTool({
+      name: 'memory.delete',
+      args: { name: 'prefers-short-answers' },
+      auth,
+    });
+    expect(deleted).toMatchObject({ isError: false, data: { deleted: true } });
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('never shows or changes another user’s memories', async () => {
+    const { service, store } = setup();
+    const owner = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+    const other = memoryAuth('usr_2', ['memory:read', 'memory:write']);
+    await service.callTool({ name: 'memory.write', args: preference, auth: owner });
+
+    await expect(
+      service.callTool({ name: 'memory.list', args: {}, auth: other }),
+    ).resolves.toMatchObject({
+      data: { total: 0, index: '' },
+    });
+    await expect(
+      service.callTool({ name: 'memory.read', args: { name: preference.name }, auth: other }),
+    ).resolves.toMatchObject({ isError: true, data: { code: 'MCP_NOT_FOUND' } });
+    await expect(
+      service.callTool({ name: 'memory.delete', args: { name: preference.name }, auth: other }),
+    ).resolves.toMatchObject({ data: { deleted: false } });
+    await service.callTool({
+      name: 'memory.write',
+      args: { ...preference, body: 'Overwritten by someone else' },
+      auth: other,
+    });
+
+    expect(store.forUser('usr_1')).toEqual([
+      expect.objectContaining({ name: preference.name, body: preference.body }),
+    ]);
+  });
+
+  it('hides and refuses the memory tools unless the memory store is Postgres', async () => {
+    const { service, store } = setup('memgraph');
+    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+
+    const listed = service.listTools(['memory:read', 'memory:write']).tools.map((t) => t.name);
+    expect(listed).toEqual(expect.arrayContaining(['memory.search', 'memory.get_bundle']));
+    for (const name of MEMORY_TOOLS) expect(listed).not.toContain(name);
+    expect(service.listTools().tools.map((t) => t.name)).not.toContain('memory.list');
+
+    for (const [name, args] of [
+      ['memory.list', {}],
+      ['memory.read', { name: 'x' }],
+      ['memory.write', preference],
+      ['memory.delete', { name: 'x' }],
+    ] as const) {
+      await expect(service.callTool({ name, args, auth })).resolves.toMatchObject({
+        isError: true,
+        data: { code: 'MCP_TOOL_UNAVAILABLE' },
+      });
+    }
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it('excludes memories of another organization', async () => {
+    const { service, store } = setup();
+    const orgA = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+    const orgB = { ...orgA, organizationId: 'org_2' };
+    await service.callTool({ name: 'memory.write', args: preference, auth: orgB });
+    await store.insert({
+      userId: 'usr_1',
+      organizationId: null,
+      name: 'no-org',
+      title: 'No org',
+      description: 'Learned outside any org',
+      type: 'fact',
+      body: 'Learned outside any org',
+      source: 'conversation',
+      contentFingerprint: 'fp',
+    });
+
+    await expect(
+      service.callTool({ name: 'memory.list', args: {}, auth: orgA }),
+    ).resolves.toMatchObject({ data: { total: 1, memories: [{ name: 'no-org' }] } });
+    await expect(
+      service.callTool({ name: 'memory.read', args: { name: preference.name }, auth: orgA }),
+    ).resolves.toMatchObject({ isError: true, data: { code: 'MCP_NOT_FOUND' } });
+    await expect(
+      service.callTool({ name: 'memory.delete', args: { name: preference.name }, auth: orgA }),
+    ).resolves.toMatchObject({ data: { deleted: false } });
+    await expect(
+      service.callTool({
+        name: 'memory.write',
+        args: { ...preference, body: 'Rewritten from org one' },
+        auth: orgA,
+      }),
+    ).resolves.toMatchObject({ isError: true, data: { code: 'MCP_CONFLICT' } });
+    expect(store.rows.find((row) => row.name === preference.name)).toMatchObject({
+      organizationId: 'org_2',
+      body: preference.body,
+    });
+  });
+
+  it('rejects oversized bodies and malformed names', async () => {
+    const { service, store } = setup();
+    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+
+    await expect(
+      service.callTool({
+        name: 'memory.write',
+        args: { ...preference, body: 'x'.repeat(16 * 1024 + 1) },
+        auth,
+      }),
+    ).rejects.toThrow('body must be at most 16384 bytes');
+    await expect(
+      service.callTool({ name: 'memory.write', args: { ...preference, name: 'Not A Slug' }, auth }),
+    ).rejects.toThrow('kebab-case');
+    await expect(
+      service.callTool({ name: 'memory.read', args: { name: 'x', userId: 'usr_2' }, auth }),
+    ).rejects.toThrow();
+    expect(store.rows).toHaveLength(0);
+  });
+});
+
+describe('McpRegistryService notify.user', () => {
+  function labelDb(row: Record<string, unknown> | undefined) {
+    const limit = jest.fn(async () => (row ? [row] : []));
+    const where = jest.fn(() => ({ limit }));
+    return {
+      db: {
+        select: jest.fn(() => ({
+          from: () => ({ where, innerJoin: () => ({ where }) }),
+        })),
+      },
+    };
+  }
+
+  function delivered() {
+    return jest.fn(async () => ({
+      status: 'delivered',
+      notification: { id: 'notif_1' },
+    }));
+  }
+
+  function notifyAuth(overrides: Partial<McpAuthContext> = {}): McpAuthContext {
+    return { ...auth(['notify:write']), tokenId: 'pat_tok_1', ...overrides };
+  }
+
+  it('is listed only when notify:write is granted, and notify:write is a default scope', () => {
+    const service = createService();
+    expect(service.listTools(['notify:write']).tools.map((t) => t.name)).toContain('notify.user');
+    expect(service.listTools(['memory:read']).tools.map((t) => t.name)).not.toContain(
+      'notify.user',
+    );
+    expect(DEFAULT_AGENT_TOKEN_SCOPES).toContain('notify:write');
+  });
+
+  it('rejects calls without notify:write', async () => {
+    const service = createService({ agentMessages: { send: delivered() } });
+    await expect(
+      service.callTool({ name: 'notify.user', args: { title: 'Hi' }, auth: auth(['memory:read']) }),
+    ).rejects.toBeInstanceOf(McpScopeError);
+  });
+
+  it('labels the message with the API key name, not anything from the input', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ name: 'Claude Code' }) as never,
+      agentMessages: { send },
+    });
+
+    const result = await service.callTool({
+      name: 'notify.user',
+      args: { title: '  Build finished  ', body: 'All green', priority: 'high' },
+      auth: notifyAuth(),
+    });
+
+    expect(result).toMatchObject({ data: { delivered: true, notificationId: 'notif_1' } });
+    expect(send).toHaveBeenCalledWith({
+      userId: 'usr_1',
+      organizationId: 'org_1',
+      title: 'Build finished',
+      body: 'All green',
+      priority: 'high',
+      agent: { id: 'pat_tok_1', label: 'Claude Code' },
+    });
+  });
+
+  it('labels OAuth clients with the grant client name and id', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName: 'Codex' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'codex-cli' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: { id: 'codex-cli', label: 'Codex' },
+        priority: 'normal',
+      }),
+    );
+  });
+
+  it('does not let a client name itself Flow', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName: '  FLOW ' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'evil' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'evil', label: 'Connected agent' } }),
+    );
+  });
+
+  it.each([
+    ['zero-width space', 'Fl\u200Bow'],
+    ['Cyrillic o', 'Fl\u043Ew'],
+    ['reserved word in a longer name', 'Flow (Collabute)'],
+  ])('does not let a client sign as Flow with a %s', async (_case, clientName) => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ clientName }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth({ tokenId: 'oauth_at_1', clientId: 'evil' }),
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'evil', label: 'Connected agent' } }),
+    );
+  });
+
+  it('passes a normal name through, without format characters', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb({ name: '  Claude\u200B  Code ' }) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({ name: 'notify.user', args: { title: 'Done' }, auth: notifyAuth() });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'pat_tok_1', label: 'Claude Code' } }),
+    );
+  });
+
+  it('falls back to "Connected agent" when the API key row is missing', async () => {
+    const send = delivered();
+    const service = createService({
+      drizzle: labelDb(undefined) as never,
+      agentMessages: { send },
+    });
+
+    await service.callTool({ name: 'notify.user', args: { title: 'Done' }, auth: notifyAuth() });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: { id: 'pat_tok_1', label: 'Connected agent' } }),
+    );
+  });
+
+  it.each([
+    [{ title: '' }],
+    [{ title: 'x'.repeat(121) }],
+    [{ title: 'Hi', body: 'x'.repeat(2001) }],
+    [{ title: 'Hi', actionUrl: 'http://example.com' }],
+    [{ title: 'Hi', actionUrl: 'javascript:alert(1)' }],
+    [{ title: 'Hi', actionUrl: '//evil.example.com' }],
+    [{ title: 'Hi', actionUrl: 'https://collabute.ai@evil.example/' }],
+    [{ title: 'Hi', priority: 'urgent' }],
+    [{ title: 'Hi', agent: { label: 'Flow' } }],
+    [{ title: 'Hi', label: 'Flow' }],
+  ])('rejects invalid arguments %j without writing', async (args) => {
+    const send = delivered();
+    const service = createService({ agentMessages: { send } });
+
+    const result = await service.callTool({ name: 'notify.user', args, auth: notifyAuth() });
+
+    expect(result).toMatchObject({ isError: true, data: { code: 'MCP_INVALID_ARGUMENTS' } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('returns a clear error when the user is over the rate limit', async () => {
+    const service = createService({
+      drizzle: labelDb({ name: 'Claude Code' }) as never,
+      agentMessages: {
+        send: async () => ({ status: 'rate_limited', limit: 30, retryAfterSeconds: 1200 }),
+      },
+    });
+
+    const result = await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Again' },
+      auth: notifyAuth(),
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      data: { code: 'MCP_RATE_LIMITED', retryAfterSeconds: 1200 },
+    });
+    expect(JSON.stringify(result)).toContain('30 messages per hour');
+  });
+
+  it('reports a skipped message when the user turned agent messages off', async () => {
+    const service = createService({
+      drizzle: labelDb({ name: 'Claude Code' }) as never,
+      agentMessages: { send: async () => ({ status: 'skipped', reason: 'delivery_mode_off' }) },
+    });
+
+    const result = await service.callTool({
+      name: 'notify.user',
+      args: { title: 'Done' },
+      auth: notifyAuth(),
+    });
+
+    expect(result).toMatchObject({ isError: false, data: { delivered: false } });
   });
 });

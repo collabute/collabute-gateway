@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { AiModule } from '@/intelligence/ai/ai.module';
 import { RetrievalModule } from '@/intelligence/retrieval/retrieval.module';
 import { PermissionsModule } from '@/identity/permissions/permissions.module';
@@ -6,11 +6,14 @@ import { VercelModule } from '@/integrations/vercel/vercel.module';
 import { GithubModule } from '@/integrations/github/github.module';
 import { PosthogMcpModule } from '@/integrations/posthog-mcp';
 import { NotionModule } from '@/integrations/notion';
+import { McpConnectorsModule } from '@/integrations/mcp-connectors';
 import { MicrosoftOAuthModule } from '@/integrations/microsoft-oauth/microsoft-oauth.module';
 import { GmailOAuthModule } from '@/integrations/gmail-oauth/gmail-oauth.module';
 import { AgentTokensModule } from '@/agent/agent-tokens/agent-tokens.module';
 import { AgentProposalsModule } from '@/agent/agent-proposals/agent-proposals.module';
 import { ImplementationModule } from '@/implementation/implementation.module';
+import { UserMemoryModule } from '@/intelligence/user-memory/user-memory.module';
+import { InboxModule } from '@/product/inbox/inbox.module';
 import { McpController } from './mcp.controller';
 import { McpOAuthController } from './mcp-oauth.controller';
 import { McpOAuthCompatController } from './mcp-oauth-compat.controller';
@@ -33,12 +36,16 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     GithubModule,
     PosthogMcpModule,
     NotionModule,
+    McpConnectorsModule,
     MicrosoftOAuthModule,
     GmailOAuthModule,
     AgentTokensModule,
     AgentProposalsModule,
     ImplementationModule,
     AiModule,
+    UserMemoryModule,
+    // InboxModule sits on the Email → Inngest → Implementation import cycle.
+    forwardRef(() => InboxModule),
   ],
   controllers: [
     McpController,

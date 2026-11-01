@@ -34,7 +34,7 @@ export class FoldersController {
   async createFolder(@CurrentUser() user: RequestUser, @Body() body: CreateFolderDto) {
     const parsed = createFolderSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = user.activeOrganizationId;
@@ -55,7 +55,7 @@ export class FoldersController {
   async reorderFolders(@CurrentUser() user: RequestUser, @Body() body: ReorderFoldersDto) {
     const parsed = reorderFoldersSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const folders = await this.foldersService.reorderFolders(user.id, parsed.data);
@@ -80,7 +80,7 @@ export class FoldersController {
   ) {
     const parsed = updateFolderSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.foldersService.updateFolder(folderId, user.id, parsed.data);
@@ -100,7 +100,7 @@ export class FoldersController {
   ) {
     const parsed = addItemsToFolderSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.foldersService.addItemsToFolder(folderId, user.id, parsed.data.items);

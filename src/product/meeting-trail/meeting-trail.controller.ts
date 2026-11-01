@@ -58,7 +58,7 @@ export class MeetingTrailController {
     if (!organizationId) throw new ForbiddenException('Organization membership required');
 
     const parsed = shareEventSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
 
     await this.meetingTrail.recordShareEvent({ meetingId, organizationId, user, ...parsed.data });
   }

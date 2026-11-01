@@ -76,6 +76,8 @@
     "@posthog/mcp": "0.10.0",
     "@react-email/components": "^1.0.12",
     "@react-email/render": "^2.0.10",
+    "@spectrum-ts/core": "^9.1.0",
+    "@spectrum-ts/imessage": "^9.1.0",
     "@tryfabric/martian": "^1.2.4",
     "@typesafe-ai/sdk": "^0.6.0",
     "@workos-inc/node": "^7.82.0",
@@ -94,6 +96,7 @@
     "openai": "^6.35.0",
     "pdf-parse": "^2.4.5",
     "pg": "^8.20.0",
+    "pg-connection-string": "^2.13.0",
     "pino": "^8.21.0",
     "pino-pretty": "^11.3.0",
     "postgres": "^3.4.9",
@@ -107,7 +110,7 @@
     "tsdav": "2.4.0",
     "uuid": "14.0.0",
     "ws": "^8.20.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.21",
@@ -161,6 +164,7 @@
       "^@/(.*)$": "<rootDir>/$1",
       "^@paralleldrive/cuid2$": "<rootDir>/../test/mocks/cuid2.ts",
       "^@ai-sdk/gateway$": "<rootDir>/../test/mocks/ai-sdk-gateway.cjs",
+      "^@ai-sdk/openai$": "<rootDir>/../test/mocks/ai-sdk-openai.cjs",
       "^ai$": "<rootDir>/../test/mocks/ai.cjs"
     },
     "rootDir": "src",

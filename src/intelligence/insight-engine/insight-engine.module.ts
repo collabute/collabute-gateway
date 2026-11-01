@@ -9,7 +9,6 @@ import { TeamInsightsService } from './services/team-insights.service';
 import { MemoryAnalyticsService } from './services/memory-analytics.service';
 import { MorningBriefingService } from './services/morning-briefing.service';
 import { ProactiveDeckService } from './services/proactive-deck.service';
-import { BlockerEscalationService } from './services/blocker-escalation.service';
 
 @Module({
   imports: [ConfigModule, AiModule],
@@ -22,7 +21,6 @@ import { BlockerEscalationService } from './services/blocker-escalation.service'
     MemoryAnalyticsService,
     MorningBriefingService,
     ProactiveDeckService,
-    BlockerEscalationService,
   ],
   exports: [
     DecisionTrackerService,
@@ -32,7 +30,6 @@ import { BlockerEscalationService } from './services/blocker-escalation.service'
     MemoryAnalyticsService,
     MorningBriefingService,
     ProactiveDeckService,
-    BlockerEscalationService,
   ],
 })
 export class InsightEngineModule {}

@@ -35,7 +35,12 @@ import {
   SESSION_VALIDATOR,
   type ISessionValidator,
 } from '@/identity/session/interfaces/session-validator.interface';
-import type { RequestUser, VerifiedSessionMetadata } from '@/identity/session/types';
+import type {
+  PersonalBillingSummary,
+  RequestUser,
+  VerifiedSessionMetadata,
+} from '@/identity/session/types';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
 import { CaptureSessionProvenanceService } from '@/identity/session/services/capture-session-provenance.service';
 import { SessionResolverService } from '@/identity/session/services/session-resolver.service';
 import { pickPreferredMembership } from '@/identity/session/services/session-enricher.service';
@@ -105,6 +110,8 @@ interface SessionUserInfoPayload {
   briefingProfile: ReturnType<typeof resolveBriefingProfile>;
   timezone: string | null;
   plan?: string | null;
+  /** BILLING_V2 only: the user's own plan and gates. */
+  billing?: PersonalBillingSummary | null;
 }
 
 interface RefreshTokenGrantResponse {
@@ -220,7 +227,9 @@ export class AuthController {
       { email: user.email, name: user.name, image: user.image },
     );
 
-    let plan: string | null = null;
+    const personalPlans = isBillingV2Enabled();
+    // Personal plans: the plan is the user's own, not the organization's.
+    let plan: string | null = personalPlans ? (user.personalBilling?.tier ?? 'free') : null;
     let organizationLogoUrl: string | null = null;
     if (organizationId) {
       try {
@@ -238,7 +247,7 @@ export class AuthController {
             .limit(1)
             .then(([record]) => record),
         ]);
-        plan = billingRecord?.currentTier ?? null;
+        plan = personalPlans ? plan : (billingRecord?.currentTier ?? null);
         organizationLogoUrl = organizationRecord?.logo ?? null;
       } catch {
         // A session remains valid if optional organization metadata cannot load.
@@ -265,6 +274,7 @@ export class AuthController {
       }),
       timezone: typeof timezone === 'string' ? timezone : null,
       plan,
+      ...(personalPlans ? { billing: user.personalBilling ?? null } : {}),
     };
   }
 
@@ -272,7 +282,7 @@ export class AuthController {
   async updateTimezone(@CurrentUser() user: RequestUser, @Body() body: { timezone?: string }) {
     const parsed = updateTimezoneSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     try {
@@ -297,7 +307,7 @@ export class AuthController {
   async updateLanguage(@CurrentUser() user: RequestUser, @Body() body: { language?: string }) {
     const parsed = updateLanguageSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     await this.drizzle.db
@@ -1768,7 +1778,7 @@ export class AuthController {
       return true;
     } catch {
       // Authentication remains backward compatible, but downstream receives
-      // LEGACY and therefore cannot authorize bot capture for this session.
+      // LEGACY and therefore cannot pair the browser companion from this session.
       this.logger.warn(`Capture session provenance unavailable for ${surface}; using LEGACY`);
       return false;
     }

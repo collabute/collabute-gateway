@@ -114,6 +114,10 @@ export const ConfigSchema = z
     // PEM (or base64 PEM) of the CA that signed the Memgraph server certificate.
     // When set, Bolt uses TLS and only trusts that CA. GRAPH_DB_URI stays bolt://.
     GRAPH_DB_CA_CERT: z.string().optional(),
+    // Where Flow's per-user memories live. Defaults to `memgraph` (the old
+    // AgentMemory nodes) for this release; set `postgres` once the copy has run
+    // and verified (docs/memgraph-memory-copy.md). A follow-up flips the default.
+    MEMORY_STORE_BACKEND: z.enum(['postgres', 'memgraph']).default('memgraph'),
 
     // OpenRouter (all text-generation and embedding model access)
     OPENROUTER_API_KEY: z.string().min(1).optional(),
@@ -159,6 +163,23 @@ export const ConfigSchema = z
       .default(500_000),
     POSTHOG_MCP_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(45_000),
 
+    // Per-user remote MCP connectors (Linear, Atlassian, ...). Redirect URIs are
+    // `${base}/api/mcp-connectors/<provider>/oauth/callback`; base defaults to APP_URL.
+    MCP_CONNECTORS_REDIRECT_BASE_URL: z.string().url().optional(),
+    MCP_CONNECTORS_HTTP_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(30_000),
+    MCP_CONNECTORS_RESULT_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(10_000)
+      .max(2_000_000)
+      .default(500_000),
+    MCP_CONNECTORS_TOOLS_CACHE_TTL_MS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(3_600_000)
+      .default(300_000),
+
     // S3 Storage (for file uploads)
     S3_ENDPOINT: z.string().url().optional(),
     S3_REGION: z.string().optional(),
@@ -187,6 +208,18 @@ export const ConfigSchema = z
     // Linear OAuth (shared between user integration and agent)
     LINEAR_CLIENT_ID: z.string().optional(),
     LINEAR_CLIENT_SECRET: z.string().optional(),
+
+    // Photon (@spectrum-ts) iMessage agent. Without a project id and secret the
+    // iMessage API reports `configured: false` and sends return
+    // `integration_not_configured`. SPECTRUM_* and PROJECT_* are the fallback
+    // names the communication service accepted.
+    PHOTON_PROJECT_ID: z.string().optional(),
+    PHOTON_PROJECT_SECRET: z.string().optional(),
+    SPECTRUM_PROJECT_ID: z.string().optional(),
+    SPECTRUM_PROJECT_SECRET: z.string().optional(),
+    PROJECT_ID: z.string().optional(),
+    PROJECT_SECRET: z.string().optional(),
+    PHOTON_IMESSAGE_PHONE_NUMBER: z.string().optional(),
 
     // Jira OAuth (Atlassian Cloud)
     JIRA_CLIENT_ID: z.string().optional(),
@@ -224,6 +257,15 @@ export const ConfigSchema = z
     STRIPE_PRO_ANNUAL_PRICE_ID: z.string().min(1).optional(),
     STRIPE_BUSINESS_MONTHLY_PRICE_ID: z.string().min(1).optional(),
     STRIPE_BUSINESS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
+    // Personal plans (BILLING_V2=1). Flat monthly prices, one subscription per user.
+    BILLING_V2: z.string().optional(),
+    STRIPE_LITE_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+    STRIPE_PRO_MONTHLY_PRICE_ID_V2: z.string().min(1).optional(),
+    STRIPE_ULTRA_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+    /** One-time price for one Obvee credit pack (10 minutes). */
+    STRIPE_OBVEE_CREDITS_PRICE_ID: z.string().min(1).optional(),
+    /** One-time $2 fee charged when a 7-day trial starts. */
+    STRIPE_TRIAL_FEE_PRICE_ID: z.string().min(1).optional(),
     // Affiliate payouts. Managed Payments accounts can't be Connect platforms, so
     // payouts come from a separate Stripe account with Connect enabled.
     STRIPE_CONNECT_SECRET_KEY: z.string().min(1).optional(),

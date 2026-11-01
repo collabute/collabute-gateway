@@ -21,7 +21,6 @@ import {
   members,
   users,
 } from '@/database/schema';
-import { captureIdentityMatches } from './browser-companion-identity';
 import { Permission, type RoleValue } from '@/identity/permissions/permissions.constants';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { RequestUser } from '@/identity/session/types';
@@ -32,7 +31,6 @@ import {
   signInternalContext,
 } from '@/edge/proxy/internal-context';
 import type {
-  BrowserCompanionCaptureInput,
   BrowserCompanionSpeakerObservationsInput,
   ExchangeBrowserCompanionPairingInput,
 } from './browser-companion.types';
@@ -464,30 +462,6 @@ export class BrowserCompanionService {
     return { credential, installationId: result.id };
   }
 
-  async capture(credential: string, input: BrowserCompanionCaptureInput) {
-    const installation = await this.requireInstallation(credential);
-    const user = await this.resolveCurrentActor(installation);
-    this.requireCapturePermission(user);
-    if (!captureIdentityMatches(input.signedInEmail, user.email)) {
-      throw new ForbiddenException({
-        code: 'BROWSER_CAPTURE_IDENTITY_MISMATCH',
-        message:
-          'This browser is connected to a different Collabute account than the Google account in this meeting.',
-      });
-    }
-    const liveInstallation = await this.touchLiveInstallation(installation, credential);
-    return this.forwardToMeeting({
-      installation: liveInstallation,
-      method: 'POST',
-      path: '/meeting-capture/browser',
-      user,
-      body: { meetingUrl: input.meetingUrl, signedInEmail: input.signedInEmail },
-      // A page refresh or content-script retry must stay within the same
-      // durable command. The meeting URL itself never enters this key.
-      idempotencyKey: `browser:${installation.id}:${input.eventId}`,
-    });
-  }
-
   async speakerObservations(credential: string, input: BrowserCompanionSpeakerObservationsInput) {
     const now = Date.now();
     const oldest = now - 8 * 60 * 60 * 1000;
@@ -645,15 +619,9 @@ export class BrowserCompanionService {
   private async forwardToMeeting(input: {
     installation: BrowserInstallation;
     method: 'POST';
-    path:
-      | '/meeting-capture/consent/accept'
-      | '/meeting-capture/browser'
-      | '/meeting-capture/browser/speaker-observations';
+    path: '/meeting-capture/consent/accept' | '/meeting-capture/browser/speaker-observations';
     user: RequestUser;
-    body:
-      | Record<string, never>
-      | { meetingUrl: string; signedInEmail: string }
-      | BrowserCompanionSpeakerObservationsInput;
+    body: Record<string, never> | BrowserCompanionSpeakerObservationsInput;
     idempotencyKey: string;
   }): Promise<unknown> {
     const serviceKey = this.config.get('INTERNAL_SERVICE_KEY');

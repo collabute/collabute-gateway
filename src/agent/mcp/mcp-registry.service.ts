@@ -2,8 +2,18 @@ import { BadRequestException, ForbiddenException, Injectable, Logger } from '@ne
 import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
+import {
+  MEMORY_BODY_MAX_BYTES,
+  UserMemoryNameConflictError,
+  UserMemoryService,
+  userMemoryNameSchema,
+  userMemoryWriteSchema,
+} from '@/intelligence/user-memory/user-memory.service';
+import { MemoryStoreBackendService } from '@/intelligence/user-memory/memory-store-backend.service';
+import { USER_MEMORY_TYPES } from '@/database/schema';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
+  agentAccessTokens,
   bookingProviderConnections,
   caldavAccounts,
   externalTasks,
@@ -13,6 +23,8 @@ import {
   meetings,
   meetingParticipants,
   meetingSummaries,
+  mcpOauthAccessTokens,
+  mcpOauthGrants,
   members,
   notionConnections,
   slackMessageBuffer,
@@ -48,6 +60,20 @@ import {
 } from '@/integrations/coding-agents/coding-agents.types';
 import { PosthogMcpOAuthService } from '@/integrations/posthog-mcp';
 import {
+  McpConnectorNotConnectedError,
+  McpConnectorToolsService,
+  McpConnectorUnavailableError,
+  type McpConnectorProviderDefinition,
+  type McpConnectorTool,
+} from '@/integrations/mcp-connectors';
+import {
+  RemoteMcpHttpError,
+  RemoteMcpResponseTooLargeError,
+  RemoteMcpRpcError,
+  RemoteMcpTimeoutError,
+  RemoteMcpUrlError,
+} from '@/integrations/mcp-connectors/remote-mcp.client';
+import {
   NotionApiService,
   NotionNotConnectedError,
   NotionOauthService,
@@ -58,6 +84,8 @@ import {
   GmailOAuthService,
 } from '@/integrations/gmail-oauth/gmail-oauth.service';
 import type { AgentTokenScope } from '@/agent/agent-tokens/agent-tokens.service';
+import { notifyUserArgsSchema, resolveAgentLabel } from '@/product/inbox/agent-message';
+import { AgentMessagesService } from '@/product/inbox/agent-messages.service';
 import type {
   McpAuthContext,
   McpPromptDefinition,
@@ -95,16 +123,23 @@ const memoryBundleArgsSchema = z.object({
   tokenBudget: z.number().int().min(200).max(12000).default(2000),
 });
 
-const linearSearchArgsSchema = z.object({
-  query: z.string().trim().min(1).optional(),
-  status: z.string().trim().min(1).optional(),
-  assigneeUserId: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(100).default(20),
-});
+const memoryListArgsSchema = z.object({}).strict();
 
-const linearGetTaskArgsSchema = z.object({
-  externalTaskId: z.string().trim().min(1),
-});
+const memoryNameArgsSchema = z.object({ name: userMemoryNameSchema }).strict();
+
+const memoryWriteArgsSchema = userMemoryWriteSchema.strict();
+
+/**
+ * Tools over the Postgres memory store. Listed and callable only when
+ * MEMORY_STORE_BACKEND is `postgres`: on `memgraph`, Flow's memories live in
+ * Memgraph and these tools would read and write a store nothing else uses.
+ */
+const POSTGRES_MEMORY_TOOLS: ReadonlySet<string> = new Set([
+  'memory.list',
+  'memory.read',
+  'memory.write',
+  'memory.delete',
+]);
 
 const jiraSearchArgsSchema = z.object({
   query: z.string().trim().min(1).optional(),
@@ -412,12 +447,15 @@ const VERCEL_MAX_RETRIES = 2;
 const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'memory.search': 'memory:read',
   'memory.get_bundle': 'memory:read',
+  'memory.list': 'memory:read',
+  'memory.read': 'memory:read',
+  'memory.write': 'memory:write',
+  'memory.delete': 'memory:write',
+  'notify.user': 'notify:write',
   'meeting.list_recent': 'meeting:read',
   'meeting.get': 'meeting:read',
   'meeting.get_transcript': 'meeting:read',
   'meeting.delete': 'meeting:write',
-  'linear.search_tasks': 'linear:read',
-  'linear.get_task': 'linear:read',
   'jira.search_tasks': 'jira:read',
   'jira.get_task': 'jira:read',
   'slack.search_threads': 'slack:read',
@@ -602,20 +640,15 @@ const PLAYBOOKS: Record<string, Record<string, unknown>> = {
   'planning-status': {
     title: 'Planning and execution status',
     goal: 'Summarize planned work versus current execution signals.',
-    requiredScopes: ['linear:read', 'meeting:read', 'memory:read'],
+    requiredScopes: ['meeting:read', 'memory:read'],
     sequence: [
       {
         step: 1,
-        tool: 'linear.search_tasks',
-        why: 'Load relevant tasks and current status.',
-      },
-      {
-        step: 2,
         tool: 'meeting.list_recent',
         why: 'Connect current work to recent planning meetings.',
       },
       {
-        step: 3,
+        step: 2,
         tool: 'memory.get_bundle',
         why: 'Produce compact context package for response synthesis.',
       },
@@ -657,6 +690,10 @@ export class McpRegistryService {
     private readonly notionApi: NotionApiService,
     private readonly gmailOAuth: GmailOAuthService,
     private readonly config: ConfigService,
+    private readonly connectorTools: McpConnectorToolsService,
+    private readonly userMemory: UserMemoryService,
+    private readonly memoryBackend: MemoryStoreBackendService,
+    private readonly agentMessages: AgentMessagesService,
   ) {}
 
   listTools(availableScopes?: string[]): { tools: McpToolDefinition[] } {
@@ -714,6 +751,110 @@ export class McpRegistryService {
           readOnlyHint: true,
           destructiveHint: false,
           idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.list',
+        description:
+          "Index of everything Flow remembers about the user: one line per memory with its name, type and description. Read a memory's full text with memory.read.",
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: {
+          title: 'List Memories',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.read',
+        description: 'Read one memory about the user by its name (from memory.list).',
+        inputSchema: {
+          type: 'object',
+          properties: { name: { type: 'string', description: 'Kebab-case memory name.' } },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Read Memory',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.write',
+        description:
+          'Save something durable about the user (a fact, preference, decision or context) for future conversations. With the name of an existing memory, rewrites it; content matching an existing memory updates that one instead of adding a copy.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description:
+                'Optional kebab-case name, e.g. "prefers-morning-meetings". Derived from the title when omitted.',
+            },
+            title: { type: 'string', description: 'Short title.' },
+            description: {
+              type: 'string',
+              description: 'One line saying what the memory is about; shown in memory.list.',
+            },
+            type: { type: 'string', enum: [...USER_MEMORY_TYPES] },
+            body: {
+              type: 'string',
+              description: `The memory itself, as markdown. At most ${MEMORY_BODY_MAX_BYTES / 1024} KB.`,
+            },
+          },
+          required: ['title', 'description', 'type', 'body'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Write Memory',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'memory.delete',
+        description:
+          'Delete one memory about the user by name. Use when the user asks Flow to forget something or a memory is wrong.',
+        inputSchema: {
+          type: 'object',
+          properties: { name: { type: 'string', description: 'Kebab-case memory name.' } },
+          required: ['name'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Delete Memory',
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+        },
+      },
+      {
+        name: 'notify.user',
+        description:
+          "Send the user a message in their Collabute inbox (Activity › Inbox), pushed live to the desktop app. Use when a long task finishes, needs the user's input, or found something they should see. The message is signed with this connection's name. At most 30 per hour.",
+        inputSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Short headline, 1-120 characters.' },
+            body: { type: 'string', description: 'Optional detail, up to 2000 characters.' },
+            actionUrl: {
+              type: 'string',
+              description:
+                'Optional link opened from the message: an app path starting with "/", a collabute:// URL, or an https:// URL.',
+            },
+            priority: { type: 'string', enum: ['normal', 'high'] },
+          },
+          required: ['title'],
+          additionalProperties: false,
+        },
+        annotations: {
+          title: 'Notify User',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
         },
       },
       {
@@ -809,43 +950,6 @@ export class McpRegistryService {
           readOnlyHint: false,
           destructiveHint: true,
           idempotentHint: false,
-        },
-      },
-      {
-        name: 'linear.search_tasks',
-        description:
-          'Search normalized Linear tasks cached in Collabute. Use for project status and task lookup.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string' },
-            status: { type: 'string' },
-            assigneeUserId: { type: 'string' },
-            limit: { type: 'number' },
-          },
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Search Linear Tasks',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-        },
-      },
-      {
-        name: 'linear.get_task',
-        description: 'Get one normalized Linear task by external task id/key.',
-        inputSchema: {
-          type: 'object',
-          properties: { externalTaskId: { type: 'string' } },
-          required: ['externalTaskId'],
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Get Linear Task',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
         },
       },
       {
@@ -1061,8 +1165,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.search_issues',
-        description:
-          'Search GitHub issues available to the connected GitHub App installation.',
+        description: 'Search GitHub issues available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1102,7 +1205,8 @@ export class McpRegistryService {
       },
       {
         name: 'github.search_pull_requests',
-        description: 'Search GitHub pull requests available to the connected GitHub App installation.',
+        description:
+          'Search GitHub pull requests available to the connected GitHub App installation.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1181,8 +1285,7 @@ export class McpRegistryService {
       },
       {
         name: 'github.propose_action',
-        description:
-          `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
+        description: `Create a pending coding-agent proposal. Does not launch ${CODING_AGENT_NAMES} until approved.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1696,8 +1799,7 @@ export class McpRegistryService {
       },
       {
         name: 'coding.propose_implementation',
-        description:
-          `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
+        description: `Create a pending proposal to launch a coding agent (${CODING_AGENT_NAMES}). If taskId is omitted, creates a Collabute task from title/prompt first. Does not start the agent until a human approves. Never guess the repository — pass repo as owner/name or rely on an existing repo binding.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1772,13 +1874,17 @@ export class McpRegistryService {
       },
     ];
 
+    const enabled = this.memoryBackend.usesPostgres()
+      ? tools
+      : tools.filter((tool) => !POSTGRES_MEMORY_TOOLS.has(tool.name));
+
     if (!availableScopes || availableScopes.length === 0) {
-      return { tools };
+      return { tools: enabled };
     }
 
     const set = new Set(availableScopes);
     return {
-      tools: tools.filter((tool) => {
+      tools: enabled.filter((tool) => {
         const requiredScope = TOOL_SCOPE_REQUIREMENTS[tool.name];
         return !requiredScope || set.has(requiredScope);
       }),
@@ -1807,13 +1913,49 @@ export class McpRegistryService {
     const unavailablePrefixes = [...prefixConnected]
       .filter(([, connected]) => !connected)
       .map(([prefix]) => prefix);
-    if (unavailablePrefixes.length === 0) return listed;
+    const tools = listed.tools.filter(
+      (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
+    );
 
-    return {
-      tools: listed.tools.filter(
-        (tool) => !unavailablePrefixes.some((prefix) => tool.name.startsWith(prefix)),
-      ),
-    };
+    // Remote MCP connector tools are appended after the prefix filter above:
+    // `linear.<tool>` from the user's own Linear MCP connection must not be
+    // hidden just because the org-level Linear integration is not connected.
+    return { tools: [...tools, ...(await this.listConnectorTools(auth))] };
+  }
+
+  /**
+   * Tools from the user's remote MCP connectors. Read-only tools need the
+   * provider's read scope; every other tool needs its write scope. The write
+   * scope is never in DEFAULT_AGENT_TOKEN_SCOPES: a token carries it only when
+   * it was asked for by name (a PAT created with it, an OAuth client whose
+   * consent page listed it, or an internal token meeting-service mints for one
+   * confirmed write). This registry checks the scope; it does not ask the user.
+   */
+  private async listConnectorTools(auth: McpAuthContext): Promise<McpToolDefinition[]> {
+    const scopes = new Set(auth.scopes);
+    const providers = this.connectorTools
+      .listProviders()
+      .filter((provider) => scopes.has(provider.readScope));
+    if (providers.length === 0) return [];
+
+    const staticNames = new Set(this.listTools().tools.map((tool) => tool.name));
+    const connectorTools = await this.connectorTools
+      .listToolsForUser(auth.userId)
+      .catch((error): McpConnectorTool[] => {
+        this.logger.warn(`Listing MCP connector tools failed: ${String(error)}`);
+        return [];
+      });
+
+    return connectorTools
+      .filter((tool) => providers.includes(tool.provider))
+      .filter((tool) => !staticNames.has(tool.name))
+      .filter((tool) => tool.readOnly || scopes.has(tool.provider.writeScope))
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: tool.annotations,
+      }));
   }
 
   async callTool(input: {
@@ -1822,6 +1964,9 @@ export class McpRegistryService {
     auth: McpAuthContext;
   }): Promise<Record<string, unknown>> {
     this.assertScopeForTool(input.name, input.auth.scopes);
+    if (POSTGRES_MEMORY_TOOLS.has(input.name) && !this.memoryBackend.usesPostgres()) {
+      return this.fail('MCP_TOOL_UNAVAILABLE', `Tool ${input.name} is not available yet.`);
+    }
     if (input.name.startsWith('posthog.')) {
       await this.assertIntegrationUse(input.auth, 'posthog');
     }
@@ -1849,6 +1994,17 @@ export class McpRegistryService {
         return this.ok(
           await this.memoryGetBundle(memoryBundleArgsSchema.parse(input.args), input.auth),
         );
+      case 'memory.list':
+        memoryListArgsSchema.parse(input.args);
+        return this.ok(await this.memoryList(input.auth));
+      case 'memory.read':
+        return this.memoryRead(memoryNameArgsSchema.parse(input.args), input.auth);
+      case 'memory.write':
+        return this.memoryWrite(memoryWriteArgsSchema.parse(input.args), input.auth);
+      case 'memory.delete':
+        return this.ok(await this.memoryDelete(memoryNameArgsSchema.parse(input.args), input.auth));
+      case 'notify.user':
+        return this.notifyUser(input.args, input.auth);
       case 'meeting.list_recent':
         return this.ok(
           await this.meetingListRecent(meetingListRecentArgsSchema.parse(input.args), input.auth),
@@ -1865,14 +2021,6 @@ export class McpRegistryService {
       case 'meeting.delete':
         return this.ok(
           await this.meetingDelete(meetingDeleteArgsSchema.parse(input.args), input.auth),
-        );
-      case 'linear.search_tasks':
-        return this.ok(
-          await this.linearSearchTasks(linearSearchArgsSchema.parse(input.args), input.auth),
-        );
-      case 'linear.get_task':
-        return this.ok(
-          await this.linearGetTask(linearGetTaskArgsSchema.parse(input.args), input.auth),
         );
       case 'jira.search_tasks':
         return this.ok(
@@ -2218,8 +2366,115 @@ export class McpRegistryService {
           ),
         );
       default:
-        return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+        return (
+          (await this.callConnectorTool(input)) ??
+          this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`)
+        );
     }
+  }
+
+  /**
+   * Proxies `<provider>.<tool>` to the user's remote MCP connector. Returns
+   * null when the name does not belong to a connector provider.
+   */
+  private async callConnectorTool(input: {
+    name: string;
+    args: Record<string, unknown>;
+    auth: McpAuthContext;
+  }): Promise<Record<string, unknown> | null> {
+    const target = this.connectorTools.resolveName(input.name);
+    if (!target) return null;
+    const { provider, upstreamName } = target;
+
+    if (!input.auth.scopes.includes(provider.readScope)) {
+      throw new McpScopeError(provider.readScope, input.name);
+    }
+
+    try {
+      const tool = await this.connectorTools.findTool(input.auth.userId, provider, upstreamName);
+      if (!tool) return this.fail('MCP_TOOL_NOT_FOUND', `Tool ${input.name} not found.`);
+      if (!tool.readOnly && !input.auth.scopes.includes(provider.writeScope)) {
+        throw new McpScopeError(provider.writeScope, input.name);
+      }
+      return await this.connectorTools.callTool(
+        input.auth.userId,
+        provider,
+        upstreamName,
+        input.args,
+      );
+    } catch (error) {
+      if (error instanceof McpConnectorNotConnectedError) {
+        return this.connectorNotConnected(provider, error.reason);
+      }
+      if (error instanceof RemoteMcpTimeoutError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} took too long to respond. Try again in a moment.`,
+          { integrationType: `mcp_${provider.id}`, retryable: true },
+        );
+      }
+      if (error instanceof RemoteMcpResponseTooLargeError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName}'s response was too large.`,
+          { integrationType: `mcp_${provider.id}` },
+        );
+      }
+      if (error instanceof McpConnectorUnavailableError || error instanceof RemoteMcpUrlError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} is not reachable right now. Try again in a moment.`,
+          { integrationType: `mcp_${provider.id}`, retryable: true },
+        );
+      }
+      if (error instanceof RemoteMcpHttpError || error instanceof RemoteMcpRpcError) {
+        this.logger.warn(
+          `${provider.displayName} MCP tool ${upstreamName} failed: ${error.message}`,
+        );
+        return this.fail(
+          'MCP_UPSTREAM_ERROR',
+          `${provider.displayName} could not run ${upstreamName}.`,
+          {
+            integrationType: `mcp_${provider.id}`,
+            upstreamMessage: error.message.slice(0, 500),
+          },
+        );
+      }
+      throw error;
+    }
+  }
+
+  private connectorNotConnected(
+    provider: McpConnectorProviderDefinition,
+    reason: 'not_connected' | 'reconnect_required',
+  ): Record<string, unknown> {
+    const name = provider.displayName;
+    const reconnect = reason === 'reconnect_required';
+    return this.fail(
+      reconnect ? 'MCP_RECONNECT_REQUIRED' : 'MCP_NOT_CONNECTED',
+      reconnect ? `Reconnect ${name} to continue.` : `${name} is not connected.`,
+      {
+        type: 'connect_prompt',
+        notConnected: true,
+        integrationType: `mcp_${provider.id}`,
+        integrationName: name,
+        reason,
+        requiredAction: reconnect ? 'reconnect' : 'connect',
+        scope: provider.readScope,
+        message: reconnect
+          ? `I can help with that, but ${name} needs to be reconnected. Reconnect it and I'll continue.`
+          : `I can help with that, but ${name} isn't connected yet. Connect it and I'll continue.`,
+      },
+    );
   }
 
   private assertScopeForTool(toolName: string, scopes: string[]): void {
@@ -2491,16 +2746,46 @@ export class McpRegistryService {
         avoidWhen: 'Avoid as first discovery step when exact objects are needed.',
         exampleArgs: { intentType: 'summary', tokenBudget: 2000 },
       },
-      'linear.search_tasks': {
-        scope: 'linear:read',
-        whenToUse: 'Find tasks by keyword/status/assignee in normalized Linear cache.',
-        avoidWhen: 'Use linear.get_task when id is already known.',
-        exampleArgs: { query: 'launch checklist', status: 'in_progress', limit: 20 },
+      'memory.list': {
+        scope: 'memory:read',
+        whenToUse: 'See what Flow already remembers about the user before writing a new memory.',
+        avoidWhen: 'Not for organization knowledge; use memory.search.',
+        exampleArgs: {},
       },
-      'linear.get_task': {
-        scope: 'linear:read',
-        whenToUse: 'Read one known task with normalized fields.',
-        exampleArgs: { externalTaskId: 'ENG-123' },
+      'memory.read': {
+        scope: 'memory:read',
+        whenToUse: 'Load the full text of a memory listed in memory.list.',
+        exampleArgs: { name: 'prefers-morning-meetings' },
+      },
+      'memory.write': {
+        scope: 'memory:write',
+        whenToUse:
+          'The user states a durable fact, preference or decision, or asks Flow to remember something.',
+        avoidWhen: 'Do not save one-off requests, secrets or credentials.',
+        exampleArgs: {
+          name: 'prefers-morning-meetings',
+          title: 'Prefers morning meetings',
+          description: 'Schedule meetings before noon when possible',
+          type: 'preference',
+          body: 'Prefers meetings before noon; afternoons are for focused work.',
+        },
+      },
+      'memory.delete': {
+        scope: 'memory:write',
+        whenToUse: 'The user asks Flow to forget something, or a memory is wrong.',
+        exampleArgs: { name: 'prefers-morning-meetings' },
+      },
+      'notify.user': {
+        scope: 'notify:write',
+        whenToUse:
+          'Tell the user something worth their attention: a long task finished, needs their input, or failed.',
+        avoidWhen: 'Do not send progress chatter; at most 30 messages per hour per user.',
+        exampleArgs: {
+          title: 'Refactor finished: 12 files changed',
+          body: 'Tests pass. The PR is ready for review.',
+          actionUrl: 'https://github.com/acme/app/pull/42',
+          priority: 'normal',
+        },
       },
       'slack.search_threads': {
         scope: 'slack:read',
@@ -2534,9 +2819,12 @@ export class McpRegistryService {
       },
       'coding.propose_implementation': {
         scope: 'write:propose',
-        whenToUse:
-          `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
-        exampleArgs: { title: 'Add typecheck', prompt: 'Add a typecheck command', provider: 'cursor' },
+        whenToUse: `Propose a ${CODING_AGENT_NAMES} implementation. Omit taskId to create a task from title/prompt first.`,
+        exampleArgs: {
+          title: 'Add typecheck',
+          prompt: 'Add a typecheck command',
+          provider: 'cursor',
+        },
       },
       'integration.propose_action': {
         scope: 'write:propose',
@@ -2574,6 +2862,137 @@ export class McpRegistryService {
     });
 
     return result as unknown as Record<string, unknown>;
+  }
+
+  /**
+   * The token user's memory index. Memories are never shared across users;
+   * each tool sees the memories of the token's org and those with no org.
+   */
+  private async memoryList(auth: McpAuthContext): Promise<Record<string, unknown>> {
+    const index = await this.userMemory.getIndex(auth.userId, auth.organizationId);
+    return {
+      total: index.total,
+      truncated: index.truncated,
+      index: index.text,
+      memories: index.entries,
+    };
+  }
+
+  private async memoryRead(
+    args: z.infer<typeof memoryNameArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const memory = await this.userMemory.read(auth.userId, auth.organizationId, args.name);
+    if (!memory) {
+      return this.fail('MCP_NOT_FOUND', `No memory named ${args.name}.`);
+    }
+    return this.ok({ memory });
+  }
+
+  private async memoryWrite(
+    args: z.infer<typeof memoryWriteArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    try {
+      const { entry, created } = await this.userMemory.write(
+        auth.userId,
+        auth.organizationId,
+        args,
+      );
+      return this.ok({ created, memory: entry });
+    } catch (error) {
+      if (error instanceof UserMemoryNameConflictError) {
+        return this.fail('MCP_CONFLICT', error.message);
+      }
+      throw error;
+    }
+  }
+
+  private async memoryDelete(
+    args: z.infer<typeof memoryNameArgsSchema>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const deleted = await this.userMemory.delete(auth.userId, auth.organizationId, args.name);
+    return { name: args.name, deleted };
+  }
+
+  private async notifyUser(
+    rawArgs: Record<string, unknown>,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const parsed = notifyUserArgsSchema.safeParse(rawArgs);
+    if (!parsed.success) {
+      return this.fail('MCP_INVALID_ARGUMENTS', 'Invalid notify.user arguments.', {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+
+    const result = await this.agentMessages.send({
+      ...parsed.data,
+      userId: auth.userId,
+      organizationId: auth.organizationId,
+      agent: await this.resolveNotifyingAgent(auth),
+    });
+
+    switch (result.status) {
+      case 'rate_limited':
+        return this.fail(
+          'MCP_RATE_LIMITED',
+          `notify.user is limited to ${result.limit} messages per hour per user. Retry after ${result.retryAfterSeconds}s.`,
+          { retryAfterSeconds: result.retryAfterSeconds },
+        );
+      case 'skipped':
+        return this.ok({
+          delivered: false,
+          reason:
+            result.reason === 'delivery_mode_off'
+              ? 'The user has turned off agent messages.'
+              : 'The user or workspace no longer exists.',
+        });
+      case 'queued':
+        return this.ok({ delivered: false, queued: true, reason: 'Batched into the user digest.' });
+      case 'delivered':
+        return this.ok({ delivered: true, notificationId: result.notification.id });
+    }
+  }
+
+  /**
+   * Who sends a notify.user message comes from the authenticated token alone
+   * (an API key's name, or the OAuth client's registered name), never from
+   * tool input, so an agent cannot sign its message as Flow.
+   */
+  private async resolveNotifyingAgent(
+    auth: McpAuthContext,
+  ): Promise<{ id: string; label: string }> {
+    let name: string | null | undefined;
+    if (auth.tokenId.startsWith('pat_')) {
+      const [row] = await this.drizzle.db
+        .select({ name: agentAccessTokens.name })
+        .from(agentAccessTokens)
+        .where(
+          and(
+            eq(agentAccessTokens.id, auth.tokenId.slice('pat_'.length)),
+            eq(agentAccessTokens.userId, auth.userId),
+          ),
+        )
+        .limit(1);
+      name = row?.name;
+    } else if (auth.tokenId.startsWith('oauth_')) {
+      const [row] = await this.drizzle.db
+        .select({ clientName: mcpOauthGrants.clientName })
+        .from(mcpOauthAccessTokens)
+        .innerJoin(mcpOauthGrants, eq(mcpOauthGrants.id, mcpOauthAccessTokens.grantId))
+        .where(eq(mcpOauthAccessTokens.id, auth.tokenId.slice('oauth_'.length)))
+        .limit(1);
+      name = row?.clientName;
+    }
+
+    // Normalised, and replaced when it names Flow or Collabute (look-alikes included).
+    const label = resolveAgentLabel(name, auth.clientId);
+    return { id: (auth.clientId ?? auth.tokenId).slice(0, 200), label };
   }
 
   private async memoryGetBundle(
@@ -3076,102 +3495,6 @@ export class McpRegistryService {
       createdAt: proposal.createdAt,
       meetingId: args.meetingId,
       snippetCount: args.sourceSnippetIds?.length ?? 0,
-    };
-  }
-
-  private async linearSearchTasks(
-    args: z.infer<typeof linearSearchArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'linear');
-
-    const conditions = [
-      eq(externalTasks.organizationId, auth.organizationId),
-      eq(externalTasks.providerType, 'LINEAR'),
-    ];
-    if (args.status)
-      conditions.push(eq(externalTasks.status, args.status as typeof externalTasks.status._.data));
-    if (args.assigneeUserId) conditions.push(eq(externalTasks.assigneeUserId, args.assigneeUserId));
-    if (args.query) {
-      conditions.push(
-        or(
-          ilike(externalTasks.title, `%${args.query}%`),
-          ilike(externalTasks.description, `%${args.query}%`),
-        )!,
-      );
-    }
-
-    const rows = await this.drizzle.db
-      .select()
-      .from(externalTasks)
-      .where(and(...conditions))
-      .orderBy(desc(externalTasks.externalUpdatedAt), desc(externalTasks.updatedAt))
-      .limit(args.limit);
-
-    return {
-      provider: 'linear',
-      count: rows.length,
-      items: rows.map((r) => ({
-        id: r.id,
-        externalId: r.externalId,
-        externalKey: r.externalKey,
-        externalUrl: r.externalUrl,
-        title: r.title,
-        description: r.description,
-        status: r.status,
-        priority: r.priority,
-        assigneeUserId: r.assigneeUserId,
-        assigneeName: r.assigneeName,
-        dueDate: r.dueDate,
-        externalUpdatedAt: r.externalUpdatedAt,
-        metadata: r.providerMetadata,
-      })),
-    };
-  }
-
-  private async linearGetTask(
-    args: z.infer<typeof linearGetTaskArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'linear');
-
-    const [row] = await this.drizzle.db
-      .select()
-      .from(externalTasks)
-      .where(
-        and(
-          eq(externalTasks.organizationId, auth.organizationId),
-          eq(externalTasks.providerType, 'LINEAR'),
-          or(
-            eq(externalTasks.externalId, args.externalTaskId),
-            eq(externalTasks.externalKey, args.externalTaskId),
-            eq(externalTasks.id, args.externalTaskId),
-          )!,
-        ),
-      )
-      .limit(1);
-
-    if (!row) {
-      return this.fail('MCP_NOT_FOUND', `Linear task ${args.externalTaskId} not found.`);
-    }
-
-    return {
-      provider: 'linear',
-      item: {
-        id: row.id,
-        externalId: row.externalId,
-        externalKey: row.externalKey,
-        externalUrl: row.externalUrl,
-        title: row.title,
-        description: row.description,
-        status: row.status,
-        priority: row.priority,
-        assigneeUserId: row.assigneeUserId,
-        assigneeName: row.assigneeName,
-        dueDate: row.dueDate,
-        externalUpdatedAt: row.externalUpdatedAt,
-        metadata: row.providerMetadata,
-      },
     };
   }
 
@@ -3894,7 +4217,8 @@ export class McpRegistryService {
     if (!taskId && !title && !prompt) {
       throw new BadRequestException('Describe the work to implement.');
     }
-    const repo = typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
+    const repo =
+      typeof payload?.repo === 'string' && payload.repo.trim() ? payload.repo : undefined;
     const branch =
       typeof payload?.branch === 'string' && payload.branch.trim() ? payload.branch : undefined;
     return {

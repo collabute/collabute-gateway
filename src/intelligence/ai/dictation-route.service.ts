@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@/core/config/config.service';
-import { AgentMemoryService } from '@/intelligence/context-graph/services/agent-memory.service';
+import { AgentMemoryRouterService } from '@/intelligence/context-graph/services/agent-memory-router.service';
 import type { RequestUser } from '@/identity/session/types';
 import {
   DICTATION_EVALUATE_URL,
@@ -15,8 +15,8 @@ export class DictationRouteService {
 
   constructor(
     private readonly configService: ConfigService,
-    @Inject(forwardRef(() => AgentMemoryService))
-    private readonly agentMemory: AgentMemoryService,
+    @Inject(forwardRef(() => AgentMemoryRouterService))
+    private readonly agentMemory: AgentMemoryRouterService,
   ) {}
 
   route(user: RequestUser, transcript: string): Promise<DictationRouteResult> {

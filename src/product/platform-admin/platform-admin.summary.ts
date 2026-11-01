@@ -1,9 +1,15 @@
 import type Stripe from 'stripe';
 import {
+  OBVEE_CREDIT_PACK_CENTS,
+  OBVEE_CREDIT_PACK_SECONDS,
+  PLAN_LIMITS,
   getMinimumSeatQuantity,
   normalizeBillingTier,
+  normalizePersonalTier,
   type BillingTier,
+  type PersonalTier,
 } from '@/commerce/billing/billing.types';
+import { activeCompTier, effectivePersonalTier } from '@/commerce/billing/personal-entitlement';
 
 const MONTHLY_CENTS: Record<Exclude<BillingTier, 'free'>, { monthly: number; annual: number }> = {
   small_teams: { monthly: 2_400, annual: Math.round(19_900 / 12) },
@@ -229,4 +235,75 @@ function startOfUtcWeek(date: Date): Date {
   const mondayOffset = day === 0 ? 6 : day - 1;
   start.setUTCDate(start.getUTCDate() - mondayOffset);
   return start;
+}
+
+export interface PersonalPlanRow {
+  currentTier: string;
+  status: string | null;
+  stripeSubscriptionId: string | null;
+  currentPeriodEnd: Date | null;
+  cancelAtPeriodEnd: boolean;
+  trialUsedAt: Date | null;
+  trialEndsAt: Date | null;
+  compTier: string | null;
+  compUntil: Date | null;
+}
+
+export interface PersonalPlanSummary {
+  usersByTier: Record<PersonalTier, number>;
+  payingUsers: number;
+  trialingUsers: number;
+  compedUsers: number;
+  /** Flat plan prices of active subscriptions. */
+  subscriptionMonthlyCents: number;
+  /** Obvee credit packs bought in the last 30 days. */
+  creditRevenueCents30d: number;
+  monthlyCents: number;
+}
+
+/**
+ * Personal plans (BILLING_V2): users by the tier they can use now, and
+ * monthly revenue from flat plan prices plus Obvee credit packs.
+ */
+export function summarizePersonalPlans(input: {
+  totalUsers: number;
+  rows: PersonalPlanRow[];
+  creditSecondsSold30d: number;
+  now: Date;
+}): PersonalPlanSummary {
+  const usersByTier: Record<PersonalTier, number> = { free: 0, lite: 0, pro: 0, ultra: 0 };
+  let payingUsers = 0;
+  let trialingUsers = 0;
+  let compedUsers = 0;
+  let subscriptionMonthlyCents = 0;
+
+  for (const row of input.rows) {
+    const tier = effectivePersonalTier(row, input.now);
+    if (tier !== 'free') usersByTier[tier] += 1;
+
+    const paidTier = normalizePersonalTier(row.currentTier);
+    if (row.status === 'active' && paidTier && paidTier !== 'free') {
+      payingUsers += 1;
+      subscriptionMonthlyCents += PLAN_LIMITS[paidTier].priceCents;
+    } else if (row.status === 'trialing') {
+      trialingUsers += 1;
+    }
+    if (activeCompTier(row, input.now)) compedUsers += 1;
+  }
+
+  const paidOrComped = usersByTier.lite + usersByTier.pro + usersByTier.ultra;
+  usersByTier.free = Math.max(0, input.totalUsers - paidOrComped);
+  const creditRevenueCents30d = Math.round(
+    (Math.max(0, input.creditSecondsSold30d) / OBVEE_CREDIT_PACK_SECONDS) * OBVEE_CREDIT_PACK_CENTS,
+  );
+
+  return {
+    usersByTier,
+    payingUsers,
+    trialingUsers,
+    compedUsers,
+    subscriptionMonthlyCents,
+    creditRevenueCents30d,
+    monthlyCents: subscriptionMonthlyCents + creditRevenueCents30d,
+  };
 }

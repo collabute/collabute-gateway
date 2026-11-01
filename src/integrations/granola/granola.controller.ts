@@ -9,6 +9,8 @@ import {
   Post,
 } from '@nestjs/common';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { IntegrationType, Permission } from '@/identity/permissions/permissions.constants';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
@@ -41,7 +43,7 @@ export class GranolaController {
   async connect(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const organizationId = await this.requireAccess(user);
     const parsed = GranolaConnectSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     const status = await this.granola.connect(organizationId, user.id, parsed.data.apiKey);
     await this.logActivity(user, organizationId, 'integration:connected');
     return status;
@@ -68,7 +70,7 @@ export class GranolaController {
   async previewFromCsv(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const organizationId = await this.requireImportAccess(user);
     const parsed = GranolaPreviewCsvSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.errors);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.granola.previewFromCsv(organizationId, user.id, parsed.data.csv);
   }
 
@@ -99,6 +101,10 @@ export class GranolaController {
 
   private async requireImportAccess(user: RequestUser): Promise<string> {
     const organizationId = await this.requireAccess(user);
+    if (isBillingV2Enabled()) {
+      assertPersonalGate(await this.entitlements.getUserEntitlement(user.id), 'canUseAI');
+      return organizationId;
+    }
     const entitlement = await this.entitlements.getEntitlement(organizationId);
     if (!entitlement.gates.canUseAI) {
       throw new ForbiddenException({

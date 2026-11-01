@@ -76,9 +76,8 @@ Do not require MCP when:
 - Memory and retrieval
   - `memory.search`
   - `memory.get_bundle`
-- Linear
-  - `linear.search_tasks`
-  - `linear.get_task`
+- Linear (the user's Linear MCP connector, proxied as `linear.<tool>`)
+  - `linear.list_issues`
 - Slack
   - `slack.search_threads`
   - `slack.list_suggestions`

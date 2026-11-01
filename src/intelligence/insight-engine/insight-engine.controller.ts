@@ -4,8 +4,6 @@ import {
   Headers,
   HttpStatus,
   Param,
-  Post,
-  Body,
   Query,
   Res,
   ForbiddenException,
@@ -31,11 +29,7 @@ import { TeamInsightsService } from './services/team-insights.service';
 import { MemoryAnalyticsService } from './services/memory-analytics.service';
 import { MorningBriefingService } from './services/morning-briefing.service';
 import { ProactiveDeckService } from './services/proactive-deck.service';
-import { BlockerEscalationService } from './services/blocker-escalation.service';
-import type {
-  DecisionLifecycleStatus,
-  BlockerEscalationSlackDraftRequest,
-} from './insight-engine.types';
+import type { DecisionLifecycleStatus } from './insight-engine.types';
 
 const VALID_DECISION_STATUSES: DecisionLifecycleStatus[] = [
   'made',
@@ -58,7 +52,6 @@ export class InsightEngineController {
     private readonly memoryAnalytics: MemoryAnalyticsService,
     private readonly morningBriefing: MorningBriefingService,
     private readonly proactiveDeck: ProactiveDeckService,
-    private readonly blockerEscalation: BlockerEscalationService,
     private readonly redis: RedisService,
     private readonly analytics: PosthogAnalyticsService,
   ) {}
@@ -269,39 +262,6 @@ export class InsightEngineController {
           }`,
         );
       });
-  }
-
-  @Post('blocker-escalation/prepare')
-  async prepareBlockerEscalation(
-    @CurrentUser() user: RequestUser,
-    @Body() body: unknown,
-  ) {
-    const organizationId = this.requireOrg(user);
-    return this.blockerEscalation.prepare({
-      userId: user.id,
-      userEmail: user.email,
-      userName: user.name,
-      organizationId,
-      organizationName: user.organizationName,
-      jobTitle: user.jobTitle,
-      membershipRole: user.membership?.role,
-      body,
-    });
-  }
-
-  @Post('blocker-escalation/:sessionId/slack-draft')
-  async createBlockerEscalationSlackDraft(
-    @CurrentUser() user: RequestUser,
-    @Param('sessionId') sessionId: string,
-    @Body() body: BlockerEscalationSlackDraftRequest,
-  ) {
-    const organizationId = this.requireOrg(user);
-    return this.blockerEscalation.createSlackDraft({
-      userId: user.id,
-      organizationId,
-      sessionId,
-      body,
-    });
   }
 
   // --- Team Insights (admin) ---

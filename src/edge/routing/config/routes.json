@@ -38,12 +38,10 @@
     "/slack/interactive",
     "/api/linear/oauth/callback",
     "/api/linear/agent/oauth/callback",
-    "/api/linear/agent/webhook",
     "/api/jira/oauth/callback",
     "/api/inngest",
     "/api/calendar/webhooks/google",
     "/api/calendar/webhooks/microsoft",
-    "/api/capture/webhooks/recall",
     "/api/webhooks/linear",
     "/api/webhooks/jira",
     "/api/webhooks/workos",
@@ -69,10 +67,6 @@
   },
   "routes": [
     {
-      "pattern": "/api/capture/webhooks/recall",
-      "service": "meeting"
-    },
-    {
       "pattern": "/api/shared-meetings*",
       "service": "meeting"
     },
@@ -81,7 +75,7 @@
       "service": "meeting"
     },
     {
-      "pattern": "/api/meeting-capture*",
+      "pattern": "/api/meeting-capture/browser/speaker-sessions*",
       "service": "meeting"
     },
     {
@@ -187,10 +181,6 @@
       "service": "communication"
     },
     {
-      "pattern": "/api/imessage*",
-      "service": "communication"
-    },
-    {
       "pattern": "/slack*",
       "service": "communication"
     },
@@ -205,11 +195,9 @@
     }
   ],
   "specialHandlers": {
-    "/api/capture/webhooks/recall": "webhook",
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
     "/api/webhooks/jira": "webhook",
-    "/api/linear/agent/webhook": "webhook",
     "/api/slack/events": "webhook",
     "/api/slack/commands": "webhook",
     "/api/slack/interactive": "webhook",

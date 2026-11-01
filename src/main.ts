@@ -8,7 +8,7 @@ import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { loadEnv } from './core/config/env';
 import { AppModule } from './app.module';
-import { isRecallCaptureWebhookUrl, jsonBodyLimitFor } from './core/http/json-body-limit';
+import { jsonBodyLimitFor } from './core/http/json-body-limit';
 import { ConfigService } from './core/config/config.service';
 import { WebSocketProxyService } from './edge/proxy/services/websocket-proxy.service';
 import { buildAllowedCorsOrigins, isAllowedCorsOrigin } from './core/common/cors';
@@ -88,12 +88,10 @@ async function bootstrap() {
         // Store raw body for webhook signature verification
         if (
           reqWithRawBody.url?.startsWith('/api/webhooks/') ||
-          isRecallCaptureWebhookUrl(reqWithRawBody.url) ||
           reqWithRawBody.url?.startsWith('/api/auth/actions') ||
           reqWithRawBody.url?.startsWith('/api/inngest') ||
           reqWithRawBody.url?.startsWith('/api/slack/') ||
           reqWithRawBody.url?.startsWith('/slack/') ||
-          reqWithRawBody.url?.startsWith('/api/linear/agent/webhook') ||
           reqWithRawBody.url?.startsWith('/api/booking-webhooks/')
         ) {
           reqWithRawBody.rawBody = buf;

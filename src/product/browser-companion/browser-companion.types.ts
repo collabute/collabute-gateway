@@ -11,14 +11,6 @@ export const exchangeBrowserCompanionPairingSchema = z
   })
   .strict();
 
-export const browserCompanionCaptureSchema = z
-  .object({
-    meetingUrl: z.string().trim().min(1).max(2048),
-    eventId: z.string().uuid(),
-    signedInEmail: z.string().trim().min(3).max(320).email(),
-  })
-  .strict();
-
 const browserParticipantNameSchema = z
   .string()
   .min(1)
@@ -81,7 +73,6 @@ export function parseBrowserCompanionCredential(value: string | undefined): stri
   return opaqueCredentialSchema.safeParse(credential).success ? credential : null;
 }
 
-export type BrowserCompanionCaptureInput = z.infer<typeof browserCompanionCaptureSchema>;
 export type BrowserCompanionSpeakerObservationsInput = z.infer<
   typeof browserCompanionSpeakerObservationsSchema
 >;

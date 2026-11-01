@@ -1,16 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import Stripe from 'stripe';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { startupGrantApplications } from '@/database/schema';
 import { member, organization, session, user } from '@/database/schema/auth';
-import { organizationBilling } from '@/database/schema/billing';
+import { obveeCreditLedger, organizationBilling, userBilling } from '@/database/schema/billing';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
 import {
   fillWeeklySignups,
   moneyFromStripeSubscription,
   summarizeMoney,
+  summarizePersonalPlans,
   summarizeStripeMoney,
+  type PersonalPlanSummary,
   type BillingSnapshot,
   type MoneySummary,
   type MoneyWorkspace,
@@ -176,6 +179,9 @@ export class PlatformAdminService {
         records,
       },
       money: await this.summarizeMoney(billingRows),
+      ...(isBillingV2Enabled()
+        ? { personalPlans: await this.summarizePersonalPlans(Number(totalRow[0]?.value ?? 0), now) }
+        : {}),
       trend: fillWeeklySignups(
         trendRows.map((row) => ({ week: row.week, count: Number(row.count) })),
         now,
@@ -270,6 +276,41 @@ export class PlatformAdminService {
       this.logger.warn(`Stripe money summary failed, using billing rows: ${message}`);
       return summarizeMoney(billingRows);
     }
+  }
+
+  /** Personal plans (BILLING_V2): users by tier and flat-price MRR plus credit revenue. */
+  private async summarizePersonalPlans(totalUsers: number, now: Date): Promise<PersonalPlanSummary> {
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const [rows, credits] = await Promise.all([
+      this.drizzle.db
+        .select({
+          currentTier: userBilling.currentTier,
+          status: userBilling.status,
+          stripeSubscriptionId: userBilling.stripeSubscriptionId,
+          currentPeriodEnd: userBilling.currentPeriodEnd,
+          cancelAtPeriodEnd: userBilling.cancelAtPeriodEnd,
+          trialUsedAt: userBilling.trialUsedAt,
+          trialEndsAt: userBilling.trialEndsAt,
+          compTier: userBilling.compTier,
+          compUntil: userBilling.compUntil,
+        })
+        .from(userBilling),
+      this.drizzle.db
+        .select({ seconds: sql<number>`coalesce(sum(${obveeCreditLedger.deltaSeconds}), 0)::int` })
+        .from(obveeCreditLedger)
+        .where(
+          and(
+            eq(obveeCreditLedger.reason, 'purchase'),
+            gte(obveeCreditLedger.createdAt, thirtyDaysAgo),
+          ),
+        ),
+    ]);
+    return summarizePersonalPlans({
+      totalUsers,
+      rows,
+      creditSecondsSold30d: Number(credits[0]?.seconds ?? 0),
+      now,
+    });
   }
 
   private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {

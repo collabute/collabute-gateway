@@ -71,4 +71,29 @@ describe('InboxService.create — email dispatch', () => {
 
     expect(sendForNotification).not.toHaveBeenCalled();
   });
+
+  it('queues a BATCHED MEETING_SUMMARY for the digest instead of inserting it', async () => {
+    const db = makeInsertDb();
+    const service = new InboxService(
+      { db } as never,
+      { getDeliveryMode: async () => 'BATCHED' } as never,
+    );
+    const enqueueDigest = jest
+      .spyOn(service as unknown as { enqueueDigest: () => Promise<void> }, 'enqueueDigest')
+      .mockResolvedValue(undefined);
+
+    const result = await service.create({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      type: 'TRANSCRIPT_READY',
+      category: 'MEETING_SUMMARY',
+      title: 'Weekly sync',
+    });
+
+    expect(result).toEqual({ queued: true, deliveryMode: 'BATCHED' });
+    expect(enqueueDigest).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user_1', category: 'MEETING_SUMMARY' }),
+    );
+    expect(db.insert).not.toHaveBeenCalled();
+  });
 });

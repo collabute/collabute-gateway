@@ -13,6 +13,10 @@ import type { SessionUser, RequestUser } from '../types';
 import { JITProvisioningService } from './jit-provisioning.service';
 import { getPermissionsForRole, RoleValue } from '@/identity/permissions/permissions.constants';
 import { isPaidStatus } from '@/commerce/billing/billing-status';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { PersonalBillingStore } from '@/commerce/billing/personal-billing.store';
+import { computeUserEntitlement } from '@/commerce/billing/personal-entitlement';
+import type { PersonalBillingSummary } from '../types';
 
 @Injectable()
 export class SessionEnricherService implements ISessionEnricher {
@@ -136,6 +140,9 @@ export class SessionEnricherService implements ISessionEnricher {
       // Get effective permissions based on role
       const role = (membership?.role ?? 'member') as RoleValue;
       const permissions = getPermissionsForRole(role);
+      const personalBilling = isBillingV2Enabled()
+        ? await this.loadPersonalBilling(resolvedUserId)
+        : undefined;
 
       return {
         ...userWithRelations.user,
@@ -156,11 +163,37 @@ export class SessionEnricherService implements ISessionEnricher {
         membership: membership ?? null,
         permissions,
         slackIdentity: userWithRelations.slackIdentity ?? null,
+        ...(personalBilling !== undefined ? { personalBilling } : {}),
       };
     } catch (error) {
       // Database error (table doesn't exist, connection issue, etc.)
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.debug(`Database enrichment failed: ${errorMessage}`);
+      return null;
+    }
+  }
+
+  /**
+   * Personal plans: the user's own tier and gates. A billing read failure
+   * leaves the session usable (null), since gates are enforced per request.
+   */
+  private async loadPersonalBilling(userId: string): Promise<PersonalBillingSummary | null> {
+    try {
+      const store = new PersonalBillingStore(this.drizzle);
+      const [billing, usage, creditSeconds] = await Promise.all([
+        store.getBilling(userId),
+        store.getUsage(userId),
+        store.getCreditSeconds(userId),
+      ]);
+      const entitlement = computeUserEntitlement({ billing, usage, creditSeconds, now: new Date() });
+      return {
+        billingModel: entitlement.billingModel,
+        tier: entitlement.tier,
+        status: entitlement.status,
+        gates: entitlement.gates,
+      };
+    } catch (error) {
+      this.logger.debug(`Personal billing unavailable for ${userId}: ${String(error)}`);
       return null;
     }
   }

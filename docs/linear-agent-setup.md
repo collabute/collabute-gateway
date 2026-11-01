@@ -1,5 +1,13 @@
 # Linear Agent Setup & Testing Guide
 
+> **Retired.** The gateway no longer handles Linear Agent sessions: the
+> `/api/linear/agent/webhook` endpoint, `LinearAgentService` and
+> `LinearAgentActivityService` are gone, because meeting-service's
+> `/api/chat/agent-stream` no longer accepts `linearContext`. Linear issue work
+> goes through Flow and the user's Linear MCP connector. The agent OAuth
+> install, status and disconnect endpoints are still in place until the task
+> service is retired. The rest of this guide is kept for history only.
+
 This document covers how to configure your Linear OAuth application for agent support, install the agent, and test the integration.
 
 ## Prerequisites
@@ -275,7 +283,6 @@ LIMIT 10;
 | GET | `/api/linear/agent/oauth/install` | Redirect to Linear OAuth (browser) |
 | GET | `/api/linear/agent/oauth/url` | Get OAuth URL as JSON |
 | GET | `/api/linear/agent/oauth/callback` | OAuth callback (public) |
-| POST | `/api/linear/agent/webhook` | Linear webhook handler (public) |
 | GET | `/api/linear/agent/status` | Check installation status |
 | POST | `/api/linear/agent/disconnect` | Disconnect agent |
 
