@@ -34,6 +34,7 @@ import {
   getBillingTierForTeamSize,
   getFallbackPaidTierForTeamSize,
   isBillingTierSufficient,
+  isBillingV2Enabled,
   normalizeBillingInterval,
   normalizeBillingTier,
   toPublicBillingTier,
@@ -169,6 +170,8 @@ export class BillingService {
     organizationId: string,
     billingTeamSize: number,
   ): Promise<void> {
+    // Personal plans bill each user; team size no longer requires a plan.
+    if (isBillingV2Enabled()) return;
     const status = await this.getStatus(organizationId);
     // Legacy Pro was flat-priced for up to five seats. Preserve that cap
     // without mutating its Price or quantity.
@@ -385,6 +388,8 @@ export class BillingService {
   }
 
   scheduleSeatQuantitySync(organizationId: string): void {
+    // Personal plans have no seats to sync.
+    if (isBillingV2Enabled()) return;
     if (this.syncingSeatOrgs.has(organizationId)) {
       this.pendingSeatSyncOrgs.add(organizationId);
       return;
@@ -863,6 +868,7 @@ export class BillingService {
   }
 
   async clearLegacyPendingBillingChanges(): Promise<void> {
+    if (isBillingV2Enabled()) return;
     const rows = await this.drizzle.db
       .select({
         organizationId: organizationBilling.organizationId,
@@ -1363,6 +1369,7 @@ export class BillingService {
   }
 
   async syncAllSeatQuantities(): Promise<void> {
+    if (isBillingV2Enabled()) return;
     const rows = await this.drizzle.db
       .select({ organizationId: organizationBilling.organizationId })
       .from(organizationBilling)

@@ -1,0 +1,495 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
+import Stripe from 'stripe';
+import { ConfigService } from '@/core/config/config.service';
+import type { Config } from '@/core/config/config.types';
+import { EntitlementCacheService } from './entitlement-cache.service';
+import { PersonalBillingStore, type UserBillingPatch } from './personal-billing.store';
+import {
+  effectivePersonalTier,
+  hasLiveSubscription,
+  type PersonalBillingRow,
+} from './personal-entitlement';
+import {
+  MAX_OBVEE_CREDIT_PACKS,
+  OBVEE_CREDIT_PACK_SECONDS,
+  PLAN_LIMITS,
+  TRIAL_DAYS_V2,
+  createObveeCreditsCheckoutSchema,
+  createPersonalCheckoutSchema,
+  createPersonalPortalSchema,
+  findBillingPlanForPriceId,
+  findPersonalTierForPriceId,
+  normalizePersonalTier,
+  personalTierForOrgTier,
+  type BillingPriceMatrix,
+  type CreateObveeCreditsCheckoutDto,
+  type CreatePersonalCheckoutDto,
+  type CreatePersonalPortalDto,
+  type PaidPersonalTier,
+  type PersonalPriceMap,
+  type PersonalTier,
+} from './billing.types';
+
+type ManagedCheckoutSessionCreateParams = Stripe.Checkout.SessionCreateParams & {
+  managed_payments: { enabled: true };
+};
+
+export interface PersonalBillingUser {
+  id: string;
+  email: string;
+  name?: string | null;
+}
+
+export const PERSONAL_BILLING_MODEL = 'personal_v2';
+export const OBVEE_CREDITS_KIND = 'obvee_credits';
+
+const ENDED_STATUSES = new Set<Stripe.Subscription.Status>(['canceled', 'incomplete_expired']);
+
+/**
+ * Stripe for personal plans (BILLING_V2): one customer per user
+ * (metadata.user_id), flat monthly subscriptions at quantity 1, one-time
+ * Obvee credit packs, and a $2 7-day trial once per user on Lite or Pro.
+ */
+@Injectable()
+export class PersonalBillingService {
+  private readonly logger = new Logger(PersonalBillingService.name);
+  private readonly stripe: Stripe | null;
+  private readonly prices: PersonalPriceMap;
+  private readonly legacyPrices: BillingPriceMatrix;
+  private readonly creditsPriceId: string | undefined;
+  private readonly trialFeePriceId: string | undefined;
+
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly store: PersonalBillingStore,
+    private readonly entitlementCache: EntitlementCacheService,
+  ) {
+    const secretKey = this.config('STRIPE_SECRET_KEY');
+    this.stripe = secretKey ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' }) : null;
+    this.prices = {
+      lite: this.config('STRIPE_LITE_MONTHLY_PRICE_ID'),
+      pro: this.config('STRIPE_PRO_MONTHLY_PRICE_ID_V2'),
+      ultra: this.config('STRIPE_ULTRA_MONTHLY_PRICE_ID'),
+    };
+    this.legacyPrices = {
+      small_teams: {
+        monthly: this.config('STRIPE_PRO_MONTHLY_PRICE_ID'),
+        annual: this.config('STRIPE_PRO_ANNUAL_PRICE_ID'),
+      },
+      big_teams: {
+        monthly: this.config('STRIPE_BUSINESS_MONTHLY_PRICE_ID'),
+        annual: this.config('STRIPE_BUSINESS_ANNUAL_PRICE_ID'),
+      },
+    };
+    this.creditsPriceId = this.config('STRIPE_OBVEE_CREDITS_PRICE_ID');
+    this.trialFeePriceId = this.config('STRIPE_TRIAL_FEE_PRICE_ID');
+  }
+
+  private config(key: string): string | undefined {
+    const value = this.configService.get(key as keyof Config);
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  }
+
+  private getStripe(): Stripe {
+    if (!this.stripe) throw new BadRequestException('Billing is not configured');
+    return this.stripe;
+  }
+
+  /** The tier a Stripe price bills for: a personal price, or a legacy team price mapped forward. */
+  tierForPriceId(priceId: string | null | undefined): PaidPersonalTier | null {
+    const personal = findPersonalTierForPriceId(this.prices, priceId);
+    if (personal) return personal;
+    const legacy = findBillingPlanForPriceId(this.legacyPrices, priceId ?? null);
+    if (!legacy) return null;
+    const mapped = personalTierForOrgTier(legacy.tier);
+    return mapped === 'free' ? null : mapped;
+  }
+
+  isTrialEligible(billing: PersonalBillingRow | null, tier: PaidPersonalTier): boolean {
+    return (
+      PLAN_LIMITS[tier].trialEligible && !billing?.trialUsedAt && !hasLiveSubscription(billing)
+    );
+  }
+
+  async createCheckoutSession(
+    user: PersonalBillingUser,
+    input: CreatePersonalCheckoutDto,
+  ): Promise<{ url: string }> {
+    const parsed = createPersonalCheckoutSchema.parse(input);
+    const billing = await this.store.getBilling(user.id);
+    if (hasLiveSubscription(billing)) {
+      throw new ForbiddenException(
+        'You already have a subscription. Use the billing portal to change plans.',
+      );
+    }
+
+    const priceId = this.requirePrice(parsed.targetTier);
+    const withTrial = Boolean(parsed.trial) && this.isTrialEligible(billing, parsed.targetTier);
+    const trialFeePriceId = withTrial ? this.requireTrialFeePrice() : null;
+    const stripe = this.getStripe();
+    const customerId = await this.ensureCustomer(user, billing);
+
+    // An abandoned session could otherwise start a second trial later.
+    await this.expireOpenCheckoutSessions(customerId);
+
+    const metadata = {
+      user_id: user.id,
+      billingModel: PERSONAL_BILLING_MODEL,
+      targetTier: parsed.targetTier,
+      trial: withTrial ? '1' : '0',
+    };
+    const params: ManagedCheckoutSessionCreateParams = {
+      mode: 'subscription',
+      customer: customerId,
+      client_reference_id: user.id,
+      managed_payments: { enabled: true },
+      allow_promotion_codes: true,
+      line_items: [
+        { price: priceId, quantity: 1 },
+        ...(trialFeePriceId ? [{ price: trialFeePriceId, quantity: 1 }] : []),
+      ],
+      subscription_data: {
+        ...(withTrial ? { trial_period_days: TRIAL_DAYS_V2 } : {}),
+        metadata,
+      },
+      success_url: this.successUrl(parsed.returnUrl),
+      cancel_url: this.cancelUrl(parsed.returnUrl),
+      metadata,
+    };
+
+    const session = await stripe.checkout.sessions.create(params);
+    if (!session.url) throw new BadRequestException('Failed to create checkout session');
+    return { url: session.url };
+  }
+
+  async createCreditsCheckoutSession(
+    user: PersonalBillingUser,
+    input: CreateObveeCreditsCheckoutDto,
+  ): Promise<{ url: string }> {
+    const parsed = createObveeCreditsCheckoutSchema.parse(input);
+    const billing = await this.store.getBilling(user.id);
+    const tier = effectivePersonalTier(billing, new Date());
+    if (!PLAN_LIMITS[tier].canBuyObveeCredits) {
+      throw new HttpException(
+        {
+          code: 'PLAN_REQUIRED_PRO',
+          message: 'Obvee minutes can be bought on the Pro plan or higher.',
+          requiredTier: 'pro',
+        },
+        403,
+      );
+    }
+    if (!this.creditsPriceId) {
+      throw new BadRequestException('Billing is not configured for Obvee minutes');
+    }
+
+    const stripe = this.getStripe();
+    const customerId = await this.ensureCustomer(user, billing);
+    const metadata = {
+      kind: OBVEE_CREDITS_KIND,
+      user_id: user.id,
+      packs: String(parsed.packs),
+    };
+    const params: ManagedCheckoutSessionCreateParams = {
+      mode: 'payment',
+      customer: customerId,
+      client_reference_id: user.id,
+      managed_payments: { enabled: true },
+      line_items: [{ price: this.creditsPriceId, quantity: parsed.packs }],
+      success_url: this.successUrl(parsed.returnUrl),
+      cancel_url: this.cancelUrl(parsed.returnUrl),
+      metadata,
+    };
+
+    const session = await stripe.checkout.sessions.create(params);
+    if (!session.url) throw new BadRequestException('Failed to create checkout session');
+    return { url: session.url };
+  }
+
+  /** Billing portal; with `targetTier`, a confirm page that switches plans with proration. */
+  async createPortalSession(
+    user: PersonalBillingUser,
+    input: CreatePersonalPortalDto,
+  ): Promise<{ url: string }> {
+    const parsed = createPersonalPortalSchema.parse(input);
+    const billing = await this.store.getBilling(user.id);
+    if (!billing?.stripeCustomerId) {
+      throw new ForbiddenException('No billing customer found. Subscribe first.');
+    }
+
+    const stripe = this.getStripe();
+    const returnUrl = this.resolveReturnUrl(parsed.returnUrl);
+    const generic = async () => {
+      const session = await stripe.billingPortal.sessions.create({
+        customer: billing.stripeCustomerId!,
+        return_url: returnUrl,
+      });
+      return { url: session.url };
+    };
+
+    if (!parsed.targetTier || !billing.stripeSubscriptionId || !hasLiveSubscription(billing)) {
+      return generic();
+    }
+
+    const targetPriceId = this.requirePrice(parsed.targetTier);
+    const subscription = await stripe.subscriptions.retrieve(billing.stripeSubscriptionId);
+    const item = this.primaryItem(subscription);
+    if (!item || item.price.id === targetPriceId) return generic();
+
+    try {
+      const session = await stripe.billingPortal.sessions.create({
+        customer: billing.stripeCustomerId,
+        return_url: returnUrl,
+        flow_data: {
+          type: 'subscription_update_confirm',
+          after_completion: { type: 'redirect', redirect: { return_url: returnUrl } },
+          subscription_update_confirm: {
+            subscription: subscription.id,
+            items: [{ id: item.id, price: targetPriceId, quantity: 1 }],
+          },
+        },
+      });
+      return { url: session.url };
+    } catch (error) {
+      this.logger.warn(`Plan switch portal flow failed for user ${user.id}: ${String(error)}`);
+      return generic();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Webhooks
+  // -------------------------------------------------------------------------
+
+  /** Whether a subscription belongs to a user (personal plan) rather than an organization. */
+  async isPersonalSubscription(subscription: Stripe.Subscription): Promise<boolean> {
+    if (subscription.metadata?.user_id) return true;
+    if (subscription.metadata?.billingModel === PERSONAL_BILLING_MODEL) return true;
+    if (findPersonalTierForPriceId(this.prices, this.primaryItem(subscription)?.price?.id)) {
+      return true;
+    }
+    if (await this.store.findBillingByStripeSubscription(subscription.id)) return true;
+    return false;
+  }
+
+  async isPersonalCustomer(customerId: string | null): Promise<boolean> {
+    if (!customerId) return false;
+    return Boolean(await this.store.findBillingByStripeCustomer(customerId));
+  }
+
+  /**
+   * Handles a completed Checkout Session for personal billing. Returns false
+   * when the session belongs to organization billing so the caller can fall back.
+   */
+  async handleCheckoutCompleted(session: Stripe.Checkout.Session): Promise<boolean> {
+    if (session.metadata?.kind === OBVEE_CREDITS_KIND) {
+      await this.grantPurchasedCredits(session);
+      return true;
+    }
+
+    const userId = session.metadata?.user_id;
+    const personal = Boolean(userId) || session.metadata?.billingModel === PERSONAL_BILLING_MODEL;
+    if (!personal || session.mode !== 'subscription') return false;
+
+    const subscriptionId =
+      typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
+    if (!subscriptionId) {
+      this.logger.warn(`Personal checkout ${session.id} completed without a subscription`);
+      return true;
+    }
+
+    const subscription = await this.getStripe().subscriptions.retrieve(subscriptionId);
+    await this.syncSubscription(subscription, userId ?? null);
+    return true;
+  }
+
+  /** Grants purchased Obvee credits once per Checkout Session (webhook retries are no-ops). */
+  async grantPurchasedCredits(session: Stripe.Checkout.Session): Promise<boolean> {
+    if (session.payment_status !== 'paid') {
+      this.logger.log(
+        `Obvee credits session ${session.id} not paid yet (${session.payment_status})`,
+      );
+      return false;
+    }
+    const userId = session.metadata?.user_id;
+    const packs = Number.parseInt(session.metadata?.packs ?? '', 10);
+    if (!userId || !Number.isInteger(packs) || packs < 1 || packs > MAX_OBVEE_CREDIT_PACKS) {
+      this.logger.warn(`Obvee credits session ${session.id} has invalid metadata`, {
+        userId,
+        packs: session.metadata?.packs,
+      });
+      return false;
+    }
+
+    const granted = await this.store.grantCredits({
+      userId,
+      seconds: packs * OBVEE_CREDIT_PACK_SECONDS,
+      stripeCheckoutSessionId: session.id,
+    });
+    this.entitlementCache.invalidateUser(userId);
+    if (granted) this.logger.log(`Granted ${packs} Obvee credit pack(s) to user ${userId}`);
+    return granted;
+  }
+
+  /** Writes a subscription's tier and status onto the user's billing row. */
+  async syncSubscription(
+    subscription: Stripe.Subscription,
+    userIdHint: string | null = null,
+  ): Promise<string | null> {
+    const customerId =
+      typeof subscription.customer === 'string' ? subscription.customer : subscription.customer?.id;
+    const existing =
+      (userIdHint ? await this.store.getBilling(userIdHint) : null) ??
+      (subscription.metadata?.user_id
+        ? await this.store.getBilling(subscription.metadata.user_id)
+        : null) ??
+      (await this.store.findBillingByStripeSubscription(subscription.id)) ??
+      (customerId ? await this.store.findBillingByStripeCustomer(customerId) : null);
+    const userId = userIdHint ?? subscription.metadata?.user_id ?? existing?.userId ?? null;
+    if (!userId) {
+      this.logger.warn(`Personal subscription ${subscription.id} has no user`);
+      return null;
+    }
+
+    const ended = ENDED_STATUSES.has(subscription.status);
+    // An old subscription ending must not wipe out a newer one.
+    if (
+      ended &&
+      existing?.stripeSubscriptionId &&
+      existing.stripeSubscriptionId !== subscription.id
+    ) {
+      this.logger.log(`Ignoring end of superseded subscription ${subscription.id} for ${userId}`);
+      return userId;
+    }
+
+    const patch = this.patchFromSubscription(subscription, existing);
+    await this.store.upsertBilling(userId, {
+      ...patch,
+      ...(customerId ? { stripeCustomerId: customerId } : {}),
+    });
+    this.entitlementCache.invalidateUser(userId);
+    this.logger.log(
+      `Personal billing synced for user ${userId}: ${subscription.status} ${patch.currentTier}`,
+    );
+    return userId;
+  }
+
+  patchFromSubscription(
+    subscription: Stripe.Subscription,
+    existing:
+      | (Pick<PersonalBillingRow, 'currentTier' | 'trialUsedAt'> & {
+          pendingTier?: string | null;
+        })
+      | null,
+  ): UserBillingPatch & { currentTier: PersonalTier } {
+    const ended = ENDED_STATUSES.has(subscription.status);
+    const item = this.primaryItem(subscription);
+    const tier: PersonalTier = ended
+      ? 'free'
+      : (this.tierForPriceId(item?.price?.id) ??
+        normalizePersonalTier(subscription.metadata?.targetTier) ??
+        normalizePersonalTier(existing?.currentTier) ??
+        'free');
+    const periodEnd =
+      item?.current_period_end ??
+      (subscription as { current_period_end?: number | null }).current_period_end ??
+      null;
+    const trialStarted = subscription.trial_start ?? subscription.trial_end;
+
+    return {
+      stripeSubscriptionId: ended ? null : subscription.id,
+      status: subscription.status,
+      currentTier: tier,
+      currentPeriodEnd: ended || !periodEnd ? null : new Date(periodEnd * 1000),
+      cancelAtPeriodEnd: ended ? false : Boolean(subscription.cancel_at_period_end),
+      stripePriceId: item?.price?.id ?? null,
+      trialEndsAt: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
+      ...(trialStarted && !existing?.trialUsedAt
+        ? { trialUsedAt: new Date(trialStarted * 1000) }
+        : {}),
+      ...(existing?.pendingTier && existing.pendingTier === tier
+        ? { pendingTier: null, pendingEffectiveAt: null }
+        : {}),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+
+  private primaryItem(subscription: Stripe.Subscription): Stripe.SubscriptionItem | null {
+    const items = subscription.items?.data ?? [];
+    return items.find((item) => this.tierForPriceId(item.price?.id)) ?? items[0] ?? null;
+  }
+
+  private requirePrice(tier: PaidPersonalTier): string {
+    const priceId = this.prices[tier];
+    if (!priceId) throw new BadRequestException(`Billing is not configured for the ${tier} plan`);
+    return priceId;
+  }
+
+  private requireTrialFeePrice(): string {
+    if (!this.trialFeePriceId)
+      throw new BadRequestException('Billing is not configured for trials');
+    return this.trialFeePriceId;
+  }
+
+  private async ensureCustomer(
+    user: PersonalBillingUser,
+    billing: (PersonalBillingRow & { stripeCustomerId?: string | null }) | null,
+  ): Promise<string> {
+    if (billing?.stripeCustomerId) return billing.stripeCustomerId;
+
+    const customer = await this.getStripe().customers.create(
+      {
+        email: user.email,
+        ...(user.name ? { name: user.name } : {}),
+        metadata: { user_id: user.id },
+      },
+      // Two tabs racing to check out must not create two customers.
+      { idempotencyKey: `personal-customer-${user.id}` },
+    );
+    await this.store.upsertBilling(user.id, { stripeCustomerId: customer.id });
+    this.entitlementCache.invalidateUser(user.id);
+    this.logger.log(`Created Stripe customer ${customer.id} for user ${user.id}`);
+    return customer.id;
+  }
+
+  private async expireOpenCheckoutSessions(customerId: string): Promise<void> {
+    const stripe = this.getStripe();
+    try {
+      const open = await stripe.checkout.sessions.list({
+        customer: customerId,
+        status: 'open',
+        limit: 20,
+      });
+      for (const session of open.data) {
+        if (session.mode === 'subscription') await stripe.checkout.sessions.expire(session.id);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not expire open checkout sessions for ${customerId}: ${String(error)}`,
+      );
+    }
+  }
+
+  private resolveReturnUrl(returnUrl?: string): string {
+    if (returnUrl && /^(https?|collabute):\/\//i.test(returnUrl)) return returnUrl;
+    const landingUrl = this.config('LANDING_URL');
+    const origin = landingUrl ? landingUrl.replace(/\/$/, '') : 'https://collabute.ai';
+    return `${origin}/app/settings?tab=billing`;
+  }
+
+  private successUrl(returnUrl?: string): string {
+    if (returnUrl && /^(https?|collabute):\/\//i.test(returnUrl)) return returnUrl;
+    return 'collabute://billing/success?session_id={CHECKOUT_SESSION_ID}';
+  }
+
+  private cancelUrl(returnUrl?: string): string {
+    if (returnUrl && /^(https?|collabute):\/\//i.test(returnUrl)) return returnUrl;
+    return 'collabute://billing/cancel';
+  }
+}

@@ -293,3 +293,171 @@ export function findBillingPlanForPriceId(
 
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Personal plans (BILLING_V2=1): one flat monthly plan per user.
+// ---------------------------------------------------------------------------
+
+export const personalTierSchema = z.enum(['free', 'lite', 'pro', 'ultra']);
+export type PersonalTier = z.infer<typeof personalTierSchema>;
+export type PaidPersonalTier = Exclude<PersonalTier, 'free'>;
+
+export interface PlanLimits {
+  priceCents: number;
+  /** Meetings that can be transcribed per usage period. null = unlimited. */
+  meetingsPerMonth: number | null;
+  /** Obvee voice seconds included per usage period. */
+  obveeIncludedSeconds: number;
+  /** Non-voice AI actions per usage period. null = unlimited. */
+  aiActionsPerMonth: number | null;
+  canBuyObveeCredits: boolean;
+  trialEligible: boolean;
+}
+
+/** The single source of truth for what each personal plan includes. */
+export const PLAN_LIMITS: Readonly<Record<PersonalTier, Readonly<PlanLimits>>> = {
+  free: {
+    priceCents: 0,
+    meetingsPerMonth: 0,
+    obveeIncludedSeconds: 0,
+    aiActionsPerMonth: 100,
+    canBuyObveeCredits: false,
+    trialEligible: false,
+  },
+  lite: {
+    priceCents: 900,
+    meetingsPerMonth: 10,
+    obveeIncludedSeconds: 0,
+    aiActionsPerMonth: null,
+    canBuyObveeCredits: false,
+    trialEligible: true,
+  },
+  pro: {
+    priceCents: 2_900,
+    meetingsPerMonth: 100,
+    obveeIncludedSeconds: 6_000,
+    aiActionsPerMonth: null,
+    canBuyObveeCredits: true,
+    trialEligible: true,
+  },
+  ultra: {
+    priceCents: 9_900,
+    meetingsPerMonth: null,
+    obveeIncludedSeconds: 12_000,
+    aiActionsPerMonth: null,
+    canBuyObveeCredits: true,
+    trialEligible: false,
+  },
+};
+
+export const PERSONAL_TIER_ORDER: readonly PersonalTier[] = ['free', 'lite', 'pro', 'ultra'];
+export const TRIAL_DAYS_V2 = 7;
+export const TRIAL_FEE_CENTS = 200;
+export const TRIAL_ELIGIBLE_TIERS = PERSONAL_TIER_ORDER.filter(
+  (tier) => PLAN_LIMITS[tier].trialEligible,
+) as Array<'lite' | 'pro'>;
+/** One Obvee credit pack: 10 minutes for $5. Credits never expire. */
+export const OBVEE_CREDIT_PACK_SECONDS = 600;
+export const OBVEE_CREDIT_PACK_CENTS = 500;
+export const MAX_OBVEE_CREDIT_PACKS = 20;
+
+export type ObveeUsageSource = 'voice_turn' | 'tts' | 'agent_job';
+export type ObveeCreditReason = 'purchase' | 'usage' | 'adjustment';
+
+export type PersonalGateReason =
+  | 'PLAN_REQUIRED_LITE'
+  | 'PLAN_REQUIRED_PRO'
+  | 'MEETING_LIMIT_REACHED'
+  | 'OBVEE_MINUTES_EXHAUSTED'
+  | 'FREE_QUOTA_EXCEEDED'
+  | 'PAST_DUE';
+
+export interface UserEntitlement {
+  billingModel: 'personal_v2';
+  tier: PersonalTier;
+  status: string | null;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  compUntil: string | null;
+  trial: {
+    available: boolean;
+    active: boolean;
+    endsAt: string | null;
+    priceCents: number;
+    days: number;
+    eligibleTiers: Array<'lite' | 'pro'>;
+  };
+  usagePeriod: { start: string; end: string };
+  meetings: { included: number | null; used: number };
+  obvee: { includedSeconds: number; usedSeconds: number; creditSeconds: number };
+  aiActions: { included: number | null; used: number };
+  gates: {
+    canDictate: boolean;
+    canTranscribeMeetings: boolean;
+    canUseObvee: boolean;
+    canUseAI: boolean;
+    canUsePremiumIntegrations: boolean;
+    reason?: PersonalGateReason;
+  };
+}
+
+export const createPersonalCheckoutSchema = z.object({
+  targetTier: z.enum(['lite', 'pro', 'ultra']),
+  trial: z.boolean().optional(),
+  returnUrl: z.string().min(1).max(2_000).optional(),
+});
+export type CreatePersonalCheckoutDto = z.infer<typeof createPersonalCheckoutSchema>;
+
+export const createObveeCreditsCheckoutSchema = z.object({
+  packs: z.number().int().min(1).max(MAX_OBVEE_CREDIT_PACKS),
+  returnUrl: z.string().min(1).max(2_000).optional(),
+});
+export type CreateObveeCreditsCheckoutDto = z.infer<typeof createObveeCreditsCheckoutSchema>;
+
+export const createPersonalPortalSchema = z.object({
+  returnUrl: z.string().min(1).max(2_000).optional(),
+  targetTier: z.enum(['lite', 'pro', 'ultra']).optional(),
+});
+export type CreatePersonalPortalDto = z.infer<typeof createPersonalPortalSchema>;
+
+export type PersonalPriceMap = Partial<Record<PaidPersonalTier, string>>;
+
+export function normalizePersonalTier(value: unknown): PersonalTier | null {
+  return value === 'free' || value === 'lite' || value === 'pro' || value === 'ultra'
+    ? value
+    : null;
+}
+
+export function comparePersonalTiers(left: PersonalTier, right: PersonalTier): number {
+  return PERSONAL_TIER_ORDER.indexOf(left) - PERSONAL_TIER_ORDER.indexOf(right);
+}
+
+export function isPersonalTierAtLeast(tier: PersonalTier, required: PersonalTier): boolean {
+  return comparePersonalTiers(tier, required) >= 0;
+}
+
+export function findPersonalTierForPriceId(
+  prices: PersonalPriceMap,
+  priceId: string | null | undefined,
+): PaidPersonalTier | null {
+  if (!priceId) return null;
+  for (const tier of ['lite', 'pro', 'ultra'] as const) {
+    if (prices[tier] === priceId) return tier;
+  }
+  return null;
+}
+
+/** The flat personal plan an org-billed tier becomes in the personal-plans migration. */
+export function personalTierForOrgTier(tier: BillingTier): PersonalTier {
+  if (tier === 'big_teams') return 'ultra';
+  if (tier === 'small_teams') return 'pro';
+  return 'free';
+}
+
+const truthyFlag = new Set(['1', 'true', 'yes', 'on']);
+
+/** BILLING_V2=1 switches billing, gating and sessions to personal plans. */
+export function isBillingV2Enabled(): boolean {
+  const value = process.env.BILLING_V2;
+  return Boolean(value && truthyFlag.has(value.trim().toLowerCase()));
+}

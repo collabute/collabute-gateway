@@ -12,7 +12,8 @@ import { timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 import { ConfigService } from '@/core/config/config.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
-import type { BillingEntitlement } from '@/commerce/billing/billing.types';
+import { isBillingV2Enabled, type BillingEntitlement } from '@/commerce/billing/billing.types';
+import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { IntegrationTypeValue, RoleValue } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
@@ -121,7 +122,12 @@ export class PremiumIntegrationGuard implements CanActivate {
     if (!user || !organizationId) return true;
 
     const internal = hasInternalAuthHeader(request, this.configService.get('INTERNAL_SERVICE_KEY'));
-    if (!internal && !isSubscriptionEnforcementDisabled()) {
+    if (!internal && !isSubscriptionEnforcementDisabled() && isBillingV2Enabled()) {
+      assertPersonalGate(
+        await this.entitlementService.getUserEntitlement(user.id),
+        'canUsePremiumIntegrations',
+      );
+    } else if (!internal && !isSubscriptionEnforcementDisabled()) {
       const entitlement = await this.entitlementService.getEntitlement(organizationId);
       if (!entitlement.gates.canUsePremiumIntegrations) {
         throw premiumIntegrationForbidden(entitlement.gates.reason);

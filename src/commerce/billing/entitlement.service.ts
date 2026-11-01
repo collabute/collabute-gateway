@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { organizationUsageCounters } from '@/database/schema/billing';
@@ -11,8 +11,17 @@ import {
   getRequiredTierReason,
   isBillingTierSufficient,
   isPaymentBlockedStatus,
+  PLAN_LIMITS,
   type BillingEntitlement,
+  type ObveeUsageSource,
+  type UserEntitlement,
 } from './billing.types';
+import { PersonalBillingStore, type ObveeUsageResult } from './personal-billing.store';
+import {
+  computeUserEntitlement,
+  effectivePersonalTier,
+  resolveUsagePeriod,
+} from './personal-entitlement';
 
 const FREE_QUOTA = {
   meetingsLimit: 30,
@@ -22,12 +31,90 @@ const FREE_QUOTA = {
 @Injectable()
 export class EntitlementService {
   private readonly logger = new Logger(EntitlementService.name);
+  private readonly personalStore: PersonalBillingStore;
 
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly billingService: BillingService,
     private readonly entitlementCache: EntitlementCacheService,
-  ) {}
+    @Optional() personalStore?: PersonalBillingStore,
+  ) {
+    this.personalStore = personalStore ?? new PersonalBillingStore(drizzle);
+  }
+
+  // -------------------------------------------------------------------------
+  // Personal plans (BILLING_V2): entitlement and usage per user.
+  // -------------------------------------------------------------------------
+
+  async getUserEntitlement(userId: string): Promise<UserEntitlement> {
+    return this.entitlementCache.getOrComputeUser(userId, () =>
+      this.computeUserEntitlement(userId),
+    );
+  }
+
+  private async computeUserEntitlement(userId: string): Promise<UserEntitlement> {
+    const [billing, usage, creditSeconds] = await Promise.all([
+      this.personalStore.getBilling(userId),
+      this.personalStore.getUsage(userId),
+      this.personalStore.getCreditSeconds(userId),
+    ]);
+    return computeUserEntitlement({ billing, usage, creditSeconds, now: new Date() });
+  }
+
+  async incrementUserMeetingsUsed(userId: string): Promise<void> {
+    await this.incrementUserCounter(userId, 'meetings');
+  }
+
+  async incrementUserAiActionsUsed(userId: string): Promise<void> {
+    await this.incrementUserCounter(userId, 'aiActions');
+  }
+
+  /**
+   * Meters Obvee voice once per `eventKey`: included seconds first, then
+   * purchased credits, in one transaction.
+   */
+  async recordObveeUsage(
+    userId: string,
+    eventKey: string,
+    seconds: number,
+    source: ObveeUsageSource,
+  ): Promise<ObveeUsageResult> {
+    const billing = await this.personalStore.getBilling(userId);
+    const now = new Date();
+    const tier = effectivePersonalTier(billing, now);
+    const result = await this.personalStore.recordObveeUsage({
+      userId,
+      eventKey,
+      seconds,
+      source,
+      period: resolveUsagePeriod(billing, now),
+      includedSeconds: PLAN_LIMITS[tier].obveeIncludedSeconds,
+    });
+    if (result.recorded) this.entitlementCache.invalidateUser(userId);
+    return result;
+  }
+
+  invalidateUser(userId: string): void {
+    this.entitlementCache.invalidateUser(userId);
+  }
+
+  private async incrementUserCounter(
+    userId: string,
+    counter: 'meetings' | 'aiActions',
+  ): Promise<void> {
+    const billing = await this.personalStore.getBilling(userId);
+    await this.personalStore.incrementCounter(
+      userId,
+      counter,
+      resolveUsagePeriod(billing, new Date()),
+    );
+    // Keep limits exact at the boundary instead of TTL-stale.
+    this.entitlementCache.invalidateUser(userId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Organization billing (BILLING_V2 off).
+  // -------------------------------------------------------------------------
 
   async getEntitlement(organizationId: string): Promise<BillingEntitlement> {
     return this.entitlementCache.getOrCompute(organizationId, () =>

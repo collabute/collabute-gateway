@@ -13,6 +13,8 @@ import type { Response } from 'express';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { RedisService } from '@/core/redis/redis.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import type { RequestUser } from '@/identity/session/types';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
@@ -38,12 +40,17 @@ export class VoiceTokenController {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) throw new ForbiddenException('Organization membership required');
 
-    const entitlement = await this.entitlementService.getEntitlement(organizationId);
-    if (!entitlement.gates.canUseAI) {
-      throw new ForbiddenException({
-        code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
-        message: 'AI actions are not available for this workspace.',
-      });
+    if (isBillingV2Enabled()) {
+      // Voice transcription is dictation: unlimited on every plan and not metered.
+      assertPersonalGate(await this.entitlementService.getUserEntitlement(user.id), 'canDictate');
+    } else {
+      const entitlement = await this.entitlementService.getEntitlement(organizationId);
+      if (!entitlement.gates.canUseAI) {
+        throw new ForbiddenException({
+          code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
+          message: 'AI actions are not available for this workspace.',
+        });
+      }
     }
 
     if (!this.redis.isAvailable()) {

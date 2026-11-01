@@ -1,5 +1,13 @@
 import { relations } from 'drizzle-orm';
-import { index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 import { createId } from './utils';
 import { organization, user } from './auth';
 
@@ -189,6 +197,127 @@ export const billingUpgradeRequestDeliveriesRelations = relations(
     }),
   }),
 );
+
+/**
+ * Personal plans (BILLING_V2): one Stripe customer and subscription per user.
+ * `current_tier` is what Stripe bills; `comp_tier` until `comp_until` is a
+ * complimentary plan (migration grants) and wins while it is higher.
+ */
+export const userBilling = pgTable(
+  'user_billing',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .unique()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    stripeCustomerId: text('stripe_customer_id'),
+    stripeSubscriptionId: text('stripe_subscription_id'),
+    status: text('status'),
+    currentTier: text('current_tier').notNull().default('free'),
+    currentPeriodEnd: timestamp('current_period_end', { withTimezone: true }),
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+    stripePriceId: text('stripe_price_id'),
+    pendingTier: text('pending_tier'),
+    pendingEffectiveAt: timestamp('pending_effective_at', { withTimezone: true }),
+    trialUsedAt: timestamp('trial_used_at', { withTimezone: true }),
+    trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
+    compTier: text('comp_tier'),
+    compUntil: timestamp('comp_until', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    stripeCustomerIdx: index('user_billing_stripe_customer_idx').on(table.stripeCustomerId),
+    stripeSubscriptionIdx: index('user_billing_stripe_subscription_idx').on(
+      table.stripeSubscriptionId,
+    ),
+  }),
+);
+
+/** Per-user usage for the current billing period (Stripe period, else UTC month). */
+export const userUsageCounters = pgTable('user_usage_counters', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => createId()),
+  userId: text('user_id')
+    .notNull()
+    .unique()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  meetingsUsed: integer('meetings_used').notNull().default(0),
+  aiActionsUsed: integer('ai_actions_used').notNull().default(0),
+  obveeSecondsUsed: integer('obvee_seconds_used').notNull().default(0),
+  captureMinutesUsed: integer('capture_minutes_used').notNull().default(0),
+  periodStart: timestamp('period_start', { withTimezone: true }).notNull(),
+  periodEnd: timestamp('period_end', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .defaultNow()
+    .$onUpdate(() => new Date())
+    .notNull(),
+});
+
+/** One row per metered Obvee voice event; the unique key makes metering idempotent. */
+export const obveeUsageEvents = pgTable(
+  'obvee_usage_events',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    eventKey: text('event_key').notNull(),
+    seconds: integer('seconds').notNull(),
+    /** 'voice_turn' | 'tts' | 'agent_job' */
+    source: text('source').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userEventUidx: uniqueIndex('obvee_usage_events_user_event_uidx').on(
+      table.userId,
+      table.eventKey,
+    ),
+    userCreatedAtIdx: index('obvee_usage_events_user_created_at_idx').on(
+      table.userId,
+      table.createdAt,
+    ),
+  }),
+);
+
+/**
+ * Obvee credit balance as an append-only ledger (balance = sum of deltas).
+ * Purchases are keyed on the Checkout Session so a webhook retry can't grant twice.
+ */
+export const obveeCreditLedger = pgTable(
+  'obvee_credit_ledger',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    deltaSeconds: integer('delta_seconds').notNull(),
+    /** 'purchase' | 'usage' | 'adjustment' */
+    reason: text('reason').notNull(),
+    stripeCheckoutSessionId: text('stripe_checkout_session_id').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    userIdx: index('obvee_credit_ledger_user_idx').on(table.userId),
+  }),
+);
+
+export type UserBilling = typeof userBilling.$inferSelect;
+export type UserUsageCounters = typeof userUsageCounters.$inferSelect;
+export type ObveeUsageEvent = typeof obveeUsageEvents.$inferSelect;
+export type ObveeCreditLedgerEntry = typeof obveeCreditLedger.$inferSelect;
 
 export type OrganizationBilling = typeof organizationBilling.$inferSelect;
 export type OrganizationUsageCounters = typeof organizationUsageCounters.$inferSelect;

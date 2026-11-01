@@ -257,6 +257,15 @@ export const ConfigSchema = z
     STRIPE_PRO_ANNUAL_PRICE_ID: z.string().min(1).optional(),
     STRIPE_BUSINESS_MONTHLY_PRICE_ID: z.string().min(1).optional(),
     STRIPE_BUSINESS_ANNUAL_PRICE_ID: z.string().min(1).optional(),
+    // Personal plans (BILLING_V2=1). Flat monthly prices, one subscription per user.
+    BILLING_V2: z.string().optional(),
+    STRIPE_LITE_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+    STRIPE_PRO_MONTHLY_PRICE_ID_V2: z.string().min(1).optional(),
+    STRIPE_ULTRA_MONTHLY_PRICE_ID: z.string().min(1).optional(),
+    /** One-time price for one Obvee credit pack (10 minutes). */
+    STRIPE_OBVEE_CREDITS_PRICE_ID: z.string().min(1).optional(),
+    /** One-time $2 fee charged when a 7-day trial starts. */
+    STRIPE_TRIAL_FEE_PRICE_ID: z.string().min(1).optional(),
     // Affiliate payouts. Managed Payments accounts can't be Connect platforms, so
     // payouts come from a separate Stripe account with Connect enabled.
     STRIPE_CONNECT_SECRET_KEY: z.string().min(1).optional(),

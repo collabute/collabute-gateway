@@ -16,6 +16,8 @@ import { RequirePermissions } from '@/identity/permissions/permissions.guard';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import { ConfigService } from '@/core/config/config.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import { LinearOAuthService } from './linear-oauth.service';
 import { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { LinearOAuthCallbackInput } from './linear.types';
@@ -67,7 +69,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    await this.assertPremiumIntegrationAccess(organizationId);
+    await this.assertPremiumIntegrationAccess(organizationId, user.id);
     const url = this.oauthService.getUserInstallUrl(organizationId, user.id);
     res.redirect(url);
   }
@@ -91,7 +93,7 @@ export class LinearController {
       throw new BadRequestException('User must be part of an organization');
     }
 
-    await this.assertPremiumIntegrationAccess(organizationId);
+    await this.assertPremiumIntegrationAccess(organizationId, user.id);
     const url = this.oauthService.getUserInstallUrl(organizationId, user.id, {
       returnTo:
         returnTo === 'mobile'
@@ -105,7 +107,17 @@ export class LinearController {
     return { url };
   }
 
-  private async assertPremiumIntegrationAccess(organizationId: string): Promise<void> {
+  private async assertPremiumIntegrationAccess(
+    organizationId: string,
+    userId: string,
+  ): Promise<void> {
+    if (isBillingV2Enabled()) {
+      assertPersonalGate(
+        await this.entitlementService.getUserEntitlement(userId),
+        'canUsePremiumIntegrations',
+      );
+      return;
+    }
     const entitlement = await this.entitlementService.getEntitlement(organizationId);
     if (entitlement.gates.canUsePremiumIntegrations) return;
 

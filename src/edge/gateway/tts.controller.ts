@@ -6,11 +6,12 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  Headers,
   Post,
   Res,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import type { Response } from 'express';
@@ -18,6 +19,8 @@ import { z } from 'zod';
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { RedisService } from '@/core/redis/redis.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { assertPersonalGate, estimateTtsSeconds } from '@/commerce/billing/personal-entitlement';
 import type { RequestUser } from '@/identity/session/types';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
@@ -51,6 +54,7 @@ export class TtsController {
     @CurrentUser() user: RequestUser,
     @Body() body: unknown,
     @Res() response: Response,
+    @Headers('x-request-id') requestId?: string | string[],
   ): Promise<void> {
     const parsed = TtsRequestSchema.safeParse(body);
     if (!parsed.success) {
@@ -60,12 +64,18 @@ export class TtsController {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) throw new ForbiddenException('Organization membership required');
 
-    const entitlement = await this.entitlementService.getEntitlement(organizationId);
-    if (!entitlement.gates.canUseAI) {
-      throw new ForbiddenException({
-        code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
-        message: 'AI actions are not available for this workspace.',
-      });
+    const personalBilling = isBillingV2Enabled();
+    if (personalBilling) {
+      // Spoken replies are Obvee voice: Pro or higher, metered in seconds.
+      assertPersonalGate(await this.entitlementService.getUserEntitlement(user.id), 'canUseObvee');
+    } else {
+      const entitlement = await this.entitlementService.getEntitlement(organizationId);
+      if (!entitlement.gates.canUseAI) {
+        throw new ForbiddenException({
+          code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
+          message: 'AI actions are not available for this workspace.',
+        });
+      }
     }
 
     await this.enforceRateLimit(user.id, organizationId, response);
@@ -81,6 +91,10 @@ export class TtsController {
       throw new ServiceUnavailableException({ code: 'TTS_UNAVAILABLE' });
     }
 
+    if (personalBilling) {
+      await this.meterSpeech(user.id, parsed.data.text, requestIdHeader(requestId));
+    }
+
     response.status(200);
     response.setHeader('Content-Type', 'application/octet-stream');
     response.setHeader('X-Audio-Format', `pcm_s16le;rate=${TTS_SAMPLE_RATE};channels=1`);
@@ -93,6 +107,19 @@ export class TtsController {
         if (!response.writableEnded) response.end();
       })
       .pipe(response);
+  }
+
+  private async meterSpeech(userId: string, text: string, requestId: string | null): Promise<void> {
+    try {
+      await this.entitlementService.recordObveeUsage(
+        userId,
+        `tts:${requestId ?? randomUUID()}`,
+        estimateTtsSeconds(text),
+        'tts',
+      );
+    } catch (error) {
+      this.logger.warn(`Failed to meter speech for user ${userId}: ${String(error)}`);
+    }
   }
 
   private async enforceRateLimit(
@@ -132,4 +159,8 @@ export class TtsController {
       }
     }
   }
+}
+
+function requestIdHeader(value: string | string[] | undefined): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim().slice(0, 200) : null;
 }
