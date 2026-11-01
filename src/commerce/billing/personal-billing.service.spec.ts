@@ -314,7 +314,7 @@ describe('PersonalBillingService', () => {
       const returnUrls = async (returnUrl: string) => {
         stripe.billingPortal.sessions.create.mockClear();
         await service.createPortalSession(USER, { returnUrl });
-        return (stripe.billingPortal.sessions.create.mock.calls[0]?.[0] as { return_url: string }).return_url;
+        return (stripe.billingPortal.sessions.create.mock.calls[0][0] as { return_url: string }).return_url;
       };
       expect(await returnUrls('https://evil.example/phish')).toBe('collabute://billing/return');
       expect(await returnUrls('http://collabute.ai/x')).toBe('collabute://billing/return');
