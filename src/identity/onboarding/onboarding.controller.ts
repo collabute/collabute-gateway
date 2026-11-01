@@ -19,7 +19,7 @@ export class OnboardingController {
   async completeOnboarding(@CurrentUser() user: RequestUser, @Body() body: CompleteOnboardingDto) {
     const parsed = completeOnboardingSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.onboardingService.completeOnboarding(
@@ -37,7 +37,7 @@ export class OnboardingController {
   ) {
     const parsed = completePersonalOnboardingSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = user.activeOrganizationId;

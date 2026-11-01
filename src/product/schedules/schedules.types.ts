@@ -78,7 +78,7 @@ export const updateScheduleSchema = z.object({
 
 export const completeScheduleRunSchema = z.object({
   status: z.enum(['completed', 'failed', 'partial']),
-  output: z.record(z.unknown()).nullable().optional(),
+  output: z.record(z.string(), z.unknown()).nullable().optional(),
   steps: z.array(z.unknown()).optional(),
   error: z.string().nullable().optional(),
 });

@@ -207,7 +207,7 @@ export class GatewayExceptionFilter implements ExceptionFilter {
 }
 
 /**
- * `new BadRequestException(zodResult.error.errors)` puts an issue array in
+ * `new BadRequestException(zodResult.error.issues)` puts an issue array in
  * `message`; Nest would otherwise report "Bad Request Exception". Turn the
  * issues into one readable sentence, e.g. "displayName: String must contain
  * at most 80 character(s)".

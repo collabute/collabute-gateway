@@ -31,7 +31,7 @@ export class AgentTokensController {
   async create(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = createAgentTokenSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const created = await this.agentTokensService.createToken(

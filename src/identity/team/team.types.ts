@@ -27,7 +27,7 @@ export type UpdateOrgSettingsDto = z.infer<typeof updateOrgSettingsSchema>;
 export const updateIntegrationSettingsSchema = z.object({
   enabled: z.boolean().optional(),
   allowedRoles: z.array(z.string()).optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type UpdateIntegrationSettingsDto = z.infer<typeof updateIntegrationSettingsSchema>;

@@ -45,7 +45,7 @@ export class TeamController {
   async updateOrgSettings(@CurrentUser() user: RequestUser, @Body() body: UpdateOrgSettingsDto) {
     const parsed = updateOrgSettingsSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const changesPolicy =
@@ -79,7 +79,7 @@ export class TeamController {
   ) {
     const parsed = updateMemberRoleSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
@@ -101,7 +101,7 @@ export class TeamController {
   async sendInvitation(@CurrentUser() user: RequestUser, @Body() body: SendInvitationDto) {
     const parsed = sendInvitationSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);
@@ -172,7 +172,7 @@ export class TeamController {
   ) {
     const parsed = updateIntegrationSettingsSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     const organizationId = this.requireOrganization(user);

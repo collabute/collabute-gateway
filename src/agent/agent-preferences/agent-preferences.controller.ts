@@ -38,7 +38,7 @@ export class AgentPreferencesController {
   async updateBehaviorPreferences(@CurrentUser() user: RequestUser, @Body() body: unknown) {
     const parsed = updateBehaviorPreferencesSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.agentPreferencesService.updateBehaviorPreferences(user.id, parsed.data);
@@ -52,7 +52,7 @@ export class AgentPreferencesController {
   ) {
     const parsed = updatePreferenceSchema.safeParse(body);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.errors);
+      throw new BadRequestException(parsed.error.issues);
     }
 
     return this.agentPreferencesService.updatePreference(user.id, category, parsed.data);
