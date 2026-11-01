@@ -42,7 +42,6 @@
     "/api/inngest",
     "/api/calendar/webhooks/google",
     "/api/calendar/webhooks/microsoft",
-    "/api/capture/webhooks/recall",
     "/api/webhooks/linear",
     "/api/webhooks/jira",
     "/api/webhooks/workos",
@@ -68,10 +67,6 @@
   },
   "routes": [
     {
-      "pattern": "/api/capture/webhooks/recall",
-      "service": "meeting"
-    },
-    {
       "pattern": "/api/shared-meetings*",
       "service": "meeting"
     },
@@ -80,7 +75,7 @@
       "service": "meeting"
     },
     {
-      "pattern": "/api/meeting-capture*",
+      "pattern": "/api/meeting-capture/browser/speaker-sessions*",
       "service": "meeting"
     },
     {
@@ -200,7 +195,6 @@
     }
   ],
   "specialHandlers": {
-    "/api/capture/webhooks/recall": "webhook",
     "/api/inngest": "webhook",
     "/api/webhooks/linear": "webhook",
     "/api/webhooks/jira": "webhook",
