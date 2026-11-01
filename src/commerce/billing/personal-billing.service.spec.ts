@@ -302,5 +302,25 @@ describe('PersonalBillingService', () => {
         }),
       );
     });
+
+    it('only returns people to Collabute after the portal', async () => {
+      await store.upsertBilling('user_1', {
+        stripeCustomerId: 'cus_1',
+        stripeSubscriptionId: 'sub_1',
+        status: 'active',
+        currentTier: 'lite',
+      });
+      stripe.subscriptions.retrieve.mockResolvedValue(subscription({ priceId: 'price_lite' }));
+      const returnUrls = async (returnUrl: string) => {
+        stripe.billingPortal.sessions.create.mockClear();
+        await service.createPortalSession(USER, { returnUrl });
+        return (stripe.billingPortal.sessions.create.mock.calls[0]?.[0] as { return_url: string }).return_url;
+      };
+      expect(await returnUrls('https://evil.example/phish')).toBe('collabute://billing/return');
+      expect(await returnUrls('http://collabute.ai/x')).toBe('collabute://billing/return');
+      expect(await returnUrls('https://collabute.ai.evil.example/x')).toBe('collabute://billing/return');
+      expect(await returnUrls('https://collabute.ai/pricing')).toBe('https://collabute.ai/pricing');
+      expect(await returnUrls('collabute://billing/return')).toBe('collabute://billing/return');
+    });
   });
 });

@@ -476,20 +476,44 @@ export class PersonalBillingService {
     }
   }
 
+  /**
+   * Stripe only ever sends people back to Collabute: the Mac app's deep links or
+   * an https page on collabute.ai (or LANDING_URL). Anything else falls back.
+   */
+  private allowedReturnUrl(returnUrl?: string): string | null {
+    if (!returnUrl) return null;
+    let url: URL;
+    try {
+      url = new URL(returnUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol === 'collabute:' || url.protocol === 'collabute-dev:') return url.toString();
+    if (url.protocol !== 'https:') return null;
+    const landingHost = (() => {
+      const landing = this.config('LANDING_URL');
+      try {
+        return landing ? new URL(landing).hostname : null;
+      } catch {
+        return null;
+      }
+    })();
+    const host = url.hostname.toLowerCase();
+    const trusted = host === 'collabute.ai' || host.endsWith('.collabute.ai') || host === landingHost;
+    return trusted ? url.toString() : null;
+  }
+
   private resolveReturnUrl(returnUrl?: string): string {
-    if (returnUrl && /^(https?|collabute):\/\//i.test(returnUrl)) return returnUrl;
-    const landingUrl = this.config('LANDING_URL');
-    const origin = landingUrl ? landingUrl.replace(/\/$/, '') : 'https://collabute.ai';
-    return `${origin}/app/settings?tab=billing`;
+    return this.allowedReturnUrl(returnUrl) ?? 'collabute://billing/return';
   }
 
   private successUrl(returnUrl?: string): string {
-    if (returnUrl && /^(https?|collabute):\/\//i.test(returnUrl)) return returnUrl;
-    return 'collabute://billing/success?session_id={CHECKOUT_SESSION_ID}';
+    return (
+      this.allowedReturnUrl(returnUrl) ?? 'collabute://billing/success?session_id={CHECKOUT_SESSION_ID}'
+    );
   }
 
   private cancelUrl(returnUrl?: string): string {
-    if (returnUrl && /^(https?|collabute):\/\//i.test(returnUrl)) return returnUrl;
-    return 'collabute://billing/cancel';
+    return this.allowedReturnUrl(returnUrl) ?? 'collabute://billing/cancel';
   }
 }
