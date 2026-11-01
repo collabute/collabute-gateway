@@ -143,6 +143,23 @@ export async function routeFinishedTranscript(
   }
 }
 
+/**
+ * `transcript` is required. When the desktop also sends `cleaned` (the
+ * dictation-clean output), route on that so a saved memory holds the clean text.
+ */
+export function readDictationRouteText(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const transcript = trimmedString((body as { transcript?: unknown }).transcript);
+  if (!transcript) return null;
+  return trimmedString((body as { cleaned?: unknown }).cleaned) ?? transcript;
+}
+
+function trimmedString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  return text.length > 0 ? text : null;
+}
+
 function readAnswers(body: unknown): Record<string, unknown> | null {
   if (!body || typeof body !== 'object') return null;
   const answers = (body as { answers?: unknown }).answers;

@@ -2,6 +2,7 @@ import { Body, Controller, Header, Post, BadRequestException } from '@nestjs/com
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { DictationRouteService } from './dictation-route.service';
+import { readDictationRouteText } from './dictation-route';
 
 @Controller('api/ai/dictation-route')
 export class DictationRouteController {
@@ -10,18 +11,10 @@ export class DictationRouteController {
   @Post()
   @Header('Cache-Control', 'no-store')
   route(@CurrentUser() user: RequestUser, @Body() body: unknown) {
-    const transcript = readTranscript(body);
-    if (!transcript) {
+    const text = readDictationRouteText(body);
+    if (!text) {
       throw new BadRequestException('transcript is required');
     }
-    return this.dictationRoute.route(user, transcript);
+    return this.dictationRoute.route(user, text);
   }
-}
-
-function readTranscript(body: unknown): string | null {
-  if (!body || typeof body !== 'object') return null;
-  const transcript = (body as { transcript?: unknown }).transcript;
-  if (typeof transcript !== 'string') return null;
-  const text = transcript.trim();
-  return text.length > 0 ? text : null;
 }
