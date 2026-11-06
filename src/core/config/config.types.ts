@@ -42,9 +42,18 @@ export const ConfigSchema = z
     RESEND_USER_SEGMENT_ID: z.string().min(1).optional(),
     RESEND_AUDIENCE_ID: z.string().min(1).optional(),
 
-    // Transactional email (Resend send + preference-center links)
-    EMAIL_FROM_ADDRESS: z.string().min(1).default('notifications@collabute.com'),
+    // Outbound email (AWS SES send + preference-center links). Sending is
+    // skipped until EMAIL_FROM_ADDRESS is set to an address on the verified
+    // SES domain (collabute.ai). Credentials come from the AWS default chain.
+    EMAIL_FROM_ADDRESS: z.string().min(1).optional(),
     EMAIL_FROM_NAME: z.string().min(1).default('Collabute AI'),
+    // Reply-To used when a send doesn't set its own.
+    EMAIL_REPLY_TO: z.string().min(1).optional(),
+    // SES region; falls back to AWS_REGION, then us-east-1.
+    SES_REGION: z.string().min(1).optional(),
+    AWS_REGION: z.string().min(1).optional(),
+    // Optional SES configuration set (event publishing, suppression).
+    SES_CONFIGURATION_SET: z.string().min(1).optional(),
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
     // Internal inbox notified once when a platform user is created.
     SIGNUP_NOTIFY_EMAIL: z.string().email().default('behrooz@collabute.com'),

@@ -6,10 +6,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
-import { Resend } from 'resend';
 import Stripe from 'stripe';
 import { ConfigService } from '@/core/config/config.service';
 import { formatEmailFromHeader } from '@/core/email/email-from';
+import { MailerService } from '@/core/email/mailer.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   affiliateCommissions,
@@ -81,6 +81,7 @@ export class AffiliatesService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly mailer: MailerService,
   ) {
     const billingKey = this.configService.get('STRIPE_SECRET_KEY');
     const connectKey = this.configService.get('STRIPE_CONNECT_SECRET_KEY');
@@ -959,13 +960,12 @@ export class AffiliatesService {
     text: string;
     replyTo?: string;
   }): Promise<boolean> {
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    if (!apiKey || input.to.length === 0) {
-      this.logger.warn(`Affiliate email not sent (no Resend key): ${input.subject}`);
+    if (!this.mailer.isConfigured() || input.to.length === 0) {
+      this.logger.warn(`Affiliate email not sent (mailer not configured): ${input.subject}`);
       return false;
     }
     try {
-      const { error } = await new Resend(apiKey).emails.send({
+      await this.mailer.send({
         from: formatEmailFromHeader(
           this.configService.get('EMAIL_FROM_ADDRESS'),
           this.configService.get('EMAIL_FROM_NAME'),
@@ -975,7 +975,6 @@ export class AffiliatesService {
         subject: input.subject,
         text: input.text,
       });
-      if (error) throw new Error(error.message);
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown email error';

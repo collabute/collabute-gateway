@@ -8,11 +8,11 @@ import {
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, isNull, ne } from 'drizzle-orm';
-import { Resend } from 'resend';
 import Stripe from 'stripe';
 import { BillingService } from '@/commerce/billing/billing.service';
 import { ConfigService } from '@/core/config/config.service';
 import { formatEmailFromHeader } from '@/core/email/email-from';
+import { MailerService } from '@/core/email/mailer.service';
 import { StartupGrantDecisionEmail } from '@/core/email/templates/startup-grant-decision';
 import { DrizzleService } from '@/database/drizzle.service';
 import { startupGrantApplications } from '@/database/schema';
@@ -53,6 +53,7 @@ export class StartupGrantsService {
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
     private readonly billingService: BillingService,
+    private readonly mailer: MailerService,
   ) {}
 
   async createApplication(input: CreateStartupGrantInput): Promise<'created'> {
@@ -60,8 +61,7 @@ export class StartupGrantsService {
       return 'created';
     }
 
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    if (!apiKey) {
+    if (!this.mailer.isConfigured()) {
       throw new ServiceUnavailableException(
         'Grant applications are temporarily unavailable. Please try again shortly.',
       );
@@ -93,8 +93,7 @@ export class StartupGrantsService {
       this.configService.get('EMAIL_FROM_NAME'),
     );
     try {
-      const resend = new Resend(apiKey);
-      const { error } = await resend.emails.send({
+      await this.mailer.send({
         from,
         to: NOTIFY_EMAIL,
         replyTo: email,
@@ -117,9 +116,6 @@ export class StartupGrantsService {
           details.useCase ?? '-',
         ].join('\n'),
       });
-      if (error) {
-        throw new Error(error.message);
-      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown email error';
       this.logger.error(`Startup grant email failed: ${message}`);
@@ -293,8 +289,7 @@ export class StartupGrantsService {
     promotionCode?: string;
     claimUrl?: string;
   }) {
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    if (!apiKey) {
+    if (!this.mailer.isConfigured()) {
       throw new ServiceUnavailableException('The decision email could not be sent.');
     }
 
@@ -303,16 +298,16 @@ export class StartupGrantsService {
       this.configService.get('EMAIL_FROM_ADDRESS'),
       this.configService.get('EMAIL_FROM_NAME'),
     );
-    const resend = new Resend(apiKey);
-    const { error } = await resend.emails.send({
-      from,
-      to: input.email,
-      subject: message.subject,
-      react: StartupGrantDecisionEmail(input),
-    });
-
-    if (error) {
-      this.logger.error(`Startup grant decision email failed: ${error.message}`);
+    try {
+      await this.mailer.send({
+        from,
+        to: input.email,
+        subject: message.subject,
+        react: StartupGrantDecisionEmail(input),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown email error';
+      this.logger.error(`Startup grant decision email failed: ${reason}`);
       throw new ServiceUnavailableException('The decision email could not be sent.');
     }
   }
