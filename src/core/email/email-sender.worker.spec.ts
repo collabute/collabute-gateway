@@ -6,14 +6,12 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { emailLog } from '@/database/schema';
 import { EmailSenderWorker } from './email-sender.worker';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
+import { MailerService } from './mailer.service';
 import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 
 const sendMock = jest.fn();
-jest.mock('resend', () => ({
-  Resend: jest.fn().mockImplementation(() => ({
-    emails: { send: sendMock },
-  })),
-}));
+const isConfiguredMock = jest.fn();
+const mailerMock = { send: sendMock, isConfigured: isConfiguredMock };
 
 describe('EmailSenderWorker', () => {
   let worker: EmailSenderWorker;
@@ -34,7 +32,8 @@ describe('EmailSenderWorker', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    sendMock.mockResolvedValue({ data: { id: 'resend_msg_1' }, error: null });
+    sendMock.mockResolvedValue({ messageId: 'ses_msg_1' });
+    isConfiguredMock.mockReturnValue(true);
 
     insertValuesMock = jest.fn().mockReturnValue({
       returning: jest.fn().mockResolvedValue([{ id: 'log_1' }]),
@@ -60,7 +59,6 @@ describe('EmailSenderWorker', () => {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
-              if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
               if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
@@ -70,6 +68,7 @@ describe('EmailSenderWorker', () => {
           },
         },
         { provide: DrizzleService, useValue: { db } },
+        { provide: MailerService, useValue: mailerMock },
       ],
     }).compile();
 
@@ -90,7 +89,7 @@ describe('EmailSenderWorker', () => {
     expect(result).toEqual({ claimed: false });
   });
 
-  it('renders the registered template and sends via Resend, marking the log SENT', async () => {
+  it('renders the registered template and sends via the mailer, marking the log SENT', async () => {
     await worker.renderAndSend(baseNotificationData, 'log_1');
 
     expect(sendMock).toHaveBeenCalledWith(
@@ -101,7 +100,7 @@ describe('EmailSenderWorker', () => {
       }),
     );
     expect(updateSetMock).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
+      expect.objectContaining({ status: 'SENT', resendMessageId: 'ses_msg_1' }),
     );
   });
 
@@ -123,7 +122,6 @@ describe('EmailSenderWorker', () => {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
-              if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'team@collabute.com';
               if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
@@ -133,6 +131,7 @@ describe('EmailSenderWorker', () => {
           },
         },
         { provide: DrizzleService, useValue: { db } },
+        { provide: MailerService, useValue: mailerMock },
       ],
     }).compile();
     const teamAddressWorker = module.get(EmailSenderWorker);
@@ -183,8 +182,8 @@ describe('EmailSenderWorker', () => {
     expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ subject: '2 ticket updates' }));
   });
 
-  it('throws when Resend returns an error, without marking the log (Inngest retries the step)', async () => {
-    sendMock.mockResolvedValue({ data: null, error: { message: 'rate limited' } });
+  it('throws when the mailer fails, without marking the log (Inngest retries the step)', async () => {
+    sendMock.mockRejectedValue(new Error('rate limited'));
 
     await expect(worker.renderAndSend(baseNotificationData, 'log_1')).rejects.toThrow('rate limited');
     expect(updateSetMock).not.toHaveBeenCalled();
@@ -208,6 +207,7 @@ describe('EmailSenderWorker', () => {
           useValue: { get: jest.fn(() => 'a'.repeat(32)) },
         },
         { provide: DrizzleService, useValue: { db } },
+        { provide: MailerService, useValue: mailerMock },
       ],
     }).compile();
     const noRecipientWorker = module.get(EmailSenderWorker);
@@ -219,16 +219,27 @@ describe('EmailSenderWorker', () => {
     );
   });
 
-  it('isSenderConfigured returns true when RESEND_API_KEY is set', () => {
+  it('isSenderConfigured returns true when the mailer is configured', () => {
     expect(worker.isSenderConfigured()).toBe(true);
   });
 
-  it('isSenderConfigured returns false when RESEND_API_KEY is not configured', async () => {
+  it('skips sending without touching the log when the mailer is not configured', async () => {
+    isConfiguredMock.mockReturnValue(false);
+
+    await worker.renderAndSend(baseNotificationData, 'log_1');
+
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(updateSetMock).not.toHaveBeenCalled();
+  });
+
+  it('isSenderConfigured returns false when the mailer is not configured', async () => {
+    isConfiguredMock.mockReturnValue(false);
     const module = await Test.createTestingModule({
       providers: [
         EmailSenderWorker,
         { provide: ConfigService, useValue: { get: jest.fn(() => undefined) } },
         { provide: DrizzleService, useValue: { db: {} } },
+        { provide: MailerService, useValue: mailerMock },
       ],
     }).compile();
     const workerNoKey = module.get(EmailSenderWorker);
@@ -254,7 +265,6 @@ describe('EmailSenderWorker', () => {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
-              if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
               if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               // EMAIL_PREFERENCE_TOKEN_SECRET intentionally left unset
@@ -264,6 +274,7 @@ describe('EmailSenderWorker', () => {
           },
         },
         { provide: DrizzleService, useValue: { db } },
+        { provide: MailerService, useValue: mailerMock },
       ],
     }).compile();
     const workerNoSecret = module.get(EmailSenderWorker);
@@ -280,7 +291,7 @@ describe('EmailSenderWorker', () => {
       expect(templateSpy).toHaveBeenCalledWith(expect.anything(), undefined);
       expect(sendMock).toHaveBeenCalled();
       expect(updateSetMock).toHaveBeenCalledWith(
-        expect.objectContaining({ status: 'SENT', resendMessageId: 'resend_msg_1' }),
+        expect.objectContaining({ status: 'SENT', resendMessageId: 'ses_msg_1' }),
       );
     } finally {
       EMAIL_TEMPLATES.TRANSCRIPT_READY = originalTemplate;
@@ -302,7 +313,8 @@ describe('EmailSenderWorker — transactional emails', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    sendMock.mockResolvedValue({ data: { id: 'resend_msg_1' }, error: null });
+    sendMock.mockResolvedValue({ messageId: 'ses_msg_1' });
+    isConfiguredMock.mockReturnValue(true);
 
     const usersRow = { email: 'user@example.com', name: 'Test User' };
     const db = {
@@ -324,7 +336,6 @@ describe('EmailSenderWorker — transactional emails', () => {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
-              if (key === 'RESEND_API_KEY') return 're_test';
               if (key === 'EMAIL_FROM_ADDRESS') return 'notifications@collabute.com';
               if (key === 'EMAIL_FROM_NAME') return 'Collabute AI';
               if (key === 'EMAIL_PREFERENCE_TOKEN_SECRET') return 'a'.repeat(32);
@@ -334,13 +345,14 @@ describe('EmailSenderWorker — transactional emails', () => {
           },
         },
         { provide: DrizzleService, useValue: { db } },
+        { provide: MailerService, useValue: mailerMock },
       ],
     }).compile();
 
     worker = module.get(EmailSenderWorker);
   });
 
-  it('renders a transactional template and sends via Resend', async () => {
+  it('renders a transactional template and sends via the mailer', async () => {
     // TRANSACTIONAL_TEMPLATES is empty at this point in the plan (Task 2 registers
     // ROLE_CHANGED); temporarily register a stub here to exercise the wiring, the
     // same pattern used above for EMAIL_TEMPLATES.TRANSCRIPT_READY.

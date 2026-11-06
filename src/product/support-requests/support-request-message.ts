@@ -1,7 +1,12 @@
 import type { SupportRequestType } from './support-requests.types';
 
-/** The team inbox. Notices go here, and replies are sent from it. */
+/** The team inbox. Notices go here, and replies copy and point back to it. */
 export const SUPPORT_EMAIL = 'team@collabute.com';
+/**
+ * Sender for support replies. SES only sends From the verified collabute.ai
+ * domain, so this differs from the collabute.com inbox above.
+ */
+export const SUPPORT_FROM_ADDRESS = 'team@collabute.ai';
 export const SUPPORT_FROM_NAME = 'Collabute Team';
 
 const TYPE_COPY: Record<SupportRequestType, { label: string; notice: string; reply: string }> = {

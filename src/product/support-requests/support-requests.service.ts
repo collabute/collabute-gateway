@@ -1,12 +1,13 @@
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { asc, desc, eq, inArray } from 'drizzle-orm';
-import { Resend } from 'resend';
 import { ConfigService } from '@/core/config/config.service';
 import { formatEmailFromHeader } from '@/core/email/email-from';
+import { MailerService } from '@/core/email/mailer.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { supportRequestReplies, supportRequests } from '@/database/schema';
 import {
   SUPPORT_EMAIL,
+  SUPPORT_FROM_ADDRESS,
   SUPPORT_FROM_NAME,
   supportNoticeMessage,
   supportReplyMessage,
@@ -22,6 +23,7 @@ export class SupportRequestsService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
+    private readonly mailer: MailerService,
   ) {}
 
   /**
@@ -47,15 +49,14 @@ export class SupportRequestsService {
       throw new ServiceUnavailableException('We could not submit your request right now.');
     }
 
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    if (!apiKey) {
-      this.logger.error(`Support notice for ${created.id} not sent: RESEND_API_KEY is missing`);
+    if (!this.mailer.isConfigured()) {
+      this.logger.error(`Support notice for ${created.id} not sent: mailer is not configured`);
       return 'created';
     }
 
     const notice = supportNoticeMessage({ ...created, adminUrl: `${this.landingUrl()}/admin` });
     try {
-      const { error } = await new Resend(apiKey).emails.send({
+      await this.mailer.send({
         from: formatEmailFromHeader(
           this.configService.get('EMAIL_FROM_ADDRESS'),
           this.configService.get('EMAIL_FROM_NAME'),
@@ -69,7 +70,6 @@ export class SupportRequestsService {
           { name: 'request_type', value: created.type },
         ],
       });
-      if (error) throw new Error(error.message);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown email error';
       this.logger.error(`Support notice for ${created.id} failed: ${message}`);
@@ -132,26 +132,28 @@ export class SupportRequestsService {
       throw new NotFoundException('Support request not found.');
     }
 
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    if (!apiKey) {
+    if (!this.mailer.isConfigured()) {
       throw new ServiceUnavailableException('The reply could not be sent.');
     }
 
     const email = supportReplyMessage({ ...request, message });
-    const { data, error } = await new Resend(apiKey).emails.send({
-      from: formatEmailFromHeader(SUPPORT_EMAIL, SUPPORT_FROM_NAME),
-      to: request.email,
-      bcc: SUPPORT_EMAIL,
-      replyTo: SUPPORT_EMAIL,
-      subject: email.subject,
-      text: email.text,
-      tags: [
-        { name: 'source', value: 'support-reply' },
-        { name: 'request_type', value: request.type },
-      ],
-    });
-    if (error) {
-      this.logger.error(`Support reply for ${id} failed: ${error.message}`);
+    let messageId: string;
+    try {
+      ({ messageId } = await this.mailer.send({
+        from: formatEmailFromHeader(SUPPORT_FROM_ADDRESS, SUPPORT_FROM_NAME),
+        to: request.email,
+        bcc: SUPPORT_EMAIL,
+        replyTo: SUPPORT_EMAIL,
+        subject: email.subject,
+        text: email.text,
+        tags: [
+          { name: 'source', value: 'support-reply' },
+          { name: 'request_type', value: request.type },
+        ],
+      }));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown email error';
+      this.logger.error(`Support reply for ${id} failed: ${reason}`);
       throw new ServiceUnavailableException('The reply could not be sent.');
     }
 
@@ -162,7 +164,8 @@ export class SupportRequestsService {
         supportRequestId: id,
         body: message.trim(),
         sentBy,
-        resendEmailId: data?.id ?? null,
+        // The column predates the move to SES; it now holds the SES MessageId.
+        resendEmailId: messageId,
         createdAt: answeredAt,
       })
       .returning();

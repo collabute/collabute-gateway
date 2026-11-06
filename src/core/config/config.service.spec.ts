@@ -119,7 +119,7 @@ describe('ConfigService', () => {
     expect(typeof service.get('BACKEND_TIMEOUT')).toBe('number');
   });
 
-  it('defaults EMAIL_FROM_ADDRESS and EMAIL_FROM_NAME when not set', () => {
+  it('leaves EMAIL_FROM_ADDRESS unset and defaults EMAIL_FROM_NAME when not set', () => {
     process.env.DATABASE_URL = 'postgresql://localhost/test';
     process.env.WORKOS_API_KEY = 'test-key';
     process.env.WORKOS_CLIENT_ID = 'test-client-id';
@@ -133,7 +133,7 @@ describe('ConfigService', () => {
 
     const service = new ConfigService();
 
-    expect(service.get('EMAIL_FROM_ADDRESS')).toBe('notifications@collabute.com');
+    expect(service.get('EMAIL_FROM_ADDRESS')).toBeUndefined();
     expect(service.get('EMAIL_FROM_NAME')).toBe('Collabute AI');
     expect(service.get('SIGNUP_NOTIFY_EMAIL')).toBe('behrooz@collabute.com');
   });

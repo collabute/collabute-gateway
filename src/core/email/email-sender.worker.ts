@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
-import { Resend } from 'resend';
 import type { ReactElement } from 'react';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
@@ -8,6 +7,7 @@ import { emailLog, users, type UserNotificationType } from '@/database/schema';
 import { isUniqueViolation } from '@/database/pg-error.util';
 import { signPreferenceToken } from './preference-token';
 import { formatEmailFromHeader } from './email-from';
+import { MailerService } from './mailer.service';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
 import { DigestEmail } from './templates/digest-email';
 import type { TransactionalEmailKind } from './transactional-templates.registry';
@@ -34,16 +34,14 @@ export interface EmailSendEventData {
 @Injectable()
 export class EmailSenderWorker {
   private readonly logger = new Logger(EmailSenderWorker.name);
-  private readonly resend: Resend | null;
   private readonly fromHeader: string;
   private preferenceSecretWarningLogged = false;
 
   constructor(
     private readonly configService: ConfigService,
     private readonly drizzle: DrizzleService,
+    private readonly mailer: MailerService,
   ) {
-    const apiKey = this.configService.get('RESEND_API_KEY')?.trim();
-    this.resend = apiKey ? new Resend(apiKey) : null;
     this.fromHeader = formatEmailFromHeader(
       this.configService.get('EMAIL_FROM_ADDRESS'),
       this.configService.get('EMAIL_FROM_NAME'),
@@ -51,13 +49,13 @@ export class EmailSenderWorker {
   }
 
   /**
-   * Whether a Resend client is configured. The Inngest workflow checks this
+   * Whether the SES mailer is configured. The Inngest workflow checks this
    * BEFORE claiming a dedupe slot so a misconfigured window (no
-   * RESEND_API_KEY) doesn't permanently burn the dedupe key for an email
+   * EMAIL_FROM_ADDRESS) doesn't permanently burn the dedupe key for an email
    * that was never actually sent.
    */
   isSenderConfigured(): boolean {
-    return this.resend !== null;
+    return this.mailer.isConfigured();
   }
 
   async claimDedupeSlot(data: EmailSendEventData): Promise<{ claimed: boolean; logId?: string }> {
@@ -82,8 +80,8 @@ export class EmailSenderWorker {
   }
 
   async renderAndSend(data: EmailSendEventData, logId: string): Promise<void> {
-    if (!this.resend) {
-      this.logger.warn('Email send skipped: RESEND_API_KEY not configured');
+    if (!this.mailer.isConfigured()) {
+      this.logger.warn('Email send skipped: mailer not configured (EMAIL_FROM_ADDRESS unset)');
       return;
     }
 
@@ -98,23 +96,20 @@ export class EmailSenderWorker {
     const preferenceUrl = data.to ? undefined : await this.buildPreferenceUrl(data.userId);
     const { subject, react } = this.buildEmail(data, preferenceUrl);
 
-    const { data: sendData, error } = await this.resend.emails.send({
+    // A send error propagates without marking the log: it stays PENDING and
+    // the Inngest step retries. `markSendFailed` (called from the workflow's
+    // onFailure hook once retries are exhausted) is the only place that
+    // writes a final FAILED status, so the row doesn't bounce between
+    // states across retry attempts.
+    const { messageId } = await this.mailer.send({
       from: this.fromHeader,
       to: recipientEmail,
       subject,
       react,
     });
 
-    if (error) {
-      // Do NOT mark the log here — leave it PENDING and throw, so the
-      // Inngest step retries. `markSendFailed` (called from the workflow's
-      // onFailure hook once retries are exhausted) is the only place that
-      // writes a final FAILED status, so the row doesn't bounce between
-      // states across retry attempts.
-      throw new Error(error.message);
-    }
-
-    await this.updateLog(logId, 'SENT', { resendMessageId: sendData?.id });
+    // The column predates the move to SES; it now holds the SES MessageId.
+    await this.updateLog(logId, 'SENT', { resendMessageId: messageId });
   }
 
   async markSendFailed(dedupeKey: string, errorMessage: string): Promise<void> {

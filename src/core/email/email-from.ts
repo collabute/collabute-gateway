@@ -3,7 +3,7 @@ export const DEFAULT_EMAIL_FROM_NAME = 'Collabute AI';
 const ANGLE_ADDR = /<([^>]+)>/;
 
 /**
- * Resend / RFC 5322 From header. Mail clients show the display name, not
+ * RFC 5322 From header. Mail clients show the display name, not
  * the local-part — a bare `team@…` address renders as "team".
  */
 export function formatEmailFromHeader(
