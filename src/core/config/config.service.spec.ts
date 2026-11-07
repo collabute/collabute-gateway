@@ -35,6 +35,7 @@ describe('ConfigService', () => {
     process.env.PORT = '8080';
     setRequiredEnv();
     process.env.BACKEND_URL = 'http://localhost:3000';
+    process.env.INTERNAL_SERVICE_KEY = 'c'.repeat(32); // required in production
 
     const service = new ConfigService();
 
@@ -45,8 +46,9 @@ describe('ConfigService', () => {
   });
 
   it('should use default values', () => {
-    // Jest sets NODE_ENV=test; defaults only apply when it is unset.
-    delete process.env.NODE_ENV;
+    // Jest sets NODE_ENV=test; defaults only apply when it is unset. The
+    // machine running the tests may set the others (a sandbox sets PORT).
+    for (const key of ['NODE_ENV', 'PORT', 'BACKEND_URL', 'LOG_LEVEL']) delete process.env[key];
     setRequiredEnv();
 
     const service = new ConfigService();

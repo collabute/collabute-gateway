@@ -53,7 +53,7 @@ jobs:
       # Unit tests (jest, no database or network). Before this step CI never
       # ran them, so specs drifted red unnoticed and a broken spec could merge.
       - name: Unit tests
-        run: pnpm test -- --ci
+        run: pnpm test --ci
 
       - name: Check migration control plane
         env:
