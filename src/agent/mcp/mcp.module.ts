@@ -27,6 +27,9 @@ import { McpAuditService } from './mcp-audit.service';
 import { McpRateLimitService } from './mcp-rate-limit.service';
 import { McpOAuthService } from './mcp-oauth.service';
 import { McpMaintenanceService } from './mcp-maintenance.service';
+import { McpVoiceTokenController } from './mcp-voice-token.controller';
+import { VoiceTokenService } from '@/edge/gateway/voice-token.service';
+import { BillingModule } from '@/commerce/billing/billing.module';
 
 @Module({
   imports: [
@@ -44,6 +47,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     ImplementationModule,
     AiModule,
     UserMemoryModule,
+    BillingModule,
     // InboxModule sits on the Email → Inngest → Implementation import cycle.
     forwardRef(() => InboxModule),
   ],
@@ -54,6 +58,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     McpWellKnownController,
     InternalMcpController,
     McpProviderIntegrationsController,
+    McpVoiceTokenController,
   ],
   providers: [
     McpRegistryService,
@@ -63,6 +68,7 @@ import { McpMaintenanceService } from './mcp-maintenance.service';
     McpRateLimitService,
     McpOAuthService,
     McpMaintenanceService,
+    VoiceTokenService,
   ],
 })
 export class McpModule {}
