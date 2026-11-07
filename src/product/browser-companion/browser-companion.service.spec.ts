@@ -86,7 +86,6 @@ function agentPairingDb(options: {
 } = {}) {
   const installationInserts: Record<string, unknown>[] = [];
   const pairingInserts: Record<string, unknown>[] = [];
-  const pairingRetires: { set: Record<string, unknown>; where: SQL }[] = [];
   const selectWheres: SQL[] = [];
   let selects = 0;
   const tx = {
@@ -97,7 +96,7 @@ function agentPairingDb(options: {
           return {
             limit: jest.fn(() => ({
               for: jest.fn(async (mode: string) => {
-                expect(mode).toBe('update');
+                expect(mode).toBe('no key update');
                 selects += 1;
                 if (selects === 1) return options.live ? [options.live] : [];
                 return options.winner ? [options.winner] : [];
@@ -122,19 +121,15 @@ function agentPairingDb(options: {
         return Promise.resolve(undefined);
       }),
     })),
-    update: jest.fn((table: unknown) => {
-      expect(table).toBe(browserCompanionPairings);
-      return {
-        set: jest.fn((set: Record<string, unknown>) => ({
-          where: jest.fn(async (where: SQL) => {
-            pairingRetires.push({ set, where });
-          }),
-        })),
-      };
+    update: jest.fn(() => {
+      throw new Error('createAgentPairing must not update anything');
     }),
   };
   const db = {
-    transaction: jest.fn((run: (t: typeof tx) => unknown) => run(tx)),
+    transaction: jest.fn((run: (t: typeof tx) => unknown) => {
+      selects = 0;
+      return run(tx);
+    }),
     // Outside the transaction nothing may touch installations.
     insert: jest.fn(() => {
       throw new Error('insert outside the transaction');
@@ -143,7 +138,7 @@ function agentPairingDb(options: {
       throw new Error('update outside the transaction');
     }),
   };
-  return { db, tx, installationInserts, pairingInserts, pairingRetires, selectWheres };
+  return { db, tx, installationInserts, pairingInserts, selectWheres };
 }
 
 const agentUser = {
@@ -231,7 +226,7 @@ describe('BrowserCompanionService', () => {
   });
 
   it('makes the code for the paired installation, which keeps working until the code is exchanged', async () => {
-    const { db, tx, installationInserts, pairingInserts, pairingRetires } = agentPairingDb({
+    const { db, tx, installationInserts, pairingInserts } = agentPairingDb({
       live: { id: 'browser-installation-1' },
     });
     const service = new BrowserCompanionService(
@@ -247,15 +242,8 @@ describe('BrowserCompanionService', () => {
     expect(pairingInserts).toEqual([
       expect.objectContaining({ installationId: 'browser-installation-1', organizationId: 'org-1' }),
     ]);
-    // The installation itself (its credential) is never updated here.
-    expect(tx.update).toHaveBeenCalledTimes(1);
-    expect(tx.update).toHaveBeenCalledWith(browserCompanionPairings);
-    // Earlier codes for it stop working.
-    expect(pairingRetires).toHaveLength(1);
-    expect(pairingRetires[0].set).toEqual({ consumedAt: expect.any(Date) });
-    const { sql, params } = new PgDialect().sqlToQuery(pairingRetires[0].where);
-    expect(sql).toContain('"consumed_at" is null');
-    expect(params).toEqual(expect.arrayContaining(['browser-installation-1', 'org-1']));
+    // Nothing is updated: the paired browser keeps its credential.
+    expect(tx.update).not.toHaveBeenCalled();
   });
 
   it('reuses a pending installation left by an earlier Connect', async () => {
@@ -646,14 +634,19 @@ describe('BrowserCompanionService', () => {
     };
     const paired = { ...installation, id: 'browser-installation-2' };
     const updates: { set: Record<string, unknown>; where: unknown }[] = [];
+    // The code's installation is still pending (no credential yet).
+    const reads = [[pairing], [{ ...paired, credentialSha256: null, pairedAt: null }]];
     const tx = {
       select: jest.fn(() => ({
         from: jest.fn(() => ({
           where: jest.fn(() => ({
-            limit: jest.fn(() => ({ for: jest.fn(async () => [pairing]) })),
+            limit: jest.fn(() => ({ for: jest.fn(async () => reads.shift()) })),
           })),
         })),
       })),
+      insert: jest.fn(() => {
+        throw new Error('a pending installation is paired in place');
+      }),
       update: jest.fn(() => ({
         set: jest.fn((set: Record<string, unknown>) => ({
           where: jest.fn((where: unknown) => {
@@ -682,7 +675,7 @@ describe('BrowserCompanionService', () => {
     expect(result.credential).toMatch(/^cbc_/);
     // consume pairing, pair installation, then revoke the others.
     expect(updates).toHaveLength(3);
-    // A reused, already-paired installation gets the new credential in place.
+    // The pending installation gets the credential in place.
     expect(updates[1].set).toMatchObject({
       credentialSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       pairedAt: expect.any(Date),
@@ -697,6 +690,71 @@ describe('BrowserCompanionService', () => {
     expect(params).toEqual(
       expect.arrayContaining(['org-1', 'user-1', 'browser-installation-2']),
     );
+  });
+
+  it('moves a browser paired from a code for an already-paired installation to a fresh one', async () => {
+    const pairing = {
+      id: 'pairing-1',
+      installationId: 'browser-installation-1',
+      organizationId: 'org-1',
+      userId: 'user-1',
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    const reads = [[pairing], [installation]];
+    const updates: { set: Record<string, unknown>; where: SQL }[] = [];
+    const inserts: Record<string, unknown>[] = [];
+    const tx = {
+      select: jest.fn(() => ({
+        from: jest.fn(() => ({
+          where: jest.fn(() => ({
+            limit: jest.fn(() => ({ for: jest.fn(async () => reads.shift()) })),
+          })),
+        })),
+      })),
+      insert: jest.fn((table: unknown) => ({
+        values: jest.fn(async (values: Record<string, unknown>) => {
+          expect(table).toBe(browserCompanionInstallations);
+          inserts.push(values);
+        }),
+      })),
+      update: jest.fn(() => ({
+        set: jest.fn((set: Record<string, unknown>) => ({
+          where: jest.fn((where: SQL) => {
+            updates.push({ set, where });
+            const done = Promise.resolve(undefined);
+            return Object.assign(done, {
+              returning: jest.fn(async () =>
+                updates.length === 1
+                  ? [{ id: pairing.id }]
+                  : [{ ...installation, id: inserts[0]?.id, credentialSha256: set.credentialSha256 }],
+              ),
+            });
+          }),
+        })),
+      })),
+    };
+    const service = new BrowserCompanionService(
+      { db: { transaction: jest.fn((run: (t: typeof tx) => unknown) => run(tx)) } } as never,
+      { get: jest.fn() } as never,
+      { getEffectivePermissions: jest.fn(() => []) } as never,
+    );
+
+    const result = await service.exchangePairing({ code: 'code', extensionVersion: '0.5.7' });
+
+    // consume pairing, revoke the old installation, pair the new one, revoke the rest.
+    expect(updates).toHaveLength(4);
+    expect(updates[1].set).toMatchObject({ revokedAt: expect.any(Date), credentialSha256: null });
+    expect(new PgDialect().sqlToQuery(updates[1].where).params).toEqual(['browser-installation-1']);
+    expect(inserts).toEqual([
+      expect.objectContaining({ organizationId: 'org-1', userId: 'user-1', membershipId: 'member-1' }),
+    ]);
+    expect(inserts[0].id).not.toBe('browser-installation-1');
+    expect(updates[2].set).toMatchObject({ credentialSha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(new PgDialect().sqlToQuery(updates[2].where).params).toEqual(
+      expect.arrayContaining([inserts[0].id]),
+    );
+    expect(result.installationId).toBe(inserts[0].id);
   });
 
   it('reports the paired companion even while a newer pairing waits for its code', async () => {
