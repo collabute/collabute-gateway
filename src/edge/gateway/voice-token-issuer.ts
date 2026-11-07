@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
+import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
+import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import type { RedisService } from '@/core/redis/redis.service';
 import type { VoiceTokenService } from './voice-token.service';
 
@@ -15,7 +17,7 @@ function hashIdentifier(value: string): string {
 }
 
 export interface VoiceTokenIssuerDeps {
-  entitlementService: Pick<EntitlementService, 'getEntitlement'>;
+  entitlementService: Pick<EntitlementService, 'getEntitlement' | 'getUserEntitlement'>;
   redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'>;
   voiceTokenService: Pick<VoiceTokenService, 'mint'>;
   logger: Pick<Logger, 'error'>;
@@ -38,12 +40,17 @@ export async function issueVoiceToken(
   const { userId, organizationId, setHeader } = input;
   if (!organizationId) throw new ForbiddenException('Organization membership required');
 
-  const entitlement = await deps.entitlementService.getEntitlement(organizationId);
-  if (!entitlement.gates.canUseAI) {
-    throw new ForbiddenException({
-      code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
-      message: 'AI actions are not available for this workspace.',
-    });
+  if (isBillingV2Enabled()) {
+    // Voice transcription is dictation: unlimited on every plan and not metered.
+    assertPersonalGate(await deps.entitlementService.getUserEntitlement(userId), 'canDictate');
+  } else {
+    const entitlement = await deps.entitlementService.getEntitlement(organizationId);
+    if (!entitlement.gates.canUseAI) {
+      throw new ForbiddenException({
+        code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
+        message: 'AI actions are not available for this workspace.',
+      });
+    }
   }
 
   if (!deps.redis.isAvailable()) {
