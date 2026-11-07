@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
+import { and, desc, eq, gt, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
 import { RedisService } from '@/core/redis/redis.service';
@@ -85,8 +85,10 @@ export class BrowserCompanionService {
   /**
    * Flow in Chrome: a pairing code the desktop app hands to the extension
    * (it opens the extension's pair page with it). Unlike the Meet companion's
-   * pairing, this needs no capture consent and works from the desktop app;
-   * it replaces whatever companion the user had connected before.
+   * pairing, this needs no capture consent and works from the desktop app.
+   * The companion the user had connected before keeps working until this
+   * code is exchanged (exchangePairing replaces it then), so an abandoned or
+   * failed connect never disconnects a working browser.
    */
   async createAgentPairing(user: RequestUser, nonce?: string) {
     const { organizationId, membershipId } = this.requireMember(user);
@@ -96,23 +98,11 @@ export class BrowserCompanionService {
     const now = new Date();
     const pairingCode = randomBytes(24).toString('base64url');
     const installationId = randomUUID().replaceAll('-', '');
-    await this.drizzle.db.transaction(async (tx) => {
-      await tx
-        .update(browserCompanionInstallations)
-        .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
-        .where(
-          and(
-            eq(browserCompanionInstallations.organizationId, organizationId),
-            eq(browserCompanionInstallations.userId, user.id),
-            isNull(browserCompanionInstallations.revokedAt),
-          ),
-        );
-      await tx.insert(browserCompanionInstallations).values({
-        id: installationId,
-        organizationId,
-        userId: user.id,
-        membershipId,
-      });
+    await this.drizzle.db.insert(browserCompanionInstallations).values({
+      id: installationId,
+      organizationId,
+      userId: user.id,
+      membershipId,
     });
     const expiresAt = new Date(now.getTime() + PAIRING_TTL_MS);
     await this.drizzle.db.insert(browserCompanionPairings).values({
@@ -233,6 +223,8 @@ export class BrowserCompanionService {
           eq(browserCompanionInstallations.organizationId, organizationId),
           eq(browserCompanionInstallations.userId, user.id),
           isNull(browserCompanionInstallations.revokedAt),
+          // A pending pairing (no credential yet) must not hide the paired one.
+          isNotNull(browserCompanionInstallations.credentialSha256),
         ),
       )
       .orderBy(
@@ -457,6 +449,18 @@ export class BrowserCompanionService {
         .returning();
       if (!installation)
         throw new UnauthorizedException('This browser companion is no longer available.');
+      // One live companion per user: the one just paired replaces the rest.
+      await tx
+        .update(browserCompanionInstallations)
+        .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
+        .where(
+          and(
+            eq(browserCompanionInstallations.organizationId, installation.organizationId),
+            eq(browserCompanionInstallations.userId, installation.userId),
+            isNull(browserCompanionInstallations.revokedAt),
+            ne(browserCompanionInstallations.id, installation.id),
+          ),
+        );
       return installation;
     });
     return { credential, installationId: result.id };
