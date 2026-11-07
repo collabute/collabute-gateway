@@ -12,6 +12,7 @@ import {
   buildCleanPrompt,
   cleanDictation,
   maxOutputTokensFor,
+  MIXED_LANGUAGE_RULE,
   passesGuardrail,
   type DictationCleanRequest,
   type DictationComplete,
@@ -227,6 +228,20 @@ describe('dictation clean styles and context', () => {
       expect(instructions).toMatch(/\(de\)/);
     },
   );
+
+  it.each(['code', 'casual', 'formal', 'default'] as const)(
+    'puts English words spelled in Persian letters back into English in %s style',
+    (style) => {
+      expect(buildCleanInstructions(style)).toContain(MIXED_LANGUAGE_RULE);
+      expect(MIXED_LANGUAGE_RULE).toMatch(/not translating/);
+    },
+  );
+
+  it('lets a Persian-script transcript come back with its English words in English', () => {
+    const heard = 'اوکی، پلیز کپ د ساک فوتیج و فوتوز بیکاز دیس سیستم و نیاز.';
+    const restored = 'اوکی، please keep the stock footage و photos because this system و نیاز.';
+    expect(passesGuardrail(heard, restored)).toBe(true);
+  });
 
   it('passes the chosen style to the model', async () => {
     const complete = replies(CLEAN);
