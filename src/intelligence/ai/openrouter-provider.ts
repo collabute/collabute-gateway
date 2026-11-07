@@ -82,13 +82,16 @@ export function createOpenRouterFetch(baseFetch: typeof fetch = fetch): typeof f
   };
 }
 
-export function createOpenRouterProvider(apiKey: string): ReturnType<typeof createOpenAI> {
+export function createOpenRouterProvider(
+  apiKey: string,
+  baseFetch?: typeof fetch,
+): ReturnType<typeof createOpenAI> {
   return createOpenAI({
     apiKey,
     baseURL: OPENROUTER_BASE_URL,
     name: 'openrouter',
     headers: openRouterHeaders,
-    fetch: createOpenRouterFetch(),
+    fetch: createOpenRouterFetch(baseFetch),
   });
 }
 

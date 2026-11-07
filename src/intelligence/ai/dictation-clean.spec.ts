@@ -1,7 +1,6 @@
 import { HttpException, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { generateText } from 'ai';
-import { createGateway } from '@ai-sdk/gateway';
 import { ConfigService } from '@/core/config/config.service';
 import { RedisService } from '@/core/redis/redis.service';
 import type { RequestUser } from '@/identity/session/types';
@@ -20,18 +19,24 @@ import {
 } from './dictation-clean';
 import { DictationCleanController } from './dictation-clean.controller';
 import {
+  DICTATION_CLEAN_PROVIDER_ROUTING,
   DICTATION_CLEAN_RATE_LIMIT,
+  DICTATION_CLEAN_REASONING,
   DictationCleanService,
+  withDictationCleanRouting,
 } from './dictation-clean.service';
 import { DICTATION_CLEAN_MODEL } from './model-constants';
+import { createOpenRouterProvider } from './openrouter-provider';
 
 jest.mock('ai', () => ({ generateText: jest.fn() }));
-jest.mock('@ai-sdk/gateway', () => ({
-  createGateway: jest.fn(() => ({ languageModel: jest.fn((id: string) => ({ modelId: id })) })),
+jest.mock('./openrouter-provider', () => ({
+  createOpenRouterProvider: jest.fn(() => ({ chat: jest.fn((id: string) => ({ modelId: id })) })),
 }));
 
 const generateTextMock = generateText as jest.MockedFunction<typeof generateText>;
-const createGatewayMock = createGateway as jest.MockedFunction<typeof createGateway>;
+const createProviderMock = createOpenRouterProvider as jest.MockedFunction<
+  typeof createOpenRouterProvider
+>;
 
 const MODEL = 'test/model';
 const RAW = 'um so I I think we should uh ship it on friday';
@@ -335,7 +340,7 @@ function makeConfig(values: Record<string, string | undefined> = {}) {
 
 async function makeController(
   redis = makeRedis(),
-  config = makeConfig({ AI_GATEWAY_API_KEY: 'test-key' }),
+  config = makeConfig({ OPENROUTER_API_KEY: 'test-key' }),
 ): Promise<DictationCleanController> {
   // No EntitlementService or billing module: the endpoint must not need them.
   const moduleRef = await Test.createTestingModule({
@@ -383,7 +388,7 @@ describe('DictationCleanController', () => {
 
   beforeEach(() => {
     generateTextMock.mockReset();
-    createGatewayMock.mockClear();
+    createProviderMock.mockClear();
   });
 
   it('cleans for a free, past-due user with BILLING_V2 on (no billing gate, no metering)', async () => {
@@ -398,28 +403,48 @@ describe('DictationCleanController', () => {
     });
   });
 
-  it('calls AI Gateway with zero data retention, low temperature and no retries', async () => {
+  it('calls OpenRouter with zero data retention, low temperature and no retries', async () => {
     generateTextMock.mockResolvedValue({ text: CLEAN, finishReason: 'stop' } as never);
     const controller = await makeController();
     await controller.clean(FREE_PAST_DUE_USER, request(), response() as never);
 
-    expect(createGatewayMock).toHaveBeenCalledWith({ apiKey: 'test-key' });
+    expect(createProviderMock).toHaveBeenCalledWith('test-key', expect.any(Function));
     const args = generateTextMock.mock.calls[0][0] as unknown as Record<string, unknown>;
     expect(args).toMatchObject({
       model: { modelId: DICTATION_CLEAN_MODEL },
       temperature: 0,
       maxRetries: 0,
       maxOutputTokens: maxOutputTokensFor(RAW),
-      providerOptions: { gateway: { zeroDataRetention: true, disallowPromptTraining: true } },
     });
     expect(args.abortSignal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('forces ZDR routing and no reasoning onto every OpenRouter request', async () => {
+    const inner = jest.fn<Promise<Response>, Parameters<typeof fetch>>(() =>
+      Promise.resolve(new Response('{}')),
+    );
+    const routed = withDictationCleanRouting(inner as unknown as typeof fetch);
+    await routed('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: DICTATION_CLEAN_MODEL,
+        provider: { allow_fallbacks: true, zdr: false, data_collection: 'allow' },
+      }),
+    });
+    const sent = JSON.parse(String(inner.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect(sent).toMatchObject({
+      model: DICTATION_CLEAN_MODEL,
+      provider: { allow_fallbacks: true, ...DICTATION_CLEAN_PROVIDER_ROUTING },
+      reasoning: DICTATION_CLEAN_REASONING,
+    });
+    expect(DICTATION_CLEAN_PROVIDER_ROUTING).toMatchObject({ zdr: true, data_collection: 'deny' });
   });
 
   it('uses the DICTATION_CLEAN_MODEL env override', async () => {
     generateTextMock.mockResolvedValue({ text: CLEAN, finishReason: 'stop' } as never);
     const controller = await makeController(
       makeRedis(),
-      makeConfig({ AI_GATEWAY_API_KEY: 'test-key', DICTATION_CLEAN_MODEL: 'meta/llama-4-maverick' }),
+      makeConfig({ OPENROUTER_API_KEY: 'test-key', DICTATION_CLEAN_MODEL: 'meta/llama-4-maverick' }),
     );
     const result = await controller.clean(FREE_PAST_DUE_USER, request(), response() as never);
     expect(result.model).toBe('meta/llama-4-maverick');
@@ -448,7 +473,7 @@ describe('DictationCleanController', () => {
     debug.mockRestore();
   });
 
-  it('returns the inputs unchanged when AI_GATEWAY_API_KEY is missing', async () => {
+  it('returns the inputs unchanged when OPENROUTER_API_KEY is missing', async () => {
     const controller = await makeController(makeRedis(), makeConfig());
     const result = await controller.clean(FREE_PAST_DUE_USER, request(), response() as never);
     expect(result.segments).toEqual([{ id: 's1', text: RAW, changed: false }]);

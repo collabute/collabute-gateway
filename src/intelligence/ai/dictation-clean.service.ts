@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { createGateway, type GatewayProviderOptions } from '@ai-sdk/gateway';
 import { generateText } from 'ai';
 import { createHash } from 'node:crypto';
 import { ConfigService } from '@/core/config/config.service';
@@ -11,25 +10,63 @@ import {
   type DictationComplete,
 } from './dictation-clean';
 import { DICTATION_CLEAN_MODEL } from './model-constants';
+import { createOpenRouterProvider } from './openrouter-provider';
 
 /** Per user, per minute. Several sentences a second while talking stays well under this. */
 export const DICTATION_CLEAN_RATE_LIMIT = 240;
 const RATE_LIMIT_WINDOW_SECONDS = 60;
 
-/** Every request is restricted to providers with a Zero Data Retention agreement. */
-export const DICTATION_CLEAN_GATEWAY_OPTIONS = {
-  zeroDataRetention: true,
-  disallowPromptTraining: true,
-  sort: 'ttft',
-  tags: ['flow-dictation-clean'],
-} satisfies GatewayProviderOptions;
+/**
+ * OpenRouter routing for every clean-up request: only providers with a Zero
+ * Data Retention agreement that don't train on prompts, fastest first.
+ */
+export const DICTATION_CLEAN_PROVIDER_ROUTING = {
+  zdr: true,
+  data_collection: 'deny',
+  sort: 'latency',
+} as const;
+
+/** The user is waiting on the paste: no thinking step. */
+export const DICTATION_CLEAN_REASONING = { enabled: false } as const;
+
+/**
+ * Adds the dictation routing to OpenRouter chat requests. It wins over any
+ * provider settings already in the body, so ZDR can't be switched off.
+ */
+export function withDictationCleanRouting(baseFetch: typeof fetch = fetch): typeof fetch {
+  return (input, init) => {
+    const body = init?.body;
+    if (typeof body !== 'string') return baseFetch(input, init);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return baseFetch(input, init);
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return baseFetch(input, init);
+    }
+    const request = parsed as Record<string, unknown>;
+    const provider =
+      typeof request.provider === 'object' && request.provider !== null ? request.provider : {};
+    return baseFetch(input, {
+      ...init,
+      body: JSON.stringify({
+        ...request,
+        provider: { ...provider, ...DICTATION_CLEAN_PROVIDER_ROUTING },
+        reasoning: DICTATION_CLEAN_REASONING,
+      }),
+    });
+  };
+}
 
 export type DictationCleanRateLimit = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
 @Injectable()
 export class DictationCleanService {
   private readonly logger = new Logger(DictationCleanService.name);
-  private gateway: { apiKey: string; provider: ReturnType<typeof createGateway> } | null = null;
+  private openRouter: { apiKey: string; provider: ReturnType<typeof createOpenRouterProvider> } | null =
+    null;
 
   constructor(
     private readonly configService: ConfigService,
@@ -65,7 +102,7 @@ export class DictationCleanService {
 
     // Counts and timings only: transcript text must never reach logs.
     const { stats } = outcome;
-    this.logger.debug(
+    this.logger.log(
       `Dictation clean model=${model} segments=${request.segments.length} cleaned=${stats.cleaned} ` +
         `unchanged=${stats.unchanged} rejected=${stats.rejected} failed=${stats.failed} ` +
         `timedOut=${stats.timedOut} ms=${Date.now() - started}`,
@@ -81,14 +118,13 @@ export class DictationCleanService {
     return async ({ instructions, prompt, maxOutputTokens, signal }) => {
       try {
         const result = await generateText({
-          model: provider.languageModel(model),
+          model: provider.chat(model),
           instructions,
           prompt,
           temperature: 0,
           maxOutputTokens,
           maxRetries: 0,
           abortSignal: signal,
-          providerOptions: { gateway: DICTATION_CLEAN_GATEWAY_OPTIONS },
         });
         return { text: result.text, finishReason: result.finishReason };
       } catch (error) {
@@ -105,13 +141,16 @@ export class DictationCleanService {
     };
   }
 
-  private provider(): ReturnType<typeof createGateway> | null {
-    const apiKey = this.configService.get('AI_GATEWAY_API_KEY');
+  private provider(): ReturnType<typeof createOpenRouterProvider> | null {
+    const apiKey = this.configService.get('OPENROUTER_API_KEY');
     if (!apiKey) return null;
-    if (this.gateway?.apiKey !== apiKey) {
-      this.gateway = { apiKey, provider: createGateway({ apiKey }) };
+    if (this.openRouter?.apiKey !== apiKey) {
+      this.openRouter = {
+        apiKey,
+        provider: createOpenRouterProvider(apiKey, withDictationCleanRouting()),
+      };
     }
-    return this.gateway.provider;
+    return this.openRouter.provider;
   }
 }
 
