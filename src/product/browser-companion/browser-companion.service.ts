@@ -389,7 +389,8 @@ export class BrowserCompanionService {
     } catch (error) {
       await this.drizzle.db
         .update(browserCompanionInstallations)
-        .set({ revokedAt: now, updatedAt: now })
+        // A revoked row never keeps a credential (paired_credential_check).
+        .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
         .where(eq(browserCompanionInstallations.id, installation.id));
       throw error;
     }
@@ -460,7 +461,8 @@ export class BrowserCompanionService {
         .returning({ id: browserCompanionPairings.id });
       if (!consumed)
         throw new UnauthorizedException('This browser companion code was already used.');
-      // Locked after the pairing, the same order as everywhere else.
+      // Locked after the pairing. createAgentPairing locks the installation
+      // but never an existing pairing row, so the two can't deadlock.
       const [current] = await tx
         .select({
           id: browserCompanionInstallations.id,
