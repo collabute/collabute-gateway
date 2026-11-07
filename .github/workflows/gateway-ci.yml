@@ -19,7 +19,7 @@ jobs:
   validate:
     name: Validate Code + Migrations
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       NODE_OPTIONS: --max-old-space-size=4096
 
@@ -46,6 +46,14 @@ jobs:
 
       - name: Typecheck
         run: pnpm run typecheck
+
+      - name: Lint
+        run: pnpm run lint
+
+      # Unit tests (jest, no database or network). Before this step CI never
+      # ran them, so specs drifted red unnoticed and a broken spec could merge.
+      - name: Unit tests
+        run: pnpm test -- --ci
 
       - name: Check migration control plane
         env:
