@@ -26,10 +26,11 @@ import {
   withDictationCleanRouting,
 } from './dictation-clean.service';
 import { DICTATION_CLEAN_MODEL } from './model-constants';
-import { createOpenRouterProvider } from './openrouter-provider';
+import { createOpenRouterFetch, createOpenRouterProvider } from './openrouter-provider';
 
 jest.mock('ai', () => ({ generateText: jest.fn() }));
 jest.mock('./openrouter-provider', () => ({
+  ...jest.requireActual<typeof import('./openrouter-provider')>('./openrouter-provider'),
   createOpenRouterProvider: jest.fn(() => ({ chat: jest.fn((id: string) => ({ modelId: id })) })),
 }));
 
@@ -442,9 +443,6 @@ describe('DictationCleanController', () => {
   });
 
   it('ends up with ZDR, no reasoning and no temperature after the shared OpenRouter fetch', async () => {
-    const { createOpenRouterFetch } = jest.requireActual<typeof import('./openrouter-provider')>(
-      './openrouter-provider',
-    );
     const inner = jest.fn<Promise<Response>, Parameters<typeof fetch>>(() =>
       Promise.resolve(new Response('{}')),
     );
