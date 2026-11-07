@@ -86,9 +86,14 @@ export class BrowserCompanionService {
    * Flow in Chrome: a pairing code the desktop app hands to the extension
    * (it opens the extension's pair page with it). Unlike the Meet companion's
    * pairing, this needs no capture consent and works from the desktop app.
-   * The companion the user had connected before keeps working until this
-   * code is exchanged (exchangePairing replaces it then), so an abandoned or
-   * failed connect never disconnects a working browser.
+   *
+   * A user has at most one unrevoked installation
+   * (browser_companion_installations_current_user_uidx), so the code is made
+   * for that one when it exists, paired or still pending, and a new one is
+   * only inserted when there is none. Nothing about the paired browser changes
+   * here: it keeps working until this code is exchanged, so an abandoned or
+   * failed connect never disconnects it. exchangePairing then moves the new
+   * browser to a fresh installation and revokes the old one.
    */
   async createAgentPairing(user: RequestUser, nonce?: string) {
     const { organizationId, membershipId } = this.requireMember(user);
@@ -97,20 +102,45 @@ export class BrowserCompanionService {
     }
     const now = new Date();
     const pairingCode = randomBytes(24).toString('base64url');
-    const installationId = randomUUID().replaceAll('-', '');
-    await this.drizzle.db.insert(browserCompanionInstallations).values({
-      id: installationId,
-      organizationId,
-      userId: user.id,
-      membershipId,
-    });
     const expiresAt = new Date(now.getTime() + PAIRING_TTL_MS);
-    await this.drizzle.db.insert(browserCompanionPairings).values({
-      installationId,
-      organizationId,
-      userId: user.id,
-      codeSha256: this.hash(pairingCode),
-      expiresAt,
+    await this.drizzle.db.transaction(async (tx) => {
+      const findLive = () =>
+        tx
+          .select({ id: browserCompanionInstallations.id })
+          .from(browserCompanionInstallations)
+          .where(
+            and(
+              eq(browserCompanionInstallations.organizationId, organizationId),
+              eq(browserCompanionInstallations.userId, user.id),
+              isNull(browserCompanionInstallations.revokedAt),
+            ),
+          )
+          .limit(1)
+          // Serializes concurrent Connects without blocking rows that point at it.
+          .for('no key update');
+      let [live] = await findLive();
+      if (!live) {
+        // A Connect pressed twice at once: the other request's row wins.
+        [live] = await tx
+          .insert(browserCompanionInstallations)
+          .values({
+            id: randomUUID().replaceAll('-', ''),
+            organizationId,
+            userId: user.id,
+            membershipId,
+          })
+          .onConflictDoNothing()
+          .returning({ id: browserCompanionInstallations.id });
+        if (!live) [live] = await findLive();
+        if (!live) throw new ServiceUnavailableException('Flow in Chrome is unavailable right now.');
+      }
+      await tx.insert(browserCompanionPairings).values({
+        installationId: live.id,
+        organizationId,
+        userId: user.id,
+        codeSha256: this.hash(pairingCode),
+        expiresAt,
+      });
     });
     // The extension that asked (by its one-time nonce) collects the code
     // itself, so the desktop doesn't need to know which browser it's in.
@@ -359,7 +389,8 @@ export class BrowserCompanionService {
     } catch (error) {
       await this.drizzle.db
         .update(browserCompanionInstallations)
-        .set({ revokedAt: now, updatedAt: now })
+        // A revoked row never keeps a credential (paired_credential_check).
+        .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
         .where(eq(browserCompanionInstallations.id, installation.id));
       throw error;
     }
@@ -430,6 +461,46 @@ export class BrowserCompanionService {
         .returning({ id: browserCompanionPairings.id });
       if (!consumed)
         throw new UnauthorizedException('This browser companion code was already used.');
+      // Locked after the pairing. createAgentPairing locks the installation
+      // but never an existing pairing row, so the two can't deadlock.
+      const [current] = await tx
+        .select({
+          id: browserCompanionInstallations.id,
+          userId: browserCompanionInstallations.userId,
+          membershipId: browserCompanionInstallations.membershipId,
+          credentialSha256: browserCompanionInstallations.credentialSha256,
+        })
+        .from(browserCompanionInstallations)
+        .where(
+          and(
+            eq(browserCompanionInstallations.id, pairing.installationId),
+            eq(browserCompanionInstallations.organizationId, pairing.organizationId),
+            isNull(browserCompanionInstallations.revokedAt),
+          ),
+        )
+        .limit(1)
+        .for('no key update');
+      if (!current)
+        throw new UnauthorizedException('This browser companion is no longer available.');
+      let installationId = current.id;
+      if (current.credentialSha256) {
+        // The code was made for an installation that is already paired (a
+        // Flow in Chrome Connect while one was connected). The browser pairing
+        // now gets its own installation, as a fresh pairing always did, so
+        // consent and capture provenance bound to the old one never carry
+        // over to it; the old one is revoked first (one live row per user).
+        await tx
+          .update(browserCompanionInstallations)
+          .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
+          .where(eq(browserCompanionInstallations.id, current.id));
+        installationId = randomUUID().replaceAll('-', '');
+        await tx.insert(browserCompanionInstallations).values({
+          id: installationId,
+          organizationId: pairing.organizationId,
+          userId: current.userId,
+          membershipId: current.membershipId,
+        });
+      }
       const [installation] = await tx
         .update(browserCompanionInstallations)
         .set({
@@ -441,7 +512,7 @@ export class BrowserCompanionService {
         })
         .where(
           and(
-            eq(browserCompanionInstallations.id, pairing.installationId),
+            eq(browserCompanionInstallations.id, installationId),
             eq(browserCompanionInstallations.organizationId, pairing.organizationId),
             isNull(browserCompanionInstallations.revokedAt),
           ),
@@ -449,7 +520,8 @@ export class BrowserCompanionService {
         .returning();
       if (!installation)
         throw new UnauthorizedException('This browser companion is no longer available.');
-      // One live companion per user: the one just paired replaces the rest.
+      // One live companion per user. current_user_uidx already guarantees
+      // it; this only matters for rows from before that index.
       await tx
         .update(browserCompanionInstallations)
         .set({ revokedAt: now, credentialSha256: null, updatedAt: now })
