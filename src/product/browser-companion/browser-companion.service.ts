@@ -86,9 +86,15 @@ export class BrowserCompanionService {
    * Flow in Chrome: a pairing code the desktop app hands to the extension
    * (it opens the extension's pair page with it). Unlike the Meet companion's
    * pairing, this needs no capture consent and works from the desktop app.
-   * The companion the user had connected before keeps working until this
-   * code is exchanged (exchangePairing replaces it then), so an abandoned or
-   * failed connect never disconnects a working browser.
+   *
+   * A user has at most one unrevoked installation
+   * (browser_companion_installations_current_user_uidx), so the code is made
+   * for that one when it exists, paired or still pending, and a new one is
+   * only inserted when there is none. The paired browser keeps its credential
+   * until this code is exchanged: exchangePairing then writes the new
+   * credential onto the same row, so an abandoned or failed connect never
+   * disconnects a working browser. Only the newest code for the installation
+   * stays usable.
    */
   async createAgentPairing(user: RequestUser, nonce?: string) {
     const { organizationId, membershipId } = this.requireMember(user);
@@ -97,20 +103,56 @@ export class BrowserCompanionService {
     }
     const now = new Date();
     const pairingCode = randomBytes(24).toString('base64url');
-    const installationId = randomUUID().replaceAll('-', '');
-    await this.drizzle.db.insert(browserCompanionInstallations).values({
-      id: installationId,
-      organizationId,
-      userId: user.id,
-      membershipId,
-    });
     const expiresAt = new Date(now.getTime() + PAIRING_TTL_MS);
-    await this.drizzle.db.insert(browserCompanionPairings).values({
-      installationId,
-      organizationId,
-      userId: user.id,
-      codeSha256: this.hash(pairingCode),
-      expiresAt,
+    await this.drizzle.db.transaction(async (tx) => {
+      const findLive = () =>
+        tx
+          .select({ id: browserCompanionInstallations.id })
+          .from(browserCompanionInstallations)
+          .where(
+            and(
+              eq(browserCompanionInstallations.organizationId, organizationId),
+              eq(browserCompanionInstallations.userId, user.id),
+              isNull(browserCompanionInstallations.revokedAt),
+            ),
+          )
+          .limit(1)
+          .for('update');
+      let [live] = await findLive();
+      if (!live) {
+        // A Connect pressed twice at once: the other request's row wins.
+        [live] = await tx
+          .insert(browserCompanionInstallations)
+          .values({
+            id: randomUUID().replaceAll('-', ''),
+            organizationId,
+            userId: user.id,
+            membershipId,
+          })
+          .onConflictDoNothing()
+          .returning({ id: browserCompanionInstallations.id });
+        if (!live) [live] = await findLive();
+        if (!live) throw new ServiceUnavailableException('Flow in Chrome is unavailable right now.');
+      }
+      // Only the newest code pairs: retire the installation's earlier ones.
+      await tx
+        .update(browserCompanionPairings)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(browserCompanionPairings.installationId, live.id),
+            eq(browserCompanionPairings.organizationId, organizationId),
+            isNull(browserCompanionPairings.consumedAt),
+            gt(browserCompanionPairings.expiresAt, now),
+          ),
+        );
+      await tx.insert(browserCompanionPairings).values({
+        installationId: live.id,
+        organizationId,
+        userId: user.id,
+        codeSha256: this.hash(pairingCode),
+        expiresAt,
+      });
     });
     // The extension that asked (by its one-time nonce) collects the code
     // itself, so the desktop doesn't need to know which browser it's in.
