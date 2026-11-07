@@ -1,0 +1,89 @@
+import {
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  type Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import type { EntitlementService } from '@/commerce/billing/entitlement.service';
+import type { RedisService } from '@/core/redis/redis.service';
+import type { VoiceTokenService } from './voice-token.service';
+
+function hashIdentifier(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export interface VoiceTokenIssuerDeps {
+  entitlementService: Pick<EntitlementService, 'getEntitlement'>;
+  redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'>;
+  voiceTokenService: Pick<VoiceTokenService, 'mint'>;
+  logger: Pick<Logger, 'error'>;
+}
+
+/**
+ * Checks the workspace may use AI and that the user and workspace are within
+ * their voice-token limits, then mints a short-lived AI Gateway transcription
+ * token. Shared by the desktop's session route (`/api/ai/voice-token`) and the
+ * agent route (`/api/mcp/voice-token`), so both spend the same limits.
+ */
+export async function issueVoiceToken(
+  deps: VoiceTokenIssuerDeps,
+  input: {
+    userId: string;
+    organizationId: string | null | undefined;
+    setHeader: (name: string, value: string) => void;
+  },
+) {
+  const { userId, organizationId, setHeader } = input;
+  if (!organizationId) throw new ForbiddenException('Organization membership required');
+
+  const entitlement = await deps.entitlementService.getEntitlement(organizationId);
+  if (!entitlement.gates.canUseAI) {
+    throw new ForbiddenException({
+      code: entitlement.gates.reason ?? 'AI_ACCESS_DENIED',
+      message: 'AI actions are not available for this workspace.',
+    });
+  }
+
+  if (!deps.redis.isAvailable()) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ServiceUnavailableException({ code: 'RATE_LIMIT_UNAVAILABLE' });
+    }
+  } else {
+    try {
+      const [userLimit, organizationLimit] = await Promise.all([
+        deps.redis.consumeFixedWindow(`voice-token:user:${hashIdentifier(userId)}`, 60, 10 * 60),
+        deps.redis.consumeFixedWindow(
+          `voice-token:organization:${hashIdentifier(organizationId)}`,
+          600,
+          60 * 60,
+        ),
+      ]);
+
+      const denied = [userLimit, organizationLimit].filter((limit) => !limit.allowed);
+      if (denied.length > 0) {
+        const retryAfter = Math.max(...denied.map((limit) => limit.retryAfterSeconds));
+        setHeader('Retry-After', String(retryAfter));
+        throw new HttpException(
+          { code: 'VOICE_TOKEN_RATE_LIMITED', message: 'Too many voice token requests.' },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      deps.logger.error('Voice token limiter failed code=RATE_LIMIT_UNAVAILABLE');
+      if (process.env.NODE_ENV === 'production') {
+        throw new ServiceUnavailableException({ code: 'RATE_LIMIT_UNAVAILABLE' });
+      }
+    }
+  }
+
+  setHeader('Cache-Control', 'no-store');
+  try {
+    return await deps.voiceTokenService.mint();
+  } catch {
+    deps.logger.error('Voice token mint failed code=VOICE_TRANSCRIPTION_UNAVAILABLE');
+    throw new ServiceUnavailableException({ code: 'VOICE_TRANSCRIPTION_UNAVAILABLE' });
+  }
+}

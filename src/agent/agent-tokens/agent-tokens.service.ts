@@ -35,6 +35,8 @@ export const AGENT_TOKEN_SCOPES = [
   'write:propose',
   // Default-on (not in EXPLICIT_ONLY below): it only posts to the token owner's own inbox, rate limited.
   'notify:write',
+  // Explicit-only: lets the holder mint short-lived speech-to-text tokens (paid usage).
+  'voice:transcribe',
 ] as const;
 
 export type AgentTokenScope = (typeof AGENT_TOKEN_SCOPES)[number];
@@ -44,12 +46,14 @@ export type AgentTokenScope = (typeof AGENT_TOKEN_SCOPES)[number];
  * grant: each remote MCP connector's write scope (e.g. `linear:write` lets
  * the holder create and change issues in the user's own Linear account), and
  * `memory:write`, which lets the holder rewrite and delete the memories Flow
- * keeps about the user. Default grants also go to third-party MCP clients.
+ * keeps about the user, and `voice:transcribe`, which lets the holder use the
+ * workspace's paid speech-to-text. Default grants also go to third-party MCP clients.
  */
 export const EXPLICIT_ONLY_AGENT_TOKEN_SCOPES: readonly AgentTokenScope[] = [
   ...new Set([
     ...MCP_CONNECTOR_PROVIDERS.map((provider) => provider.writeScope),
     'memory:write' as const,
+    'voice:transcribe' as const,
   ]),
 ];
 
