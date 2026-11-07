@@ -27,7 +27,7 @@ export const DICTATION_CLEAN_PROVIDER_ROUTING = {
 } as const;
 
 /** The user is waiting on the paste: no thinking step. */
-export const DICTATION_CLEAN_REASONING = { enabled: false } as const;
+export const DICTATION_CLEAN_REASONING = { effort: 'none' } as const;
 
 /**
  * Adds the dictation routing to OpenRouter chat requests. It wins over any

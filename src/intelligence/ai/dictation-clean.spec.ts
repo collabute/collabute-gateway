@@ -441,6 +441,24 @@ describe('DictationCleanController', () => {
     expect(DICTATION_CLEAN_PROVIDER_ROUTING).toMatchObject({ zdr: true, data_collection: 'deny' });
   });
 
+  it('ends up with ZDR, no reasoning and no temperature after the shared OpenRouter fetch', async () => {
+    const { createOpenRouterFetch } = jest.requireActual<typeof import('./openrouter-provider')>(
+      './openrouter-provider',
+    );
+    const inner = jest.fn<Promise<Response>, Parameters<typeof fetch>>(() =>
+      Promise.resolve(new Response('{}')),
+    );
+    const chain = createOpenRouterFetch(withDictationCleanRouting(inner as unknown as typeof fetch));
+    await chain('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: DICTATION_CLEAN_MODEL, temperature: 0, messages: [] }),
+    });
+    const sent = JSON.parse(String(inner.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect(sent.temperature).toBeUndefined();
+    expect(sent.reasoning).toEqual({ effort: 'none' });
+    expect(sent.provider).toMatchObject({ zdr: true, data_collection: 'deny', sort: 'latency' });
+  });
+
   it('uses the DICTATION_CLEAN_MODEL env override', async () => {
     generateTextMock.mockResolvedValue({ text: CLEAN, finishReason: 'stop' } as never);
     const controller = await makeController(
