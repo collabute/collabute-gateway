@@ -238,7 +238,8 @@ describe('dictation clean styles and context', () => {
     'puts English words spelled in Persian letters back into English in %s style',
     (style) => {
       expect(buildCleanInstructions(style)).toContain(MIXED_LANGUAGE_RULE);
-      expect(MIXED_LANGUAGE_RULE).toMatch(/not translating/);
+      expect(MIXED_LANGUAGE_RULE).toMatch(/not translation/);
+      expect(MIXED_LANGUAGE_RULE).toContain('"مایگریت کنیم" -> "migrate کنیم"');
     },
   );
 
