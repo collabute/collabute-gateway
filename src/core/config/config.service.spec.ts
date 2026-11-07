@@ -1,5 +1,16 @@
 import { ConfigService } from './config.service';
 
+/** Every variable the config schema requires; each test sets what it checks. */
+function setRequiredEnv() {
+  process.env.DATABASE_URL = 'postgresql://localhost/test';
+  process.env.WORKOS_API_KEY = 'test-key';
+  process.env.WORKOS_CLIENT_ID = 'test-client-id';
+  process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
+  process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+  process.env.WORKOS_ACTIONS_SECRET = 'actions-secret';
+  process.env.ENCRYPTION_KEY = 'b'.repeat(32);
+}
+
 describe('ConfigService', () => {
   let originalEnv: NodeJS.ProcessEnv;
 
@@ -13,11 +24,7 @@ describe('ConfigService', () => {
   });
 
   it('should be defined', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    setRequiredEnv();
 
     const service = new ConfigService();
     expect(service).toBeDefined();
@@ -26,14 +33,9 @@ describe('ConfigService', () => {
   it('should load configuration from environment', () => {
     process.env.NODE_ENV = 'production';
     process.env.PORT = '8080';
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
-    process.env.WORKOS_ACTIONS_SECRET = 'actions-secret';
-    process.env.ENCRYPTION_KEY = 'b'.repeat(32);
+    setRequiredEnv();
     process.env.BACKEND_URL = 'http://localhost:3000';
+    process.env.INTERNAL_SERVICE_KEY = 'c'.repeat(32); // required in production
 
     const service = new ConfigService();
 
@@ -44,13 +46,10 @@ describe('ConfigService', () => {
   });
 
   it('should use default values', () => {
-    // Jest sets NODE_ENV=test; defaults only apply when it is unset.
-    delete process.env.NODE_ENV;
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    // Jest sets NODE_ENV=test; defaults only apply when it is unset. The
+    // machine running the tests may set the others (a sandbox sets PORT).
+    for (const key of ['NODE_ENV', 'PORT', 'BACKEND_URL', 'LOG_LEVEL']) delete process.env[key];
+    setRequiredEnv();
 
     const service = new ConfigService();
 
@@ -67,21 +66,14 @@ describe('ConfigService', () => {
   });
 
   it('should throw error for invalid cookie password length', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
+    setRequiredEnv();
     process.env.WORKOS_COOKIE_PASSWORD = 'short';
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
 
     expect(() => new ConfigService()).toThrow('Configuration validation failed');
   });
 
   it('should have correct environment helpers', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    setRequiredEnv();
     process.env.NODE_ENV = 'development';
 
     const service = new ConfigService();
@@ -92,11 +84,7 @@ describe('ConfigService', () => {
   });
 
   it('should transform PORT to number', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    setRequiredEnv();
     process.env.PORT = '9000';
 
     const service = new ConfigService();
@@ -106,11 +94,7 @@ describe('ConfigService', () => {
   });
 
   it('should transform BACKEND_TIMEOUT to number', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    setRequiredEnv();
     process.env.BACKEND_TIMEOUT = '60000';
 
     const service = new ConfigService();
@@ -120,13 +104,7 @@ describe('ConfigService', () => {
   });
 
   it('leaves EMAIL_FROM_ADDRESS unset and defaults EMAIL_FROM_NAME when not set', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
-    process.env.WORKOS_ACTIONS_SECRET = 'actions-secret';
-    process.env.ENCRYPTION_KEY = 'b'.repeat(32);
+    setRequiredEnv();
     delete process.env.EMAIL_FROM_ADDRESS;
     delete process.env.EMAIL_FROM_NAME;
     delete process.env.SIGNUP_NOTIFY_EMAIL;
@@ -139,11 +117,7 @@ describe('ConfigService', () => {
   });
 
   it('rejects an EMAIL_PREFERENCE_TOKEN_SECRET shorter than 32 characters', () => {
-    process.env.DATABASE_URL = 'postgresql://localhost/test';
-    process.env.WORKOS_API_KEY = 'test-key';
-    process.env.WORKOS_CLIENT_ID = 'test-client-id';
-    process.env.WORKOS_COOKIE_PASSWORD = 'a'.repeat(32);
-    process.env.WORKOS_WEBHOOK_SECRET = 'whsec_test';
+    setRequiredEnv();
     process.env.EMAIL_PREFERENCE_TOKEN_SECRET = 'too-short';
 
     expect(() => new ConfigService()).toThrow('Configuration validation failed');

@@ -65,13 +65,14 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
       'https://gateway.collabute.com/email-preferences?token=abc',
     );
 
-    expect(subject).toBe('Schedule: Weekly digest');
+    // Since the Oct 10 redesign the "Schedule:" prefix is dropped from subjects.
+    expect(subject).toBe('Weekly digest');
     const html = await render(react);
     expect(html).toContain('Completed this week');
-    expect(html).toContain('<strong>Closed 5 Linear tickets</strong>');
+    expect(html).toMatch(/<strong[^>]*>Closed 5 Linear tickets<\/strong>/);
     expect(html).not.toContain('## Completed this week');
     expect(html).toContain('https://app.collabute.com/schedules/sched_1');
-    expect(html).toContain('View in Collabute');
+    expect(html).toContain('Open in Collabute');
   });
 
   it('SCHEDULE_RUN_FAILED uses the same template for failure alerts', async () => {
@@ -91,10 +92,10 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
       'https://gateway.collabute.com/email-preferences?token=abc',
     );
 
-    expect(subject).toBe('Schedule failed: Invoice reminder');
+    expect(subject).toBe('“Invoice reminder” didn’t come through this time');
     const html = await render(react);
     expect(html).toContain('Slack integration disconnected.');
-    expect(html).toContain('Run failed');
+    expect(html).toContain('You can run it again from Collabute');
   });
 
   it('has a MEMBER_REMOVED template', async () => {

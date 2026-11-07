@@ -47,9 +47,19 @@ jobs:
       - name: Typecheck
         run: pnpm run typecheck
 
+      - name: Lint
+        run: pnpm run lint
+
       - name: Check migration control plane
         env:
           MIGRATION_DOCTOR_BASE_REF: origin/${{ github.base_ref || github.event.repository.default_branch }}
         run: |
           pnpm run db:doctor
           pnpm run db:check
+
+      # Unit tests (jest, no database or network), after the migration checks
+      # so a failing spec can't hide their result. Before this step CI never
+      # ran them, so specs drifted red unnoticed and a broken spec could merge.
+      # ts-jest only transpiles (isolatedModules); Typecheck above checks types.
+      - name: Unit tests
+        run: pnpm test --ci
