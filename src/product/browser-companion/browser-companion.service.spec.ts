@@ -704,6 +704,7 @@ describe('BrowserCompanionService', () => {
     const reads = [[pairing], [installation]];
     const updates: { set: Record<string, unknown>; where: SQL }[] = [];
     const inserts: Record<string, unknown>[] = [];
+    const order: string[] = [];
     const tx = {
       select: jest.fn(() => ({
         from: jest.fn(() => ({
@@ -716,12 +717,14 @@ describe('BrowserCompanionService', () => {
         values: jest.fn(async (values: Record<string, unknown>) => {
           expect(table).toBe(browserCompanionInstallations);
           inserts.push(values);
+          order.push('insert');
         }),
       })),
       update: jest.fn(() => ({
         set: jest.fn((set: Record<string, unknown>) => ({
           where: jest.fn((where: SQL) => {
             updates.push({ set, where });
+            order.push(set.revokedAt ? 'revoke' : 'update');
             const done = Promise.resolve(undefined);
             return Object.assign(done, {
               returning: jest.fn(async () =>
@@ -742,7 +745,9 @@ describe('BrowserCompanionService', () => {
 
     const result = await service.exchangePairing({ code: 'code', extensionVersion: '0.5.7' });
 
-    // consume pairing, revoke the old installation, pair the new one, revoke the rest.
+    // consume pairing, revoke the old installation, then insert the new one
+    // (one live row per user), pair it, revoke the rest.
+    expect(order).toEqual(['update', 'revoke', 'insert', 'update', 'revoke']);
     expect(updates).toHaveLength(4);
     expect(updates[1].set).toMatchObject({ revokedAt: expect.any(Date), credentialSha256: null });
     expect(new PgDialect().sqlToQuery(updates[1].where).params).toEqual(['browser-installation-1']);
