@@ -39,6 +39,15 @@ export class McpVoiceTokenController {
     private readonly voiceTokenService: VoiceTokenService,
   ) {}
 
+  private get deps() {
+    return {
+      entitlementService: this.entitlementService,
+      redis: this.redis,
+      voiceTokenService: this.voiceTokenService,
+      logger: this.logger,
+    };
+  }
+
   @Post()
   @Public()
   @HttpCode(200)
@@ -54,7 +63,7 @@ export class McpVoiceTokenController {
       });
     }
 
-    return issueVoiceToken(this, {
+    return issueVoiceToken(this.deps, {
       userId: auth.userId,
       organizationId: auth.organizationId,
       setHeader: (name, value) => response.setHeader(name, value),
