@@ -19,10 +19,19 @@ export class VoiceTokenController {
     private readonly voiceTokenService: VoiceTokenService,
   ) {}
 
+  private get deps() {
+    return {
+      entitlementService: this.entitlementService,
+      redis: this.redis,
+      voiceTokenService: this.voiceTokenService,
+      logger: this.logger,
+    };
+  }
+
   @Post()
   @RequirePermissions(Permission.ORG_VIEW)
   create(@CurrentUser() user: RequestUser, @Res({ passthrough: true }) response: Response) {
-    return issueVoiceToken(this, {
+    return issueVoiceToken(this.deps, {
       userId: user.id,
       organizationId: user.activeOrganizationId,
       setHeader: (name, value) => response.setHeader(name, value),
