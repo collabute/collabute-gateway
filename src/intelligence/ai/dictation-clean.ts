@@ -116,17 +116,20 @@ const STYLE_RULES: Record<DictationStyle, string> = {
  * People mix languages ("Persian with English words"). The speech model writes
  * the whole utterance in one script, so the English words come back spelled
  * out in Persian or Arabic letters ("پلیز کپ د ساک فوتیج" for "please keep
- * the stock footage"). Putting them back in their own spelling is restoring
- * the spoken word, not translating it.
+ * the stock footage"), and Persian-ised English verbs too ("مایگریت کنیم" for
+ * "migrate کنیم"). Putting them back in English letters restores the spoken
+ * word; it isn't translation.
  */
 export const MIXED_LANGUAGE_RULE =
-  'The speaker may mix languages, for example Persian or Arabic with English. Speech-to-text then often writes the ' +
-  'other language\'s words phonetically in the main language\'s script (English spelled in Persian letters: ' +
-  '"پلیز" -> "please", "کپ د ساک فوتیج" -> "keep the stock footage", "اوپن روتر" -> "OpenRouter", ' +
-  '"بیکاز دیس سیستم" -> "because this system"). Write each such word in its own language\'s normal spelling ' +
-  'and script. That is restoring what was said, not translating. Leave words that were spoken in Persian or ' +
-  'Arabic as they are, including loanwords that are normal in that language (such as "ماژول" or "سیستم" inside a ' +
-  'Persian sentence), and never translate between the languages.';
+  'The speaker may mix languages, for example Persian or Arabic with English. Speech-to-text then writes the ' +
+  'English words phonetically in Persian or Arabic letters. Write every English word, name, product and technical ' +
+  'term in English letters, with its normal English spelling, even when it sits inside a Persian sentence or takes ' +
+  'a Persian ending. Examples: "پلیز" -> "please", "کپ د ساک فوتیج" -> "keep the stock footage", ' +
+  '"اوپن روتر" -> "OpenRouter", "مایگریت کنیم" -> "migrate کنیم", "مایگریشن" -> "migration", ' +
+  '"دیپلوی کردم" -> "deploy کردم", "بیکاز دیس سیستم" -> "because this system". This restores what was said; it ' +
+  'is not translation. Keep Persian and Arabic words in their own script, and never translate between the ' +
+  'languages. Only words that have been everyday Persian for generations (such as "تلفن" or "اتوبوس") stay in ' +
+  'Persian letters.';
 
 export function resolveStyle(style: DictationStyle | undefined): DictationStyle {
   return style ?? 'default';
