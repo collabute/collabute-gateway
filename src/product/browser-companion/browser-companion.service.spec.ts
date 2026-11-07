@@ -3,6 +3,8 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { BrowserCompanionService } from './browser-companion.service';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
@@ -101,14 +103,9 @@ describe('BrowserCompanionService', () => {
         return value;
       }),
     };
-    const tx = {
-      update: jest.fn(() => ({ set: jest.fn(() => ({ where: jest.fn(async () => undefined) })) })),
-      insert: jest.fn(() => ({ values: jest.fn(async () => undefined) })),
-    };
     const service = new BrowserCompanionService(
       {
         db: {
-          transaction: jest.fn(async (run: (t: typeof tx) => Promise<void>) => run(tx)),
           insert: jest.fn(() => ({ values: jest.fn(async () => undefined) })),
         },
       } as never,
@@ -129,19 +126,12 @@ describe('BrowserCompanionService', () => {
   });
 
   it('pairs Flow in Chrome from the desktop without capture consent', async () => {
-    const txUpdateWhere = jest.fn(async () => undefined);
-    const txInsertValues = jest.fn(async () => undefined);
-    const tx = {
-      update: jest.fn(() => ({ set: jest.fn(() => ({ where: txUpdateWhere })) })),
-      insert: jest.fn(() => ({ values: txInsertValues })),
-    };
-    const pairingValues = jest.fn(async () => undefined);
+    const values = jest.fn(async () => undefined);
+    const update = jest.fn();
+    const transaction = jest.fn();
     const service = new BrowserCompanionService(
       {
-        db: {
-          transaction: jest.fn(async (run: (t: typeof tx) => Promise<void>) => run(tx)),
-          insert: jest.fn(() => ({ values: pairingValues })),
-        },
+        db: { insert: jest.fn(() => ({ values })), update, transaction },
       } as never,
       { get: jest.fn() } as never,
       { getEffectivePermissions: jest.fn(() => []) } as never,
@@ -155,12 +145,14 @@ describe('BrowserCompanionService', () => {
 
     expect(result.code).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(result.installUrl).toBeNull();
-    // The old companion is revoked, a fresh installation waits for the code.
-    expect(txUpdateWhere).toHaveBeenCalled();
-    expect(txInsertValues).toHaveBeenCalledWith(
+    // A fresh installation waits for the code. The old companion keeps
+    // working until the code is exchanged: nothing is revoked yet.
+    expect(update).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+    expect(values).toHaveBeenCalledWith(
       expect.objectContaining({ organizationId: 'org-1', userId: 'user-1', membershipId: 'member-1' }),
     );
-    expect(pairingValues).toHaveBeenCalledWith(
+    expect(values).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'user-1', codeSha256: expect.stringMatching(/^[0-9a-f]{64}$/) }),
     );
     // No Meet capture consent is forwarded.
@@ -503,5 +495,82 @@ describe('BrowserCompanionService', () => {
 
     expect(callOrder).toEqual(['revoke-current', 'create-replacement']);
     expect(db.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces the other companions only once the new pairing code is exchanged', async () => {
+    const pairing = {
+      id: 'pairing-1',
+      installationId: 'browser-installation-2',
+      organizationId: 'org-1',
+      userId: 'user-1',
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    const paired = { ...installation, id: 'browser-installation-2' };
+    const updates: { set: Record<string, unknown>; where: unknown }[] = [];
+    const tx = {
+      select: jest.fn(() => ({
+        from: jest.fn(() => ({
+          where: jest.fn(() => ({
+            limit: jest.fn(() => ({ for: jest.fn(async () => [pairing]) })),
+          })),
+        })),
+      })),
+      update: jest.fn(() => ({
+        set: jest.fn((set: Record<string, unknown>) => ({
+          where: jest.fn((where: unknown) => {
+            updates.push({ set, where });
+            const done = Promise.resolve(undefined);
+            return Object.assign(done, {
+              returning: jest.fn(async () =>
+                updates.length === 1 ? [{ id: pairing.id }] : [paired],
+              ),
+            });
+          }),
+        })),
+      })),
+    };
+    const service = new BrowserCompanionService(
+      {
+        db: { transaction: jest.fn((run: (t: typeof tx) => unknown) => run(tx)) },
+      } as never,
+      { get: jest.fn() } as never,
+      { getEffectivePermissions: jest.fn(() => []) } as never,
+    );
+
+    const result = await service.exchangePairing({ code: 'code', extensionVersion: '0.5.7' });
+
+    expect(result.installationId).toBe('browser-installation-2');
+    expect(result.credential).toMatch(/^cbc_/);
+    // consume pairing, pair installation, then revoke the others.
+    expect(updates).toHaveLength(3);
+    const revoke = updates[2];
+    expect(revoke.set).toMatchObject({ credentialSha256: null, revokedAt: expect.any(Date) });
+    const { sql, params } = new PgDialect().sqlToQuery(revoke.where as SQL);
+    expect(sql).toContain('"revoked_at" is null');
+    expect(sql).toMatch(/"id" <> \$\d/);
+    expect(params).toEqual(
+      expect.arrayContaining(['org-1', 'user-1', 'browser-installation-2']),
+    );
+  });
+
+  it('reports the paired companion even while a newer pairing waits for its code', async () => {
+    const where = jest.fn((_condition: unknown) => ({
+      orderBy: jest.fn(() => ({ limit: jest.fn(async () => [installation]) })),
+      limit: jest.fn(async () => []),
+    }));
+    const select = jest.fn(() => ({ from: jest.fn(() => ({ where })) }));
+    const service = new BrowserCompanionService(
+      { db: { select } } as never,
+      { get: jest.fn() } as never,
+      { getEffectivePermissions: jest.fn(() => []) } as never,
+    );
+
+    await expect(service.getStatus(requestUser() as never)).resolves.toMatchObject({
+      connected: true,
+      installationId: installation.id,
+    });
+    const { sql } = new PgDialect().sqlToQuery(where.mock.calls[0][0] as SQL);
+    expect(sql).toContain('"credential_sha256" is not null');
   });
 });
