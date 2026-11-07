@@ -12,12 +12,13 @@ export const EMBEDDING_MODEL = OPENROUTER_EMBEDDING_MODEL;
 export const SCHEDULE_ICON_MODEL = 'xai/grok-imagine-image-2.0' as const;
 
 /**
- * Flow dictation clean-up, called through OpenRouter. GLM 5.3 Flash: fast,
- * and good enough at Persian/Arabic to put English words spelled in Persian
- * letters back into English (Llama 4 Scout wasn't). Every request sets
- * `provider.zdr` and `data_collection: deny`, so an env override
- * (`DICTATION_CLEAN_MODEL`) can never route to a provider that keeps data; a
- * model with no ZDR provider just fails and the transcript is returned
- * unchanged. Reasoning is off: the user is waiting on the paste.
+ * Flow dictation clean-up, called through OpenRouter. Claude Haiku 5.5 with
+ * reasoning off: fast, and good at Persian/Arabic, so it puts English words
+ * spelled in Persian letters back into English (Llama 4 Scout didn't). Not
+ * GLM 5.3 Flash or Gemini Flash: their reasoning is mandatory, too slow for
+ * a paste the user is waiting on. Every request sets `provider.zdr` and
+ * `data_collection: deny`, so an env override (`DICTATION_CLEAN_MODEL`) can
+ * never route to a provider that keeps data; a model with no ZDR provider just
+ * fails and the transcript is returned unchanged.
  */
-export const DICTATION_CLEAN_MODEL = 'z-ai/glm-5.3-flash' as const;
+export const DICTATION_CLEAN_MODEL = OPENROUTER_CHAT_MODEL;
