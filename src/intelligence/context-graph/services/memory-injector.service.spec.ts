@@ -3,6 +3,7 @@ import { MemoryInjectorService } from './memory-injector.service';
 
 describe('MemoryInjectorService durable memories', () => {
   it('preserves built context when durable memory retrieval fails', async () => {
+    // A graph-backed intent: chat and qa no longer build graph context.
     const memoryRouter = {
       getForInjection: jest.fn().mockRejectedValue(new Error('AgentMemory query failed')),
     };
@@ -45,18 +46,57 @@ describe('MemoryInjectorService durable memories', () => {
       service.inject({
         userId: 'user_1',
         organizationId: 'org_1',
-        intentType: 'chat',
+        intentType: 'triage',
       }),
     ).resolves.toEqual({
       ...builtResponse,
       memories: [],
       userContext: null,
     });
-    expect(memoryRouter.getForInjection).toHaveBeenCalledWith({
-      userId: 'user_1',
-      organizationId: 'org_1',
-      query: undefined,
-    });
+    expect(memoryRouter.getForInjection).not.toHaveBeenCalled();
+  });
+
+  it('builds chat and qa context without the graph or an embedding', async () => {
+    const memoryRouter = {
+      getForInjection: jest.fn().mockRejectedValue(new Error('AgentMemory query failed')),
+    };
+    const embeddingService = { isAvailable: jest.fn(() => true), embed: jest.fn() };
+    const service = new MemoryInjectorService(
+      {} as never,
+      {} as never,
+      {} as never,
+      embeddingService as never,
+      {} as never,
+      {} as never,
+      { getBehaviorPromptAddendum: jest.fn().mockResolvedValue('') } as never,
+      memoryRouter as never,
+      { search: jest.fn().mockResolvedValue([]) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const internals = service as unknown as {
+      getCachedOrgContext: jest.Mock;
+      getAccessibleMeetingIds: jest.Mock;
+      getHandler: jest.Mock;
+    };
+    internals.getCachedOrgContext = jest.fn().mockResolvedValue(null);
+    internals.getAccessibleMeetingIds = jest.fn();
+    internals.getHandler = jest.fn();
+
+    for (const intentType of ['chat', 'qa'] as const) {
+      const result = await service.inject({
+        userId: 'user_1',
+        organizationId: 'org_1',
+        intentType,
+        query: 'what did we decide?',
+      });
+      expect(result.memories).toEqual([]);
+      expect(result.systemPromptAddendum).toBe('');
+    }
+    expect(internals.getHandler).not.toHaveBeenCalled();
+    expect(internals.getAccessibleMeetingIds).not.toHaveBeenCalled();
+    expect(embeddingService.embed).not.toHaveBeenCalled();
   });
 });
 
@@ -135,9 +175,8 @@ describe('MemoryInjectorService with the Postgres memory store', () => {
     });
     expect(result.memories).toEqual([memory]);
     expect(result.memoryIndex).toEqual(memoryIndex);
-    expect(result.systemPromptAddendum).toBe(
-      '# Context\n\nRemembered about this user:\n- Prefers short answers',
-    );
+    // Chat skips the graph handler, so only the memories make the addendum.
+    expect(result.systemPromptAddendum).toBe('Remembered about this user:\n- Prefers short answers');
   });
 
   it('passes a background purpose through so the read does not mark memories used', async () => {
