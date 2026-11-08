@@ -79,6 +79,13 @@ export class MemoryInjectorService {
       ? this.loadDurableMemories(request)
       : Promise.resolve({ memories: [] });
 
+    // Chat and meeting chat: no graph lookups and no embedding before the model
+    // starts. The chat model has tools for meetings and the company brain and
+    // calls them when a question needs them.
+    if (intentType === 'chat' || intentType === 'qa') {
+      return this.injectForChat(request, durable);
+    }
+
     try {
       // Fetch org context (cached)
       const orgCtx = await this.getCachedOrgContext(organizationId);
@@ -121,6 +128,71 @@ export class MemoryInjectorService {
         memories,
         ...(memoryIndex ? { memoryIndex } : {}),
       };
+    }
+  }
+
+  /**
+   * Context for a chat turn, loaded in parallel and without the graph: org
+   * context (cached), the behavior profile, durable memories and AI behavior
+   * preferences. Chat used to wait here on an embedding plus graph queries
+   * for decisions, meetings, topics, tasks, patterns and the company brain.
+   */
+  private async injectForChat(
+    request: MemoryInjectionRequest,
+    durable: Promise<DurableMemories>,
+  ): Promise<MemoryInjectionResponse> {
+    const { userId, organizationId, intentType } = request;
+    const [orgCtx, behaviorProfile, { memories, memoryIndex }] = await Promise.all([
+      this.getCachedOrgContext(organizationId).catch((error: unknown) => {
+        this.logger.warn(`Chat memory: org context unavailable: ${String(error)}`);
+        return null;
+      }),
+      this.readyBehaviorProfile(userId, organizationId),
+      durable,
+    ]);
+
+    const sections: string[] = [];
+    if (orgCtx) {
+      if (intentType === 'qa') {
+        if (orgCtx.terminology.length) {
+          sections.push(`## Org Terminology\n${orgCtx.terminology.join(', ')}`);
+        }
+      } else {
+        sections.push(this.formatOrgContext(orgCtx));
+      }
+    }
+    if (behaviorProfile?.systemPromptAddendum) {
+      sections.push(behaviorProfile.systemPromptAddendum);
+    }
+
+    const result: MemoryInjectionResponse = {
+      systemPromptAddendum:
+        sections.length > 0 ? `# Organizational Memory\n\n${sections.join('\n\n')}` : '',
+      structuredContext: {
+        orgContext: orgCtx ?? undefined,
+        behaviorProfile: behaviorProfile ?? undefined,
+      },
+      confidence: memories.length > 0 ? 0.5 : 0,
+      sources: [],
+      traces: [],
+    };
+    return this.withAiBehaviorPreferences(
+      {
+        ...this.appendAgentMemories(result, memories),
+        memories,
+        userContext: null,
+        ...(memoryIndex ? { memoryIndex } : {}),
+      },
+      request,
+    );
+  }
+
+  private async readyBehaviorProfile(userId: string, organizationId: string) {
+    try {
+      return await this.behaviorLearning.getReadyAdaptationProfile(userId, organizationId);
+    } catch (error) {
+      this.logger.warn(`Chat memory: behavior profile unavailable: ${String(error)}`);
+      return null;
     }
   }
 
