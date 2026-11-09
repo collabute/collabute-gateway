@@ -26,6 +26,21 @@ export async function createPerkCodes(stripe: Stripe, proPriceId: string, apply:
   const price = await stripe.prices.retrieve(proPriceId);
   const productId = typeof price.product === 'string' ? price.product : price.product.id;
   log.push(`Pro price ${proPriceId} (${price.unit_amount} ${price.currency}/${price.recurring?.interval}) → product ${productId}`);
+  if (price.recurring?.interval !== 'month') {
+    throw new Error(`${proPriceId} is not a monthly price. Pass the Pro monthly price.`);
+  }
+
+  // The coupon is limited by product. If the product also has a yearly price,
+  // 50% off "for 3 months" would take half off a whole year's invoice.
+  const { data: siblings } = await stripe.prices.list({ product: productId, active: true, limit: 100 });
+  const yearly = siblings.filter((sibling) => sibling.recurring && sibling.recurring.interval !== 'month');
+  if (yearly.length > 0) {
+    throw new Error(
+      `Product ${productId} also has non-monthly prices (${yearly.map((p) => p.id).join(', ')}). ` +
+        'Put Pro monthly on its own product, or restrict the codes another way, before creating them.',
+    );
+  }
+  log.push(`Product ${productId} has only monthly prices`);
 
   let coupon: Stripe.Coupon | null = await stripe.coupons.retrieve(COUPON_ID).catch(() => null);
   if (coupon) {

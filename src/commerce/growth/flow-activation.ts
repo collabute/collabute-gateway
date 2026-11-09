@@ -6,11 +6,19 @@ export const FLOW_ACTIVATION_WORDS = 2_000;
 
 /** Fast speech is about 200 words a minute; anything above 300 isn't a person talking. */
 const MAX_WORDS_PER_MINUTE = 300;
-/** One take never counts for more than this, however long it ran. */
-const MAX_WORDS_PER_TAKE = 2_500;
+/**
+ * One take never counts for more than this, however long it ran. Well under the
+ * goal, so reaching 2,000 words takes at least four real takes.
+ */
+const MAX_WORDS_PER_TAKE = 500;
 
-/** How long after a voice token is issued its words can be reported. */
+/**
+ * Each transcription token the gateway issues is one credit, and each reported
+ * take spends one. The desktop mints a token per take (plus one spare), so real
+ * dictation always has a credit and a replayed or invented report doesn't.
+ */
 export const FLOW_STT_WINDOW_SECONDS = 30 * 60;
+export const FLOW_STT_MAX_CREDITS = 20;
 
 export const recordFlowWordsSchema = z.object({
   words: z.number().int().min(1).max(20_000),
@@ -28,7 +36,7 @@ export function countableWords(input: RecordFlowWordsInput): number {
   return Math.max(0, Math.min(input.words, bySpeech, MAX_WORDS_PER_TAKE));
 }
 
-/** Redis key set when a voice (transcription) token is issued. Words only count inside that window. */
+/** Redis counter of unspent transcription-token credits for a user. */
 export function flowSttKey(userId: string): string {
   return `flow:stt:${createHash('sha256').update(userId).digest('hex')}`;
 }

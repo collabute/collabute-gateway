@@ -11,8 +11,9 @@ describe('countableWords', () => {
     expect(countableWords({ words: 5_000, durationMs: 60_000 })).toBe(300);
   });
 
-  it('never counts more than 2,500 words for one take', () => {
-    expect(countableWords({ words: 20_000, durationMs: 60 * 60 * 1000 })).toBe(2_500);
+  it('never counts more than 500 words for one take, so no single report reaches the goal', () => {
+    expect(countableWords({ words: 20_000, durationMs: 60 * 60 * 1000 })).toBe(500);
+    expect(countableWords({ words: 20_000, durationMs: 60 * 60 * 1000 })).toBeLessThan(FLOW_ACTIVATION_WORDS);
   });
 
   it('counts nothing for a take with no audio time', () => {

@@ -110,6 +110,44 @@ export class RedisService implements OnModuleDestroy {
     return { allowed: count <= limit, count, retryAfterSeconds };
   }
 
+  /** Adds one credit to a counter (capped at `max`) and resets its TTL. Returns the new count. */
+  async addCredit(key: string, ttlSeconds: number, max: number): Promise<number> {
+    if (!this.client) throw new Error('Redis is not configured');
+    const result = await this.client.eval(
+      `
+        local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+        if current < tonumber(ARGV[2]) then
+          current = redis.call('INCR', KEYS[1])
+        end
+        redis.call('EXPIRE', KEYS[1], ARGV[1])
+        return current
+      `,
+      1,
+      key,
+      ttlSeconds,
+      max,
+    );
+    return Number(result);
+  }
+
+  /** Spends one credit if there is one. Returns false when the counter is empty or missing. */
+  async takeCredit(key: string): Promise<boolean> {
+    if (!this.client) throw new Error('Redis is not configured');
+    const result = await this.client.eval(
+      `
+        local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+        if current > 0 then
+          redis.call('DECR', KEYS[1])
+          return 1
+        end
+        return 0
+      `,
+      1,
+      key,
+    );
+    return Number(result) === 1;
+  }
+
   async setJSON<T>(key: string, value: T, ttlSeconds?: number): Promise<void> {
     await this.set(key, JSON.stringify(value), ttlSeconds);
   }

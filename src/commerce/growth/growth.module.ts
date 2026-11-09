@@ -4,6 +4,7 @@ import { BillingModule } from '@/commerce/billing/billing.module';
 import { ReferralModule } from '@/commerce/referral/referral.module';
 import { FlowController } from './flow.controller';
 import { FlowActivationService } from './flow-activation.service';
+import { GrowthMaintenanceService } from './growth-maintenance.service';
 import {
   ObveeSharesController,
   PerksController,
@@ -24,6 +25,12 @@ import { SwitchRequestsService } from './switch-requests.service';
     PerksController,
     ObveeSharesController,
   ],
-  providers: [FlowActivationService, SwitchRequestsService, PerksService, ObveeSharesService],
+  providers: [
+    FlowActivationService,
+    SwitchRequestsService,
+    PerksService,
+    ObveeSharesService,
+    GrowthMaintenanceService,
+  ],
 })
 export class GrowthModule {}

@@ -122,11 +122,11 @@ export class PersonalBillingService {
         { idempotencyKey: input.idempotencyKey },
       );
     } else if (plan.kind === 'comp') {
-      await this.store.upsertBilling(userId, {
-        compTier: plan.compTier,
-        compUntil: plan.compUntil,
-      });
+      // Written in one statement, so a grant racing another isn't lost.
+      const compUntil = await this.store.extendProComp(userId, input.days ?? FREE_MONTH_DAYS);
       this.entitlementCache.invalidateUser(userId);
+      this.logger.log(`Free month for user ${userId} (${input.reason}): comp`);
+      return { kind: 'comp', compTier: 'pro', compUntil: compUntil ?? plan.compUntil };
     }
 
     this.logger.log(`Free month for user ${userId} (${input.reason}): ${plan.kind}`);

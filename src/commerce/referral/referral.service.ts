@@ -216,6 +216,7 @@ export class ReferralService {
    * Called once per user, when they first reach 2,000 Flow words. If someone
    * referred them, both get a month of Pro. The referrer's side is capped at
    * REFERRER_REWARDS_PER_YEAR; the referred person always gets theirs.
+   * Referrals that already paid the old $10 signup credit get nothing more.
    */
   async activateReferral(referredUserId: string): Promise<void> {
     const [claimed] = await this.drizzle.db
@@ -226,30 +227,86 @@ export class ReferralService {
     if (!claimed) return;
 
     this.logger.log(`Referral ${claimed.id} activated`);
-    await this.rewardSide(claimed.id, 'referred', claimed.referredUserId);
-
-    const since = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
-    const [{ rewarded }] = await this.drizzle.db
-      .select({ rewarded: count() })
-      .from(referral)
-      .where(and(eq(referral.referrerUserId, claimed.referrerUserId), gte(referral.referrerRewardedAt, since)));
-    if (rewarded >= REFERRER_REWARDS_PER_YEAR) {
-      this.logger.log(`Referrer ${claimed.referrerUserId} reached ${REFERRER_REWARDS_PER_YEAR} free months this year`);
-      return;
-    }
-    await this.rewardSide(claimed.id, 'referrer', claimed.referrerUserId);
+    await this.rewardActivatedReferral(claimed);
   }
 
-  /** Claims the side's reward, then grants it. A failed grant releases the claim. */
+  /** Grants whichever side of an activated referral hasn't been rewarded yet. Safe to call again. */
+  async rewardActivatedReferral(row: {
+    id: string;
+    referrerUserId: string;
+    referredUserId: string;
+  }): Promise<void> {
+    if (await this.paidOldSignupCredit(row.id)) return;
+    await this.rewardSide(row.id, 'referred', row.referredUserId);
+    await this.rewardSide(row.id, 'referrer', row.referrerUserId);
+  }
+
+  /**
+   * Safety net, hourly: retries rewards for referrals activated in the last 30
+   * days whose grant failed (a Stripe or database error releases the claim).
+   */
+  async retryUnrewardedReferrals(): Promise<number> {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const rows = await this.drizzle.db
+      .select({
+        id: referral.id,
+        referrerUserId: referral.referrerUserId,
+        referredUserId: referral.referredUserId,
+      })
+      .from(referral)
+      .where(
+        and(
+          gte(referral.activatedAt, since),
+          or(isNull(referral.referredRewardedAt), isNull(referral.referrerRewardedAt)),
+          sql`not exists (select 1 from ${creditTransaction} where ${creditTransaction.referralId} = ${referral.id})`,
+        ),
+      )
+      .limit(200);
+    for (const row of rows) {
+      await this.rewardActivatedReferral(row).catch((error: unknown) => {
+        this.logger.error(`Referral ${row.id} retry failed: ${String(error)}`);
+      });
+    }
+    return rows.length;
+  }
+
+  /** Referrals from before this change already gave both sides $10 at signup. */
+  private async paidOldSignupCredit(referralId: string): Promise<boolean> {
+    const [credit] = await this.drizzle.db
+      .select({ id: creditTransaction.id })
+      .from(creditTransaction)
+      .where(eq(creditTransaction.referralId, referralId))
+      .limit(1);
+    return Boolean(credit);
+  }
+
+  /**
+   * Claims the side's reward, then grants it. The referrer's claim checks the
+   * yearly cap under a per-referrer lock, so parallel activations can't all
+   * slip under it. A failed grant releases the claim for the hourly retry.
+   */
   private async rewardSide(referralId: string, side: GiftRole, userId: string): Promise<void> {
     const column = side === 'referrer' ? referral.referrerRewardedAt : referral.referredRewardedAt;
     const stamp = (value: Date | null) =>
       side === 'referrer' ? { referrerRewardedAt: value } : { referredRewardedAt: value };
-    const [claimed] = await this.drizzle.db
-      .update(referral)
-      .set(stamp(new Date()))
-      .where(and(eq(referral.id, referralId), isNull(column)))
-      .returning({ id: referral.id });
+
+    const claimed = await this.drizzle.db.transaction(async (tx) => {
+      if (side === 'referrer') {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-reward:${userId}`}))`);
+        const since = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+        const [{ rewarded }] = await tx
+          .select({ rewarded: count() })
+          .from(referral)
+          .where(and(eq(referral.referrerUserId, userId), gte(referral.referrerRewardedAt, since)));
+        if (rewarded >= REFERRER_REWARDS_PER_YEAR) return false;
+      }
+      const rows = await tx
+        .update(referral)
+        .set(stamp(new Date()))
+        .where(and(eq(referral.id, referralId), isNull(column)))
+        .returning({ id: referral.id });
+      return rows.length > 0;
+    });
     if (!claimed) return;
 
     try {

@@ -11,7 +11,11 @@ import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
 import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import type { RedisService } from '@/core/redis/redis.service';
 import type { VoiceTokenService } from './voice-token.service';
-import { FLOW_STT_WINDOW_SECONDS, flowSttKey } from '@/commerce/growth/flow-activation';
+import {
+  FLOW_STT_MAX_CREDITS,
+  FLOW_STT_WINDOW_SECONDS,
+  flowSttKey,
+} from '@/commerce/growth/flow-activation';
 
 function hashIdentifier(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -19,7 +23,8 @@ function hashIdentifier(value: string): string {
 
 export interface VoiceTokenIssuerDeps {
   entitlementService: Pick<EntitlementService, 'getEntitlement' | 'getUserEntitlement'>;
-  redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'> & Partial<Pick<RedisService, 'set'>>;
+  redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'> &
+    Partial<Pick<RedisService, 'addCredit'>>;
   voiceTokenService: Pick<VoiceTokenService, 'mint'>;
   logger: Pick<Logger, 'error'>;
 }
@@ -90,9 +95,11 @@ export async function issueVoiceToken(
   setHeader('Cache-Control', 'no-store');
   try {
     const token = await deps.voiceTokenService.mint();
-    // Flow words reported in the next half hour count toward the 2,000-word activation.
-    if (deps.redis.set && deps.redis.isAvailable()) {
-      void deps.redis.set(flowSttKey(userId), '1', FLOW_STT_WINDOW_SECONDS).catch(() => undefined);
+    // Each transcription token lets one Flow take count toward the 2,000-word activation.
+    if (deps.redis.addCredit && deps.redis.isAvailable()) {
+      void deps.redis
+        .addCredit(flowSttKey(userId), FLOW_STT_WINDOW_SECONDS, FLOW_STT_MAX_CREDITS)
+        .catch(() => undefined);
     }
     return token;
   } catch {

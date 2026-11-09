@@ -42,7 +42,7 @@ export class FlowActivationService {
   }
 
   async recordWords(userId: string, input: RecordFlowWordsInput): Promise<FlowProgress> {
-    const words = (await this.hasRecentTranscription(userId)) ? countableWords(input) : 0;
+    const words = (await this.spendTranscriptionCredit(userId)) ? countableWords(input) : 0;
     if (words <= 0) return this.getProgress(userId);
 
     const [row] = await this.drizzle.db
@@ -93,16 +93,16 @@ export class FlowActivationService {
   }
 
   /**
-   * Words only count shortly after the gateway issued this user a transcription
-   * token, so they came from real dictation. If Redis is down we count anyway:
-   * the caps still apply, and bounties wait two weeks before payout.
+   * A take only counts if the gateway issued this user a transcription token for
+   * it (one credit per token). Without Redis nothing counts: we can't tell real
+   * dictation from an invented report, and rewards pay real money.
    */
-  private async hasRecentTranscription(userId: string): Promise<boolean> {
-    if (!this.redis.isAvailable()) return true;
+  private async spendTranscriptionCredit(userId: string): Promise<boolean> {
+    if (!this.redis.isAvailable()) return false;
     try {
-      return (await this.redis.get(flowSttKey(userId))) !== null;
+      return await this.redis.takeCredit(flowSttKey(userId));
     } catch {
-      return true;
+      return false;
     }
   }
 }

@@ -12,6 +12,7 @@ import { formatEmailFromHeader } from '@/core/email/email-from';
 import { MailerService } from '@/core/email/mailer.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { switchRequests, user, userBilling } from '@/database/schema';
+import type { FreeMonthPlan } from '@/commerce/billing/free-month';
 import { PersonalBillingService } from '@/commerce/billing/personal-billing.service';
 import {
   SWITCH_PRO_DAYS,
@@ -82,23 +83,11 @@ export class SwitchRequestsService {
         'What they use it for:',
         row.note ?? '-',
         '',
-        'Reply to ask for a receipt screenshot, then approve it in /admin.',
+        'Reply to ask for a screenshot of their latest receipt, then approve it in /admin.',
       ].join('\n'),
     });
-    await this.send({
-      to: email,
-      replyTo: NOTIFY_EMAIL,
-      subject: 'Your 30 days of Collabute Pro',
-      text: [
-        `Hi ${row.name.split(/\s+/)[0]},`,
-        '',
-        `Thanks for trying Collabute. To start your ${SWITCH_PRO_DAYS} days of Pro, reply to this email with a screenshot of your latest ${row.app} receipt or billing page. You can cover the card details.`,
-        '',
-        `Once we've seen it, Pro starts on the Collabute account with this email (${email}). If you haven't signed up yet, download the Mac app at https://collabute.ai/#download. Flow dictation is free from the start.`,
-        '',
-        'Behrooz, Collabute',
-      ].join('\n'),
-    });
+    // No automatic reply to the address on the form: anyone could type someone
+    // else's. The team replies by hand from team@ to ask for the receipt.
   }
 
   async overview(): Promise<SwitchRequestsOverview> {
@@ -154,61 +143,82 @@ export class SwitchRequestsService {
     }
 
     const [billing] = await this.drizzle.db
-      .select({ currentTier: userBilling.currentTier, compTier: userBilling.compTier })
+      .select({
+        currentTier: userBilling.currentTier,
+        compTier: userBilling.compTier,
+        stripePriceId: userBilling.stripePriceId,
+      })
       .from(userBilling)
       .where(eq(userBilling.userId, account.id))
       .limit(1);
-    if (billing && (['pro', 'ultra'].includes(billing.currentTier) || ['pro', 'ultra'].includes(billing.compTier ?? ''))) {
+    const hadPro = (tier: string | null | undefined) => tier === 'pro' || tier === 'ultra';
+    if (
+      billing &&
+      (hadPro(billing.currentTier) ||
+        hadPro(billing.compTier) ||
+        hadPro(this.personalBilling.tierForPriceId(billing.stripePriceId)))
+    ) {
       throw new ConflictException('This account has had Pro or Ultra before, so the offer does not apply.');
     }
 
-    // Claim the slot first, so two admins can't both go over the limit.
-    const [claimed] = await this.drizzle.db
-      .update(switchRequests)
-      .set({ status: 'approved', userId: account.id, decidedAt: new Date() })
-      .where(
-        and(
-          eq(switchRequests.id, id),
-          eq(switchRequests.status, 'pending'),
-          sql`(select count(*) from ${switchRequests} where ${switchRequests.status} = 'approved') < ${SWITCH_REQUEST_LIMIT}`,
-        ),
-      )
-      .returning({ id: switchRequests.id });
+    // Claim a slot under a lock, so two approvals at once can't go over the limit.
+    const claimed = await this.drizzle.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('switch-requests:approve'))`);
+      const [{ approved }] = await tx
+        .select({ approved: count() })
+        .from(switchRequests)
+        .where(eq(switchRequests.status, 'approved'));
+      if (approved >= SWITCH_REQUEST_LIMIT) return false;
+      const rows = await tx
+        .update(switchRequests)
+        .set({ status: 'approved', userId: account.id, decidedAt: new Date() })
+        .where(and(eq(switchRequests.id, id), eq(switchRequests.status, 'pending')))
+        .returning({ id: switchRequests.id });
+      return rows.length > 0;
+    });
     if (!claimed) {
-      throw new ConflictException(`All ${SWITCH_REQUEST_LIMIT} passes are given out.`);
+      throw new ConflictException(`All ${SWITCH_REQUEST_LIMIT} passes are given out, or this request was already decided.`);
     }
 
+    let plan: FreeMonthPlan;
     try {
-      const plan = await this.personalBilling.grantFreeMonth(account.id, {
+      plan = await this.personalBilling.grantFreeMonth(account.id, {
         reason: 'Collabute switch offer: 30 days of Pro',
         idempotencyKey: `switch-${id}`,
         days: SWITCH_PRO_DAYS,
       });
-      const compUntil = plan.kind === 'comp' ? plan.compUntil : null;
-      await this.drizzle.db.update(switchRequests).set({ compUntil }).where(eq(switchRequests.id, id));
-
-      await this.send({
-        to: request.email,
-        replyTo: NOTIFY_EMAIL,
-        subject: 'Collabute Pro is on',
-        text: [
-          `Hi ${request.name.split(/\s+/)[0]},`,
-          '',
-          `Your ${SWITCH_PRO_DAYS} days of Pro have started: 100 meetings transcribed with no bot, 100 minutes of Obvee and unlimited Flow. Restart the Collabute app if it was open.`,
-          '',
-          'After that your account goes back to Free, with unlimited Flow dictation. Nothing is charged.',
-          '',
-          'Behrooz, Collabute',
-        ].join('\n'),
-      });
-      return { status: 'approved', compUntil: compUntil?.toISOString() ?? null };
     } catch (error) {
+      // Nothing was granted, so the request goes back to pending.
       await this.drizzle.db
         .update(switchRequests)
         .set({ status: 'pending', userId: null, decidedAt: null })
         .where(eq(switchRequests.id, id));
       throw error;
     }
+
+    // The grant landed: from here on, failures are logged, never undone.
+    const compUntil = plan.kind === 'comp' ? plan.compUntil : null;
+    await this.drizzle.db
+      .update(switchRequests)
+      .set({ compUntil })
+      .where(eq(switchRequests.id, id))
+      .catch((error: unknown) => this.logger.error(`Switch ${id} compUntil not saved: ${String(error)}`));
+
+    await this.send({
+      to: request.email,
+      replyTo: NOTIFY_EMAIL,
+      subject: 'Collabute Pro is on',
+      text: [
+        `Hi ${request.name.split(/\s+/)[0]},`,
+        '',
+        `Your ${SWITCH_PRO_DAYS} days of Pro have started: 100 meetings transcribed with no bot, 100 minutes of Obvee and unlimited Flow. Restart the Collabute app if it was open.`,
+        '',
+        'After that your account goes back to Free, with unlimited Flow dictation. Nothing is charged.',
+        '',
+        'Behrooz, Collabute',
+      ].join('\n'),
+    });
+    return { status: 'approved', compUntil: compUntil?.toISOString() ?? null };
   }
 
   private async send(input: { to: string; replyTo: string; subject: string; text: string }): Promise<void> {

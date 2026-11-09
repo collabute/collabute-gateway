@@ -158,9 +158,10 @@ export class AffiliatesService {
   // ─── Bounty for a real user ───────────────────────────────────────────
 
   /**
-   * Called once, when a person dictates their first 2,000 Flow words. If an active
-   * affiliate with a bounty brought them in, it earns the bounty (held for two weeks).
-   * Signups that never dictate earn nothing.
+   * Called once, when a person dictates their first 2,000 Flow words. If an
+   * affiliate with a bounty brought them in, it earns the bounty (held for two
+   * weeks). Like commissions, it still pays if the affiliate was paused after the
+   * signup. Signups that never dictate earn nothing.
    */
   async recordActivationBounty(userId: string, activatedAt: Date): Promise<boolean> {
     const [row] = await this.drizzle.db
@@ -169,7 +170,7 @@ export class AffiliatesService {
       .innerJoin(affiliates, eq(affiliates.id, affiliateReferrals.affiliateId))
       .where(eq(affiliateReferrals.referredUserId, userId))
       .limit(1);
-    if (!row || row.affiliate.status !== 'active' || row.affiliate.bountyCents <= 0) return false;
+    if (!row || row.affiliate.bountyCents <= 0) return false;
 
     const inserted = await this.drizzle.db
       .insert(affiliateCommissions)
@@ -191,6 +192,29 @@ export class AffiliatesService {
       this.logger.log(`Affiliate ${row.affiliate.id} earned a bounty for user ${userId}`);
     }
     return inserted.length > 0;
+  }
+
+  /** Safety net, hourly: bounties for people activated in the last 30 days whose insert failed. */
+  async retryMissingBounties(): Promise<number> {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const rows = await this.drizzle.db
+      .select({ userId: flowActivation.userId, activatedAt: flowActivation.activatedAt })
+      .from(flowActivation)
+      .innerJoin(affiliateReferrals, eq(affiliateReferrals.referredUserId, flowActivation.userId))
+      .innerJoin(affiliates, eq(affiliates.id, affiliateReferrals.affiliateId))
+      .where(
+        and(
+          sql`${flowActivation.activatedAt} >= ${since}`,
+          sql`${affiliates.bountyCents} > 0`,
+          sql`not exists (select 1 from ${affiliateCommissions} where ${affiliateCommissions.referralId} = ${affiliateReferrals.id} and ${affiliateCommissions.kind} = 'bounty')`,
+        ),
+      )
+      .limit(200);
+    let recorded = 0;
+    for (const row of rows) {
+      if (row.activatedAt && (await this.recordActivationBounty(row.userId, row.activatedAt))) recorded += 1;
+    }
+    return recorded;
   }
 
   // ─── Commissions from Stripe ──────────────────────────────────────────
