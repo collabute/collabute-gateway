@@ -6,7 +6,6 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
 import {
   user,
-  member,
   referral,
   creditAccount,
   creditTransaction,
@@ -15,7 +14,6 @@ import {
 } from '@/database/schema';
 import type { CreditTransactionType } from '@/database/schema';
 import type { CreditAccount } from '@/database/schema/referrals';
-import { BillingService } from '@/commerce/billing/billing.service';
 import { PersonalBillingService } from '@/commerce/billing/personal-billing.service';
 import { FLOW_ACTIVATION_WORDS } from '@/commerce/growth/flow-activation';
 import type {
@@ -43,7 +41,6 @@ export class ReferralService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
-    private readonly billingService: BillingService,
     private readonly personalBillingService: PersonalBillingService,
   ) {}
 
