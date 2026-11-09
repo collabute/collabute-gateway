@@ -1,6 +1,7 @@
 import { render } from '@react-email/render';
 import type { UserNotificationType } from '@/database/schema';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
+import { BRAND_URL } from './templates/brand-tokens';
 
 describe('EMAIL_TEMPLATES registry', () => {
   it('has a TRANSCRIPT_READY template that renders the meeting title and action link', async () => {
@@ -69,11 +70,13 @@ describe('EMAIL_TEMPLATES registry', () => {
     expect(subject).toContain('Weekly sync');
     const html = await render(react);
     expect(html).toContain('Starts at 2:00:00 PM');
-    // BaseLayout always renders exactly one link — the preference-center
-    // footer link. This template must not add a second (a CTA button),
-    // since no share link exists before the meeting happens.
-    const linkCount = (html.match(/<a href/g) ?? []).length;
-    expect(linkCount).toBe(1);
+    // Only BaseLayout's footer links (preference center, brand): this
+    // template must not add a CTA, since no share link exists before the
+    // meeting happens.
+    const hrefs = [...html.matchAll(/<a href="([^"]*)"/g)].map((match) => match[1]);
+    expect(hrefs.sort()).toEqual(
+      [BRAND_URL, 'https://gateway.collabute.com/email-preferences?token=abc'].sort(),
+    );
   });
 
   it('has an ACTION_ITEM_DETECTED template that renders each detected action title from metadata', async () => {

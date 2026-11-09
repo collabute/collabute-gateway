@@ -6,17 +6,12 @@ import {
 } from '@nestjs/common';
 import type { BillingService } from '@/commerce/billing/billing.service';
 import type { ConfigService } from '@/core/config/config.service';
+import type { MailerService } from '@/core/email/mailer.service';
 import type { DrizzleService } from '@/database/drizzle.service';
 import { grantPromotionCode, hashClaimToken, StartupGrantsService } from './startup-grants.service';
 
 const mockSend = jest.fn();
 const mockCreatePromotionCode = jest.fn();
-
-jest.mock('resend', () => ({
-  Resend: jest.fn().mockImplementation(() => ({
-    emails: { send: (...args: unknown[]) => mockSend(...args) },
-  })),
-}));
 
 jest.mock('stripe', () => ({
   __esModule: true,
@@ -40,10 +35,9 @@ describe('StartupGrantsService', () => {
 
   beforeEach(() => {
     mockSend.mockReset();
-    mockSend.mockResolvedValue({ data: { id: 'email_1' }, error: null });
+    mockSend.mockResolvedValue({ messageId: 'email_1' });
     insertValues = jest.fn().mockResolvedValue(undefined);
     config = {
-      RESEND_API_KEY: 're_test',
       EMAIL_FROM_ADDRESS: 'notifications@collabute.com',
       EMAIL_FROM_NAME: 'Collabute AI',
     };
@@ -59,10 +53,16 @@ describe('StartupGrantsService', () => {
       get: (key: string) => config[key],
     };
 
+    const mailer = {
+      send: mockSend,
+      isConfigured: () => Boolean(config.EMAIL_FROM_ADDRESS),
+    };
+
     service = new StartupGrantsService(
       drizzle as unknown as DrizzleService,
       configService as unknown as ConfigService,
       {} as BillingService,
+      mailer as unknown as MailerService,
     );
   });
 
@@ -133,7 +133,7 @@ describe('StartupGrantsService', () => {
   });
 
   it('does not store an application when email is not configured', async () => {
-    config.RESEND_API_KEY = undefined;
+    config.EMAIL_FROM_ADDRESS = undefined;
 
     await expect(service.createApplication(application)).rejects.toBeInstanceOf(
       ServiceUnavailableException,
@@ -142,7 +142,7 @@ describe('StartupGrantsService', () => {
   });
 
   it('keeps the stored application when the email send fails', async () => {
-    mockSend.mockResolvedValue({ data: null, error: { message: 'blocked' } });
+    mockSend.mockRejectedValue(new Error('blocked'));
 
     await expect(service.createApplication(application)).rejects.toBeInstanceOf(
       ServiceUnavailableException,
@@ -185,7 +185,6 @@ describe('StartupGrantsService decisions', () => {
     const configService = {
       get: (key: string) =>
         ({
-          RESEND_API_KEY: 're_test',
           EMAIL_FROM_ADDRESS: 'notifications@collabute.com',
           EMAIL_FROM_NAME: 'Collabute AI',
           STRIPE_SECRET_KEY: 'sk_test',
@@ -198,6 +197,7 @@ describe('StartupGrantsService decisions', () => {
         drizzle as unknown as DrizzleService,
         configService as unknown as ConfigService,
         {} as BillingService,
+        { send: mockSend, isConfigured: () => true } as unknown as MailerService,
       ),
       updateReturning,
       updateSet,
@@ -206,7 +206,7 @@ describe('StartupGrantsService decisions', () => {
 
   beforeEach(() => {
     mockSend.mockReset();
-    mockSend.mockResolvedValue({ data: { id: 'email_2' }, error: null });
+    mockSend.mockResolvedValue({ messageId: 'email_2' });
     mockCreatePromotionCode.mockReset();
     mockCreatePromotionCode.mockResolvedValue({ id: 'promo_1', code: 'ANALYTICALEN-1A2B3C' });
   });
@@ -269,7 +269,7 @@ describe('StartupGrantsService decisions', () => {
   });
 
   it('leaves the application pending when the decision email fails', async () => {
-    mockSend.mockResolvedValue({ data: null, error: { message: 'blocked' } });
+    mockSend.mockRejectedValue(new Error('blocked'));
     const { service, updateReturning } = buildService(pending);
 
     await expect(service.decideApplication('app_1', 'rejected')).rejects.toBeInstanceOf(
@@ -328,6 +328,7 @@ describe('StartupGrantsService claims', () => {
         { db: { select, update: jest.fn(() => ({ set: updateSet })) } } as unknown as DrizzleService,
         { get: () => undefined } as unknown as ConfigService,
         billing as unknown as BillingService,
+        { send: mockSend, isConfigured: () => true } as unknown as MailerService,
       ),
       updateSet,
       billing,

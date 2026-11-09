@@ -29,8 +29,8 @@ export function createEmailSendWorkflow(deps: EmailSendWorkflowDependencies) {
       event: EmailSendEvent;
       step: { run: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
     }) => {
-      // Check sender availability BEFORE claiming the dedupe slot: if
-      // RESEND_API_KEY isn't configured, claiming first would permanently
+      // Check sender availability BEFORE claiming the dedupe slot: if the
+      // SES mailer isn't configured, claiming first would permanently
       // burn the dedupe key for an email that was never actually sent,
       // making it unrecoverable once the misconfiguration is fixed.
       if (!deps.sender.isSenderConfigured()) {

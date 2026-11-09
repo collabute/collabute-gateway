@@ -10,7 +10,7 @@ import {
 import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { ReferralService } from './referral.service';
-import { trackReferralSchema, type TrackReferralDto } from './referral.types';
+import { markGiftSeenSchema, trackReferralSchema, type TrackReferralDto } from './referral.types';
 
 @Controller('api/referral')
 export class ReferralController {
@@ -49,6 +49,22 @@ export class ReferralController {
     }
 
     return this.referralService.trackReferralSignup(parsed.data.referralCode, user.id);
+  }
+
+  // ─── Gift (a free month of Pro at 2,000 words) ────────────────────────
+
+  @Get('gift')
+  async getGift(@CurrentUser() user: RequestUser) {
+    return this.referralService.getGift(user.id);
+  }
+
+  @Post('gift/seen')
+  async markGiftSeen(@CurrentUser() user: RequestUser, @Body() body: unknown) {
+    const parsed = markGiftSeenSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.issues);
+    }
+    return this.referralService.markGiftSeen(user.id, parsed.data.id);
   }
 
   // ─── Credit Balance ───────────────────────────────────────────────────

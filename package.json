@@ -64,6 +64,7 @@
     "@ai-sdk/gateway": "4.0.59",
     "@ai-sdk/openai": "4.0.45",
     "@aws-sdk/client-s3": "^3.1038.0",
+    "@aws-sdk/client-sesv2": "^3.1162.0",
     "@aws-sdk/s3-request-presigner": "^3.1038.0",
     "@nestjs/common": "^11.1.19",
     "@nestjs/config": "^3.3.0",
@@ -176,7 +177,8 @@
         {
           "tsconfig": {
             "jsx": "react-jsx",
-            "allowJs": true
+            "allowJs": true,
+            "isolatedModules": true
           }
         }
       ]

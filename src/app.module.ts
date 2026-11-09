@@ -37,6 +37,7 @@ import { LinearModule } from './integrations/linear/linear.module';
 import { JiraModule } from './integrations/jira/jira.module';
 import { ReferralModule } from './commerce/referral/referral.module';
 import { AffiliatesModule } from './commerce/affiliates/affiliates.module';
+import { GrowthModule } from './commerce/growth/growth.module';
 import { BillingModule } from './commerce/billing/billing.module';
 import { RetrievalModule } from './intelligence/retrieval/retrieval.module';
 import { VercelModule } from './integrations/vercel/vercel.module';
@@ -61,6 +62,7 @@ import { SupportRequestsModule } from './product/support-requests/support-reques
 import { PlatformAdminModule } from './product/platform-admin/platform-admin.module';
 import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
+import { MailerModule } from './core/email/mailer.module';
 import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
 import { DashboardIntegrationStatusModule } from './integrations/dashboard-status/dashboard-integration-status.module';
 import { LifecycleModule } from './product/lifecycle/lifecycle.module';
@@ -112,6 +114,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     ReferralModule, // Referral program and credits
     BillingModule, // Stripe subscriptions per organization
     AffiliatesModule, // Partner links, commissions, and Stripe Connect payouts
+    GrowthModule, // 2,000-word referral gifts and bounties, /switch requests, perk codes
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
     GithubModule, // GitHub App install, webhook, and installation tokens
@@ -135,7 +138,8 @@ import { ThrottlerModule } from '@nestjs/throttler';
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
     InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway
-    EmailModule, // Transactional email sending (Resend, via Inngest)
+    MailerModule, // Global AWS SES mailer used by every outbound email
+    EmailModule, // Transactional email sending (SES, via Inngest)
     BrowserCompanionModule, // Browser Meet detector pairing and device credentials
     DashboardIntegrationStatusModule, // One dashboard request for all integration statuses
     LifecycleModule, // PostHog-driven activation follow-up emails

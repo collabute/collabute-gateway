@@ -101,17 +101,27 @@ export const createNotificationSchema = z
       });
     }
   })
-  .transform((data) => {
+  .transform((data, ctx) => {
     if (data.type !== 'AGENT_MESSAGE') return data;
+    // Zod 4 still runs this when the only issues are unrecognized keys (an
+    // extra key in metadata or metadata.agent, which superRefine reported),
+    // so never throw here: a throw escapes safeParse as a ZodError, and the
+    // internal endpoint answered 500 instead of 400. Just stop.
+    const description = agentMessageBodySchema.optional().safeParse(data.description);
+    const metadata = agentMessageMetadataSchema.safeParse(data.metadata);
+    if (!description.success || !metadata.success) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid AGENT_MESSAGE notification' });
+      return z.NEVER;
+    }
     // Same normalisation notify.user applies, so both paths store identical rows.
     return {
       ...data,
       title: data.title.trim(),
-      description: agentMessageBodySchema.optional().parse(data.description),
+      description: description.data,
       actionUrl: data.actionUrl?.trim(),
       category: 'AGENT_MESSAGES' as const,
       sourceType: 'AGENT' as const,
-      metadata: agentMessageMetadataSchema.parse(data.metadata),
+      metadata: metadata.data,
     };
   });
 

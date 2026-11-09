@@ -9,6 +9,7 @@ import Stripe from 'stripe';
 import { ConfigService } from '@/core/config/config.service';
 import type { Config } from '@/core/config/config.types';
 import { EntitlementCacheService } from './entitlement-cache.service';
+import { FREE_MONTH_DAYS, planFreeMonth, type FreeMonthPlan } from './free-month';
 import { PersonalBillingStore, type UserBillingPatch } from './personal-billing.store';
 import {
   effectivePersonalTier,
@@ -102,6 +103,36 @@ export class PersonalBillingService {
   }
 
   /** The tier a Stripe price bills for: a personal price, or a legacy team price mapped forward. */
+  /**
+   * A free month of Pro (referral gifts, the /switch offer). Paying Pro and Ultra
+   * users get the month as Stripe credit off their next invoice; everyone else
+   * gets a Pro comp. `idempotencyKey` stops a retried grant from crediting twice.
+   */
+  async grantFreeMonth(
+    userId: string,
+    input: { reason: string; idempotencyKey: string; days?: number },
+  ): Promise<FreeMonthPlan> {
+    const billing = await this.store.getBilling(userId);
+    const plan = planFreeMonth(billing, new Date(), input.days ?? FREE_MONTH_DAYS);
+
+    if (plan.kind === 'credit') {
+      await this.getStripe().customers.createBalanceTransaction(
+        plan.customerId,
+        { amount: -plan.amountCents, currency: 'usd', description: input.reason },
+        { idempotencyKey: input.idempotencyKey },
+      );
+    } else if (plan.kind === 'comp') {
+      // Written in one statement, so a grant racing another isn't lost.
+      const compUntil = await this.store.extendProComp(userId, input.days ?? FREE_MONTH_DAYS);
+      this.entitlementCache.invalidateUser(userId);
+      this.logger.log(`Free month for user ${userId} (${input.reason}): comp`);
+      return { kind: 'comp', compTier: 'pro', compUntil: compUntil ?? plan.compUntil };
+    }
+
+    this.logger.log(`Free month for user ${userId} (${input.reason}): ${plan.kind}`);
+    return plan;
+  }
+
   tierForPriceId(priceId: string | null | undefined): PaidPersonalTier | null {
     const personal = findPersonalTierForPriceId(this.prices, priceId);
     if (personal) return personal;

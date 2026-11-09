@@ -20,6 +20,8 @@ export const affiliates = pgTable(
     code: text('code').notNull().unique(),
     commissionPercent: integer('commission_percent').notNull().default(25),
     commissionMonths: integer('commission_months').notNull().default(12),
+    // Flat amount (USD cents) per referred person who dictates their first 2,000 Flow words. 0 = off.
+    bountyCents: integer('bounty_cents').notNull().default(0),
     // active | paused. Paused links stop attributing new signups; earned commissions continue.
     status: text('status').notNull().default('active'),
     // The signed-in session's user id, set on their first dashboard visit. No foreign

@@ -22,7 +22,7 @@ describe('ScheduleRunEmail', () => {
 
     expect(html).toContain('Two things need you before Monday');
     expect(html).toContain('Daily brief · Saturday, October 10');
-    expect(html).toContain('<strong>Maya is blocked on the pricing page</strong>');
+    expect(html).toMatch(/<strong[^>]*>Maya is blocked on the pricing page<\/strong>/);
     expect(html).toContain('href="https://linear.app/collabute/issue/COL-1"');
     expect(html).toContain('Open in Collabute');
     expect(html).not.toContain('Brief ready');

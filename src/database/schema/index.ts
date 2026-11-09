@@ -61,6 +61,7 @@ export * from './website-signups';
 export * from './startup-grant-applications';
 export * from './support-requests';
 export * from './affiliates';
+export * from './growth';
 export * from './push-tokens';
 export * from './behavior-events';
 export * from './morning-briefings';
