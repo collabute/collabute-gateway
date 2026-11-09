@@ -1,11 +1,13 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { and, asc, desc, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, lte, sql } from 'drizzle-orm';
 import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { agentJobs, homeChatMessages, obveeShares, user } from '@/database/schema';
 import {
   OBVEE_SHARE_TOKEN_PATTERN,
+  answerSourceId,
   clipBody,
+  sameAnswer,
   newShareToken,
   shareTitle,
   type CreateObveeShareInput,
@@ -26,6 +28,11 @@ export class ObveeSharesService {
   ) {}
 
   async create(userId: string, input: CreateObveeShareInput): Promise<{ token: string; url: string }> {
+    const snapshot =
+      input.kind === 'answer'
+        ? await this.answerSnapshot(userId, input.conversationId, input.text)
+        : await this.taskSnapshot(userId, input.sourceId);
+
     const [existing] = await this.drizzle.db
       .select({ id: obveeShares.id })
       .from(obveeShares)
@@ -33,17 +40,12 @@ export class ObveeSharesService {
         and(
           eq(obveeShares.userId, userId),
           eq(obveeShares.kind, input.kind),
-          eq(obveeShares.sourceId, input.sourceId),
+          eq(obveeShares.sourceId, snapshot.sourceId),
           isNull(obveeShares.revokedAt),
         ),
       )
       .limit(1);
     if (existing) return { token: existing.id, url: this.url(existing.id) };
-
-    const snapshot =
-      input.kind === 'answer'
-        ? await this.answerSnapshot(userId, input.sourceId)
-        : await this.taskSnapshot(userId, input.sourceId);
 
     const [author] = await this.drizzle.db
       .select({ name: user.name })
@@ -56,11 +58,10 @@ export class ObveeSharesService {
       id: token,
       userId,
       kind: input.kind,
-      sourceId: input.sourceId,
       authorName: author?.name?.trim().split(/\s+/)[0] || null,
       ...snapshot,
     });
-    this.logger.log(`User ${userId} shared ${input.kind} ${input.sourceId}`);
+    this.logger.log(`User ${userId} shared ${input.kind} ${snapshot.sourceId}`);
     return { token, url: this.url(token) };
   }
 
@@ -100,20 +101,22 @@ export class ObveeSharesService {
     };
   }
 
-  /** An assistant message in the user's own home chat, with the question before it. */
-  private async answerSnapshot(userId: string, messageId: string) {
-    const [answer] = await this.drizzle.db
+  /** One of the user's own saved answers in that chat, with the question before it. */
+  private async answerSnapshot(userId: string, conversationId: string, shown: string) {
+    const answers = await this.drizzle.db
       .select()
       .from(homeChatMessages)
       .where(
         and(
-          eq(homeChatMessages.id, messageId),
+          eq(homeChatMessages.sessionId, conversationId),
           eq(homeChatMessages.userId, userId),
           eq(homeChatMessages.role, 'assistant'),
         ),
       )
-      .limit(1);
-    if (!answer || !answer.content.trim()) throw new NotFoundException('That answer is no longer available.');
+      .orderBy(desc(homeChatMessages.createdAt))
+      .limit(50);
+    const answer = answers.find((row) => sameAnswer(row.content, shown));
+    if (!answer) throw new NotFoundException('That answer is not saved yet. Try again in a moment.');
 
     const [question] = await this.drizzle.db
       .select({ content: homeChatMessages.content })
@@ -122,7 +125,7 @@ export class ObveeSharesService {
         and(
           eq(homeChatMessages.sessionId, answer.sessionId),
           eq(homeChatMessages.role, 'user'),
-          lt(homeChatMessages.createdAt, answer.createdAt),
+          lte(homeChatMessages.createdAt, answer.createdAt),
         ),
       )
       .orderBy(desc(homeChatMessages.createdAt), asc(homeChatMessages.id))
@@ -130,6 +133,7 @@ export class ObveeSharesService {
 
     const ask = question?.content.trim() || null;
     return {
+      sourceId: answerSourceId(conversationId, answer.content),
       title: shareTitle(ask ?? '', 'An answer from Obvee'),
       ask: ask ? clipBody(ask) : null,
       body: clipBody(answer.content),
@@ -145,7 +149,12 @@ export class ObveeSharesService {
       .limit(1);
     const text = job?.result?.text?.trim() || job?.detail?.trim();
     if (!job || !text) throw new NotFoundException('Only finished tasks can be shared.');
-    return { title: shareTitle(job.title, 'A task Obvee finished'), ask: null, body: clipBody(text) };
+    return {
+      sourceId: job.id,
+      title: shareTitle(job.title, 'A task Obvee finished'),
+      ask: null,
+      body: clipBody(text),
+    };
   }
 
   private url(token: string): string {
