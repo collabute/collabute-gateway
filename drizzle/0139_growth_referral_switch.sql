@@ -5,6 +5,20 @@ CREATE TABLE IF NOT EXISTS "flow_activation" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "obvee_shares" (
+	"id" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"kind" text NOT NULL,
+	"source_id" text NOT NULL,
+	"title" text NOT NULL,
+	"ask" text,
+	"body" text NOT NULL,
+	"author_name" text,
+	"views" integer DEFAULT 0 NOT NULL,
+	"revoked_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "switch_requests" (
 	"id" text PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
@@ -42,6 +56,18 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_constraint
+    WHERE conname = 'obvee_shares_user_id_user_id_fk'
+  ) THEN
+    ALTER TABLE "obvee_shares"
+      ADD CONSTRAINT "obvee_shares_user_id_user_id_fk"
+      FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
     WHERE conname = 'switch_requests_user_id_user_id_fk'
   ) THEN
     ALTER TABLE "switch_requests"
@@ -49,5 +75,6 @@ BEGIN
       FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
   END IF;
 END $$;--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "obvee_shares_user_source_idx" ON "obvee_shares" USING btree ("user_id","kind","source_id");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "switch_requests_email_idx" ON "switch_requests" USING btree ("email");--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "switch_requests_status_idx" ON "switch_requests" USING btree ("status");

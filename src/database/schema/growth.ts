@@ -46,3 +46,35 @@ export const switchRequests = pgTable(
     statusIdx: index('switch_requests_status_idx').on(table.status),
   }),
 );
+
+/**
+ * Obvee results shared by link (collabute.ai/s/<id>), readable with no login.
+ * A snapshot of what the user saw (an answer or a finished task), never tool
+ * payloads, so it survives the 3-session chat retention. Revocable.
+ */
+export const obveeShares = pgTable(
+  'obvee_shares',
+  {
+    /** The public token in the link: 21 random URL-safe characters. */
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull().$type<'answer' | 'task'>(),
+    /** home_chat_messages.id or agent_jobs.id. */
+    sourceId: text('source_id').notNull(),
+    title: text('title').notNull(),
+    /** What the person asked Obvee (answers only). */
+    ask: text('ask'),
+    /** Obvee's answer or the task's result, as markdown. */
+    body: text('body').notNull(),
+    /** First name of the person who shared it. */
+    authorName: text('author_name'),
+    views: integer('views').notNull().default(0),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userSourceIdx: index('obvee_shares_user_source_idx').on(table.userId, table.kind, table.sourceId),
+  }),
+);
