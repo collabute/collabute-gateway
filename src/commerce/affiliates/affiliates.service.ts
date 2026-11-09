@@ -16,6 +16,7 @@ import {
   affiliatePayouts,
   affiliateReferrals,
   affiliates,
+  flowActivation,
   organization,
   organizationBilling,
   type Affiliate,
@@ -25,6 +26,8 @@ import { isPaidStatus } from '@/commerce/billing/billing-status';
 import {
   AFFILIATE_CODE_PATTERN,
   COMMISSION_HOLD_DAYS,
+  bountyAvailableAt,
+  bountyKey,
   MIN_PAYOUT_CENTS,
   commissionAmountCents,
   commissionAvailableAt,
@@ -150,6 +153,68 @@ export class AffiliatesService {
       this.logger.log(`Workspace ${input.organizationId} attributed to affiliate ${affiliate.id}`);
     }
     return inserted.length > 0;
+  }
+
+  // ─── Bounty for a real user ───────────────────────────────────────────
+
+  /**
+   * Called once, when a person dictates their first 2,000 Flow words. If an
+   * affiliate with a bounty brought them in, it earns the bounty (held for two
+   * weeks). Like commissions, it still pays if the affiliate was paused after the
+   * signup. Signups that never dictate earn nothing.
+   */
+  async recordActivationBounty(userId: string, activatedAt: Date): Promise<boolean> {
+    const [row] = await this.drizzle.db
+      .select({ referral: affiliateReferrals, affiliate: affiliates })
+      .from(affiliateReferrals)
+      .innerJoin(affiliates, eq(affiliates.id, affiliateReferrals.affiliateId))
+      .where(eq(affiliateReferrals.referredUserId, userId))
+      .limit(1);
+    if (!row || row.affiliate.bountyCents <= 0) return false;
+
+    const inserted = await this.drizzle.db
+      .insert(affiliateCommissions)
+      .values({
+        affiliateId: row.affiliate.id,
+        referralId: row.referral.id,
+        organizationId: row.referral.organizationId,
+        stripeInvoiceId: bountyKey(row.referral.id),
+        kind: 'bounty',
+        baseCents: 0,
+        amountCents: row.affiliate.bountyCents,
+        commissionPercent: 0,
+        availableAt: bountyAvailableAt(activatedAt),
+      })
+      .onConflictDoNothing()
+      .returning({ id: affiliateCommissions.id });
+
+    if (inserted.length > 0) {
+      this.logger.log(`Affiliate ${row.affiliate.id} earned a bounty for user ${userId}`);
+    }
+    return inserted.length > 0;
+  }
+
+  /** Safety net, hourly: bounties for people activated in the last 30 days whose insert failed. */
+  async retryMissingBounties(): Promise<number> {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const rows = await this.drizzle.db
+      .select({ userId: flowActivation.userId, activatedAt: flowActivation.activatedAt })
+      .from(flowActivation)
+      .innerJoin(affiliateReferrals, eq(affiliateReferrals.referredUserId, flowActivation.userId))
+      .innerJoin(affiliates, eq(affiliates.id, affiliateReferrals.affiliateId))
+      .where(
+        and(
+          sql`${flowActivation.activatedAt} >= ${since}`,
+          sql`${affiliates.bountyCents} > 0`,
+          sql`not exists (select 1 from ${affiliateCommissions} where ${affiliateCommissions.referralId} = ${affiliateReferrals.id} and ${affiliateCommissions.kind} = 'bounty')`,
+        ),
+      )
+      .limit(200);
+    let recorded = 0;
+    for (const row of rows) {
+      if (row.activatedAt && (await this.recordActivationBounty(row.userId, row.activatedAt))) recorded += 1;
+    }
+    return recorded;
   }
 
   // ─── Commissions from Stripe ──────────────────────────────────────────
@@ -372,9 +437,11 @@ export class AffiliatesService {
           createdAt: affiliateReferrals.createdAt,
           firstPaidAt: affiliateReferrals.firstPaidAt,
           billingStatus: organizationBilling.status,
+          activatedAt: flowActivation.activatedAt,
         })
         .from(affiliateReferrals)
         .leftJoin(organization, eq(organization.id, affiliateReferrals.organizationId))
+        .leftJoin(flowActivation, eq(flowActivation.userId, affiliateReferrals.referredUserId))
         .leftJoin(
           organizationBilling,
           eq(organizationBilling.organizationId, affiliateReferrals.organizationId),
@@ -427,6 +494,7 @@ export class AffiliatesService {
           ? commissionWindowEnd(referral.firstPaidAt, affiliate.commissionMonths).toISOString()
           : null,
         earnedCents: earnedByReferral.get(referral.id) ?? 0,
+        activated: referral.activatedAt !== null,
       };
     });
 
@@ -438,6 +506,7 @@ export class AffiliatesService {
         link: this.affiliateLink(affiliate.code),
         commissionPercent: affiliate.commissionPercent,
         commissionMonths: affiliate.commissionMonths,
+        bountyCents: affiliate.bountyCents,
         status: affiliate.status === 'paused' ? 'paused' : 'active',
       },
       stats: {
@@ -446,6 +515,7 @@ export class AffiliatesService {
         trialing: rows.filter((row) => row.status === 'trial').length,
         paying: rows.filter((row) => row.status === 'paying').length,
         converted: rows.filter((row) => row.firstPaidAt !== null).length,
+        activated: rows.filter((row) => row.activated).length,
       },
       earnings: {
         ...earnings,
@@ -674,6 +744,7 @@ export class AffiliatesService {
           link: this.affiliateLink(affiliate.code),
           commissionPercent: affiliate.commissionPercent,
           commissionMonths: affiliate.commissionMonths,
+          bountyCents: affiliate.bountyCents,
           status: affiliate.status === 'paused' ? 'paused' : 'active',
           clicks: affiliate.clickCount,
           signups: count?.signups ?? 0,
@@ -716,6 +787,7 @@ export class AffiliatesService {
           code,
           commissionPercent: input.commissionPercent,
           commissionMonths: input.commissionMonths,
+          bountyCents: input.bountyCents,
         })
         .returning();
     } catch (error) {
@@ -733,6 +805,12 @@ export class AffiliatesService {
         `Hi ${created.name},`,
         '',
         `You're in. Share your link and earn ${created.commissionPercent}% of what every workspace you bring in pays, for their first ${created.commissionMonths} months as paying customers.`,
+        ...(created.bountyCents > 0
+          ? [
+              '',
+              `You also earn $${(created.bountyCents / 100).toFixed(2).replace(/\.00$/, '')} for every person you bring in who dictates their first 2,000 words with Flow. Signups that never dictate don't count.`,
+            ]
+          : []),
         '',
         `Your link: ${this.affiliateLink(created.code)}`,
         '',
@@ -756,6 +834,7 @@ export class AffiliatesService {
     }
     if (input.commissionPercent !== undefined) patch.commissionPercent = input.commissionPercent;
     if (input.commissionMonths !== undefined) patch.commissionMonths = input.commissionMonths;
+    if (input.bountyCents !== undefined) patch.bountyCents = input.bountyCents;
     if (input.status !== undefined) patch.status = input.status;
     if (Object.keys(patch).length === 0) return;
 

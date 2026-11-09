@@ -37,6 +37,7 @@ import { LinearModule } from './integrations/linear/linear.module';
 import { JiraModule } from './integrations/jira/jira.module';
 import { ReferralModule } from './commerce/referral/referral.module';
 import { AffiliatesModule } from './commerce/affiliates/affiliates.module';
+import { GrowthModule } from './commerce/growth/growth.module';
 import { BillingModule } from './commerce/billing/billing.module';
 import { RetrievalModule } from './intelligence/retrieval/retrieval.module';
 import { VercelModule } from './integrations/vercel/vercel.module';
@@ -113,6 +114,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     ReferralModule, // Referral program and credits
     BillingModule, // Stripe subscriptions per organization
     AffiliatesModule, // Partner links, commissions, and Stripe Connect payouts
+    GrowthModule, // 2,000-word referral gifts and bounties, /switch requests, perk codes
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
     VercelModule, // Vercel OAuth & marketplace linking endpoints
     GithubModule, // GitHub App install, webhook, and installation tokens
