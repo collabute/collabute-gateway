@@ -38,6 +38,7 @@ ALTER TABLE "referral" ADD COLUMN IF NOT EXISTS "referrer_rewarded_at" timestamp
 ALTER TABLE "referral" ADD COLUMN IF NOT EXISTS "referred_rewarded_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "referral" ADD COLUMN IF NOT EXISTS "referrer_gift_seen_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "referral" ADD COLUMN IF NOT EXISTS "referred_gift_seen_at" timestamp with time zone;--> statement-breakpoint
+-- migration-doctor: allow-destructive (adds bounty_cents NOT NULL with DEFAULT 0, which Postgres fills as metadata, no rewrite or lock beyond the ALTER)
 ALTER TABLE "affiliates" ADD COLUMN IF NOT EXISTS "bounty_cents" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 DO $$
 BEGIN
