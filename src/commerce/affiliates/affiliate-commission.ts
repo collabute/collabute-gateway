@@ -8,6 +8,19 @@ export const COMMISSION_HOLD_DAYS = 60;
 export const MIN_PAYOUT_CENTS = 5_000;
 export const DEFAULT_COMMISSION_PERCENT = 25;
 export const DEFAULT_COMMISSION_MONTHS = 12;
+/** Flat bounty for a referred person who dictates their first 2,000 Flow words: $5. */
+export const DEFAULT_BOUNTY_CENTS = 500;
+/** Bounties wait two weeks before they can be withdrawn, so fake accounts can be caught first. */
+export const BOUNTY_HOLD_DAYS = 14;
+
+export function bountyAvailableAt(activatedAt: Date): Date {
+  return new Date(activatedAt.getTime() + BOUNTY_HOLD_DAYS * DAY_MS);
+}
+
+/** Bounty rows reuse the invoice id column, keyed by referral, so a referral pays out once. */
+export function bountyKey(referralId: string): string {
+  return `bounty:${referralId}`;
+}
 /**
  * A renewal lands on the anniversary of the first payment, sometimes a little late.
  * Closing the window a few days early keeps month N+1 from counting as month N.

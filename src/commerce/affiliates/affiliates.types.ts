@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_BOUNTY_CENTS } from './affiliate-commission';
 
 export const createAffiliateSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -6,6 +7,8 @@ export const createAffiliateSchema = z.object({
   code: z.string().trim().max(40).optional(),
   commissionPercent: z.number().int().min(1).max(100).default(25),
   commissionMonths: z.number().int().min(1).max(120).default(12),
+  // Flat bounty per referred person who dictates their first 2,000 Flow words.
+  bountyCents: z.number().int().min(0).max(10_000).default(DEFAULT_BOUNTY_CENTS),
 });
 
 export const updateAffiliateSchema = z
@@ -14,6 +17,7 @@ export const updateAffiliateSchema = z
     email: z.string().trim().email().max(254),
     commissionPercent: z.number().int().min(1).max(100),
     commissionMonths: z.number().int().min(1).max(120),
+    bountyCents: z.number().int().min(0).max(10_000),
     status: z.enum(['active', 'paused']),
   })
   .partial();
@@ -49,6 +53,8 @@ export interface AffiliateDashboard {
     link: string;
     commissionPercent: number;
     commissionMonths: number;
+    /** Paid once per referred person who dictates their first 2,000 Flow words. 0 = no bounty. */
+    bountyCents: number;
     status: 'active' | 'paused';
   };
   stats: {
@@ -58,6 +64,8 @@ export interface AffiliateDashboard {
     paying: number;
     /** Workspaces that have paid at least once. */
     converted: number;
+    /** Referred people who dictated their first 2,000 Flow words. */
+    activated: number;
   };
   earnings: {
     /** Still inside the refund hold. */
@@ -76,6 +84,8 @@ export interface AffiliateDashboard {
     firstPaidAt: string | null;
     commissionEndsAt: string | null;
     earnedCents: number;
+    /** Dictated their first 2,000 Flow words. */
+    activated: boolean;
   }[];
   payouts: {
     id: string;
@@ -106,6 +116,7 @@ export interface AffiliateAdminOverview {
     link: string;
     commissionPercent: number;
     commissionMonths: number;
+    bountyCents: number;
     status: 'active' | 'paused';
     clicks: number;
     signups: number;

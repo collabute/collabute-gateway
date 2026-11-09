@@ -11,6 +11,7 @@ import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
 import { assertPersonalGate } from '@/commerce/billing/personal-entitlement';
 import type { RedisService } from '@/core/redis/redis.service';
 import type { VoiceTokenService } from './voice-token.service';
+import { FLOW_STT_WINDOW_SECONDS, flowSttKey } from '@/commerce/growth/flow-activation';
 
 function hashIdentifier(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -18,7 +19,7 @@ function hashIdentifier(value: string): string {
 
 export interface VoiceTokenIssuerDeps {
   entitlementService: Pick<EntitlementService, 'getEntitlement' | 'getUserEntitlement'>;
-  redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'>;
+  redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'> & Partial<Pick<RedisService, 'set'>>;
   voiceTokenService: Pick<VoiceTokenService, 'mint'>;
   logger: Pick<Logger, 'error'>;
 }
@@ -88,7 +89,12 @@ export async function issueVoiceToken(
 
   setHeader('Cache-Control', 'no-store');
   try {
-    return await deps.voiceTokenService.mint();
+    const token = await deps.voiceTokenService.mint();
+    // Flow words reported in the next half hour count toward the 2,000-word activation.
+    if (deps.redis.set && deps.redis.isAvailable()) {
+      void deps.redis.set(flowSttKey(userId), '1', FLOW_STT_WINDOW_SECONDS).catch(() => undefined);
+    }
+    return token;
   } catch {
     deps.logger.error('Voice token mint failed code=VOICE_TRANSCRIPTION_UNAVAILABLE');
     throw new ServiceUnavailableException({ code: 'VOICE_TRANSCRIPTION_UNAVAILABLE' });

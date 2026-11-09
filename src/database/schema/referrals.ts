@@ -25,6 +25,13 @@ export const referral = pgTable(
     onboardedAt: timestamp('onboarded_at'),
     convertedAt: timestamp('converted_at'),
     seatCount: integer('seat_count'),
+    // The referred person dictated their first 2,000 Flow words, so both get a month of Pro.
+    activatedAt: timestamp('activated_at', { withTimezone: true }),
+    referrerRewardedAt: timestamp('referrer_rewarded_at', { withTimezone: true }),
+    referredRewardedAt: timestamp('referred_rewarded_at', { withTimezone: true }),
+    // When each side saw the gift card in the app.
+    referrerGiftSeenAt: timestamp('referrer_gift_seen_at', { withTimezone: true }),
+    referredGiftSeenAt: timestamp('referred_gift_seen_at', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => ({
