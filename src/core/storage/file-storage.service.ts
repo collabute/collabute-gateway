@@ -69,6 +69,17 @@ export class FileStorageService {
 
   isDocumentStorageEnabled(): boolean { return this.enabled && Boolean(this.documentsBucket); }
 
+  /** A /switch receipt, in the private documents bucket. Read back only through a short-lived signed URL. */
+  async uploadSwitchReceipt(requestId: string, file: UploadedFile & { extension: string }): Promise<StoredFile> {
+    if (!this.s3Client || !this.documentsBucket) throw new Error('S3 storage not configured');
+    const key = `switch-receipts/${requestId}/receipt-${Date.now()}.${file.extension}`;
+    await this.s3Client.send(new PutObjectCommand({
+      Bucket: this.documentsBucket, Key: key, Body: file.buffer, ContentType: file.mimetype,
+      ContentDisposition: `attachment; filename="receipt.${file.extension}"`,
+    }));
+    return { storageUrl: `s3://${this.documentsBucket}/${key}`, key, bucket: this.documentsBucket, mimeType: file.mimetype, size: file.buffer.length };
+  }
+
   private storageLocation(storageUrl: string): { bucket: string; key: string } {
     const url = new URL(storageUrl);
     if (url.protocol !== 's3:' || ![this.bucket, this.documentsBucket].includes(url.hostname)) throw new Error('Invalid storage location');
