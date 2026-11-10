@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AffiliatesModule } from '@/commerce/affiliates/affiliates.module';
 import { BillingModule } from '@/commerce/billing/billing.module';
 import { ReferralModule } from '@/commerce/referral/referral.module';
+import { StorageModule } from '@/core/storage/storage.module';
 import { FlowController } from './flow.controller';
 import { FlowActivationService } from './flow-activation.service';
 import { GrowthMaintenanceService } from './growth-maintenance.service';
@@ -17,7 +18,7 @@ import { SwitchRequestsService } from './switch-requests.service';
 
 /** Usage-gated referral gifts and bounties (2,000 Flow words), /switch, perk codes, Obvee share links. */
 @Module({
-  imports: [BillingModule, ReferralModule, AffiliatesModule],
+  imports: [BillingModule, ReferralModule, AffiliatesModule, StorageModule],
   controllers: [
     FlowController,
     SwitchRequestsController,

@@ -7,9 +7,16 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import type { ReactElement } from 'react';
 import { ConfigService } from '@/core/config/config.service';
 import { formatEmailFromHeader } from '@/core/email/email-from';
 import { MailerService } from '@/core/email/mailer.service';
+import {
+  SwitchRequestEmail,
+  switchRequestSubject,
+  type SwitchEmailKind,
+} from '@/core/email/templates/switch-request';
+import { FileStorageService } from '@/core/storage/file-storage.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { switchRequests, user, userBilling } from '@/database/schema';
 import type { FreeMonthPlan } from '@/commerce/billing/free-month';
@@ -17,16 +24,28 @@ import { PersonalBillingService } from '@/commerce/billing/personal-billing.serv
 import {
   SWITCH_PRO_DAYS,
   SWITCH_REQUEST_LIMIT,
+  type CheckedReceipt,
   type CreateSwitchRequestInput,
   type SwitchRequestsOverview,
 } from './switch-requests';
 
 const NOTIFY_EMAIL = 'team@collabute.com';
 
+/** A plain first name for "Hi …", or null. The form's name is free text, so nothing else from it goes out. */
+export function switchFirstName(name: string): string | null {
+  const first = name.trim().split(/\s+/)[0] ?? '';
+  return /^[\p{L}][\p{L}'-]{0,39}$/u.test(first) ? first : null;
+}
+
+function formatBytes(size: number): string {
+  return size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(size / 1024))} KB`;
+}
+
 /**
  * collabute.ai/switch: someone who pays for another voice app asks for 30 days
- * of Pro. We email them for a receipt, then approve by hand in /admin. Approval
- * gives the account with that email a Pro comp; it goes back to Free after.
+ * of Pro and uploads their receipt. We email them that we have it, check the
+ * receipt by hand in /admin, and approval gives the account with that email a
+ * Pro comp; it goes back to Free after.
  */
 @Injectable()
 export class SwitchRequestsService {
@@ -37,12 +56,16 @@ export class SwitchRequestsService {
     private readonly mailer: MailerService,
     private readonly configService: ConfigService,
     private readonly personalBilling: PersonalBillingService,
+    private readonly storage: FileStorageService,
   ) {}
 
-  async create(input: CreateSwitchRequestInput): Promise<void> {
+  async create(input: CreateSwitchRequestInput, receipt: CheckedReceipt | null = null): Promise<void> {
     if (input.website.trim().length > 0) return;
     if (!this.mailer.isConfigured()) {
       throw new ServiceUnavailableException('Requests are paused for a moment. Please try again shortly.');
+    }
+    if (receipt && !this.storage.isDocumentStorageEnabled()) {
+      throw new ServiceUnavailableException('Receipt uploads are paused for a moment. Please try again shortly.');
     }
 
     const email = input.email.trim().toLowerCase();
@@ -58,6 +81,7 @@ export class SwitchRequestsService {
       .from(switchRequests)
       .where(and(eq(switchRequests.email, email), inArray(switchRequests.status, ['pending', 'approved'])))
       .limit(1);
+    // One request per email, and no second confirmation email for it.
     if (existing) return;
 
     const row = {
@@ -67,7 +91,27 @@ export class SwitchRequestsService {
       plan: input.plan.trim(),
       note: input.note?.trim() || null,
     };
-    await this.drizzle.db.insert(switchRequests).values(row);
+    const [created] = await this.drizzle.db.insert(switchRequests).values(row).returning({ id: switchRequests.id });
+
+    if (receipt) {
+      try {
+        const stored = await this.storage.uploadSwitchReceipt(created.id, receipt);
+        await this.drizzle.db
+          .update(switchRequests)
+          .set({
+            receiptStorageUrl: stored.storageUrl,
+            receiptName: receipt.originalname,
+            receiptMimeType: receipt.mimetype,
+            receiptSize: receipt.buffer.length,
+          })
+          .where(eq(switchRequests.id, created.id));
+      } catch (error) {
+        // Without the receipt the request is no use: drop it so they can send it again.
+        this.logger.error(`Switch receipt upload failed: ${error instanceof Error ? error.message : 'unknown'}`);
+        await this.drizzle.db.delete(switchRequests).where(eq(switchRequests.id, created.id));
+        throw new ServiceUnavailableException("We couldn't save your receipt. Please try again in a moment.");
+      }
+    }
 
     await this.send({
       to: NOTIFY_EMAIL,
@@ -79,15 +123,35 @@ export class SwitchRequestsService {
         `Name: ${row.name}`,
         `Email: ${email}`,
         `Pays for: ${row.app}, ${row.plan}`,
+        `Receipt: ${receipt ? `${receipt.originalname} (${formatBytes(receipt.buffer.length)}), open it in /admin` : 'none attached, ask for it by reply'}`,
         '',
         'What they use it for:',
         row.note ?? '-',
         '',
-        'Reply to ask for a screenshot of their latest receipt, then approve it in /admin.',
+        'Check the receipt, then approve or reject it in collabute.ai/admin (Switchers).',
       ].join('\n'),
     });
-    // No automatic reply to the address on the form: anyone could type someone
-    // else's. The team replies by hand from team@ to ask for the receipt.
+    await this.sendToRequester('received', { name: row.name, app: row.app, email, hasReceipt: Boolean(receipt) });
+  }
+
+  /** A link to the receipt that works for five minutes, for /admin. */
+  async receiptUrl(id: string): Promise<{ url: string; name: string; mimeType: string }> {
+    const [request] = await this.drizzle.db
+      .select({
+        storageUrl: switchRequests.receiptStorageUrl,
+        name: switchRequests.receiptName,
+        mimeType: switchRequests.receiptMimeType,
+      })
+      .from(switchRequests)
+      .where(eq(switchRequests.id, id))
+      .limit(1);
+    if (!request) throw new NotFoundException('Request not found.');
+    if (!request.storageUrl) throw new NotFoundException('This request has no receipt file.');
+    return {
+      url: await this.storage.getPresignedUrl(request.storageUrl, 300),
+      name: request.name ?? 'receipt',
+      mimeType: request.mimeType ?? 'application/octet-stream',
+    };
   }
 
   async overview(): Promise<SwitchRequestsOverview> {
@@ -116,6 +180,13 @@ export class SwitchRequestsService {
         compUntil: request.compUntil?.toISOString() ?? null,
         decidedAt: request.decidedAt?.toISOString() ?? null,
         createdAt: request.createdAt.toISOString(),
+        receipt: request.receiptStorageUrl
+          ? {
+              name: request.receiptName ?? 'receipt',
+              mimeType: request.receiptMimeType ?? 'application/octet-stream',
+              size: request.receiptSize ?? 0,
+            }
+          : null,
       })),
     };
   }
@@ -204,24 +275,32 @@ export class SwitchRequestsService {
       .where(eq(switchRequests.id, id))
       .catch((error: unknown) => this.logger.error(`Switch ${id} compUntil not saved: ${String(error)}`));
 
-    await this.send({
-      to: request.email,
-      replyTo: NOTIFY_EMAIL,
-      subject: 'Collabute Pro is on',
-      text: [
-        `Hi ${request.name.split(/\s+/)[0]},`,
-        '',
-        `Your ${SWITCH_PRO_DAYS} days of Pro have started: 100 meetings transcribed with no bot, 100 minutes of Obvee and unlimited Flow. Restart the Collabute app if it was open.`,
-        '',
-        'After that your account goes back to Free, with unlimited Flow dictation. Nothing is charged.',
-        '',
-        'Behrooz, Collabute',
-      ].join('\n'),
-    });
+    await this.sendToRequester('approved', { name: request.name, app: request.app, email: request.email });
     return { status: 'approved', compUntil: compUntil?.toISOString() ?? null };
   }
 
-  private async send(input: { to: string; replyTo: string; subject: string; text: string }): Promise<void> {
+  private async sendToRequester(
+    kind: SwitchEmailKind,
+    input: { name: string; app: string; email: string; hasReceipt?: boolean },
+  ): Promise<void> {
+    await this.send({
+      to: input.email,
+      replyTo: NOTIFY_EMAIL,
+      subject: switchRequestSubject(kind, SWITCH_PRO_DAYS),
+      react: SwitchRequestEmail({
+        kind,
+        firstName: switchFirstName(input.name),
+        app: input.app,
+        email: input.email,
+        days: SWITCH_PRO_DAYS,
+        hasReceipt: input.hasReceipt,
+      }),
+    });
+  }
+
+  private async send(
+    input: { to: string; replyTo: string; subject: string } & ({ text: string } | { react: ReactElement }),
+  ): Promise<void> {
     try {
       await this.mailer.send({
         from: formatEmailFromHeader(
