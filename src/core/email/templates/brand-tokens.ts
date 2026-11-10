@@ -8,6 +8,8 @@ export const BRAND_ASSETS = {
   logo: `${BRAND_URL}/logo.png`,
   // Lone tree on pearl dunes; ~105 KB, safe for an email header.
   calmHero: `${BRAND_URL}/assets/about-hero.jpg`,
+  // Stepping stones to an island; the collabute.ai/switch hero, ~140 KB.
+  switchHero: `${BRAND_URL}/assets/switch-hero.jpg`,
 } as const;
 
 // Apple Mail and iOS load the web fonts; Gmail and Outlook fall back.

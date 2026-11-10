@@ -21,7 +21,7 @@ export const flowActivation = pgTable('flow_activation', {
 
 /**
  * Requests from collabute.ai/switch: someone paying for another voice app asks
- * for 30 days of Pro. Reviewed by hand (we ask for a receipt by email), capped
+ * for 30 days of Pro. Reviewed by hand (they upload a receipt with the form), capped
  * at a fixed number of approvals. pending → approved | rejected.
  */
 export const switchRequests = pgTable(
@@ -39,6 +39,11 @@ export const switchRequests = pgTable(
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
     compUntil: timestamp('comp_until', { withTimezone: true }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
+    // Receipt the requester uploaded with the form, kept in the private documents bucket.
+    receiptStorageUrl: text('receipt_storage_url'),
+    receiptName: text('receipt_name'),
+    receiptMimeType: text('receipt_mime_type'),
+    receiptSize: integer('receipt_size'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

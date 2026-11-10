@@ -988,6 +988,13 @@
       "when": 1794250359315,
       "tag": "0139_growth_referral_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "7",
+      "when": 1794279912881,
+      "tag": "0140_curvy_phantom_reporter",
+      "breakpoints": true
     }
   ]
 }
