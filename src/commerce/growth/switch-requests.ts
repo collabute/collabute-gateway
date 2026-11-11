@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Most approvals the /switch offer gives out. */
-export const SWITCH_REQUEST_LIMIT = 10;
+export const SWITCH_REQUEST_LIMIT = 50;
 /** Days of Pro an approved switcher gets. */
 export const SWITCH_PRO_DAYS = 30;
 
