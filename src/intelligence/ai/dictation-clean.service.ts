@@ -103,7 +103,8 @@ export class DictationCleanService {
     // Counts and timings only: transcript text must never reach logs.
     const { stats } = outcome;
     this.logger.log(
-      `Dictation clean model=${model} segments=${request.segments.length} cleaned=${stats.cleaned} ` +
+      `Dictation clean model=${model} segments=${request.segments.length} ` +
+        `vocabulary=${request.context?.vocabulary?.length ?? 0} cleaned=${stats.cleaned} ` +
         `unchanged=${stats.unchanged} rejected=${stats.rejected} failed=${stats.failed} ` +
         `timedOut=${stats.timedOut} ms=${Date.now() - started}`,
     );
