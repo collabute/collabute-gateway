@@ -44,6 +44,7 @@ export class DictationTransformController {
       });
     }
 
+    this.dictationTransform.assertAvailable();
     const limit = await this.dictationTransform.consumeRateLimit(user.id);
     if (!limit.allowed) {
       response.setHeader('Retry-After', String(limit.retryAfterSeconds));

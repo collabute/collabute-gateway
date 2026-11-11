@@ -58,15 +58,15 @@ export class DictationTransformService {
     }
   }
 
+  /** Throws 503 when no model key is configured, so callers check before using a rate-limit slot. */
+  assertAvailable(): void {
+    if (!this.provider()) throw unavailable();
+  }
+
   async transform(request: DictationTransformRequest): Promise<DictationTransformResult> {
     const model = this.model();
     const complete = this.completer(model);
-    if (!complete) {
-      throw new ServiceUnavailableException({
-        code: 'DICTATION_TRANSFORM_UNAVAILABLE',
-        message: 'Transforms are not configured.',
-      });
-    }
+    if (!complete) throw unavailable();
 
     const started = Date.now();
     const outcome = await runTransform({ request, complete });
@@ -133,6 +133,13 @@ export class DictationTransformService {
     }
     return this.openRouter.provider;
   }
+}
+
+function unavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    code: 'DICTATION_TRANSFORM_UNAVAILABLE',
+    message: 'Transforms are not configured.',
+  });
 }
 
 function errorName(error: unknown): string {
