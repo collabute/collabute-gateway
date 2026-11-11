@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS "flow_daily_stats" (
 	CONSTRAINT "flow_daily_stats_pk" PRIMARY KEY("user_id","local_date","app","category","platform")
 );
 --> statement-breakpoint
+-- migration-doctor: allow-destructive (adds leaderboard_hidden NOT NULL with DEFAULT false, which Postgres fills as metadata, no rewrite or lock beyond the ALTER)
 ALTER TABLE "flow_activation" ADD COLUMN IF NOT EXISTS "leaderboard_hidden" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 DO $$
 BEGIN
