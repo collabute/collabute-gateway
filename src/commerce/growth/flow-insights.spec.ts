@@ -10,7 +10,9 @@ import {
   flowStatsIncrement,
   isoWeekStart,
   rankLeaderboard,
+  resolveLeaderboardOrg,
   resolveLocalDate,
+  toCount,
   todayIn,
   wpmPercentile,
   type FlowStatsRow,
@@ -312,7 +314,7 @@ function fakeDb(selectResults: unknown[][] = []) {
   const inserts: { values: unknown; conflict: unknown }[] = [];
   const chain = (result: unknown) => {
     const proxy: Record<string, unknown> = {};
-    for (const key of ['from', 'where', 'limit', 'innerJoin', 'leftJoin', 'groupBy', 'having']) {
+    for (const key of ['from', 'where', 'limit', 'innerJoin', 'leftJoin', 'groupBy', 'having', 'orderBy']) {
       proxy[key] = () => proxy;
     }
     proxy.then = (resolve: (value: unknown) => unknown, reject: (e: unknown) => unknown) =>
@@ -379,9 +381,69 @@ describe('FlowActivationService.recordWords', () => {
   });
 });
 
+describe('resolveLeaderboardOrg', () => {
+  it('uses the active org only while the caller is still a member', () => {
+    expect(resolveLeaderboardOrg('org-a', 'org-b', ['org-a', 'org-b'])).toBe('org-a');
+    expect(resolveLeaderboardOrg('stale', 'org-b', ['org-b'])).toBe('org-b');
+    expect(resolveLeaderboardOrg(null, 'org-b', ['org-b'])).toBe('org-b');
+    expect(resolveLeaderboardOrg('stale', 'gone', ['org-c'])).toBeNull();
+    expect(resolveLeaderboardOrg(null, null, [])).toBeNull();
+  });
+});
+
+describe('toCount', () => {
+  it('reads bigint strings and never returns NaN or negatives', () => {
+    expect(toCount('3000000000')).toBe(3_000_000_000);
+    expect(toCount(null)).toBe(0);
+    expect(toCount('nope')).toBe(0);
+    expect(toCount(-5)).toBe(0);
+    expect(toCount('99999999999999999999')).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});
+
+describe('FlowInsightsService speeds cache', () => {
+  const speedRows = Array.from({ length: 3 }, () => ({ words: '600', durationMs: 240_000 }));
+
+  it('shares one in-flight query between concurrent callers', async () => {
+    const { db } = fakeDb([speedRows]);
+    const service = new FlowInsightsService({ db } as never) as unknown as {
+      recentSpeeds: (now: Date) => Promise<number[]>;
+    };
+    const [a, b] = await Promise.all([service.recentSpeeds(NOW), service.recentSpeeds(NOW)]);
+    expect(a).toEqual([150, 150, 150]);
+    expect(b).toBe(a);
+    expect(db.select).toHaveBeenCalledTimes(1);
+    await service.recentSpeeds(new Date(NOW.getTime() + 11 * 60 * 1000));
+    expect(db.select).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets a failed query so the next call retries', async () => {
+    const { db } = fakeDb([speedRows]);
+    db.select.mockImplementationOnce(() => {
+      throw new Error('db down');
+    });
+    const service = new FlowInsightsService({ db } as never) as unknown as {
+      recentSpeeds: (now: Date) => Promise<number[]>;
+    };
+    await expect(service.recentSpeeds(NOW)).rejects.toThrow('db down');
+    await expect(service.recentSpeeds(NOW)).resolves.toEqual([150, 150, 150]);
+  });
+});
+
 describe('FlowInsightsService.getLeaderboard', () => {
+  it('treats a stale active org with no membership as no org', async () => {
+    const { db } = fakeDb([[{ organizationId: 'other' }], []]);
+    const service = new FlowInsightsService({ db } as never);
+    const board = await service.getLeaderboard(
+      { id: 'u1', activeOrganizationId: 'stale', membership: null },
+      'all',
+      NOW,
+    );
+    expect(board).toMatchObject({ members: [], reason: 'no_org', hidden: false });
+  });
+
   it('returns an empty board for users with no organization', async () => {
-    const { db } = fakeDb([[{ hidden: true }]]);
+    const { db } = fakeDb([[], [{ hidden: true }]]);
     const service = new FlowInsightsService({ db } as never);
     const board = await service.getLeaderboard({ id: 'u1', activeOrganizationId: null, membership: null }, 'week', NOW);
     expect(board).toEqual({
@@ -396,6 +458,7 @@ describe('FlowInsightsService.getLeaderboard', () => {
 
   it('ranks the org once per user, even with duplicate memberships', async () => {
     const { db } = fakeDb([
+      [{ organizationId: 'org' }],
       [
         { userId: 'a', name: 'A', image: null, hidden: false, words: '30' },
         { userId: 'a', name: 'A', image: null, hidden: false, words: '30' },

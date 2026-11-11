@@ -187,7 +187,7 @@ function topBy(totals: Map<string, number>, limit: number): [string, number][] {
 
 /** Builds the insights response from the user's stats rows for the last DAYS days. */
 export function buildInsights(input: {
-  rows: readonly FlowStatsRow[];
+  rows: readonly Omit<FlowStatsRow, 'fixes' | 'takes'>[];
   totals: { words: number; takes: number; fixes: number };
   today: string;
   wpmPercentileOf: (wpm: number | null) => number | null;
@@ -247,6 +247,27 @@ export function buildInsights(input: {
     topApps: topBy(apps, 10).map(([app, words]) => ({ app, words })),
     categories: topBy(categories, FLOW_CATEGORIES.length).map(([category, words]) => ({ category, words })),
   };
+}
+
+/** Postgres bigint sums arrive as strings; counts past 2^53 are clamped, never NaN. */
+export function toCount(value: string | number | null | undefined): number {
+  const count = Number(value ?? 0);
+  return Number.isFinite(count) ? Math.min(Math.max(0, count), Number.MAX_SAFE_INTEGER) : 0;
+}
+
+/**
+ * The org whose board the caller sees: the session's active org only if they're
+ * still a member (it can be stale), else their membership's org, else none.
+ */
+export function resolveLeaderboardOrg(
+  activeOrganizationId: string | null | undefined,
+  membershipOrganizationId: string | null | undefined,
+  memberOrganizationIds: readonly string[],
+): string | null {
+  const orgs = new Set(memberOrganizationIds);
+  if (activeOrganizationId && orgs.has(activeOrganizationId)) return activeOrganizationId;
+  if (membershipOrganizationId && orgs.has(membershipOrganizationId)) return membershipOrganizationId;
+  return null;
 }
 
 /**

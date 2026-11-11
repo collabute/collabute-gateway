@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { flowActivation, flowDailyStats, member, user } from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
@@ -9,6 +9,8 @@ import {
   computeWpm,
   currentWeekStartUtc,
   rankLeaderboard,
+  resolveLeaderboardOrg,
+  toCount,
   todayIn,
   utcDate,
   WPM_MIN_WORDS,
@@ -31,11 +33,14 @@ export interface FlowLeaderboard {
 
 /** Everyone's 30-day speeds change slowly; one query per instance every 10 minutes. */
 const SPEEDS_TTL_MS = 10 * 60 * 1000;
+/** 372 days × apps × categories × platforms; far above real use. */
+const INSIGHT_ROWS_LIMIT = 20_000;
 
 /** Flow insights for one user and the leaderboard of their current organization. Counts only. */
 @Injectable()
 export class FlowInsightsService {
-  private speeds: { at: number; values: number[] } | null = null;
+  /** The promise itself is cached, so an expiry under load runs one query, not one per request. */
+  private speeds: { at: number; values: Promise<number[]> } | null = null;
 
   constructor(private readonly drizzle: DrizzleService) {}
 
@@ -50,9 +55,9 @@ export class FlowInsightsService {
         .limit(1),
       db
         .select({
-          words: sql<number>`coalesce(sum(${flowDailyStats.words}), 0)::int`,
-          takes: sql<number>`coalesce(sum(${flowDailyStats.takes}), 0)::int`,
-          fixes: sql<number>`coalesce(sum(${flowDailyStats.fixes}), 0)::int`,
+          words: sql<string>`coalesce(sum(${flowDailyStats.words}), 0)::bigint`,
+          takes: sql<string>`coalesce(sum(${flowDailyStats.takes}), 0)::bigint`,
+          fixes: sql<string>`coalesce(sum(${flowDailyStats.fixes}), 0)::bigint`,
         })
         .from(flowDailyStats)
         .where(eq(flowDailyStats.userId, userId)),
@@ -64,20 +69,21 @@ export class FlowInsightsService {
           platform: flowDailyStats.platform,
           words: flowDailyStats.words,
           durationMs: flowDailyStats.durationMs,
-          fixes: flowDailyStats.fixes,
-          takes: flowDailyStats.takes,
         })
         .from(flowDailyStats)
-        .where(and(eq(flowDailyStats.userId, userId), gte(flowDailyStats.localDate, addDays(utcDate(now), -372)))),
+        .where(and(eq(flowDailyStats.userId, userId), gte(flowDailyStats.localDate, addDays(utcDate(now), -372))))
+        // Newest first, so a pathological number of apps trims the oldest days.
+        .orderBy(desc(flowDailyStats.localDate))
+        .limit(INSIGHT_ROWS_LIMIT),
       this.recentSpeeds(now),
     ]);
     return buildInsights({
       rows,
       // The lifetime total predates per-day stats, so it can be larger than their sum.
       totals: {
-        words: Math.max(activation?.wordsTotal ?? 0, Number(totals?.words ?? 0)),
-        takes: Number(totals?.takes ?? 0),
-        fixes: Number(totals?.fixes ?? 0),
+        words: Math.max(activation?.wordsTotal ?? 0, toCount(totals?.words)),
+        takes: toCount(totals?.takes),
+        fixes: toCount(totals?.fixes),
       },
       today: todayIn(profile?.timezone, now),
       wpmPercentileOf: (wpm) => wpmPercentile(wpm, speeds),
@@ -91,7 +97,15 @@ export class FlowInsightsService {
   ): Promise<FlowLeaderboard> {
     const weekStart = currentWeekStartUtc(now);
     const periodStart = period === 'week' ? `${weekStart}T00:00:00.000Z` : null;
-    const organizationId = caller.activeOrganizationId ?? caller.membership?.organizationId ?? null;
+    const memberships = await this.drizzle.db
+      .select({ organizationId: member.organizationId })
+      .from(member)
+      .where(eq(member.userId, caller.id));
+    const organizationId = resolveLeaderboardOrg(
+      caller.activeOrganizationId,
+      caller.membership?.organizationId,
+      memberships.map((row) => row.organizationId),
+    );
     if (!organizationId) {
       const hidden = await this.isHidden(caller.id);
       return { period, periodStart, members: [], me: null, hidden, reason: 'no_org' };
@@ -100,8 +114,8 @@ export class FlowInsightsService {
     // Week: one correlated sum per member over the (user, date) primary key prefix.
     const words =
       period === 'week'
-        ? sql<number>`coalesce((select sum(${flowDailyStats.words}) from ${flowDailyStats} where ${flowDailyStats.userId} = ${member.userId} and ${flowDailyStats.localDate} >= ${weekStart}), 0)::int`
-        : sql<number>`coalesce(${flowActivation.wordsTotal}, 0)::int`;
+        ? sql<string>`coalesce((select sum(${flowDailyStats.words}) from ${flowDailyStats} where ${flowDailyStats.userId} = ${member.userId} and ${flowDailyStats.localDate} >= ${weekStart}), 0)::bigint`
+        : sql<number>`coalesce(${flowActivation.wordsTotal}, 0)`;
     const rows = await this.drizzle.db
       .select({
         userId: member.userId,
@@ -115,7 +129,7 @@ export class FlowInsightsService {
       .leftJoin(flowActivation, eq(flowActivation.userId, member.userId))
       .where(eq(member.organizationId, organizationId));
 
-    const unique = [...new Map(rows.map((row) => [row.userId, { ...row, words: Number(row.words) }])).values()];
+    const unique = [...new Map(rows.map((row) => [row.userId, { ...row, words: toCount(row.words) }])).values()];
     return { period, periodStart, ...rankLeaderboard(unique, caller.id) };
   }
 
@@ -141,21 +155,28 @@ export class FlowInsightsService {
   }
 
   /** Every user's words per minute over the last 30 days (UTC dates), for the percentile. */
-  private async recentSpeeds(now: Date): Promise<number[]> {
+  private recentSpeeds(now: Date): Promise<number[]> {
     if (this.speeds && now.getTime() - this.speeds.at < SPEEDS_TTL_MS) return this.speeds.values;
+    const entry = { at: now.getTime(), values: this.loadSpeeds(now) };
+    this.speeds = entry;
+    entry.values.catch(() => {
+      if (this.speeds === entry) this.speeds = null;
+    });
+    return entry.values;
+  }
+
+  private async loadSpeeds(now: Date): Promise<number[]> {
     const rows = await this.drizzle.db
       .select({
-        words: sql<number>`sum(${flowDailyStats.words})::int`,
+        words: sql<string>`sum(${flowDailyStats.words})::bigint`,
         durationMs: sql<number>`sum(${flowDailyStats.durationMs})::float8`,
       })
       .from(flowDailyStats)
       .where(gte(flowDailyStats.localDate, addDays(utcDate(now), -29)))
       .groupBy(flowDailyStats.userId)
       .having(sql`sum(${flowDailyStats.words}) >= ${WPM_MIN_WORDS}`);
-    const values = rows
-      .map((row) => computeWpm(Number(row.words), Number(row.durationMs)))
+    return rows
+      .map((row) => computeWpm(toCount(row.words), Number(row.durationMs)))
       .filter((wpm): wpm is number => wpm !== null);
-    this.speeds = { at: now.getTime(), values };
-    return values;
   }
 }
