@@ -343,14 +343,23 @@ function stripTags(text: string): string {
   return text.replace(/<\/?(?:dictation|previous|app|vocabulary)>/gi, '');
 }
 
-/** Terms for the list: no repeats, and no separators or tags that could break it apart. */
+/**
+ * A name or term: up to 4 words of letters, digits, the Persian zero-width
+ * non-joiner and the marks names use ("O'Neil", "Node.js", "R&D").
+ */
+const VOCABULARY_TERM = /^[\p{L}\p{M}\p{N}\u200c'’.&+-]+(?: [\p{L}\p{M}\p{N}\u200c'’.&+-]+){0,3}$/u;
+
+/**
+ * Terms for the list: word-like only, so a sentence typed into the dictionary
+ * can't read as an instruction, and no repeats.
+ */
 function cleanVocabulary(terms: readonly string[] | undefined): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const term of terms ?? []) {
-    const clean = stripTags(term).replace(/[\s;]+/gu, ' ').trim();
+    const clean = term.replace(/\s+/gu, ' ').trim();
     const key = clean.toLowerCase();
-    if (!clean || seen.has(key)) continue;
+    if (!VOCABULARY_TERM.test(clean) || seen.has(key)) continue;
     seen.add(key);
     out.push(clean);
     if (out.length === DICTATION_CLEAN_MAX_VOCABULARY) break;
