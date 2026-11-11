@@ -357,7 +357,13 @@ describe('DictationTransformController', () => {
     const controller = await makeController(redis);
     await expect(
       controller.transform(USER, { text: 'hi', transform: 'summarise' }, response() as never),
-    ).rejects.toMatchObject({ status: 400, response: { code: 'INVALID_DICTATION_TRANSFORM_REQUEST' } });
+    ).rejects.toMatchObject({
+      status: 400,
+      response: {
+        code: 'INVALID_DICTATION_TRANSFORM_REQUEST',
+        details: { issues: [expect.objectContaining({ path: 'transform' })] },
+      },
+    });
     expect(redis.consumeFixedWindow).not.toHaveBeenCalled();
   });
 

@@ -36,11 +36,15 @@ export class DictationTransformController {
     if (!parsed.success) {
       throw new BadRequestException({
         code: 'INVALID_DICTATION_TRANSFORM_REQUEST',
-        // Paths and messages only; zod issues never carry the input values here.
-        issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
+        message: 'Invalid transform request.',
+        // Paths and messages only; zod issues never carry the input values here. `details` is what
+        // GatewayExceptionFilter forwards to the client.
+        details: {
+          issues: parsed.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message,
+          })),
+        },
       });
     }
 
