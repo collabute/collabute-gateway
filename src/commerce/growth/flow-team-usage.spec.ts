@@ -288,4 +288,22 @@ describe('FlowTeamUsageService', () => {
     expect([...csv.chunks].join('')).toBe('Date,User\r\n');
     expect(csv.filename).toBe('flow-usage-acme-inc-2026-02-26-2026-03-04.csv');
   });
+
+  describe("ends the window on the caller's local today", () => {
+    // Monday 2026-03-09 08:00 in Tokyo is still Sunday 2026-03-08 23:00 UTC.
+    const mondayMorning = new Date('2026-03-08T23:00:00Z');
+    const tokyoOwner = [{ organizationId: 'org', role: 'owner', slug: 'Acme Inc', timezone: 'Asia/Tokyo' }];
+
+    it('in the dashboard', async () => {
+      const service = new FlowTeamUsageService({ db: fakeDb([tokyoOwner, [], [], [], [], [], [], []]) } as never);
+      const usage = await service.getTeamUsage(caller, '7d', undefined, mondayMorning);
+      expect(usage).toMatchObject({ from: '2026-03-03', to: '2026-03-09' });
+    });
+
+    it('in the CSV', async () => {
+      const service = new FlowTeamUsageService({ db: fakeDb([tokyoOwner, []]) } as never);
+      const csv = await service.exportCsv(caller, '7d', ['words'], undefined, mondayMorning);
+      expect(csv.filename).toBe('flow-usage-acme-inc-2026-03-03-2026-03-09.csv');
+    });
+  });
 });
