@@ -14,6 +14,9 @@ export const DICTATION_CLEAN_MAX_SEGMENT_CHARS = 600;
 export const DICTATION_CLEAN_TIMEOUT_MS = 1_500;
 /** Cleaned word count may differ from the filler-free input count by at most this share. */
 export const DICTATION_CLEAN_MAX_WORD_DRIFT = 0.35;
+/** The user's dictionary words, as spelling hints. */
+export const DICTATION_CLEAN_MAX_VOCABULARY = 100;
+export const DICTATION_CLEAN_MAX_VOCABULARY_CHARS = 100;
 
 const PREVIOUS_MAX_CHARS = 2_000;
 /** Only the tail of `previous` matters for capitalisation and continuity. */
@@ -42,6 +45,11 @@ export const DictationCleanRequestSchema = z.object({
       bundleId: z.string().max(200).optional(),
       style: z.enum(DICTATION_STYLES).optional(),
       previous: z.string().max(PREVIOUS_MAX_CHARS).optional(),
+      /** Names and terms from the user's dictionary, written the way they want them. */
+      vocabulary: z
+        .array(z.string().max(DICTATION_CLEAN_MAX_VOCABULARY_CHARS))
+        .max(DICTATION_CLEAN_MAX_VOCABULARY)
+        .optional(),
     })
     .optional(),
   /** A language name or tag ("en", "pt-BR", "English"). It goes into the prompt, so letters only. */
@@ -150,9 +158,21 @@ export function buildCleanInstructions(style: DictationStyle, language?: string)
   ].join('\n');
 }
 
-export function buildCleanPrompt(input: { text: string; previous: string; app?: string }): string {
+export function buildCleanPrompt(input: {
+  text: string;
+  previous: string;
+  app?: string;
+  vocabulary?: readonly string[];
+}): string {
   const parts: string[] = [];
   if (input.app?.trim()) parts.push(`<app>${stripTags(input.app.trim())}</app>`);
+  const vocabulary = cleanVocabulary(input.vocabulary);
+  if (vocabulary.length > 0) {
+    parts.push(
+      `<vocabulary>${vocabulary.join('; ')}</vocabulary>`,
+      'Names and terms the speaker uses, spelled their way. When a word in the dictation sounds like one of them, write it exactly as listed. Never add one that was not said.',
+    );
+  }
   const previous = tail(input.previous, PREVIOUS_CONTEXT_CHARS);
   if (previous) {
     parts.push(
@@ -260,7 +280,12 @@ export async function cleanDictation(input: CleanDictationInput): Promise<CleanD
       complete,
       completion: {
         instructions,
-        prompt: buildCleanPrompt({ text: segment.text, previous: context, app: request.context?.app }),
+        prompt: buildCleanPrompt({
+          text: segment.text,
+          previous: context,
+          app: request.context?.app,
+          vocabulary: request.context?.vocabulary,
+        }),
         maxOutputTokens: maxOutputTokensFor(segment.text),
         signal: controller.signal,
       },
@@ -315,5 +340,20 @@ function tail(text: string, max: number): string {
 }
 
 function stripTags(text: string): string {
-  return text.replace(/<\/?(?:dictation|previous|app)>/gi, '');
+  return text.replace(/<\/?(?:dictation|previous|app|vocabulary)>/gi, '');
+}
+
+/** Terms for the list: no repeats, and no separators or tags that could break it apart. */
+function cleanVocabulary(terms: readonly string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const term of terms ?? []) {
+    const clean = stripTags(term).replace(/[\s;]+/gu, ' ').trim();
+    const key = clean.toLowerCase();
+    if (!clean || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length === DICTATION_CLEAN_MAX_VOCABULARY) break;
+  }
+  return out;
 }
