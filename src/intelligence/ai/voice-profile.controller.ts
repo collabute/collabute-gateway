@@ -1,7 +1,9 @@
 import {
+  BadGatewayException,
   BadRequestException,
   Body,
   Controller,
+  GatewayTimeoutException,
   Header,
   HttpCode,
   HttpException,
@@ -35,11 +37,15 @@ export class VoiceProfileController {
     if (!parsed.success) {
       throw new BadRequestException({
         code: 'INVALID_VOICE_PROFILE_REQUEST',
-        // Paths and messages only; zod issues never carry the input values here.
-        issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
+        message: 'Invalid voice profile request.',
+        // Paths and messages only; zod issues never carry the input values here. `details` is what
+        // GatewayExceptionFilter forwards to the client.
+        details: {
+          issues: parsed.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            message: issue.message,
+          })),
+        },
       });
     }
 
@@ -53,6 +59,14 @@ export class VoiceProfileController {
       );
     }
 
-    return this.voiceProfile.profile(parsed.data);
+    try {
+      return await this.voiceProfile.profile(parsed.data);
+    } catch (error) {
+      // A failed or timed-out answer doesn't count against the daily limit.
+      if (error instanceof BadGatewayException || error instanceof GatewayTimeoutException) {
+        await this.voiceProfile.refundRateLimit(user.id);
+      }
+      throw error;
+    }
   }
 }

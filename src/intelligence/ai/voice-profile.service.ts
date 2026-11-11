@@ -47,7 +47,7 @@ export class VoiceProfileService {
     if (!this.redis.isAvailable()) return { allowed: true };
     try {
       const result = await this.redis.consumeFixedWindow(
-        `voice-profile:user:${createHash('sha256').update(userId).digest('hex')}`,
+        rateLimitKey(userId),
         VOICE_PROFILE_RATE_LIMIT,
         RATE_LIMIT_WINDOW_SECONDS,
       );
@@ -57,6 +57,19 @@ export class VoiceProfileService {
     } catch {
       this.logger.warn('Voice profile rate limiter unavailable; allowing request');
       return { allowed: true };
+    }
+  }
+
+  /**
+   * Gives back the slot a request used when the model failed or timed out, so a flaky upstream
+   * doesn't burn the daily allowance. Best effort: Redis errors are ignored.
+   */
+  async refundRateLimit(userId: string): Promise<void> {
+    if (!this.redis.isAvailable()) return;
+    try {
+      await this.redis.takeCredit(rateLimitKey(userId));
+    } catch {
+      this.logger.warn('Voice profile rate limit refund failed');
     }
   }
 
@@ -146,6 +159,11 @@ export class VoiceProfileService {
     }
     return this.openRouter.provider;
   }
+}
+
+/** Hashed so user ids don't appear in Redis keys. */
+function rateLimitKey(userId: string): string {
+  return `voice-profile:user:${createHash('sha256').update(userId).digest('hex')}`;
 }
 
 function unavailable(): ServiceUnavailableException {
