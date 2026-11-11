@@ -11,6 +11,7 @@ import {
   buildCleanInstructions,
   buildCleanPrompt,
   cleanDictation,
+  LIST_RULE,
   maxOutputTokensFor,
   MIXED_LANGUAGE_RULE,
   passesGuardrail,
@@ -204,6 +205,84 @@ describe('dictation clean timeouts and failures', () => {
   it('returns the input unchanged when no model is configured', async () => {
     const outcome = await cleanDictation({ request: request(), model: MODEL, complete: null });
     expect(outcome.segments).toEqual([{ id: 's1', text: RAW, changed: false }]);
+  });
+});
+
+describe('dictation clean lists', () => {
+  const clean = (text: string, reply: string, previous?: string) =>
+    cleanDictation({
+      request: request({ segments: [{ id: 's1', text }], context: { previous } }),
+      model: MODEL,
+      complete: replies(reply),
+    }).then((outcome) => outcome.segments[0]);
+
+  it.each(['casual', 'formal', 'default'] as const)('asks for spoken lists as lists in %s style', (style) => {
+    expect(buildCleanInstructions(style)).toContain(LIST_RULE);
+    expect(LIST_RULE).toMatch(/"1\. item", "2\. item"/);
+    expect(LIST_RULE).toMatch(/"- item"/);
+    expect(LIST_RULE).toMatch(/"I have two kids and three dogs"\) stay as prose/);
+  });
+
+  it('leaves lists out of code', () => {
+    expect(buildCleanInstructions('code')).not.toContain(LIST_RULE);
+  });
+
+  it('accepts a numbered list', async () => {
+    const list = 'Going to the store for:\n1. apples\n2. bananas\n3. oranges';
+    expect(passesGuardrail('going to the store for one apples two bananas three oranges', list)).toBe(true);
+    expect(passesGuardrail('going to the store for 1. apples 2. bananas 3. oranges', list)).toBe(true);
+    expect(await clean('going to the store for one apples two bananas three oranges', list)).toEqual({
+      id: 's1',
+      text: list,
+      changed: true,
+    });
+  });
+
+  it('accepts an ordinal list', () => {
+    expect(
+      passesGuardrail(
+        'the plan is first we ship the build second we tell the team and third we update the docs',
+        'The plan is:\n1. We ship the build.\n2. We tell the team.\n3. We update the docs.',
+      ),
+    ).toBe(true);
+    expect(passesGuardrail('number one ship it number two tell the team', '1. Ship it.\n2. Tell the team.')).toBe(
+      true,
+    );
+  });
+
+  it('accepts a bullet list', () => {
+    expect(
+      passesGuardrail(
+        'groceries bullet point apples bullet point bananas bullet point oranges',
+        'Groceries:\n- apples\n- bananas\n- oranges',
+      ),
+    ).toBe(true);
+    expect(passesGuardrail('dash eggs dash milk', '- eggs\n- milk')).toBe(true);
+  });
+
+  it('still rejects a list that adds words', () => {
+    expect(
+      passesGuardrail('one apples two bananas', '1. Fresh green apples from the market\n2. Ripe yellow bananas'),
+    ).toBe(false);
+  });
+
+  it('keeps prose with numbers as prose', async () => {
+    expect(passesGuardrail('I have two kids and three dogs', 'I have 2 kids and 3 dogs.')).toBe(true);
+    expect(await clean('I have two kids and three dogs', 'I have 2 kids and 3 dogs.', 'Hi there.')).toEqual({
+      id: 's1',
+      text: 'I have 2 kids and 3 dogs.',
+      changed: true,
+    });
+  });
+
+  it('starts list items continuing an earlier segment on a new line', async () => {
+    const previous = 'Going to the store for: 1. apples 2. bananas';
+    expect((await clean('three oranges four kiwis', '3. oranges\n4. kiwis', previous)).text).toBe(
+      '\n3. oranges\n4. kiwis',
+    );
+    expect((await clean('and then go home', '\nThen go home.', previous)).text).toBe('\nThen go home.');
+    expect((await clean('and then go home', '\nThen go home.', 'Hi there.')).text).toBe('Then go home.');
+    expect((await clean('one apples two bananas', '1. apples\n2. bananas')).text).toBe('1. apples\n2. bananas');
   });
 });
 
