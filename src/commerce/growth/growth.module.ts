@@ -5,6 +5,7 @@ import { ReferralModule } from '@/commerce/referral/referral.module';
 import { StorageModule } from '@/core/storage/storage.module';
 import { FlowController } from './flow.controller';
 import { FlowActivationService } from './flow-activation.service';
+import { FlowInsightsService } from './flow-insights.service';
 import { GrowthMaintenanceService } from './growth-maintenance.service';
 import {
   ObveeSharesController,
@@ -28,6 +29,7 @@ import { SwitchRequestsService } from './switch-requests.service';
   ],
   providers: [
     FlowActivationService,
+    FlowInsightsService,
     SwitchRequestsService,
     PerksService,
     ObveeSharesService,
