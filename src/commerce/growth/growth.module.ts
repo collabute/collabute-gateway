@@ -6,6 +6,7 @@ import { StorageModule } from '@/core/storage/storage.module';
 import { FlowController } from './flow.controller';
 import { FlowActivationService } from './flow-activation.service';
 import { FlowInsightsService } from './flow-insights.service';
+import { FlowTeamUsageService } from './flow-team-usage.service';
 import { GrowthMaintenanceService } from './growth-maintenance.service';
 import {
   ObveeSharesController,
@@ -30,6 +31,7 @@ import { SwitchRequestsService } from './switch-requests.service';
   providers: [
     FlowActivationService,
     FlowInsightsService,
+    FlowTeamUsageService,
     SwitchRequestsService,
     PerksService,
     ObveeSharesService,
