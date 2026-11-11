@@ -7,7 +7,7 @@ import {
   addDays,
   buildInsights,
   computeWpm,
-  currentWeekStartUtc,
+  isoWeekStart,
   rankLeaderboard,
   resolveLeaderboardOrg,
   toCount,
@@ -23,7 +23,7 @@ export type LeaderboardPeriod = 'week' | 'all';
 
 export interface FlowLeaderboard {
   period: LeaderboardPeriod;
-  /** Monday 00:00 UTC for `week` (takes count by the user's local date from that day); null for `all`. */
+  /** Monday of the caller's local week for `week` (takes count by each user's local date from that day); null for `all`. */
   periodStart: string | null;
   members: LeaderboardEntry[];
   me: LeaderboardEntry | null;
@@ -95,12 +95,17 @@ export class FlowInsightsService {
     period: LeaderboardPeriod,
     now = new Date(),
   ): Promise<FlowLeaderboard> {
-    const weekStart = currentWeekStartUtc(now);
-    const periodStart = period === 'week' ? `${weekStart}T00:00:00.000Z` : null;
     const memberships = await this.drizzle.db
-      .select({ organizationId: member.organizationId })
+      .select({
+        organizationId: member.organizationId,
+        timezone: sql<string | null>`(select ${user.timezone} from ${user} where ${user.id} = ${caller.id})`,
+      })
       .from(member)
       .where(eq(member.userId, caller.id));
+    // The week follows the caller's calendar (UTC without a known zone). Each teammate's rows
+    // keep their own stored local dates, so someone in another zone can be a day ahead or behind.
+    const weekStart = isoWeekStart(todayIn(memberships[0]?.timezone, now));
+    const periodStart = period === 'week' ? `${weekStart}T00:00:00.000Z` : null;
     const organizationId = resolveLeaderboardOrg(
       caller.activeOrganizationId,
       caller.membership?.organizationId,

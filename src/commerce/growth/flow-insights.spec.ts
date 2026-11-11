@@ -1,3 +1,5 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { recordFlowWordsSchema } from './flow-activation';
 import { FlowActivationService } from './flow-activation.service';
 import { leaderboardPeriodSchema, flowPreferencesSchema } from './flow.controller';
@@ -472,5 +474,21 @@ describe('FlowInsightsService.getLeaderboard', () => {
       ['b', 90, 1, false],
       ['a', 30, 2, true],
     ]);
+  });
+
+  it("starts the week on the caller's local Monday, not Monday UTC", async () => {
+    // Sunday 2026-03-01 17:00 in Los Angeles is already Monday 2026-03-02 01:00 UTC.
+    const sundayEvening = new Date('2026-03-02T01:00:00Z');
+    const { db } = fakeDb([
+      [{ organizationId: 'org', timezone: 'America/Los_Angeles' }],
+      [{ userId: 'a', name: 'A', image: null, hidden: false, words: '12' }],
+    ]);
+    const service = new FlowInsightsService({ db } as never);
+    const caller = { id: 'a', activeOrganizationId: 'org', membership: null };
+    const board = await service.getLeaderboard(caller, 'week', sundayEvening);
+    expect(board.periodStart).toBe('2026-02-23T00:00:00.000Z');
+    const fields = (db.select.mock.calls[1] as unknown[])[0] as { words: SQL };
+    // localDate >= this cutoff, so Sunday 2026-03-01 counts for this week.
+    expect(new PgDialect().sqlToQuery(fields.words).params).toEqual(['2026-02-23']);
   });
 });

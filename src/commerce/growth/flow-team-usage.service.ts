@@ -3,7 +3,7 @@ import { and, asc, eq, gte, lte, ne, sql, type SQL } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { flowDailyStats, member, organization, user } from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
-import { resolveLeaderboardOrg, utcDate } from './flow-insights';
+import { resolveLeaderboardOrg, todayIn } from './flow-insights';
 import {
   buildTeamUsage,
   csvFilename,
@@ -43,8 +43,8 @@ export class FlowTeamUsageService {
   constructor(private readonly drizzle: DrizzleService) {}
 
   async getTeamUsage(caller: Caller, range: TeamUsageRange, app?: string, now = new Date()): Promise<TeamUsage> {
-    const window = teamUsageWindow(range, utcDate(now));
     const org = await this.adminOrg(caller);
+    const window = teamUsageWindow(range, todayIn(org?.timezone, now));
     if (!org) return emptyTeamUsage(range, window);
 
     const db = this.drizzle.db;
@@ -84,10 +84,10 @@ export class FlowTeamUsageService {
     app?: string,
     now = new Date(),
   ): Promise<TeamUsageCsv> {
-    const window = teamUsageWindow(range, utcDate(now));
     const org = await this.adminOrg(caller);
     if (!org) throw new ForbiddenException({ code: 'FLOW_NO_ORG', message: 'Join an organization first.' });
 
+    const window = teamUsageWindow(range, todayIn(org.timezone, now));
     const byUser = columns.includes('user') || columns.includes('email');
     const byApp = columns.includes('app');
     const fields: Record<string, SQL | typeof flowDailyStats.localDate> = { date: flowDailyStats.localDate, words, takes };
@@ -121,10 +121,19 @@ export class FlowTeamUsageService {
     };
   }
 
-  /** The caller's org (as on the leaderboard) when they own or administer it; 403 otherwise. */
-  private async adminOrg(caller: Caller): Promise<{ id: string; slug: string } | null> {
+  /**
+   * The caller's org (as on the leaderboard) when they own or administer it; 403 otherwise.
+   * Comes with the caller's timezone: the window ends on the caller's local today (UTC without a
+   * known zone), while each member's rows keep their own stored local dates.
+   */
+  private async adminOrg(caller: Caller): Promise<{ id: string; slug: string; timezone: string | null } | null> {
     const memberships = await this.drizzle.db
-      .select({ organizationId: member.organizationId, role: member.role, slug: organization.slug })
+      .select({
+        organizationId: member.organizationId,
+        role: member.role,
+        slug: organization.slug,
+        timezone: sql<string | null>`(select ${user.timezone} from ${user} where ${user.id} = ${caller.id})`,
+      })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .where(eq(member.userId, caller.id));
@@ -138,7 +147,7 @@ export class FlowTeamUsageService {
     if (!isOrgAdmin(rows.map((row) => row.role))) {
       throw new ForbiddenException({ code: 'FLOW_TEAM_USAGE_FORBIDDEN', message: 'Admin or owner role required' });
     }
-    return { id, slug: rows[0].slug };
+    return { id, slug: rows[0].slug, timezone: rows[0].timezone ?? null };
   }
 
   /** Org members' rows in [from, to]; `user_id in (...)` keeps to the (user, date) primary key prefix. */
