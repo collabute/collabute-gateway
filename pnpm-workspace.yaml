@@ -64,3 +64,5 @@ overrides:
   minimatch: 11.0.1
   zod: 4.6.6
   deepmerge: "file:vendor/deepmerge-4.3.2.tgz"
+  # GHSA-474x-hrwr-fgx4 (fast-xml-parser, via @aws-sdk/xml-builder).
+  fast-xml-parser: 5.12.0
