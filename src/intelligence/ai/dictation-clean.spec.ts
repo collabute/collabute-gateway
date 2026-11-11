@@ -209,9 +209,9 @@ describe('dictation clean timeouts and failures', () => {
 });
 
 describe('dictation clean lists', () => {
-  const clean = (text: string, reply: string, previous?: string) =>
+  const clean = (text: string, reply: string, previous?: string, style?: 'code') =>
     cleanDictation({
-      request: request({ segments: [{ id: 's1', text }], context: { previous } }),
+      request: request({ segments: [{ id: 's1', text }], context: { previous, style } }),
       model: MODEL,
       complete: replies(reply),
     }).then((outcome) => outcome.segments[0]);
@@ -220,7 +220,8 @@ describe('dictation clean lists', () => {
     expect(buildCleanInstructions(style)).toContain(LIST_RULE);
     expect(LIST_RULE).toMatch(/"1\. item", "2\. item"/);
     expect(LIST_RULE).toMatch(/"- item"/);
-    expect(LIST_RULE).toMatch(/"I have two kids and three dogs"\) stay as prose/);
+    expect(LIST_RULE).toMatch(/stays prose, including .*"I have two kids and three dogs"/);
+    expect(LIST_RULE).toMatch(/steps of a story told in sentences \("first I went home, then I called her"\)/);
   });
 
   it('leaves lists out of code', () => {
@@ -241,8 +242,8 @@ describe('dictation clean lists', () => {
   it('accepts an ordinal list', () => {
     expect(
       passesGuardrail(
-        'the plan is first we ship the build second we tell the team and third we update the docs',
-        'The plan is:\n1. We ship the build.\n2. We tell the team.\n3. We update the docs.',
+        'the agenda first budget second hiring third launch dates',
+        'The agenda:\n1. Budget\n2. Hiring\n3. Launch dates',
       ),
     ).toBe(true);
     expect(passesGuardrail('number one ship it number two tell the team', '1. Ship it.\n2. Tell the team.')).toBe(
@@ -260,10 +261,16 @@ describe('dictation clean lists', () => {
     expect(passesGuardrail('dash eggs dash milk', '- eggs\n- milk')).toBe(true);
   });
 
-  it('still rejects a list that adds words', () => {
+  it('accepts a Persian list', () => {
+    expect(passesGuardrail('خرید اول نان دوم شیر سوم تخم مرغ', 'خرید:\n۱. نان\n۲. شیر\n۳. تخم مرغ')).toBe(true);
+    expect(passesGuardrail('مورد اول نان مورد دوم شیر', '۱. نان\n۲. شیر')).toBe(true);
+  });
+
+  it('still rejects a list that adds or drops words', () => {
     expect(
       passesGuardrail('one apples two bananas', '1. Fresh green apples from the market\n2. Ripe yellow bananas'),
     ).toBe(false);
+    expect(passesGuardrail('first we meet at 3 then review the point', '1. We meet\n2. Then review')).toBe(false);
   });
 
   it('keeps prose with numbers as prose', async () => {
@@ -276,13 +283,32 @@ describe('dictation clean lists', () => {
   });
 
   it('starts list items continuing an earlier segment on a new line', async () => {
-    const previous = 'Going to the store for: 1. apples 2. bananas';
+    const previous = 'Going to the store for:\n1. apples\n2. bananas';
     expect((await clean('three oranges four kiwis', '3. oranges\n4. kiwis', previous)).text).toBe(
       '\n3. oranges\n4. kiwis',
     );
     expect((await clean('and then go home', '\nThen go home.', previous)).text).toBe('\nThen go home.');
     expect((await clean('and then go home', '\nThen go home.', 'Hi there.')).text).toBe('Then go home.');
     expect((await clean('one apples two bananas', '1. apples\n2. bananas')).text).toBe('1. apples\n2. bananas');
+  });
+
+  it('only keeps a model line break after a list item that opens the last line', async () => {
+    expect((await clean('and then go home', '\nThen go home.', 'We want a quick - simple fix')).text).toBe(
+      'Then go home.',
+    );
+  });
+
+  it('never doubles a line break the previous text already ends with', async () => {
+    expect((await clean('two bananas three oranges', '2. bananas\n3. oranges', 'Shopping:\n1. apples\n')).text).toBe(
+      '2. bananas\n3. oranges',
+    );
+  });
+
+  it('never moves code onto a new line', async () => {
+    expect((await clean('dash eggs dash milk', '- eggs\n- milk', 'Hi there.', 'code')).text).toBe('- eggs\n- milk');
+    expect((await clean('one eggs two milk', '1. eggs\n2. milk', 'Hi there.', 'code')).text).toBe(
+      '1. eggs\n2. milk',
+    );
   });
 });
 

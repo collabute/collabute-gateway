@@ -141,11 +141,12 @@ export const MIXED_LANGUAGE_RULE =
 
 /** Spoken enumerations become lists; never for `code`, where the text may be code. */
 export const LIST_RULE =
-  'When the speaker clearly dictates a list of at least two items ("one ... two ... three", "first ... second ' +
-  '... third", "number one ...", or digits), write it as a list: any lead-in on its own line ending with a colon, ' +
-  'then one item per line as "1. item", "2. item" and so on. For a spoken "bullet point" or "dash" sequence, ' +
-  'write each item as "- item". Drop the spoken markers. Only do this for a clear enumeration: numbers inside an ' +
-  'ordinary sentence ("I have two kids and three dogs") stay as prose. If the previous text ends with a list and ' +
+  'When the speaker clearly enumerates at least two separate items they are listing ("one ... two ... three", ' +
+  '"first ... second ... third", "number one ...", or digits), write them as a list: any lead-in on its own line ' +
+  'ending with a colon, then one item per line as "1. item", "2. item" and so on. For a spoken "bullet point" or ' +
+  '"dash" sequence, write each item as "- item". Drop the spoken markers. Everything else stays prose, including ' +
+  'numbers inside an ordinary sentence ("I have two kids and three dogs") and steps of a story told in sentences ' +
+  '("first I went home, then I called her"). If the previous text ends with a list and ' +
   'this dictation continues it, write only the new items, numbered on from the last one, one per line. If the ' +
   'previous text ends with a list item and this dictation is not part of the list, start your reply with a line ' +
   'break.';
@@ -237,23 +238,69 @@ export function expectedWordCount(text: string): number {
 }
 
 /** "1. ", "2) ", "- " or "• " opening a line. */
-const LIST_MARKER = /^[ \t]*(?:\d{1,2}[.)]|[-•*])[ \t]+/gmu;
-/** Words a speaker uses to mark list items, which a formatted list replaces with markers. */
-const SPOKEN_LIST_MARKERS = new Set(
-  (
-    'number bullet bullets point points dash item one two three four five six seven eight nine ten ' +
-    'first second third fourth fifth sixth seventh eighth ninth tenth firstly secondly thirdly'
-  ).split(' '),
+const LIST_MARKER = /^[ \t]*(\p{Nd}{1,2}[.)]|[-•*])[ \t]+/gmu;
+/** Spoken numbers that can open a list item, by value. */
+const SPOKEN_NUMBERS = new Map(
+  [
+    'one first firstly اول أولا أولاً',
+    'two second secondly دوم ثانيا ثانياً',
+    'three third thirdly سوم ثالثا ثالثاً',
+    'four fourth چهارم',
+    'five fifth پنجم',
+    'six sixth',
+    'seven seventh',
+    'eight eighth',
+    'nine ninth',
+    'ten tenth',
+  ].flatMap((names, index) => names.split(' ').map((name) => [name, index + 1] as const)),
 );
+/** "number one", "item two", "مورد اول". */
+const NUMBER_PREFIXES = new Set(['number', 'item', 'مورد', 'شماره']);
+const BULLET_WORDS = new Set(['bullet', 'dash', 'بولت']);
+
+/** 1-2 digits in ASCII, Arabic-Indic or Persian. */
+function digitsValue(text: string): number {
+  if (!/^\p{Nd}{1,2}$/u.test(text)) return NaN;
+  return Number(text.replace(/[\u0660-\u0669\u06f0-\u06f9]/gu, (char) => String(char.charCodeAt(0) % 16)));
+}
+
+/**
+ * Spoken marker words a formatted list replaced: only a marker that opens an
+ * item of the output (numbers in the output's order, one bullet per "- "
+ * item) and is followed by item text. "number"/"item" before a number and
+ * "bullet point" count as one two-word marker.
+ */
+function spokenMarkerWords(input: string, items: string[]): number {
+  const numbers = items.map((marker) => digitsValue(marker.slice(0, -1))).filter((n) => !Number.isNaN(n));
+  let bullets = items.filter((marker) => /^[-•*]$/u.test(marker)).length;
+  const list = words(input);
+  let next = 0;
+  let count = 0;
+  for (let i = 0; i < list.length - 1; i += 1) {
+    if (bullets > 0 && list[i] === 'bullet' && list[i + 1] === 'point' && i + 2 < list.length) {
+      count += 2;
+      bullets -= 1;
+      i += 1;
+    } else if (bullets > 0 && BULLET_WORDS.has(list[i])) {
+      count += 1;
+      bullets -= 1;
+    } else if (next < numbers.length) {
+      const at = NUMBER_PREFIXES.has(list[i]) ? i + 1 : i;
+      const value = SPOKEN_NUMBERS.get(list[at]) ?? digitsValue(list[at] ?? '');
+      if (value !== numbers[next] || at + 1 >= list.length) continue;
+      count += at - i + 1;
+      next += 1;
+      i = at;
+    }
+  }
+  return count;
+}
 
 /** False when the cleaned text's length looks like a rewrite, summary or answer rather than a clean-up. */
 export function passesGuardrail(input: string, cleaned: string): boolean {
-  // List markers aren't words; drop up to two spoken marker words per item from the input to match.
-  const items = cleaned.match(LIST_MARKER)?.length ?? 0;
-  const markers = items
-    ? words(input).filter((word) => SPOKEN_LIST_MARKERS.has(word) || /^\d{1,2}$/.test(word)).length
-    : 0;
-  const expected = expectedWordCount(input) - Math.min(markers, items * 2);
+  // List markers aren't words, so the spoken markers they replaced don't count either.
+  const items = [...cleaned.matchAll(LIST_MARKER)].map((match) => match[1]);
+  const expected = expectedWordCount(input) - (items.length ? spokenMarkerWords(input, items) : 0);
   const actual = words(cleaned.replace(LIST_MARKER, '')).length;
   if (expected === 0) return actual === 0;
   return Math.abs(actual - expected) / expected <= DICTATION_CLEAN_MAX_WORD_DRIFT;
@@ -305,6 +352,7 @@ export async function cleanDictation(input: CleanDictationInput): Promise<CleanD
     return cleanSegment({
       text: segment.text,
       previous: context,
+      lists: style !== 'code',
       complete,
       completion: {
         instructions,
@@ -343,6 +391,7 @@ export async function cleanDictation(input: CleanDictationInput): Promise<CleanD
 async function cleanSegment(input: {
   text: string;
   previous: string;
+  lists: boolean;
   complete: DictationComplete;
   completion: DictationCompletionInput;
   deadline: Promise<'timeout'>;
@@ -359,7 +408,7 @@ async function cleanSegment(input: {
 
   let cleaned = normaliseModelText(result.text, input.text);
   if (!passesGuardrail(input.text, cleaned)) return { kind: 'rejected' };
-  if (startsOwnLine(cleaned, result.text, input.previous)) cleaned = `\n${cleaned}`;
+  if (input.lists && startsOwnLine(cleaned, result.text, input.previous)) cleaned = `\n${cleaned}`;
   if (cleaned === input.text.trim()) return { kind: 'unchanged' };
   return { kind: 'cleaned', text: cleaned };
 }
@@ -369,10 +418,10 @@ async function cleanSegment(input: {
  * line, and so does one the model starts with a line break after a list item.
  */
 function startsOwnLine(cleaned: string, raw: string, previous: string): boolean {
-  if (!previous.trim()) return false;
-  if (/^(?:\d{1,2}[.)]|[-•*])[ \t]/u.test(cleaned)) return true;
+  if (!previous.trim() || /\n[ \t]*$/u.test(previous)) return false;
+  if (/^(?:\p{Nd}{1,2}[.)]|[-•*])[ \t]/u.test(cleaned)) return true;
   const lastLine = previous.trim().split('\n').pop() ?? '';
-  return /^\s*\n/u.test(raw) && /(?:^|\s)(?:\d{1,2}[.)]|[-•*])\s/u.test(lastLine);
+  return /^\s*\n/u.test(raw) && /^(?:\p{Nd}{1,2}[.)]|[-•*])[ \t]/u.test(lastLine);
 }
 
 function tail(text: string, max: number): string {
