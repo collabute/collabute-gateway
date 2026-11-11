@@ -109,7 +109,9 @@ export class FlowController {
     response.setHeader('Content-Disposition', `attachment; filename="${csv.filename}"`);
     response.setHeader('Cache-Control', 'private, no-store');
     if (csv.truncated) response.setHeader('X-Flow-Csv-Truncated', 'true');
-    Readable.from(csv.chunks).pipe(response);
+    Readable.from(csv.chunks)
+      .on('error', (error) => response.destroy(error))
+      .pipe(response);
   }
 
   @Get('preferences')
@@ -118,6 +120,10 @@ export class FlowController {
     return this.flowInsights.getPreferences(user.id);
   }
 
+  /**
+   * `flowLeaderboardHidden` hides you from the team leaderboard. Org owners' and admins'
+   * usage report (`team-usage`) still includes you.
+   */
   @Patch('preferences')
   @Header('Cache-Control', 'no-store')
   updatePreferences(@CurrentUser() user: RequestUser, @Body() body: unknown) {

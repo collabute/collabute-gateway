@@ -23,17 +23,21 @@ const TODAY = '2026-03-04';
 const NO_ROWS: TeamUsageRows = { days: [], weeks: [], months: [], totals: undefined, apps: [], members: [] };
 
 function fakeDb(selectResults: unknown[][]) {
+  const joins: string[] = [];
   const chain = (result: unknown) => {
     const proxy: Record<string, unknown> = {};
-    for (const key of ['from', 'where', 'limit', 'innerJoin', 'leftJoin', 'groupBy', 'orderBy']) {
-      proxy[key] = () => proxy;
+    for (const key of ['from', 'where', 'limit', 'innerJoin', 'leftJoin', 'groupBy', 'orderBy', '$dynamic']) {
+      proxy[key] = () => {
+        if (key.endsWith('Join')) joins.push(key);
+        return proxy;
+      };
     }
     proxy.as = () => ({ userId: flowDailyStats.userId, words: sql`0`, takes: sql`0` });
     proxy.then = (resolve: (value: unknown) => unknown, reject: (e: unknown) => unknown) =>
       Promise.resolve(result).then(resolve, reject);
     return proxy;
   };
-  return { select: jest.fn(() => chain(selectResults.shift() ?? [])) };
+  return { select: jest.fn(() => chain(selectResults.shift() ?? [])), joins };
 }
 
 const caller = { id: 'u1', activeOrganizationId: 'org', membership: null };
@@ -176,8 +180,15 @@ describe('CSV', () => {
     expect(csvCell(42)).toBe('42');
   });
 
-  it.each(['=SUM(A1)', '+1', '-2+3', '@cmd', '\tx', '\rx'])('neutralises the formula %j', (value) => {
-    expect(csvCell(value).replace(/^"/, '').startsWith("'")).toBe(true);
+  it.each(['=SUM(A1)', '+1', '-2+3', '@cmd', '\tx', '\rx', ' =1+1', '\n\t@x', '  -3'])(
+    'neutralises the formula %j',
+    (value) => {
+      expect(csvCell(value).replace(/^"/, '').startsWith("'")).toBe(true);
+    },
+  );
+
+  it('leaves ordinary text with leading spaces alone', () => {
+    expect(csvCell('  Notes')).toBe('  Notes');
   });
 
   it('neutralises and quotes together', () => {
@@ -259,7 +270,16 @@ describe('FlowTeamUsageService', () => {
     expect(lines[0]).toBe('Date,Words,Takes');
     expect(lines).toHaveLength(CSV_ROW_LIMIT + 2);
     expect(lines[1]).toBe('2026-02-01,1,1');
-    expect(lines.at(-1)).toMatch(/^TRUNCATED/);
+    expect(lines.at(-1)).toMatch(/^# TRUNCATED/);
+  });
+
+  it('joins users only when a user or email column is asked for', async () => {
+    const plain = fakeDb([membership('owner'), []]);
+    await new FlowTeamUsageService({ db: plain } as never).exportCsv(caller, '7d', ['app', 'words'], undefined, NOW);
+    expect(plain.joins).toEqual(['innerJoin']); // the membership lookup only
+    const people = fakeDb([membership('owner'), []]);
+    await new FlowTeamUsageService({ db: people } as never).exportCsv(caller, '7d', ['email'], undefined, NOW);
+    expect(people.joins).toEqual(['innerJoin', 'leftJoin']);
   });
 
   it('writes just the header for an org with no Flow use', async () => {

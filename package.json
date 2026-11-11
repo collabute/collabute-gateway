@@ -56,7 +56,7 @@
     "local:images": "tsx scripts/cache-local-docker-images.ts",
     "local": "pnpm run local:images && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
     "local:clean": "pnpm run local:images && docker compose -f docker-compose.local.yml down --remove-orphans && docker compose -f docker-compose.local.yml up --build --remove-orphans gateway meeting task communication communication-imessage-worker inngest",
-    "typecheck": "tsc --noEmit --incremental false -p tsconfig.json",
+    "typecheck": "tsc --noEmit --incremental false -p tsconfig.json && tsc --noEmit --incremental false -p tsconfig.scripts.json",
     "db:check": "bash scripts/check-migration-drift.sh",
     "muse:seed-reviewer": "tsx scripts/muse-connector/seed-reviewer-tenant.ts"
   },

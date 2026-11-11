@@ -193,11 +193,14 @@ const CSV_HEADERS: Record<CsvColumn, string> = {
   takes: 'Takes',
 };
 
-/** One CSV cell: text starting with = + - @ (or tab/CR) is prefixed with ' so spreadsheets don't run it. */
+/**
+ * One CSV cell: text starting with = + - @ (also after leading whitespace) or with tab/CR is
+ * prefixed with ' so spreadsheets don't run it.
+ */
 export function csvCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return '';
   let text = String(value);
-  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (typeof value === 'string' && /^(\s*[=+\-@]|[\t\r])/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -232,7 +235,8 @@ export function csvLine(row: CsvUsageRow, columns: readonly CsvColumn[]): string
   return [row.date, ...columns.map(value)].map(csvCell).join(',');
 }
 
-export const CSV_TRUNCATED_MARKER = csvCell(`TRUNCATED: only the first ${CSV_ROW_LIMIT} rows; export a shorter range`);
+/** A `#` comment line after the last row; never a data row. */
+export const CSV_TRUNCATED_MARKER = `# TRUNCATED: only the first ${CSV_ROW_LIMIT} rows; export a shorter range`;
 
 export function csvFilename(org: string, from: string, to: string): string {
   const slug = org.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'org';

@@ -95,7 +95,7 @@ export class FlowTeamUsageService {
     const order = [asc(flowDailyStats.localDate), sql`sum(${flowDailyStats.words}) desc`];
     if (byUser) {
       Object.assign(fields, { name: sql`${user.name}`, email: sql`${user.email}` });
-      groups.push(sql`${user.id}`);
+      groups.push(sql`${flowDailyStats.userId}`, sql`${user.id}`);
       order.push(asc(user.email));
     }
     if (byApp) {
@@ -103,10 +103,10 @@ export class FlowTeamUsageService {
       groups.push(sql`${flowDailyStats.app}`);
       order.push(asc(flowDailyStats.app));
     }
-    const rows = (await this.drizzle.db
-      .select(fields)
-      .from(flowDailyStats)
-      .innerJoin(user, eq(user.id, flowDailyStats.userId))
+    // `user` only when a user column is asked for; left, so no stats row is ever dropped.
+    let query = this.drizzle.db.select(fields).from(flowDailyStats).$dynamic();
+    if (byUser) query = query.leftJoin(user, eq(user.id, flowDailyStats.userId));
+    const rows = (await query
       .where(this.filters(org.id, window.from, window.to, app))
       .groupBy(...groups)
       .orderBy(...order)

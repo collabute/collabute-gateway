@@ -2,7 +2,8 @@
  * Real-Postgres smoke test for the Flow insights, leaderboard and team-usage SQL: seeds a
  * local database and checks every endpoint against a plain-JS recount of the seeded rows.
  * Not part of CI. Run it in a throwaway sandbox: `bash scripts/dev/flow-sql-smoke.sh`.
- * Refuses any DATABASE_URL that isn't 127.0.0.1/localhost, and truncates the tables it seeds.
+ * Refuses any DATABASE_URL other than a 127.0.0.1/localhost database named flowtest, and
+ * truncates the tables it seeds.
  */
 import assert from 'node:assert/strict';
 import { ForbiddenException } from '@nestjs/common';
@@ -17,15 +18,18 @@ import { addDays, isoWeekStart } from '@/commerce/growth/flow-insights';
 import { CSV_COLUMNS, teamUsageWindow, type CsvColumn, type TeamUsageRange } from '@/commerce/growth/flow-team-usage';
 
 const url = process.env.DATABASE_URL ?? '';
-const host = (() => {
+const { host, database } = (() => {
   try {
-    return new URL(url).hostname;
+    const parsed = new URL(url);
+    return { host: parsed.hostname, database: decodeURIComponent(parsed.pathname.replace(/^\//, '')) };
   } catch {
-    return '';
+    return { host: '', database: '' };
   }
 })();
-if (!['127.0.0.1', 'localhost'].includes(host)) {
-  console.error(`Refusing to run: DATABASE_URL must point at a local Postgres (got host "${host}")`);
+if (!['127.0.0.1', 'localhost'].includes(host) || database !== 'flowtest') {
+  console.error(
+    `Refusing to run: DATABASE_URL must be a local Postgres database named "flowtest" (got host "${host}", database "${database}")`,
+  );
   process.exit(1);
 }
 
