@@ -12,10 +12,17 @@ import { DictationQuotaController } from './dictation-quota.controller';
 import { DictationQuotaService } from './dictation-quota.service';
 import { DictationCleanController } from './dictation-clean.controller';
 import { DictationCleanService } from './dictation-clean.service';
+import { DictationTransformController } from './dictation-transform.controller';
+import { DictationTransformService } from './dictation-transform.service';
 
 @Module({
   imports: [ConfigModule, forwardRef(() => BillingModule), forwardRef(() => ContextGraphModule)],
-  controllers: [DictationRouteController, DictationQuotaController, DictationCleanController],
+  controllers: [
+    DictationRouteController,
+    DictationQuotaController,
+    DictationCleanController,
+    DictationTransformController,
+  ],
   providers: [
     VercelAiService,
     FeedbackAiService,
@@ -24,6 +31,7 @@ import { DictationCleanService } from './dictation-clean.service';
     DictationRouteService,
     DictationQuotaService,
     DictationCleanService,
+    DictationTransformService,
   ],
   exports: [VercelAiService, FeedbackAiService, RecommendationsAiService, PosthogAnalyticsService],
 })
