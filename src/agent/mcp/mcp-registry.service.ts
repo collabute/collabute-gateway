@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
 import {
   MEMORY_BODY_MAX_BYTES,
+  MEMORY_SEARCH_MAX_LIMIT,
   UserMemoryNameConflictError,
   UserMemoryService,
   userMemoryNameSchema,
@@ -122,7 +123,20 @@ const memoryBundleArgsSchema = z.object({
   tokenBudget: z.number().int().min(200).max(12000).default(2000),
 });
 
-const memoryListArgsSchema = z.object({}).strict();
+/** Memories memory.list returns for a query when no limit is given. */
+const MEMORY_LIST_SEARCH_DEFAULT_LIMIT = 10;
+
+/** No arguments lists the whole index; `query` searches it by meaning instead. */
+const memoryListArgsSchema = z
+  .object({
+    query: z.string().trim().min(1).max(2_000).optional(),
+    limit: z.number().int().min(1).max(MEMORY_SEARCH_MAX_LIMIT).optional(),
+  })
+  .strict()
+  .refine((args) => args.limit === undefined || args.query !== undefined, {
+    message: 'limit only applies with query',
+    path: ['limit'],
+  });
 
 const memoryNameArgsSchema = z.object({ name: userMemoryNameSchema }).strict();
 
@@ -742,8 +756,24 @@ export class McpRegistryService {
       {
         name: 'memory.list',
         description:
-          "Index of everything Flow remembers about the user: one line per memory with its name, type and description. Read a memory's full text with memory.read.",
-        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+          "Index of everything Flow remembers about the user: one line per memory with its name, type and description. Pass query to find what is remembered about a topic by meaning, e.g. 'pricing' or 'how they like reports': the closest memories come first. Read a memory's full text with memory.read.",
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'string',
+              description:
+                'Optional. Searches the memories by meaning and returns the closest, best first.',
+            },
+            limit: {
+              type: 'integer',
+              minimum: 1,
+              maximum: MEMORY_SEARCH_MAX_LIMIT,
+              description: `Optional, with query only: most memories to return (default ${MEMORY_LIST_SEARCH_DEFAULT_LIMIT}).`,
+            },
+          },
+          additionalProperties: false,
+        },
         annotations: {
           title: 'List Memories',
           readOnlyHint: true,
@@ -1973,9 +2003,18 @@ export class McpRegistryService {
         return this.ok(
           await this.memoryGetBundle(memoryBundleArgsSchema.parse(input.args), input.auth),
         );
-      case 'memory.list':
-        memoryListArgsSchema.parse(input.args);
-        return this.ok(await this.memoryList(input.auth));
+      case 'memory.list': {
+        const args = memoryListArgsSchema.parse(input.args);
+        return this.ok(
+          args.query === undefined
+            ? await this.memoryList(input.auth)
+            : await this.memorySearchByMeaning(
+                args.query,
+                args.limit ?? MEMORY_LIST_SEARCH_DEFAULT_LIMIT,
+                input.auth,
+              ),
+        );
+      }
       case 'memory.read':
         return this.memoryRead(memoryNameArgsSchema.parse(input.args), input.auth);
       case 'memory.write':
@@ -2727,7 +2766,8 @@ export class McpRegistryService {
       },
       'memory.list': {
         scope: 'memory:read',
-        whenToUse: 'See what Flow already remembers about the user before writing a new memory.',
+        whenToUse:
+          'See what Flow already remembers about the user before writing a new memory, or pass query to find what is remembered about a topic.',
         avoidWhen: 'Not for organization knowledge; use memory.search.',
         exampleArgs: {},
       },
@@ -2854,6 +2894,35 @@ export class McpRegistryService {
       truncated: index.truncated,
       index: index.text,
       memories: index.entries,
+    };
+  }
+
+  /**
+   * The token user's memories closest in meaning to `query`, best first
+   * (keyword search when embeddings are unavailable), scoped like memoryList.
+   * Searching doesn't mark the memories as used.
+   */
+  private async memorySearchByMeaning(
+    query: string,
+    limit: number,
+    auth: McpAuthContext,
+  ): Promise<Record<string, unknown>> {
+    const { mode, results } = await this.userMemory.search({
+      userId: auth.userId,
+      organizationId: auth.organizationId,
+      query,
+      limit,
+    });
+    return {
+      query,
+      mode,
+      memories: results.map(({ name, description, type, score, match }) => ({
+        name,
+        description,
+        type,
+        score,
+        match,
+      })),
     };
   }
 
