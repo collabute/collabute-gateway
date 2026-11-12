@@ -783,7 +783,8 @@ export class MorningBriefingService {
         r.requested_for_profile as "requestedForProfile"
       from context_decision_requests r
       left join "user" u on u.id = r.requested_by_user_id
-      left join context_decisions d on d.id = r.source_decision_id
+      left join context_decisions d
+        on d.id = r.source_decision_id and d.organization_id = r.organization_id
       left join meetings m on m.id = r.source_meeting_id and m.organization_id = r.organization_id
       where r.organization_id = ${organizationId}
         and r.status = 'OPEN'
@@ -826,7 +827,7 @@ export class MorningBriefingService {
     profile: BriefingProfile,
   ): Promise<ActionCandidate[]> {
     const [orphanedDecisions, topicClusters, tasks, backlogRisks] = await Promise.all([
-      this.decisions.listDecisions(organizationId, { status: 'orphaned', limit: 10 }),
+      this.decisions.listDecisions(organizationId, { userId, status: 'orphaned', limit: 10 }),
       this.topics.getTopicClusters(organizationId, { userId, daysBack: 30 }),
       this.getPriorityTasks(organizationId, userId),
       this.getBacklogRisks(organizationId),

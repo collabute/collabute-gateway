@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import { RedisService } from '@/core/redis/redis.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
@@ -18,6 +19,14 @@ import type {
 } from '../interfaces';
 
 const CONTEXT_GRAPH_CHANNEL = 'context-graph-events';
+
+/** An event for an id another org owns must not move or overwrite that row. */
+function withoutOrganization<T extends { organizationId: string }>(
+  values: T,
+): Omit<T, 'organizationId'> {
+  const { organizationId: _organizationId, ...rest } = values;
+  return rest;
+}
 
 /**
  * Stores the org memory carried by `context-graph-events` (published by this
@@ -109,7 +118,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     await this.drizzle.db
       .insert(contextBlockerSignals)
       .values({ id: data.id, ...values })
-      .onConflictDoUpdate({ target: contextBlockerSignals.id, set: values });
+      .onConflictDoUpdate({
+        target: contextBlockerSignals.id,
+        set: withoutOrganization(values),
+        setWhere: eq(contextBlockerSignals.organizationId, data.organizationId),
+      });
 
     void this.orgContext.onMeetingCompleted(data.organizationId);
     this.logger.log(`Stored blocker signal ${data.id}`);
@@ -133,7 +146,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     await this.drizzle.db
       .insert(contextDecisionRequests)
       .values({ id: data.id, ...values })
-      .onConflictDoUpdate({ target: contextDecisionRequests.id, set: values });
+      .onConflictDoUpdate({
+        target: contextDecisionRequests.id,
+        set: withoutOrganization(values),
+        setWhere: eq(contextDecisionRequests.organizationId, data.organizationId),
+      });
 
     void this.orgContext.onDecisionExtracted(data.organizationId);
     this.logger.log(`Stored decision request ${data.id}`);
@@ -164,7 +181,11 @@ export class ContextGraphConsumerService implements OnModuleInit, OnModuleDestro
     await this.drizzle.db
       .insert(contextDecisions)
       .values({ id: data.id, madeAt: new Date(), ...values })
-      .onConflictDoUpdate({ target: contextDecisions.id, set: values });
+      .onConflictDoUpdate({
+        target: contextDecisions.id,
+        set: withoutOrganization(values),
+        setWhere: eq(contextDecisions.organizationId, data.organizationId),
+      });
 
     void this.orgContext.onDecisionExtracted(data.organizationId);
     this.logger.log(`Stored decision ${data.id}`);

@@ -57,6 +57,7 @@ export class InsightEngineController {
     }
 
     const decisions = await this.decisionTracker.listDecisions(organizationId, {
+      userId: user.id,
       status: status as DecisionLifecycleStatus | undefined,
     });
     this.trackInsightDisplayed(user.id, organizationId, 'decisions', {

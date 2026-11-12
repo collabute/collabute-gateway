@@ -1,18 +1,19 @@
-# Copying Flow's memories from Memgraph to Postgres
+# Copying Flow's memories and org memory from Memgraph to Postgres
 
-Flow's per-user memories are moving from Memgraph (`AgentMemory` nodes) to
-the `user_memories` table in Postgres. `MEMORY_STORE_BACKEND` decides which
-store the gateway serves them from:
+The gateway no longer reads or writes Memgraph (collabute-gateway#257). Flow's
+per-user memories live in `user_memories`, and the org memory that used to be
+graph nodes (documents, company brain, decisions, blockers, decision requests,
+org context) lives in the tables from migration `0142`.
 
-- `memgraph` is **the default in this release**. Deploying it changes nothing
-  for users.
-- `postgres` reads and writes through `UserMemoryService`. It also turns on
-  the MCP `memory.list`, `memory.read`, `memory.write` and `memory.delete`
-  tools, which are hidden and refused on `memgraph`.
+Two one-off scripts copy the old data across. They are the only code left that
+connects to Memgraph:
 
-`scripts/copy-memgraph-memories.ts` copies the Memgraph memories into
-Postgres. A follow-up PR flips the code default to `postgres` once PROD has
-run on it.
+- `scripts/copy-memgraph-memories.ts`: `AgentMemory` nodes → `user_memories`
+  (details below).
+- `scripts/copy-memgraph-context.ts`: documents and sections, document chat
+  settings, company brain sources and chunks, decisions, blockers, decision
+  requests, org context. Rows already in Postgres are left alone. Same flags:
+  dry run by default, `--apply --confirm=… --confirm-memgraph=…`, `--verify`.
 
 **Memgraph must not be shut down until this copy has run in PROD and `--verify`
 passes.** This is precondition 2 in collabute-infra
@@ -76,7 +77,7 @@ disappearing doesn't by itself mean the memory should go:
 
 - forget-conversation deletes the nodes of a deleted chat (and the Postgres
   rows too, on either backend);
-- the daily expiry cron (`MemoryLifecycleService.cleanupExpiredNodes`)
+- the daily expiry cron (`MemoryLifecycleService.cleanupExpiredNodes`, removed with #257)
   deletes expired nodes;
 - copied rows legitimately change in Postgres: `memory.write` to an
   existing name or the same content, or Flow re-learning the memory in a
@@ -169,37 +170,26 @@ only `dist/`, so inside the container it loads the compiled build.
 
 ## Rollout order
 
-1. **Deploy the gateway release that contains this change.** Its migration
-   creates `user_memories` and `user_memory_legacy_tombstones` when the
-   container starts. The default `MEMORY_STORE_BACKEND` is still `memgraph`,
-   so users see no change.
-2. **Copy and verify while Memgraph still serves:**
-   1. Dry run. Check the counts and the `OVER_CAP` users, and note the
-      `Postgres: host=…` and `Memgraph: host=…` lines. If the dry run
-      prints a `refusal`, find out why before going on.
+Once #257 is deployed, nothing writes to Memgraph any more, so one copy after
+the deploy is complete; there is no delta pass.
+
+1. **Deploy the gateway release with #257.** Migration `0142` creates the new
+   tables. Until the copy finishes, users don't see their older memories,
+   documents or decisions.
+2. **Copy and verify, memories first, then org memory.** For each script:
+   1. Dry run. Check the counts and note the `Postgres: host=…` and
+      `Memgraph: host=…` lines. If it prints a `refusal`, find out why first.
    2. `--apply --confirm=<postgres host> --confirm-memgraph=<memgraph host>`.
    3. `--verify`. If anything is `MISSING`, run `--apply` again, then
-      `--verify` again, until it exits 0. Prune any `ORPHANED` with
-      `--prune-orphans` (same confirmations) before moving on.
-3. **Switch to Postgres.** Set `MEMORY_STORE_BACKEND=postgres` for the
-   gateway in SSM:
-   - DEV: `/collabute/dev/gateway/MEMORY_STORE_BACKEND`
-   - PROD: `/collabute/prod/gateway/MEMORY_STORE_BACKEND`
+      `--verify` again, until it exits 0.
+3. **Smoke test.** In Flow, ask about something the user told Flow before
+   the switch. Open a document uploaded before the switch.
+4. Record the counts in the release PR.
+5. Take a final EBS snapshot of the Memgraph data volume, then delete the
+   host (see collabute-infra#4).
 
-   collabute-infra `scripts/ssm-secret.sh` writes these. Then redeploy the
-   gateway.
-4. **Delta copy.** Run `--apply` again (same confirmations), then `--verify`. This
-   picks up memories saved in Memgraph between step 2 and the switch.
-   Tombstones keep anything deleted, forgotten or evicted in Postgres from
-   coming back.
-5. **Smoke test recall.** In Flow, ask about something the user told Flow
-   before the switch, such as a known preference. Check that it's recalled.
-   Also check that the internal `/internal/context/memory` response has a
-   `memoryIndex`, which only Postgres sets.
-6. Record the counts from steps 2 and 4 in the release PR or the
-   decommission checklist.
-
-A follow-up PR flips the code default to `postgres`.
+The `GRAPH_DB_*` SSM parameters must stay until step 2 has passed in PROD;
+the scripts read them inside the gateway container.
 
 ## DEV (docker compose host)
 
@@ -212,7 +202,8 @@ host=$(aws ssm get-parameter --name /collabute/dev/_host/instance-id --query Par
 aws ssm start-session --target "$host"
 
 # on the host
-run() { sudo docker exec -it collabute-gateway-1 sh -lc "cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts $*"; }
+run() { sudo docker exec -it collabute-gateway-1 sh -lc "cd /app && pnpm exec tsx scripts/$SCRIPT $*"; }
+SCRIPT=copy-memgraph-memories.ts   # then SCRIPT=copy-memgraph-context.ts
 run                                  # dry run; note "Postgres: host=…" and "Memgraph: host=…"
 run --apply --confirm=<postgres host> --confirm-memgraph=<memgraph host>
 run --verify
@@ -221,15 +212,15 @@ run --prune-orphans --confirm=<postgres host> --confirm-memgraph=<memgraph host>
 
 ## PROD (ECS Fargate)
 
-Use ECS Exec into a running gateway task (container `app`). This is the same
-access `pnpm run graph --ecs` uses:
+Use ECS Exec into a running gateway task (container `app`):
 
 ```bash
 task=$(aws ecs list-tasks --cluster collabute-prod --service-name gateway --desired-status RUNNING --query 'taskArns[0]' --output text)
 run() {
   aws ecs execute-command --cluster collabute-prod --task "$task" --container app --interactive \
-    --command "sh -lc 'cd /app && pnpm exec tsx scripts/copy-memgraph-memories.ts $*'"
+    --command "sh -lc 'cd /app && pnpm exec tsx scripts/$SCRIPT $*'"
 }
+SCRIPT=copy-memgraph-memories.ts   # then SCRIPT=copy-memgraph-context.ts
 run                                  # dry run; note "Postgres: host=…" and "Memgraph: host=…"
 run --apply --confirm=<postgres host> --confirm-memgraph=<memgraph host>
 run --verify
@@ -242,18 +233,5 @@ just count the other run's rows as already present.
 
 ## Rolling back
 
-Set `MEMORY_STORE_BACKEND=memgraph` for the gateway (or remove the parameter
-while `memgraph` is still the default) and redeploy. The internal memory
-endpoints switch back to the Memgraph `AgentMemory` nodes, and the MCP
-`memory.*` tools are hidden again. Memories saved in Postgres while it was the
-backend are not written back to Memgraph. Forget-conversation keeps deleting
-from both stores.
-
-## Background reads
-
-`POST /internal/context/memory` accepts `purpose: "background"` for reads no
-one is waiting on, such as meeting-prep facts and briefings. On Postgres,
-these return memories without marking them used, so background jobs don't
-keep stale memories from being evicted. The default is `interactive`.
-Meeting-service's `meeting-prep-facts` `qa` call should send it. That is a
-follow-up in meeting-service.
+There is no backend switch any more. To undo #257, revert it and redeploy;
+Memgraph still holds everything up to the deploy until the host is deleted.

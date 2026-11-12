@@ -53,4 +53,17 @@ describe('DecisionTrackerService', () => {
 
     await expect(service.listDecisions('org_1')).resolves.toEqual([]);
   });
+
+  it('passes the user through so only decisions they can see are listed', async () => {
+    const organizationDecisions = jest.fn().mockResolvedValue([]);
+    const service = new DecisionTrackerService({ organizationDecisions } as never);
+
+    await service.listDecisions('org_1', { userId: 'user_1' });
+
+    expect(organizationDecisions).toHaveBeenCalledWith({
+      organizationId: 'org_1',
+      userId: 'user_1',
+      limit: 50,
+    });
+  });
 });

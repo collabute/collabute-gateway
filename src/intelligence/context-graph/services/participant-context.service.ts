@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { textArray } from '../context-sql';
 import { ContextRetrievalService } from './context-retrieval.service';
-import { ContextStoreService } from './context-store.service';
+import { ContextStoreService, MEETING_HELD } from './context-store.service';
 
 export type ParticipantSource = 'calendar' | 'meeting_transcript';
 
@@ -276,6 +276,7 @@ export class ParticipantContextService {
               coalesce(meetings.actual_start, meetings.scheduled_start, meetings.created_at) as start_time
             from meetings
             where ${this.store.attended({ userId, organizationId })}
+              and ${MEETING_HELD}
               and exists (
                 select 1 from meeting_participants mp
                 where mp.meeting_id = meetings.id and ${matchesParticipant}

@@ -59,6 +59,8 @@ const OPEN_TASK_STATUSES = ['PENDING', 'IN_PROGRESS'];
 type Row = Record<string, unknown>;
 
 const MEETING_START = sql`coalesce(meetings.actual_start, meetings.scheduled_start, meetings.created_at)`;
+/** Meetings that have started and been recorded, as in the graph (it only held meetings that sent `meeting.completed`). */
+export const MEETING_HELD = sql`(${MEETING_START} <= now() and meetings.status <> 'SCHEDULED')`;
 const MEETING_SUMMARY = sql`(
   select ms.summary
   from transcriptions t
@@ -151,9 +153,14 @@ export class ContextStoreService {
     return rows.map((row) => this.toDecision(row, toNumber(row.score)));
   }
 
-  /** Decisions for an org, newest first, without a per-user filter (internal callers). */
+  /**
+   * Decisions for an org, newest first. With `userId`, only decisions the user
+   * can see (Slack/manual, or from a meeting they can see); internal callers
+   * leave it out.
+   */
   async organizationDecisions(input: {
     organizationId: string;
+    userId?: string;
     days?: number;
     limit: number;
   }): Promise<DecisionContext[]> {
@@ -164,6 +171,7 @@ export class ContextStoreService {
       left join "user" u on u.id = d.made_by_user_id
       where d.organization_id = ${input.organizationId}
         ${input.days ? sql`and d.made_at > now() - make_interval(days => ${input.days}::int)` : sql``}
+        ${input.userId ? sql`and ${this.decisionVisible({ userId: input.userId, organizationId: input.organizationId })}` : sql``}
       order by d.made_at desc
       limit ${input.limit}
     `);
@@ -222,6 +230,7 @@ export class ContextStoreService {
         coalesce(meetings.actual_end, meetings.scheduled_end) as end_time
       from meetings
       where ${input.attendedOnly ? this.attended(input.access) : buildMeetingAccessCondition(input.access)}
+        and ${MEETING_HELD}
         ${input.excludeMeetingId ? sql`and meetings.id <> ${input.excludeMeetingId}` : sql``}
       order by ${MEETING_START} desc
       limit ${input.limit}
@@ -251,6 +260,7 @@ export class ContextStoreService {
       from ranked
       join meetings on meetings.id = ranked.meeting_id
       where ${buildMeetingAccessCondition(input.access)}
+        and ${MEETING_HELD}
       order by ranked.distance
       limit ${input.limit}
     `);

@@ -15,11 +15,12 @@ export class DecisionTrackerService {
    */
   async listDecisions(
     organizationId: string,
-    options?: { status?: DecisionLifecycleStatus; limit?: number },
+    options?: { status?: DecisionLifecycleStatus; limit?: number; userId?: string },
   ): Promise<DecisionLifecycle[]> {
     try {
       const decisions = await this.store.organizationDecisions({
         organizationId,
+        ...(options?.userId ? { userId: options.userId } : {}),
         limit: options?.limit ?? 50,
       });
       const lifecycles = decisions.map(

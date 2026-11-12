@@ -78,3 +78,20 @@ describe('ContextStoreService meeting visibility', () => {
     ]);
   });
 });
+
+describe('ContextStoreService held meetings and user-scoped decisions', () => {
+  it('leaves upcoming meetings out of recent meetings', async () => {
+    const { store, lastQuery } = setup();
+    await store.recentMeetings({ access, limit: 5 });
+    expect(lastQuery().sql).toContain("<= now() and meetings.status <> 'SCHEDULED'");
+  });
+
+  it('filters org decisions to what the user can see only when given a user', async () => {
+    const { store, lastQuery } = setup();
+    await store.organizationDecisions({ organizationId: 'org_1', limit: 5 });
+    expect(lastQuery().sql).not.toContain('meeting_participants');
+    await store.organizationDecisions({ organizationId: 'org_1', userId: 'user_1', limit: 5 });
+    expect(lastQuery().sql).toContain('meeting_participants');
+    expect(lastQuery().params).toContain('user_1');
+  });
+});

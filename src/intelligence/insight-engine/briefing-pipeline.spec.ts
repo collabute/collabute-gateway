@@ -3,10 +3,6 @@ import { ProactiveDeckService } from './services/proactive-deck.service';
 import { buildCalendarProactiveCandidate } from './utils/calendar-briefing.util';
 
 describe('briefing pipeline', () => {
-  const graphDb = {
-    isAvailable: jest.fn().mockReturnValue(true),
-    runQuery: jest.fn().mockResolvedValue({ records: [] }),
-  };
   const decisions = { listDecisions: jest.fn().mockResolvedValue([]) };
   const topics = { getTopicClusters: jest.fn().mockResolvedValue([]) };
   const ai = {
@@ -64,7 +60,6 @@ describe('briefing pipeline', () => {
           insert: briefingInsert,
         },
       } as never,
-      graphDb as never,
       decisions as never,
       topics as never,
       ai as never,

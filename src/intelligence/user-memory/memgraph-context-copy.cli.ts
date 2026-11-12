@@ -12,6 +12,7 @@ import {
   contextBlockerSignals,
   contextDecisionRequests,
   contextDecisions,
+  contextSuggestionOutcomes,
   documentChatContexts,
   hubDocumentSections,
   hubDocuments,
@@ -27,15 +28,18 @@ import {
 } from './memgraph-memory-copy.cli';
 
 const USAGE = `Copy org memory (documents, company brain, decisions, blockers, decision
-requests, organization context) from Memgraph into Postgres.
+requests, suggestion outcomes, organization context) from Memgraph into
+Postgres.
 
 Usage: tsx scripts/copy-memgraph-context.ts [--dry-run | --apply | --verify]
          [--confirm=<postgres host>] [--confirm-memgraph=<memgraph host>]
 
   --dry-run           (default) count what Memgraph holds; writes nothing
   --apply             insert every node not in Postgres yet (rows already there
-                      are left alone, so re-runs are safe). Needs --confirm and
-                      --confirm-memgraph off localhost
+                      are left alone). Documents are copied once: after any of
+                      them is in Postgres, re-runs skip documents, so one a
+                      user deleted since is not brought back. Needs --confirm
+                      and --confirm-memgraph off localhost
   --verify            check every Memgraph node has its Postgres row; exits 1
                       if any are missing
 
@@ -300,6 +304,37 @@ export const COPY_SPECS: CopySpec[] = [
     },
   },
   {
+    label: 'Outcome',
+    table: contextSuggestionOutcomes,
+    cypher: `
+      MATCH (n:Outcome)
+      OPTIONAL MATCH (u:User)-[:REVIEWED]->(n)
+      OPTIONAL MATCH (n)-[:ORIGINATED_FROM]->(m:Meeting)
+      RETURN properties(n) AS n, head(collect(u.id)) AS userId, head(collect(m.id)) AS meetingId`,
+    toRow: (record) => {
+      const n = props(record);
+      const userId = str(record.get('userId'));
+      if (!str(n.id) || !str(n.organizationId) || !str(n.suggestionId) || !str(n.action) || !userId)
+        return null;
+      return {
+        id: String(n.id),
+        organizationId: String(n.organizationId),
+        userId,
+        suggestionId: String(n.suggestionId),
+        suggestionType: str(n.suggestionType),
+        suggestionTitle: str(n.suggestionTitle),
+        action: String(n.action),
+        ruleId: str(n.ruleId),
+        meetingId: str(record.get('meetingId')),
+        titleModified: n.titleModified === true,
+        priorityModified: n.priorityModified === true,
+        dueDateModified: n.dueDateModified === true,
+        assigneeModified: n.assigneeModified === true,
+        createdAt: date(n.createdAt),
+      };
+    },
+  },
+  {
     label: 'OrganizationContext',
     table: organizationContexts,
     cypher: 'MATCH (n:OrganizationContext) RETURN properties(n) AS n',
@@ -351,6 +386,34 @@ export interface ContextCopyReport {
   alreadyPresent: number;
   inserted: number;
   missing: number;
+  /** Not copied on purpose: documents deleted since the first copy, or children of a parent not in Postgres. */
+  skipped: number;
+}
+
+/** Fills only the fields a partial live row left empty, so the org's copied vocabulary isn't lost. */
+export async function fillOrganizationContexts(db: Db, rows: Record<string, unknown>[]): Promise<number> {
+  let filled = 0;
+  for (const row of rows) {
+    const result = await db.execute(sql`
+      update organization_contexts set
+        terminology = case when jsonb_array_length(terminology) = 0
+          then ${JSON.stringify(row.terminology)}::jsonb else terminology end,
+        common_topics = case when jsonb_array_length(common_topics) = 0
+          then ${JSON.stringify(row.commonTopics)}::jsonb else common_topics end,
+        decision_framework = case when decision_framework = ''
+          then ${row.decisionFramework as string} else decision_framework end,
+        communication_preferences = case when communication_preferences = '{}'::jsonb
+          then ${JSON.stringify(row.communicationPreferences)}::jsonb else communication_preferences end,
+        team_patterns = case when team_patterns = '{}'::jsonb
+          then ${JSON.stringify(row.teamPatterns)}::jsonb else team_patterns end
+      where organization_id = ${row.organizationId as string}
+        and (jsonb_array_length(terminology) = 0 or jsonb_array_length(common_topics) = 0
+          or decision_framework = '' or communication_preferences = '{}'::jsonb
+          or team_patterns = '{}'::jsonb)
+    `);
+    filled += result.rowCount ?? 0;
+  }
+  return filled;
 }
 
 /** Copies (or, on a dry run / verify, only compares) every spec. */
@@ -360,11 +423,47 @@ export async function copyMemgraphContext(input: {
   write: boolean;
 }): Promise<ContextCopyReport[]> {
   const reports: ContextCopyReport[] = [];
+  /** On a dry run nothing is written, so children count the parents that would have been. */
+  const pendingParents = new Map<PgTable, string[]>();
   for (const spec of COPY_SPECS) {
     const { rows, invalid } = await readRows(input.session, spec);
     const present = await existingKeys(input.db, spec);
-    const toInsert = rows.filter((row) => !present.has(rowKey(spec, row)));
+    let toInsert = rows.filter((row) => !present.has(rowKey(spec, row)));
+    let skipped = 0;
+    // Documents are hard-deleted in Postgres, so once any was copied, a
+    // missing one was deleted by its owner since and must stay deleted.
+    if (spec.table === hubDocuments && rows.length > toInsert.length) {
+      skipped = toInsert.length;
+      toInsert = [];
+    }
+    // Children only for parents now in Postgres (a deleted document's sections stay out).
+    const parent =
+      spec.table === hubDocumentSections
+        ? { table: hubDocuments, key: 'documentId' }
+        : spec.table === companyBrainChunks
+          ? { table: companyBrainSources, key: 'sourceId' }
+          : null;
+    if (parent) {
+      const parents = input.write
+        ? await existingKeys(input.db, { ...spec, table: parent.table })
+        : new Set([
+            ...(await existingKeys(input.db, { ...spec, table: parent.table })),
+            ...(pendingParents.get(parent.table) ?? []),
+          ]);
+      const kept = toInsert.filter((row) => parents.has(String(row[parent.key])));
+      skipped += toInsert.length - kept.length;
+      toInsert = kept;
+    }
+    pendingParents.set(
+      spec.table,
+      toInsert.map((row) => rowKey(spec, row)),
+    );
     let inserted = 0;
+    if (input.write && spec.table === organizationContexts) {
+      const existing = rows.filter((row) => present.has(rowKey(spec, row)));
+      const filled = await fillOrganizationContexts(input.db, existing);
+      if (filled) console.log(`OrganizationContext: filled empty fields for ${filled} org(s).`);
+    }
     if (input.write) {
       for (let i = 0; i < toInsert.length; i += 100) {
         const batch = toInsert.slice(i, i + 100);
@@ -383,6 +482,7 @@ export async function copyMemgraphContext(input: {
       alreadyPresent: rows.length - toInsert.length,
       inserted,
       missing: input.write ? toInsert.length - inserted : toInsert.length,
+      skipped,
     });
   }
   return reports;
