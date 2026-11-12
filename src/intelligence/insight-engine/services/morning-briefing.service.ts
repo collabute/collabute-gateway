@@ -17,7 +17,7 @@ import {
   users,
 } from '@/database/schema';
 import { createId } from '@/database/schema/utils';
-import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
+import { isoString } from '@/intelligence/context-graph/context-sql';
 import { DecisionTrackerService } from './decision-tracker.service';
 import { TopicIntelligenceService } from './topic-intelligence.service';
 import type {
@@ -93,7 +93,7 @@ interface ActionCandidate extends MorningBriefingAction {
   score: number;
 }
 
-interface BlockerRecord {
+type BlockerRecord = {
   id: string;
   title: string;
   description: string;
@@ -103,9 +103,9 @@ interface BlockerRecord {
   sourceTitle: string | null;
   sourceUrl: string | null;
   detectedAt: string | null;
-}
+};
 
-interface DecisionRequestRecord {
+type DecisionRequestRecord = {
   id: string;
   title: string;
   question: string;
@@ -115,7 +115,7 @@ interface DecisionRequestRecord {
   sourceDecisionId: string | null;
   sourceDecisionTitle: string | null;
   requestedAt: string | null;
-}
+};
 
 interface BacklogRiskTaskEvidence {
   id: string;
@@ -154,7 +154,6 @@ export class MorningBriefingService {
 
   constructor(
     private readonly drizzle: DrizzleService,
-    private readonly graphDb: GraphDbService,
     private readonly decisions: DecisionTrackerService,
     private readonly topics: TopicIntelligenceService,
     private readonly ai: VercelAiService,
@@ -202,23 +201,6 @@ export class MorningBriefingService {
         activeBlockerCount: existing.activeBlockerCount,
         pendingDecision: existing.pendingDecision ?? null,
       };
-    }
-
-    if (!this.graphDb.isAvailable()) {
-      if (existing) {
-        return this.toResponse(existing, 'stale');
-      }
-      return this.persistAndReturn({
-        organizationId: input.organizationId,
-        userId: input.userId,
-        profile: input.profile,
-        localDate,
-        timezone,
-        sourceHash,
-        actions: [],
-        activeBlockerCount: 0,
-        pendingDecision: null,
-      });
     }
 
     try {
@@ -652,55 +634,31 @@ export class MorningBriefingService {
     meetingId: string,
     fallbackTitle: string | null,
   ): Promise<{ id: string; title: string; dateLabel?: string } | null> {
-    if (!this.graphDb.isAvailable()) {
-      if (!meetingId) return null;
-      return {
-        id: meetingId,
-        title: fallbackTitle?.trim() || 'Source meeting',
-      };
-    }
-
+    const fallback = {
+      id: meetingId,
+      title: fallbackTitle?.trim() || 'Source meeting',
+    };
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
-        RETURN
-          m.id AS id,
-          coalesce(m.title, $fallbackTitle, 'Source meeting') AS title,
-          coalesce(m.startTime, m.createdAt) AS startTime
-        LIMIT 1
-        `,
-        {
-          meetingId,
-          orgId: organizationId,
-          fallbackTitle: fallbackTitle ?? 'Source meeting',
-        },
-      );
-
-      if (result.records.length === 0) {
-        return {
-          id: meetingId,
-          title: fallbackTitle?.trim() || 'Source meeting',
-        };
-      }
-
-      const record = result.records[0].toObject() as {
+      const result = await this.drizzle.db.execute<{
         id: string;
-        title: string;
-        startTime?: string | null;
-      };
-
+        title: string | null;
+        start_time: Date | string | null;
+      }>(sql`
+        select id, title, coalesce(actual_start, scheduled_start, created_at) as start_time
+        from meetings
+        where id = ${meetingId} and organization_id = ${organizationId}
+        limit 1
+      `);
+      const row = result.rows[0];
+      if (!row) return fallback;
       return {
-        id: record.id,
-        title: record.title,
-        dateLabel: this.formatMeetingDateLabel(record.startTime),
+        id: row.id,
+        title: row.title?.trim() || fallback.title,
+        dateLabel: this.formatMeetingDateLabel(isoString(row.start_time)),
       };
     } catch (error) {
       this.logger.warn(`Failed to resolve blocker meeting ${meetingId}: ${error}`);
-      return {
-        id: meetingId,
-        title: fallbackTitle?.trim() || 'Source meeting',
-      };
+      return fallback;
     }
   }
 
@@ -708,38 +666,37 @@ export class MorningBriefingService {
     organizationId: string,
     keywords: string[],
   ): Promise<{ id: string; title: string; dateLabel?: string } | null> {
-    if (!this.graphDb.isAvailable() || keywords.length === 0) return null;
+    if (keywords.length === 0) return null;
 
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (m:Meeting {organizationId: $orgId})
-        WHERE m.summary IS NOT NULL OR m.title IS NOT NULL
-        WITH m,
-          toLower(coalesce(m.summary, '') + ' ' + coalesce(m.title, '')) AS haystack
-        WHERE any(keyword IN $keywords WHERE haystack CONTAINS keyword)
-        RETURN
-          m.id AS id,
-          coalesce(m.title, 'Meeting') AS title,
-          coalesce(m.startTime, m.createdAt) AS startTime
-        ORDER BY coalesce(m.startTime, m.createdAt) DESC
-        LIMIT 1
-        `,
-        { orgId: organizationId, keywords },
-      );
-
-      if (result.records.length === 0) return null;
-
-      const record = result.records[0].toObject() as {
+      const haystack = sql`lower(coalesce(m.title, '') || ' ' || coalesce((
+        select ms.summary from transcriptions t
+        join meeting_summaries ms on ms.transcription_id = t.id
+        where t.meeting_id = m.id
+        order by ms.processed_at desc
+        limit 1
+      ), ''))`;
+      const result = await this.drizzle.db.execute<{
         id: string;
-        title: string;
-        startTime?: string | null;
-      };
-
+        title: string | null;
+        start_time: Date | string | null;
+      }>(sql`
+        select m.id, m.title, coalesce(m.actual_start, m.scheduled_start, m.created_at) as start_time
+        from meetings m
+        where m.organization_id = ${organizationId}
+          and (${sql.join(
+            keywords.map((keyword) => sql`strpos(${haystack}, ${keyword}) > 0`),
+            sql` or `,
+          )})
+        order by start_time desc
+        limit 1
+      `);
+      const row = result.rows[0];
+      if (!row) return null;
       return {
-        id: record.id,
-        title: record.title,
-        dateLabel: this.formatMeetingDateLabel(record.startTime),
+        id: row.id,
+        title: row.title?.trim() || 'Meeting',
+        dateLabel: this.formatMeetingDateLabel(isoString(row.start_time)),
       };
     } catch (error) {
       this.logger.warn(`Failed to find meeting for blocker keywords: ${error}`);
@@ -761,34 +718,32 @@ export class MorningBriefingService {
     organizationId: string,
     profile: BriefingProfile,
   ): Promise<BlockerRecord[]> {
-    const result = await this.graphDb.runQuery(
-      `
-      MATCH (b:BlockerSignal {organizationId: $orgId})
-      WHERE coalesce(b.status, 'ACTIVE') = 'ACTIVE'
-      OPTIONAL MATCH (b)-[:BLOCKS]->(source)
-      RETURN
-        b.id AS id,
-        coalesce(b.title, 'Active blocker') AS title,
-        coalesce(b.description, b.evidenceSnippet, '') AS description,
-        coalesce(b.severity, 'medium') AS severity,
-        labels(source)[0] AS sourceType,
-        source.id AS sourceId,
-        coalesce(source.title, source.name, source.externalKey) AS sourceTitle,
-        source.externalUrl AS sourceUrl,
-        toString(coalesce(b.detectedAt, b.createdAt)) AS detectedAt
-      ORDER BY
-        CASE coalesce(b.severity, 'medium')
-          WHEN 'high' THEN 3
-          WHEN 'urgent' THEN 4
-          WHEN 'med' THEN 2
-          ELSE 1
-        END DESC,
-        b.detectedAt DESC
-      LIMIT 25
-      `,
-      { orgId: organizationId },
-    );
-    const blockers = result.records.map((record) => record.toObject() as unknown as BlockerRecord);
+    const result = await this.drizzle.db.execute<BlockerRecord>(sql`
+      select
+        b.id,
+        b.title,
+        coalesce(nullif(b.description, ''), b.evidence_snippet, '') as description,
+        b.severity,
+        case
+          when m.id is not null then 'Meeting'
+          when et.id is not null then 'Task'
+          else b.source_type
+        end as "sourceType",
+        b.source_id as "sourceId",
+        coalesce(m.title, et.title, et.external_key) as "sourceTitle",
+        et.external_url as "sourceUrl",
+        b.detected_at::text as "detectedAt"
+      from context_blocker_signals b
+      left join meetings m on m.id = b.source_id and m.organization_id = b.organization_id
+      left join external_tasks et on et.id = b.source_id and et.organization_id = b.organization_id
+      where b.organization_id = ${organizationId}
+        and b.status = 'ACTIVE'
+      order by
+        case b.severity when 'urgent' then 4 when 'high' then 3 when 'med' then 2 else 1 end desc,
+        b.detected_at desc
+      limit 25
+    `);
+    const blockers = result.rows;
     if (profile === 'pm') return blockers;
     return blockers.filter(
       (blocker) =>
@@ -808,37 +763,35 @@ export class MorningBriefingService {
     userId: string,
     profile: BriefingProfile,
   ): Promise<DecisionRequestRecord | null> {
-    const result = await this.graphDb.runQuery(
-      `
-      MATCH (r:DecisionRequest {organizationId: $orgId})
-      WHERE coalesce(r.status, 'OPEN') = 'OPEN'
-      OPTIONAL MATCH (u:User)-[:REQUESTED]->(r)
-      OPTIONAL MATCH (r)-[:REQUESTS_RESPONSE_FOR]->(d:Decision)
-      OPTIONAL MATCH (r)-[:RAISED_IN]->(m:Meeting)
-      RETURN
-        r.id AS id,
-        coalesce(r.title, 'Decision needed') AS title,
-        coalesce(r.question, r.description, r.title, '') AS question,
-        u.name AS requestedByName,
-        m.id AS sourceMeetingId,
-        m.title AS sourceMeetingTitle,
-        d.id AS sourceDecisionId,
-        d.title AS sourceDecisionTitle,
-        toString(coalesce(r.requestedAt, r.createdAt)) AS requestedAt,
-        r.requestedForUserId AS requestedForUserId,
-        r.requestedForProfile AS requestedForProfile
-      ORDER BY r.requestedAt DESC
-      LIMIT 10
-      `,
-      { orgId: organizationId },
-    );
-    const decisions = result.records.map(
-      (record) =>
-        record.toObject() as unknown as DecisionRequestRecord & {
-          requestedForUserId?: string | null;
-          requestedForProfile?: string | null;
-        },
-    );
+    const result = await this.drizzle.db.execute<
+      DecisionRequestRecord & {
+        requestedForUserId?: string | null;
+        requestedForProfile?: string | null;
+      }
+    >(sql`
+      select
+        r.id,
+        r.title,
+        coalesce(nullif(r.question, ''), r.title, '') as question,
+        coalesce(u.name, r.requested_by_name) as "requestedByName",
+        m.id as "sourceMeetingId",
+        m.title as "sourceMeetingTitle",
+        d.id as "sourceDecisionId",
+        d.title as "sourceDecisionTitle",
+        r.requested_at::text as "requestedAt",
+        r.requested_for_user_id as "requestedForUserId",
+        r.requested_for_profile as "requestedForProfile"
+      from context_decision_requests r
+      left join "user" u on u.id = r.requested_by_user_id
+      left join context_decisions d
+        on d.id = r.source_decision_id and d.organization_id = r.organization_id
+      left join meetings m on m.id = r.source_meeting_id and m.organization_id = r.organization_id
+      where r.organization_id = ${organizationId}
+        and r.status = 'OPEN'
+      order by r.requested_at desc
+      limit 10
+    `);
+    const decisions = result.rows;
     if (decisions.length === 0) return null;
 
     // Requests explicitly addressed to another user must never surface here,
@@ -874,7 +827,7 @@ export class MorningBriefingService {
     profile: BriefingProfile,
   ): Promise<ActionCandidate[]> {
     const [orphanedDecisions, topicClusters, tasks, backlogRisks] = await Promise.all([
-      this.decisions.listDecisions(organizationId, { status: 'orphaned', limit: 10 }),
+      this.decisions.listDecisions(organizationId, { userId, status: 'orphaned', limit: 10 }),
       this.topics.getTopicClusters(organizationId, { userId, daysBack: 30 }),
       this.getPriorityTasks(organizationId, userId),
       this.getBacklogRisks(organizationId),

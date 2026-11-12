@@ -2,7 +2,6 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
-import { UserActionService } from '@/intelligence/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { ReferralService } from '@/commerce/referral/referral.service';
 import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
@@ -43,7 +42,6 @@ export class OnboardingService {
   constructor(
     private readonly drizzle: DrizzleService,
     private readonly configService: ConfigService,
-    private readonly userActionService: UserActionService,
     private readonly jitProvisioning: JITProvisioningService,
     private readonly referralService: ReferralService,
     private readonly affiliatesService: AffiliatesService,
@@ -123,10 +121,6 @@ export class OnboardingService {
 
     await this.syncResendUser(updatedUser.email, updatedUser.name, 'onboarding');
 
-    // Create context graph nodes.
-    await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
-    await this.userActionService.ensureUserNode(userId, updatedUser.email, updatedUser.name, orgId);
-
     // Process referral reward if referred via code
     if (dto.referralCode) {
       try {
@@ -200,23 +194,7 @@ export class OnboardingService {
       throw new NotFoundException(`User ${userId} not found`);
     }
 
-    // Ensure context graph user node with org relationship.
-    const [orgData] = await this.drizzle.db
-      .select({ id: organization.id, name: organization.name, slug: organization.slug })
-      .from(organization)
-      .where(eq(organization.id, organizationId))
-      .limit(1);
-
-    if (orgData) {
-      await this.userActionService.ensureOrganizationNode(orgData.id, orgData.name, orgData.slug);
-    }
     await this.syncResendUser(updatedUser.email, updatedUser.name, 'onboarding');
-    await this.userActionService.ensureUserNode(
-      userId,
-      updatedUser.email,
-      updatedUser.name,
-      organizationId,
-    );
 
     this.logger.log(`Personal onboarding completed for user ${userId}`);
     this.posthogAnalytics.capture({

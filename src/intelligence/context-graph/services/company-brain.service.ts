@@ -1,6 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { GraphDbService, graphInt, type GraphRecord } from '../graph-db.service';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { DrizzleService } from '@/database/drizzle.service';
+import {
+  companyBrainChunks,
+  companyBrainSources,
+  type CompanyBrainSource,
+} from '@/database/schema/context-memory';
+import { vectorParam } from '../context-sql';
 import { EmbeddingService } from './embedding.service';
 
 const CHUNK_SIZE = 4_000;
@@ -53,15 +60,11 @@ export class CompanyBrainService {
   private readonly logger = new Logger(CompanyBrainService.name);
 
   constructor(
-    private readonly graphDb: GraphDbService,
+    private readonly drizzle: DrizzleService,
     private readonly embeddingService: EmbeddingService,
   ) {}
 
   async ingest(input: CompanyBrainIngestionInput): Promise<CompanyBrainSourceSummary> {
-    if (!this.graphDb.isAvailable()) {
-      throw new Error('Company brain storage is unavailable');
-    }
-
     const sourceContent = input.content;
     if (!sourceContent.trim()) {
       throw new Error('Company brain source content is empty');
@@ -79,97 +82,93 @@ export class CompanyBrainService {
         .digest('hex')
         .slice(0, 24)}`;
     if (!input.sourceId) {
-      const existing = await this.graphDb.runQuery(
-        `
-        MATCH (source:CompanyBrainSource {id: $sourceId, organizationId: $orgId})
-        WHERE source.status = 'ready' AND source.contentHash = $contentHash
-        RETURN source
-        LIMIT 1
-        `,
-        {
-          sourceId,
-          orgId: input.organizationId,
-          contentHash,
-        },
-      );
-      if (existing.records[0]) {
-        return this.toSourceSummary(existing.records[0]);
-      }
+      const [existing] = await this.drizzle.db
+        .select()
+        .from(companyBrainSources)
+        .where(
+          and(
+            eq(companyBrainSources.id, sourceId),
+            eq(companyBrainSources.organizationId, input.organizationId),
+            eq(companyBrainSources.status, 'ready'),
+            eq(companyBrainSources.contentHash, contentHash),
+          ),
+        )
+        .limit(1);
+      if (existing) return this.toSourceSummary(existing);
     }
     const chunks = this.chunk(sourceContent);
     const embeddings = await this.embedChunks(chunks);
-    const now = new Date().toISOString();
+    const now = new Date();
     const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))].slice(
       0,
       20,
     );
 
-    const result = await this.graphDb.runWriteQuery(
-      `
-      OPTIONAL MATCH (existing:CompanyBrainSource {id: $sourceId, organizationId: $orgId})
-      WITH existing, coalesce(existing.version, 0) + 1 AS nextVersion
-      MERGE (source:CompanyBrainSource {id: $sourceId, organizationId: $orgId})
-      SET source.createdBy = coalesce(source.createdBy, $createdBy),
-          source.title = $title,
-          source.sourceType = $sourceType,
-          source.sourceRef = $sourceRef,
-          source.meetingId = $meetingId,
-          source.tags = $tags,
-          source.status = 'ready',
-          source.content = $content,
-          source.contentHash = $contentHash,
-          source.characterCount = $characterCount,
-          source.chunkCount = size($chunks),
-          source.version = nextVersion,
-          source.createdAt = coalesce(source.createdAt, datetime($now)),
-          source.updatedAt = datetime($now)
-      WITH source
-      OPTIONAL MATCH (source)-[:HAS_CHUNK]->(oldChunk:CompanyBrainChunk)
-      WITH source, collect(oldChunk) AS oldChunks
-      FOREACH (oldChunk IN oldChunks | DETACH DELETE oldChunk)
-      WITH source
-      UNWIND $chunks AS item
-      CREATE (chunk:CompanyBrainChunk {
-        id: item.id,
-        organizationId: $orgId,
-        sourceId: $sourceId,
-        chunkIndex: item.chunkIndex,
-        content: item.content,
-        embedding: item.embedding,
-        createdAt: datetime($now)
-      })
-      CREATE (source)-[:HAS_CHUNK]->(chunk)
-      RETURN source
-      `,
-      {
-        sourceId,
-        orgId: input.organizationId,
-        createdBy: input.createdBy,
-        title: input.title.trim(),
-        sourceType: input.sourceType,
-        sourceRef: input.sourceRef?.trim() || null,
-        meetingId: input.meetingId?.trim() || null,
-        tags,
-        contentHash,
-        content: sourceContent,
-        characterCount: sourceContent.length,
-        now,
-        chunks: chunks.map((content, chunkIndex) => ({
-          id: `${sourceId}:${chunkIndex}`,
-          chunkIndex,
-          content,
-          embedding: embeddings[chunkIndex] ?? null,
-        })),
-      },
-    );
+    const source = await this.drizzle.db.transaction(async (tx) => {
+      const [stored] = await tx
+        .insert(companyBrainSources)
+        .values({
+          id: sourceId,
+          organizationId: input.organizationId,
+          createdBy: input.createdBy,
+          title: input.title.trim(),
+          sourceType: input.sourceType,
+          sourceRef: input.sourceRef?.trim() || null,
+          meetingId: input.meetingId?.trim() || null,
+          tags,
+          status: 'ready',
+          content: sourceContent,
+          contentHash,
+          characterCount: sourceContent.length,
+          chunkCount: chunks.length,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: companyBrainSources.id,
+          set: {
+            title: input.title.trim(),
+            sourceType: input.sourceType,
+            sourceRef: input.sourceRef?.trim() || null,
+            meetingId: input.meetingId?.trim() || null,
+            tags,
+            status: 'ready',
+            content: sourceContent,
+            contentHash,
+            characterCount: sourceContent.length,
+            chunkCount: chunks.length,
+            version: sql`${companyBrainSources.version} + 1`,
+            removedBy: null,
+            removedAt: null,
+            updatedAt: now,
+          },
+          setWhere: eq(companyBrainSources.organizationId, input.organizationId),
+        })
+        .returning();
+      if (!stored) throw new Error('Company brain ingestion did not return a source');
+      await tx.delete(companyBrainChunks).where(eq(companyBrainChunks.sourceId, sourceId));
+      if (chunks.length > 0) {
+        await tx.insert(companyBrainChunks).values(
+          chunks.map((content, chunkIndex) => ({
+            id: `${sourceId}:${chunkIndex}`,
+            sourceId,
+            organizationId: input.organizationId,
+            chunkIndex,
+            content,
+            embedding: embeddings[chunkIndex] ?? null,
+            createdAt: now,
+          })),
+        );
+      }
+      return stored;
+    });
 
-    const record = result.records[0];
-    if (!record) throw new Error('Company brain ingestion did not return a source');
-    const source = this.toSourceSummary(record);
+    const summary = this.toSourceSummary(source);
     this.logger.log(
-      `Stored company brain source ${source.id} for organization ${input.organizationId} (${source.chunkCount} chunks)`,
+      `Stored company brain source ${summary.id} for organization ${input.organizationId} (${summary.chunkCount} chunks)`,
     );
-    return source;
+    return summary;
   }
 
   async search(input: {
@@ -178,7 +177,7 @@ export class CompanyBrainService {
     embedding?: number[];
     limit?: number;
   }): Promise<CompanyBrainSearchResult[]> {
-    if (!this.graphDb.isAvailable() || !input.query.trim()) return [];
+    if (!input.query.trim()) return [];
 
     const limit = Math.min(Math.max(input.limit ?? 8, 1), 20);
     let embedding = input.embedding;
@@ -192,30 +191,30 @@ export class CompanyBrainService {
       }
     }
 
+    const readySource = and(
+      eq(companyBrainChunks.organizationId, input.organizationId),
+      eq(companyBrainSources.organizationId, input.organizationId),
+      eq(companyBrainSources.status, 'ready'),
+    );
+    const columns = {
+      sourceId: companyBrainSources.id,
+      sourceTitle: companyBrainSources.title,
+      sourceType: companyBrainSources.sourceType,
+      chunkIndex: companyBrainChunks.chunkIndex,
+      excerpt: companyBrainChunks.content,
+    };
+
     if (embedding) {
       try {
-        const result = await this.graphDb.runQuery(
-          `
-          CALL vector_search.search('company_brain_chunk_embedding', $candidateLimit, $embedding)
-          YIELD node AS chunk, similarity AS score
-          MATCH (source:CompanyBrainSource)-[:HAS_CHUNK]->(chunk)
-          WHERE source.organizationId = $orgId
-            AND chunk.organizationId = $orgId
-            AND source.status = 'ready'
-          RETURN source, chunk, score
-          ORDER BY score DESC
-          LIMIT $limit
-          `,
-          {
-            orgId: input.organizationId,
-            embedding,
-            candidateLimit: graphInt(Math.min(limit * 5, 100)),
-            limit: graphInt(limit),
-          },
-        );
-        if (result.records.length > 0) {
-          return result.records.map((record) => this.toSearchResult(record));
-        }
+        const distance = sql`${companyBrainChunks.embedding} <=> ${vectorParam(embedding)}`;
+        const rows = await this.drizzle.db
+          .select({ ...columns, score: sql<number>`1 - (${distance})` })
+          .from(companyBrainChunks)
+          .innerJoin(companyBrainSources, eq(companyBrainSources.id, companyBrainChunks.sourceId))
+          .where(and(readySource, sql`${companyBrainChunks.embedding} is not null`))
+          .orderBy(distance)
+          .limit(limit);
+        if (rows.length > 0) return rows.map((row) => this.toSearchResult(row));
       } catch (error) {
         this.logger.warn(
           `Company brain vector search unavailable; falling back to lexical search: ${String(error)}`,
@@ -231,26 +230,28 @@ export class CompanyBrainService {
     if (tokens.length === 0) return [];
 
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (source:CompanyBrainSource)-[:HAS_CHUNK]->(chunk:CompanyBrainChunk)
-        WHERE source.organizationId = $orgId
-          AND chunk.organizationId = $orgId
-          AND source.status = 'ready'
-        WITH source, chunk,
-             size([token IN $tokens WHERE toLower(chunk.content) CONTAINS token]) AS matches
-        WHERE matches > 0
-        RETURN source, chunk, toFloat(matches) / size($tokens) AS score
-        ORDER BY score DESC, source.updatedAt DESC, chunk.chunkIndex ASC
-        LIMIT $limit
-        `,
-        {
-          orgId: input.organizationId,
-          tokens,
-          limit: graphInt(limit),
-        },
-      );
-      return result.records.map((record) => this.toSearchResult(record));
+      const matches = sql<number>`(${sql.join(
+        tokens.map(
+          (token) =>
+            sql`(case when strpos(lower(${companyBrainChunks.content}), ${token}) > 0 then 1 else 0 end)`,
+        ),
+        sql` + `,
+      )})`;
+      const rows = await this.drizzle.db
+        .select({
+          ...columns,
+          score: sql<number>`${matches}::float / ${tokens.length}`,
+        })
+        .from(companyBrainChunks)
+        .innerJoin(companyBrainSources, eq(companyBrainSources.id, companyBrainChunks.sourceId))
+        .where(and(readySource, sql`${matches} > 0`))
+        .orderBy(
+          desc(sql`${matches}`),
+          desc(companyBrainSources.updatedAt),
+          asc(companyBrainChunks.chunkIndex),
+        )
+        .limit(limit);
+      return rows.map((row) => this.toSearchResult(row));
     } catch (error) {
       this.logger.warn(`Company brain lexical search unavailable: ${String(error)}`);
       return [];
@@ -263,39 +264,35 @@ export class CompanyBrainService {
     offset?: number;
     limit?: number;
   }): Promise<
-    (CompanyBrainSourceSummary & { chunks: Array<{ index: number; content: string }> }) | null
+    | (CompanyBrainSourceSummary & {
+        chunks: Array<{ index: number; content: string }>;
+      })
+    | null
   > {
-    if (!this.graphDb.isAvailable()) return null;
     const offset = Math.max(input.offset ?? 0, 0);
     const limit = Math.min(Math.max(input.limit ?? 10, 1), 20);
-    const result = await this.graphDb.runQuery(
-      `
-      MATCH (source:CompanyBrainSource {id: $sourceId, organizationId: $orgId})
-      OPTIONAL MATCH (source)-[:HAS_CHUNK]->(chunk:CompanyBrainChunk)
-      WITH source, chunk
-      ORDER BY chunk.chunkIndex ASC
-      WITH source, collect(chunk)[$offset..$end] AS chunks
-      RETURN source, chunks
-      `,
-      {
-        sourceId: input.sourceId,
-        orgId: input.organizationId,
-        offset: graphInt(offset),
-        end: graphInt(offset + limit),
-      },
-    );
-    const record = result.records[0];
-    if (!record) return null;
-    const source = this.toSourceSummary(record);
-    const chunks =
-      (record.get('chunks') as Array<{ properties?: Record<string, unknown> }> | null) ?? [];
-    return {
-      ...source,
-      chunks: chunks.filter(Boolean).map((chunk) => ({
-        index: Number(chunk.properties?.chunkIndex ?? 0),
-        content: String(chunk.properties?.content ?? ''),
-      })),
-    };
+    const [source] = await this.drizzle.db
+      .select()
+      .from(companyBrainSources)
+      .where(
+        and(
+          eq(companyBrainSources.id, input.sourceId),
+          eq(companyBrainSources.organizationId, input.organizationId),
+        ),
+      )
+      .limit(1);
+    if (!source) return null;
+    const chunks = await this.drizzle.db
+      .select({
+        index: companyBrainChunks.chunkIndex,
+        content: companyBrainChunks.content,
+      })
+      .from(companyBrainChunks)
+      .where(eq(companyBrainChunks.sourceId, source.id))
+      .orderBy(asc(companyBrainChunks.chunkIndex))
+      .offset(offset)
+      .limit(limit);
+    return { ...this.toSourceSummary(source), chunks };
   }
 
   async listSources(input: {
@@ -304,26 +301,21 @@ export class CompanyBrainService {
     limit?: number;
     offset?: number;
   }): Promise<CompanyBrainSourceSummary[]> {
-    if (!this.graphDb.isAvailable()) return [];
     const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
     const offset = Math.max(input.offset ?? 0, 0);
-    const result = await this.graphDb.runQuery(
-      `
-      MATCH (source:CompanyBrainSource {organizationId: $orgId})
-      WHERE $status IS NULL OR source.status = $status
-      RETURN source
-      ORDER BY source.updatedAt DESC
-      SKIP $offset
-      LIMIT $limit
-      `,
-      {
-        orgId: input.organizationId,
-        status: input.status ?? null,
-        offset: graphInt(offset),
-        limit: graphInt(limit),
-      },
-    );
-    return result.records.map((record) => this.toSourceSummary(record));
+    const rows = await this.drizzle.db
+      .select()
+      .from(companyBrainSources)
+      .where(
+        and(
+          eq(companyBrainSources.organizationId, input.organizationId),
+          input.status ? eq(companyBrainSources.status, input.status) : undefined,
+        ),
+      )
+      .orderBy(desc(companyBrainSources.updatedAt))
+      .offset(offset)
+      .limit(limit);
+    return rows.map((row) => this.toSourceSummary(row));
   }
 
   async removeSource(input: {
@@ -331,31 +323,31 @@ export class CompanyBrainService {
     sourceId: string;
     removedBy: string;
   }): Promise<{ removed: boolean; sourceId: string }> {
-    if (!this.graphDb.isAvailable()) {
-      throw new Error('Company brain storage is unavailable');
-    }
-    const result = await this.graphDb.runWriteQuery(
-      `
-      MATCH (source:CompanyBrainSource {id: $sourceId, organizationId: $orgId})
-      OPTIONAL MATCH (source)-[:HAS_CHUNK]->(chunk:CompanyBrainChunk)
-      WITH source, collect(chunk) AS chunks
-      FOREACH (chunk IN chunks | DETACH DELETE chunk)
-      SET source.status = 'removed',
-          source.content = null,
-          source.chunkCount = 0,
-          source.removedBy = $removedBy,
-          source.removedAt = datetime($now),
-          source.updatedAt = datetime($now)
-      RETURN source.id AS sourceId
-      `,
-      {
-        sourceId: input.sourceId,
-        orgId: input.organizationId,
-        removedBy: input.removedBy,
-        now: new Date().toISOString(),
-      },
-    );
-    return { removed: result.records.length > 0, sourceId: input.sourceId };
+    const now = new Date();
+    const removed = await this.drizzle.db.transaction(async (tx) => {
+      const rows = await tx
+        .update(companyBrainSources)
+        .set({
+          status: 'removed',
+          content: null,
+          chunkCount: 0,
+          removedBy: input.removedBy,
+          removedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(companyBrainSources.id, input.sourceId),
+            eq(companyBrainSources.organizationId, input.organizationId),
+          ),
+        )
+        .returning({ id: companyBrainSources.id });
+      if (rows.length > 0) {
+        await tx.delete(companyBrainChunks).where(eq(companyBrainChunks.sourceId, input.sourceId));
+      }
+      return rows.length > 0;
+    });
+    return { removed, sourceId: input.sourceId };
   }
 
   private async embedChunks(chunks: string[]): Promise<Array<number[] | null>> {
@@ -399,37 +391,40 @@ export class CompanyBrainService {
     return chunks.filter(Boolean);
   }
 
-  private toSourceSummary(record: GraphRecord): CompanyBrainSourceSummary {
-    const node = record.get('source') as { properties: Record<string, unknown> };
-    const source = node.properties;
+  private toSourceSummary(source: CompanyBrainSource): CompanyBrainSourceSummary {
     return {
-      id: String(source.id),
-      title: String(source.title),
+      id: source.id,
+      title: source.title,
       sourceType: source.sourceType as CompanyBrainSourceType,
-      ...(source.sourceRef ? { sourceRef: String(source.sourceRef) } : {}),
-      ...(source.meetingId ? { meetingId: String(source.meetingId) } : {}),
-      tags: Array.isArray(source.tags) ? source.tags.map(String) : [],
+      ...(source.sourceRef ? { sourceRef: source.sourceRef } : {}),
+      ...(source.meetingId ? { meetingId: source.meetingId } : {}),
+      tags: source.tags ?? [],
       status: source.status === 'removed' ? 'removed' : 'ready',
-      contentHash: String(source.contentHash),
-      characterCount: Number(source.characterCount ?? 0),
-      chunkCount: Number(source.chunkCount ?? 0),
-      version: Number(source.version ?? 1),
-      createdBy: String(source.createdBy),
-      createdAt: String(source.createdAt),
-      updatedAt: String(source.updatedAt),
+      contentHash: source.contentHash,
+      characterCount: source.characterCount,
+      chunkCount: source.chunkCount,
+      version: source.version,
+      createdBy: source.createdBy,
+      createdAt: source.createdAt.toISOString(),
+      updatedAt: source.updatedAt.toISOString(),
     };
   }
 
-  private toSearchResult(record: GraphRecord): CompanyBrainSearchResult {
-    const source = (record.get('source') as { properties: Record<string, unknown> }).properties;
-    const chunk = (record.get('chunk') as { properties: Record<string, unknown> }).properties;
+  private toSearchResult(row: {
+    sourceId: string;
+    sourceTitle: string;
+    sourceType: string;
+    chunkIndex: number;
+    excerpt: string;
+    score: number;
+  }): CompanyBrainSearchResult {
     return {
-      sourceId: String(source.id),
-      sourceTitle: String(source.title),
-      sourceType: source.sourceType as CompanyBrainSourceType,
-      chunkIndex: Number(chunk.chunkIndex ?? 0),
-      excerpt: String(chunk.content ?? ''),
-      score: Number(record.get('score') ?? 0),
+      sourceId: row.sourceId,
+      sourceTitle: row.sourceTitle,
+      sourceType: row.sourceType as CompanyBrainSourceType,
+      chunkIndex: row.chunkIndex,
+      excerpt: row.excerpt,
+      score: Number(row.score ?? 0),
     };
   }
 }

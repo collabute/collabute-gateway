@@ -4,9 +4,9 @@ import { join } from 'path';
 import neo4j, { type AuthToken, type Config as DriverConfig } from 'neo4j-driver';
 
 /**
- * How the gateway connects to Memgraph, shared by GraphDbService and one-off
- * scripts (the Memgraph memory copy) so both read the same settings the same
- * way. Kept free of Nest imports so scripts can load it on its own.
+ * How the one-off Memgraph copy scripts connect to Memgraph, from the GRAPH_DB_*
+ * environment the gateway task still carries. The gateway itself no longer
+ * connects. Kept free of Nest imports so scripts can load it on its own.
  */
 export interface GraphDbConfig {
   uri: string;

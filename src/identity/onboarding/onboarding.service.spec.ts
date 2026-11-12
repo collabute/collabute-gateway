@@ -2,7 +2,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { OnboardingService } from './onboarding.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
-import { UserActionService } from '@/intelligence/context-graph/services/user-action.service';
 import { JITProvisioningService } from '@/identity/session/services/jit-provisioning.service';
 import { ReferralService } from '@/commerce/referral/referral.service';
 import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
@@ -48,7 +47,6 @@ describe('OnboardingService (domain org reuse)', () => {
             }),
           },
         },
-        { provide: UserActionService, useValue: {} },
         { provide: JITProvisioningService, useValue: jitProvisioningMock },
         { provide: ReferralService, useValue: {} },
         { provide: AffiliatesService, useValue: { attributeSignup: jest.fn() } },

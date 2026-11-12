@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   externalTasks,
@@ -18,7 +18,7 @@ import {
 import { PULL_REQUEST_FRESH_MS } from '@/implementation/pull-request-snapshot';
 import { PullRequestTrackerService } from '@/implementation/pull-request-tracker.service';
 import type { RequestUser } from '@/identity/session/types';
-import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
+import { contextDecisions } from '@/database/schema/context-memory';
 import { buildMeetingAccessCondition } from '@/intelligence/retrieval/meeting-access-condition';
 import {
   assembleMeetingTrail,
@@ -30,7 +30,7 @@ import {
 } from './meeting-trail.assembler';
 import {
   clipQuote,
-  decisionFromGraph,
+  decisionFromRecord,
   readString,
   recipientLabel,
   slackMessageUrl,
@@ -69,7 +69,6 @@ export class MeetingTrailService {
 
   constructor(
     private readonly drizzle: DrizzleService,
-    private readonly graphDb: GraphDbService,
     private readonly pullRequests: PullRequestTrackerService,
   ) {}
 
@@ -137,25 +136,32 @@ export class MeetingTrailService {
   }
 
   /**
-   * Decisions live in the memory graph. When it's unreachable the trail still
+   * Decisions extracted for this meeting. When the read fails the trail still
    * loads, and says decisions may be missing.
    */
   private async loadDecisions(
     organizationId: string,
     meetingId: string,
   ): Promise<{ items: TrailDecisionInput[]; available: boolean }> {
-    if (!this.graphDb.isAvailable()) return { items: [], available: false };
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (d:Decision {organizationId: $orgId, sourceId: $meetingId})
-        RETURN properties(d) AS decision
-        ORDER BY d.sourceStartTime
-        `,
-        { orgId: organizationId, meetingId },
-      );
-      const items = result.records
-        .map((record) => decisionFromGraph(record.get('decision') as Record<string, unknown>))
+      const rows = await this.drizzle.db
+        .select({
+          id: contextDecisions.id,
+          title: contextDecisions.title,
+          sourceQuote: contextDecisions.sourceQuote,
+          sourceSegmentId: contextDecisions.sourceSegmentId,
+          sourceStartTime: contextDecisions.sourceStartTime,
+        })
+        .from(contextDecisions)
+        .where(
+          and(
+            eq(contextDecisions.organizationId, organizationId),
+            eq(contextDecisions.sourceId, meetingId),
+          ),
+        )
+        .orderBy(sql`${contextDecisions.sourceStartTime} nulls last`);
+      const items = rows
+        .map((row) => decisionFromRecord({ ...row }))
         .filter((item): item is TrailDecisionInput => item !== null);
       return { items, available: true };
     } catch (error) {

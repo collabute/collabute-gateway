@@ -17,10 +17,10 @@ import { DrizzleService } from '@/database/drizzle.service';
 import { user as userTable } from '@/database/schema';
 import { Public } from '@/core/common/decorators/public.decorator';
 import {
-  GraphRAGService,
+  ContextRetrievalService,
   type RetrievedContext,
   type TeamMemberAssignmentContext,
-} from './services/graph-rag.service';
+} from './services/context-retrieval.service';
 import { EmbeddingService } from './services/embedding.service';
 import { MemoryInjectorService } from './services/memory-injector.service';
 import { ContextPublisherService } from './services/context-publisher.service';
@@ -303,7 +303,7 @@ export class InternalContextController {
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly graphRAG: GraphRAGService,
+    private readonly contextRetrieval: ContextRetrievalService,
     private readonly embeddingService: EmbeddingService,
     private readonly memoryInjector: MemoryInjectorService,
     private readonly agentMemory: AgentMemoryRouterService,
@@ -351,7 +351,7 @@ export class InternalContextController {
     }
 
     try {
-      const context = await this.graphRAG.getUserContext(body.userId, body.organizationId);
+      const context = await this.contextRetrieval.getUserContext(body.userId, body.organizationId);
 
       this.logger.debug(
         `Retrieved user context: ${context.recentMeetings.length} meetings, ` +
@@ -414,7 +414,7 @@ export class InternalContextController {
     }
 
     try {
-      const context = await this.graphRAG.retrieveContext({
+      const context = await this.contextRetrieval.retrieveContext({
         query: body.query,
         embedding: body.embedding,
         userId: body.userId,
@@ -456,7 +456,7 @@ export class InternalContextController {
     }
 
     try {
-      const context = await this.graphRAG.getSuggestionContext(
+      const context = await this.contextRetrieval.getSuggestionContext(
         body.userId,
         body.organizationId,
         body.meetingId,
@@ -511,7 +511,7 @@ export class InternalContextController {
     }
 
     try {
-      const decisions = await this.graphRAG.getExistingDecisions(
+      const decisions = await this.contextRetrieval.getExistingDecisions(
         body.organizationId,
         body.timeWindowDays ?? 30,
         body.limit ?? 20,
@@ -885,7 +885,7 @@ export class InternalContextController {
         }
       }
 
-      const memberContexts = await this.graphRAG.getAutoAssignContext(
+      const memberContexts = await this.contextRetrieval.getAutoAssignContext(
         body.organizationId,
         taskEmbedding,
       );

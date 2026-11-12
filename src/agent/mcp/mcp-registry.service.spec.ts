@@ -53,7 +53,6 @@ function createService(overrides?: {
   config?: { get: (key: string) => string | undefined };
   connectorTools?: Record<string, unknown>;
   userMemory?: UserMemoryService;
-  memoryBackend?: { usesPostgres: () => boolean };
   agentMessages?: { send: (...args: unknown[]) => unknown | Promise<unknown> };
 }) {
   const drizzle =
@@ -126,7 +125,6 @@ function createService(overrides?: {
       resolveName: () => null,
     }) as never,
     (overrides?.userMemory ?? {}) as never,
-    (overrides?.memoryBackend ?? { usesPostgres: () => true }) as never,
     (overrides?.agentMessages ?? {}) as never,
   );
 }
@@ -1016,12 +1014,9 @@ describe('McpRegistryService Flow memory tools', () => {
     return { tokenId: `tok_${userId}`, userId, organizationId: 'org_1', scopes };
   }
 
-  function setup(backend: 'postgres' | 'memgraph' = 'postgres') {
+  function setup() {
     const store = new FakeUserMemoryStore(['usr_1', 'usr_2']);
-    const service = createService({
-      userMemory: new UserMemoryService(store),
-      memoryBackend: { usesPostgres: () => backend === 'postgres' },
-    });
+    const service = createService({ userMemory: new UserMemoryService(store) });
     return { service, store };
   }
 
@@ -1131,27 +1126,12 @@ describe('McpRegistryService Flow memory tools', () => {
     ]);
   });
 
-  it('hides and refuses the memory tools unless the memory store is Postgres', async () => {
-    const { service, store } = setup('memgraph');
-    const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);
-
+  it('lists the memory tools for callers with the memory scopes', () => {
+    const { service } = setup();
     const listed = service.listTools(['memory:read', 'memory:write']).tools.map((t) => t.name);
-    expect(listed).toEqual(expect.arrayContaining(['memory.search', 'memory.get_bundle']));
-    for (const name of MEMORY_TOOLS) expect(listed).not.toContain(name);
-    expect(service.listTools().tools.map((t) => t.name)).not.toContain('memory.list');
-
-    for (const [name, args] of [
-      ['memory.list', {}],
-      ['memory.read', { name: 'x' }],
-      ['memory.write', preference],
-      ['memory.delete', { name: 'x' }],
-    ] as const) {
-      await expect(service.callTool({ name, args, auth })).resolves.toMatchObject({
-        isError: true,
-        data: { code: 'MCP_TOOL_UNAVAILABLE' },
-      });
-    }
-    expect(store.rows).toHaveLength(0);
+    expect(listed).toEqual(
+      expect.arrayContaining(['memory.search', 'memory.get_bundle', ...MEMORY_TOOLS]),
+    );
   });
 
   it('excludes memories of another organization', async () => {

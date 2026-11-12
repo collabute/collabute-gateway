@@ -1,4 +1,14 @@
-import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  date,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
 import { createId } from './utils';
 import { user } from './auth';
 
@@ -13,11 +23,48 @@ export const flowActivation = pgTable('flow_activation', {
     .references(() => user.id, { onDelete: 'cascade' }),
   wordsTotal: integer('words_total').notNull().default(0),
   activatedAt: timestamp('activated_at', { withTimezone: true }),
+  /** The user opted out of the team Flow leaderboard. */
+  leaderboardHidden: boolean('leaderboard_hidden').notNull().default(false),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .defaultNow()
     .$onUpdate(() => new Date())
     .notNull(),
 });
+
+/**
+ * Flow takes summed per user, local day (the user's timezone), app, category and
+ * platform. Counts only, never text. Feeds Flow insights and the team leaderboard.
+ * `app`/`category` are '' when the desktop didn't send them (older versions).
+ */
+export const flowDailyStats = pgTable(
+  'flow_daily_stats',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    localDate: date('local_date', { mode: 'string' }).notNull(),
+    app: text('app').notNull().default(''),
+    category: text('category').notNull().default(''),
+    platform: text('platform').notNull().default('desktop').$type<'desktop' | 'mobile'>(),
+    words: integer('words').notNull().default(0),
+    durationMs: bigint('duration_ms', { mode: 'number' }).notNull().default(0),
+    fixes: integer('fixes').notNull().default(0),
+    takes: integer('takes').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    // Leads with (user, date): per-user ranges and per-org sums over member ids.
+    pk: primaryKey({
+      name: 'flow_daily_stats_pk',
+      columns: [table.userId, table.localDate, table.app, table.category, table.platform],
+    }),
+    // All users over the last 30 days, for the speed percentile.
+    localDateIdx: index('flow_daily_stats_local_date_idx').on(table.localDate),
+  }),
+);
 
 /**
  * Requests from collabute.ai/switch: someone paying for another voice app asks

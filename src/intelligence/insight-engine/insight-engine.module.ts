@@ -4,9 +4,6 @@ import { ConfigModule } from '@/core/config/config.module';
 import { InsightEngineController } from './insight-engine.controller';
 import { DecisionTrackerService } from './services/decision-tracker.service';
 import { TopicIntelligenceService } from './services/topic-intelligence.service';
-import { DigestGeneratorService } from './services/digest-generator.service';
-import { TeamInsightsService } from './services/team-insights.service';
-import { MemoryAnalyticsService } from './services/memory-analytics.service';
 import { MorningBriefingService } from './services/morning-briefing.service';
 import { ProactiveDeckService } from './services/proactive-deck.service';
 
@@ -16,18 +13,12 @@ import { ProactiveDeckService } from './services/proactive-deck.service';
   providers: [
     DecisionTrackerService,
     TopicIntelligenceService,
-    DigestGeneratorService,
-    TeamInsightsService,
-    MemoryAnalyticsService,
     MorningBriefingService,
     ProactiveDeckService,
   ],
   exports: [
     DecisionTrackerService,
     TopicIntelligenceService,
-    DigestGeneratorService,
-    TeamInsightsService,
-    MemoryAnalyticsService,
     MorningBriefingService,
     ProactiveDeckService,
   ],

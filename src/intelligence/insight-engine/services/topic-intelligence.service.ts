@@ -1,115 +1,112 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
+import { sql } from 'drizzle-orm';
+import { DrizzleService } from '@/database/drizzle.service';
+import { isoString, toNumber } from '@/intelligence/context-graph/context-sql';
 import type { TopicCluster } from '../insight-engine.types';
-import { toNumber } from '../utils';
+
+type ClusterRow = {
+  name: string;
+  description: string | null;
+  meeting_count: number | string;
+  meetings: Array<{ id: string; title: string | null; date: string }> | null;
+  decisions: Array<{ id: string; title: string; status: string }> | null;
+};
 
 @Injectable()
 export class TopicIntelligenceService {
   private readonly logger = new Logger(TopicIntelligenceService.name);
 
-  constructor(private readonly graphDb: GraphDbService) {}
+  constructor(private readonly drizzle: DrizzleService) {}
 
+  /**
+   * Topics from recent meeting summaries, grouped by name, with the meetings
+   * that discussed them and the decisions made in those meetings. With a
+   * userId, only meetings the user created or was matched as a participant of.
+   */
   async getTopicClusters(
     organizationId: string,
     options?: { userId?: string; daysBack?: number },
   ): Promise<TopicCluster[]> {
-    if (!this.graphDb.isAvailable()) return [];
-
     const daysBack = options?.daysBack ?? 30;
+    const attended = options?.userId
+      ? sql`and (m.created_by = ${options.userId} or exists (
+          select 1 from meeting_participants mp
+          where mp.meeting_id = m.id and mp.matched_user_id = ${options.userId}))`
+      : sql``;
 
     try {
-      const params: Record<string, unknown> = {
-        orgId: organizationId,
-        days: daysBack.toString(),
-      };
+      const result = await this.drizzle.db.execute<ClusterRow>(sql`
+        with mentions as (
+          select distinct on (m.id, lower(topic->>'name'))
+            lower(topic->>'name') as key, topic->>'name' as name,
+            topic->>'description' as description,
+            m.id as meeting_id, m.title,
+            coalesce(m.actual_start, m.scheduled_start, m.created_at) as start_time
+          from meetings m
+          join transcriptions t on t.meeting_id = m.id
+          join meeting_summaries ms on ms.transcription_id = t.id
+          cross join lateral jsonb_array_elements(
+            case when jsonb_typeof(ms.topics) = 'array' then ms.topics else '[]'::jsonb end
+          ) as topic
+          where m.organization_id = ${organizationId}
+            and coalesce(topic->>'name', '') <> ''
+            and coalesce(m.actual_start, m.scheduled_start, m.created_at)
+              > now() - make_interval(days => ${daysBack}::int)
+            ${attended}
+        )
+        select min(name) as name, max(description) as description,
+          count(*) as meeting_count,
+          jsonb_agg(jsonb_build_object('id', meeting_id, 'title', title, 'date', start_time)
+            order by start_time) as meetings,
+          (
+            select coalesce(jsonb_agg(distinct jsonb_build_object(
+              'id', d.id, 'title', d.title, 'status', lower(d.status))), '[]'::jsonb)
+            from context_decisions d
+            where d.organization_id = ${organizationId}
+              and d.source_id in (select meeting_id from mentions inner_m where inner_m.key = mentions.key)
+          ) as decisions
+        from mentions
+        group by key
+        order by meeting_count desc
+        limit 20
+      `);
 
-      const meetingMatch = options?.userId
-        ? 'MATCH (user:User {id: $userId})-[:ATTENDED]->(m:Meeting {organizationId: $orgId})-[:DISCUSSED]->(t:Topic)'
-        : 'MATCH (m:Meeting {organizationId: $orgId})-[:DISCUSSED]->(t:Topic)';
-      if (options?.userId) params.userId = options.userId;
-
-      const result = await this.graphDb.runQuery(
-        `
-        ${meetingMatch}
-        WHERE m.startTime > datetime() - duration('P' + $days + 'D')
-
-        WITH t, collect(DISTINCT {id: m.id, title: m.title, date: m.startTime}) AS meetings,
-          count(DISTINCT m) AS meetingCount
-
-        // Get decisions related to this topic's meetings
-        OPTIONAL MATCH (d:Decision)-[:MADE_DURING]->(dm:Meeting)-[:DISCUSSED]->(t)
-        WHERE dm.organizationId = $orgId
-
-        WITH t, meetings, meetingCount,
-          collect(DISTINCT {id: d.id, title: d.title, status: d.status}) AS decisions
-
-        RETURN
-          t.name AS name,
-          t.description AS description,
-          meetingCount,
-          meetings,
-          decisions,
-          meetings[0].date AS firstMentioned,
-          meetings[-1].date AS lastMentioned
-        ORDER BY meetingCount DESC
-        LIMIT 20
-        `,
-        params,
-      );
-
-      return result.records.map((r) => {
-        const rec = r.toObject();
-        const meetingCount = toNumber(rec.meetingCount);
-        const decisions = ((rec.decisions as Record<string, unknown>[]) || []).filter((d) => d.id);
+      return result.rows.map((row) => {
+        const meetingCount = toNumber(row.meeting_count);
+        const decisions = (row.decisions ?? []).filter((decision) => decision.id);
         const hasUnresolvedDecisions = decisions.some(
-          (d) => d.status !== 'implemented' && d.status !== 'completed',
+          (decision) => decision.status !== 'implemented' && decision.status !== 'completed',
         );
+        const meetings = (row.meetings ?? []).map((meeting) => ({
+          id: meeting.id,
+          title: meeting.title ?? 'Untitled Meeting',
+          date: isoString(meeting.date),
+        }));
 
         let status: TopicCluster['status'];
-        if (meetingCount >= 3 && hasUnresolvedDecisions) {
-          status = 'stalled';
-        } else if (meetingCount >= 3) {
-          status = 'recurring';
-        } else if (meetingCount === 1) {
-          status = 'trending';
-        } else {
-          status = 'resolved';
-        }
+        if (meetingCount >= 3 && hasUnresolvedDecisions) status = 'stalled';
+        else if (meetingCount >= 3) status = 'recurring';
+        else if (meetingCount === 1) status = 'trending';
+        else status = 'resolved';
 
         return {
-          name: rec.name as string,
-          description: (rec.description as string) || null,
+          name: row.name,
+          description: row.description || null,
           meetingCount,
-          meetings: ((rec.meetings as Record<string, unknown>[]) || []).map((m) => ({
-            id: m.id as string,
-            title: m.title as string,
-            date: m.date as string,
-          })),
-          decisions: decisions.map((d) => ({
-            id: d.id as string,
-            title: d.title as string,
-            status: (d.status as string) || 'active',
+          meetings,
+          decisions: decisions.map((decision) => ({
+            id: decision.id,
+            title: decision.title,
+            status: decision.status || 'active',
           })),
           status,
-          firstMentioned: (rec.firstMentioned as string) || '',
-          lastMentioned: (rec.lastMentioned as string) || '',
+          firstMentioned: meetings[0]?.date ?? '',
+          lastMentioned: meetings[meetings.length - 1]?.date ?? '',
         };
       });
     } catch (error) {
       this.logger.error('Failed to get topic clusters', error);
       return [];
     }
-  }
-
-  /** Get recurring topics (discussed in 3+ meetings) */
-  async getRecurringTopics(organizationId: string, userId?: string): Promise<string[]> {
-    const clusters = await this.getTopicClusters(organizationId, { userId });
-    return clusters.filter((c) => c.meetingCount >= 3).map((c) => c.name);
-  }
-
-  /** Get stalled topics (recurring but with unresolved decisions) */
-  async getStalledTopics(organizationId: string, userId?: string): Promise<TopicCluster[]> {
-    const clusters = await this.getTopicClusters(organizationId, { userId });
-    return clusters.filter((c) => c.status === 'stalled');
   }
 }
