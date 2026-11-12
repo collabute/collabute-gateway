@@ -386,8 +386,9 @@ export class UserMemoryService {
    * Searches all of the user's active memories (of `organizationId` or of no
    * org) by meaning: memories with an embedding at or above
    * SEMANTIC_SIMILARITY_FLOOR, closest first (`score` = cosine similarity),
-   * then keyword matches among memories that have no embedding yet (`score` =
-   * full-text rank), so those aren't hidden. Falls back to keyword search
+   * then the keyword matches not among those (`score` = full-text rank), so
+   * memories without an embedding, or whose words match but whose meaning
+   * scored low, aren't hidden. Falls back to keyword search
    * over every memory when the query can't be embedded, no memory has an
    * embedding, or none is close enough. Searching doesn't count as using a
    * memory.
@@ -445,10 +446,11 @@ export class UserMemoryService {
       return { mode: 'keyword', results: keywordHits(candidates).slice(0, limit) };
     }
 
-    // Keyword matches only add memories the semantic pass couldn't see.
-    const embedded = new Set(similarities.map((row) => row.id));
-    const unembedded = keywordHits(candidates.filter((row) => !embedded.has(row.id)));
-    return { mode: 'semantic', results: [...semantic, ...unembedded].slice(0, limit) };
+    // Keyword matches the semantic results don't already hold follow them:
+    // memories without an embedding, and exact words in one that scored low.
+    const found = new Set(semantic.map((result) => result.name));
+    const more = keywordHits(candidates.filter((row) => !found.has(row.name)));
+    return { mode: 'semantic', results: [...semantic, ...more].slice(0, limit) };
   }
 
   /** The compact index alone: `name (type): description` per active memory. */
@@ -660,18 +662,21 @@ export class UserMemoryService {
 
   /**
    * The update for an extracted memory that only means the same as one the
-   * user has (found by embedding, not by exact text). What the user said
-   * explicitly outranks what was inferred; otherwise the newer text wins, so
-   * a correction ("the budget is now 50k") replaces the stale value:
-   * - existing `user_explicit`, incoming not: keep the existing memory as it
-   *   is and only refresh when it was last used;
+   * user has (found by embedding, not by exact text, and only in exactly the
+   * request's org scope; see findSimilar). What the user said explicitly
+   * outranks what was inferred; otherwise the newer text wins, so a
+   * correction ("the budget is now 50k") replaces the stale value:
+   * - a memory the user saved by hand (`memory.write`: `user_explicit` and
+   *   tied to no chat) is never replaced by extraction, even explicit
+   *   extraction: only when it was last used is refreshed;
+   * - an explicit memory learned in a chat, met by inferred text: the same,
+   *   only refreshed;
    * - otherwise the incoming text replaces body, title, description,
-   *   fingerprint and embedding (the name stays). Its confidence and expiry
-   *   come with it, the source becomes `user_explicit` if the incoming one
-   *   is (else stays), and the memory is tied to the newer chat its content
-   *   now comes from.
-   * The org and type always stay the existing memory's: a memory with no org
-   * doesn't move into the requesting org.
+   *   fingerprint and embedding. Its confidence and expiry come with it, the
+   *   source becomes `user_explicit` if the incoming one is (else stays), and
+   *   the memory is tied to the newer chat its content now comes from.
+   * The org and type always stay. So does the name, since the read tool and
+   * the index address memories by it; it may now describe the older text.
    */
   private mergeByMeaning(
     existing: UserMemory,
@@ -682,7 +687,9 @@ export class UserMemoryService {
   ): Partial<NewUserMemory> {
     const lastReferencedAt = laterOf(existing.lastReferencedAt, now);
     const incomingExplicit = memory.source === 'user_explicit';
-    if (existing.source === 'user_explicit' && !incomingExplicit) {
+    const existingExplicit = existing.source === 'user_explicit';
+    const savedByHand = existingExplicit && existing.conversationId === null;
+    if (savedByHand || (existingExplicit && !incomingExplicit)) {
       return { lastReferencedAt };
     }
     return {

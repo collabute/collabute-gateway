@@ -6,13 +6,14 @@ import {
   vectorAt,
 } from '../../../test/mocks/memory-embedder.fake';
 import { FakeUserMemoryStore } from '../../../test/mocks/user-memory-store.fake';
-import { memoryFingerprint } from './user-memory.text';
+import { MEMORY_EMBEDDING_TEXT_MAX_CHARS, memoryFingerprint } from './user-memory.text';
 import { SemanticRankingStats } from './user-memory.embedding';
 import {
   MEMORY_MERGE_SIMILARITY,
   MEMORY_SEARCH_MAX_LIMIT,
   QUERY_EMBEDDING_BUDGET_MS,
   QUERY_EMBEDDING_CACHE_TTL_SECONDS,
+  STORE_EMBEDDING_TIMEOUT_MS,
   UserMemoryService,
 } from './user-memory.service';
 
@@ -183,12 +184,8 @@ describe('UserMemoryService: merging memories that mean the same', () => {
     expect(rows.embeddings.get(after.id)).toEqual(BASE);
   });
 
-  it('keeps the existing org on a merge by meaning: a memory with no org stays without one', async () => {
-    const { store: rows, service } = setup([
-      ['short answers', BASE],
-      ['concise replies', above],
-    ]);
-    await rows.insert({
+  describe('org scope', () => {
+    const noOrgShortAnswers = {
       userId: 'user_1',
       organizationId: null,
       name: 'prefers-short-answers',
@@ -199,16 +196,209 @@ describe('UserMemoryService: merging memories that mean the same', () => {
       source: 'conversation',
       contentFingerprint: memoryFingerprint('Prefers short answers.'),
       embedding: BASE,
+    };
+
+    it('merges by meaning within the same org', async () => {
+      const { store: rows, service } = setup([
+        ['short answers', BASE],
+        ['concise replies', above],
+      ]);
+      await store(service, [extracted('Prefers short answers.')]);
+
+      await store(service, [extracted('Likes concise replies over long ones.')]);
+
+      expect(rows.forUser('user_1')).toEqual([
+        expect.objectContaining({
+          organizationId: 'org_1',
+          body: 'Likes concise replies over long ones.',
+        }),
+      ]);
     });
 
-    await store(service, [extracted('Likes concise replies over long ones.')]);
+    it('never puts an org’s text into a memory with no org: it adds an org memory instead', async () => {
+      const { store: rows, service } = setup([
+        ['short answers', BASE],
+        ['concise replies', above],
+      ]);
+      // A copy: the fake hands back the stored row itself.
+      const noOrg = { ...(await rows.insert(noOrgShortAnswers)) };
+
+      await store(service, [extracted('Likes concise replies over long ones.')]);
+
+      expect(rows.forUser('user_1')).toEqual([
+        expect.objectContaining({
+          id: noOrg.id,
+          organizationId: null,
+          body: 'Prefers short answers.',
+          updatedAt: noOrg.updatedAt,
+        }),
+        expect.objectContaining({
+          organizationId: 'org_1',
+          body: 'Likes concise replies over long ones.',
+        }),
+      ]);
+      expect(rows.embeddings.get(noOrg.id)).toEqual(BASE);
+    });
+
+    it('never merges a request with no org into an org’s memory', async () => {
+      const { store: rows, service } = setup([
+        ['short answers', BASE],
+        ['concise replies', above],
+      ]);
+      await store(service, [extracted('Prefers short answers.')]);
+
+      // Extraction always sends an org today; the store must hold either way.
+      await service.storeAgentMemories({
+        userId: 'user_1',
+        organizationId: null as unknown as string,
+        conversationId: 'chat_2',
+        memories: [extracted('Likes concise replies over long ones.')],
+      });
+
+      expect(rows.forUser('user_1')).toEqual([
+        expect.objectContaining({ organizationId: 'org_1', body: 'Prefers short answers.' }),
+        expect.objectContaining({
+          organizationId: null,
+          body: 'Likes concise replies over long ones.',
+        }),
+      ]);
+    });
+  });
+
+  it('never replaces a memory the user saved by hand, even with explicit text from a chat', async () => {
+    const { store: rows, service } = setup([
+      ['budget is 40k', BASE],
+      ['budget is now 50k', above],
+    ]);
+    await service.write('user_1', 'org_1', {
+      name: 'launch-budget',
+      title: 'Launch budget',
+      description: 'The launch budget is 40k euros',
+      type: 'fact',
+      body: 'The launch budget is 40k euros.',
+    });
+    const [saved] = rows.forUser('user_1').map((row) => ({ ...row }));
+    rows.rows[0].lastReferencedAt = new Date('2026-01-01T00:00:00Z');
+
+    await store(
+      service,
+      [extracted('The launch budget is now 50k euros.', { type: 'fact', source: 'user_explicit' })],
+      'chat_2',
+    );
+
+    const [after] = rows.forUser('user_1');
+    expect(rows.forUser('user_1')).toHaveLength(1);
+    expect(after).toMatchObject({
+      name: 'launch-budget',
+      title: saved.title,
+      description: saved.description,
+      body: saved.body,
+      conversationId: null,
+      source: 'user_explicit',
+    });
+    expect(after.lastReferencedAt.getTime()).toBeGreaterThan(
+      new Date('2026-01-01T00:00:00Z').getTime(),
+    );
+  });
+
+  it('newer explicit text from a chat replaces explicit text learned in an earlier chat', async () => {
+    const { store: rows, service } = setup([
+      ['budget is 40k', BASE],
+      ['budget is now 50k', above],
+    ]);
+    await store(
+      service,
+      [extracted('The launch budget is 40k euros.', { type: 'fact', source: 'user_explicit' })],
+      'chat_1',
+    );
+
+    await store(
+      service,
+      [extracted('The launch budget is now 50k euros.', { type: 'fact', source: 'user_explicit' })],
+      'chat_2',
+    );
 
     expect(rows.forUser('user_1')).toEqual([
       expect.objectContaining({
-        organizationId: null,
-        body: 'Likes concise replies over long ones.',
+        name: 'the-launch-budget-is-40k-euros',
+        body: 'The launch budget is now 50k euros.',
+        source: 'user_explicit',
+        conversationId: 'chat_2',
       }),
     ]);
+  });
+
+  it('takes the expiry of newer text that has one, where the old text had none', async () => {
+    const { store: rows, service } = setup([
+      ['standup moved', BASE],
+      ['standup is at', above],
+    ]);
+    await store(service, [extracted('Standup moved to 10am.', { type: 'context' })]);
+    const expiresAt = '2030-01-01T00:00:00.000Z';
+
+    await store(service, [extracted('Standup is at 10am now.', { type: 'context', expiresAt })]);
+
+    expect(rows.forUser('user_1')).toEqual([
+      expect.objectContaining({ body: 'Standup is at 10am now.', expiresAt: new Date(expiresAt) }),
+    ]);
+  });
+
+  it.each([
+    ['all zero', [0, 0, 0, 0, 0, 0, 0, 0]],
+    ['not finite', [Number.NaN, 0, 0, 0, 0, 0, 0, 0]],
+  ])(
+    'stores without an embedding, and merges nothing, when the vector is %s',
+    async (_, vector) => {
+      const { store: rows, service } = setup([
+        ['short answers', BASE],
+        ['concise replies', vector],
+      ]);
+      await store(service, [extracted('Prefers short answers.')]);
+
+      await store(service, [extracted('Likes concise replies over long ones.')]);
+
+      const [, added] = rows.forUser('user_1');
+      expect(rows.forUser('user_1')).toHaveLength(2);
+      expect(rows.embeddings.has(added.id)).toBe(false);
+    },
+  );
+
+  it(`sends at most ${MEMORY_EMBEDDING_TEXT_MAX_CHARS} characters to the embedding model`, async () => {
+    const { embedder, service } = setup();
+    const body = `Long note. ${'界'.repeat(MEMORY_EMBEDDING_TEXT_MAX_CHARS * 2)}`;
+
+    await store(service, [extracted(body)]);
+    await service.getForInjection({ userId: 'user_1', organizationId: 'org_1', query: body });
+
+    expect(embedder.calls).toHaveLength(2);
+    for (const [text] of embedder.calls) {
+      expect(text.length).toBeLessThanOrEqual(MEMORY_EMBEDDING_TEXT_MAX_CHARS);
+    }
+  });
+
+  describe('store time budget', () => {
+    afterEach(() => jest.useRealTimers());
+
+    it(`stores without an embedding when embedding takes over ${STORE_EMBEDDING_TIMEOUT_MS} ms`, async () => {
+      const { store: rows, embedder, service } = setup([['short answers', BASE]]);
+      jest.useFakeTimers();
+      embedder.delayMs = STORE_EMBEDDING_TIMEOUT_MS * 2;
+      let settled = false;
+
+      const saving = store(service, [extracted('Prefers short answers.')]).finally(
+        () => (settled = true),
+      );
+      await jest.advanceTimersByTimeAsync(STORE_EMBEDDING_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(saving).resolves.toBe(1);
+      expect(embedder.aborted).toBe(1);
+      expect(rows.forUser('user_1')).toEqual([
+        expect.objectContaining({ body: 'Prefers short answers.' }),
+      ]);
+      expect(rows.embeddings.size).toBe(0);
+    });
   });
 
   it('keeps the existing source and type when inferred text replaces inferred text', async () => {
@@ -537,6 +727,20 @@ describe('UserMemoryService.getForInjection: ranking by meaning', () => {
     expect(memories.map((memory) => memory.content)).toEqual(keywordOrder);
   });
 
+  it('ranks exactly as by keywords when the query vector is unusable', async () => {
+    const { service, embedder, store: rows } = await seeded();
+    embedder.fallback = [0, 0, 0, 0, 0, 0, 0, 0];
+
+    const { memories } = await service.getForInjection({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      query: 'Something with no registered vector',
+    });
+
+    expect(memories.map((memory) => memory.content)).toEqual(keywordOrder);
+    expect(rows.similarityReads).toEqual([]);
+  });
+
   it('ranks a memory without an embedding by keywords alone', async () => {
     const { service, store: rows } = await seeded();
     const budget = rows.rows.find((row) => row.body.includes('budget'))!;
@@ -744,6 +948,23 @@ describe('UserMemoryService.search', () => {
       ['the-launch-budget-is-40k-euros', 'semantic'],
       ['the-marketing-budget-is-15k-euros', 'semantic'],
       ['travel-spend-limit', 'keyword'],
+    ]);
+  });
+
+  it('still returns an exact keyword match whose meaning scored below the floor', async () => {
+    const { service } = await seeded();
+
+    const result = await service.search({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      query: 'How much can we spend in Lisbon?',
+    });
+
+    expect(result.mode).toBe('semantic');
+    expect(result.results.map(({ name, match }) => [name, match])).toEqual([
+      ['the-launch-budget-is-40k-euros', 'semantic'],
+      ['the-marketing-budget-is-15k-euros', 'semantic'],
+      ['lives-in-lisbon', 'keyword'],
     ]);
   });
 

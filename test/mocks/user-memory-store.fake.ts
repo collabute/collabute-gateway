@@ -92,7 +92,10 @@ export class FakeUserMemoryStore
   ): Promise<UserMemory | null> {
     return (
       this.active(userId, now)
-        .filter((row) => visible(row, org) && row.type === type && this.embeddings.has(row.id))
+        // Exactly this org scope, as the Drizzle store: no-org rows don't match an org.
+        .filter(
+          (row) => row.organizationId === org && row.type === type && this.embeddings.has(row.id),
+        )
         .map((row) => ({ row, similarity: cosine(this.embeddings.get(row.id)!, embedding) }))
         .filter(({ similarity }) => similarity >= minSimilarity)
         .sort(

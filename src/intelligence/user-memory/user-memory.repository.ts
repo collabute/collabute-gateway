@@ -104,8 +104,11 @@ export interface UserMemoryStore {
   ): Promise<UserMemory | null>;
   /**
    * The active memory of this type closest in meaning to `embedding`, if its
-   * cosine similarity is at least `minSimilarity`. Memories without an
-   * embedding never match.
+   * cosine similarity is at least `minSimilarity`, among memories of exactly
+   * the org scope `org`: that org's memories, or with `null` only those of no
+   * org. Unlike the reads, a no-org memory never matches an org's request, so
+   * a merge can't carry one org's text into a memory every org sees.
+   * Memories without an embedding never match.
    */
   findSimilar(
     userId: string,
@@ -290,7 +293,7 @@ export class DrizzleUserMemoryStore
       .where(
         and(
           eq(userMemories.userId, userId),
-          visibleTo(org),
+          org === null ? isNull(userMemories.organizationId) : eq(userMemories.organizationId, org),
           eq(userMemories.type, type),
           activeAt(now),
           isNotNull(embeddingColumn),

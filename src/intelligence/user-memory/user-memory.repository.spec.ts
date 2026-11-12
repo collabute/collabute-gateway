@@ -229,6 +229,31 @@ describe('DrizzleUserMemoryStore embeddings SQL', () => {
     );
   });
 
+  it('merges only within exactly the request’s org scope', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.findSimilar('user_1', 'org_1', 'fact', [0.1, 0.2], 0.8, NOW);
+    await store.findSimilar('user_1', null, 'fact', [0.1, 0.2], 0.8, NOW);
+
+    expect(queries[0].text).toContain('"user_memories"."organization_id" = $');
+    expect(queries[0].text).not.toContain('"user_memories"."organization_id" is null');
+    expect(queries[1].text).toContain('"user_memories"."organization_id" is null');
+    expect(queries[1].text).not.toContain('"user_memories"."organization_id" = $');
+  });
+
+  it('leaves out NaN similarities (a zero vector) when merging and scoring', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.findSimilar('user_1', 'org_1', 'fact', [0.1, 0.2], 0.8, NOW);
+    await store.listSimilarities('user_1', 'org_1', [0.1, 0.2], NOW);
+
+    for (const query of queries) {
+      expect(query.text).toMatch(
+        /1 - \("(user_memories"\.")?embedding" <=> \$\d+::vector\) <> 'NaN'::double precision/,
+      );
+    }
+  });
+
   it('scores every embedded active memory of the user against a query', async () => {
     const { store, queries } = capturingStore();
 
