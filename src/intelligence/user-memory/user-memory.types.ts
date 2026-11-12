@@ -49,3 +49,37 @@ export interface UserMemoryWriteInput {
  */
 export const MEMORY_READ_PURPOSES = ['interactive', 'background'] as const;
 export type MemoryReadPurpose = (typeof MEMORY_READ_PURPOSES)[number];
+
+export interface MemoryEmbedOptions {
+  /** Aborts the provider request when the caller stops waiting. */
+  signal?: AbortSignal;
+  /** Provider retries; the client default when unset. */
+  maxRetries?: number;
+  /** How long new embeddings stay cached; 0 skips the cache. Default 30 days. */
+  cacheTtlSeconds?: number;
+}
+
+/** Turns text into embeddings (EmbeddingService); at most 20 texts per call. */
+export interface MemoryEmbedder {
+  isAvailable(): boolean;
+  embedBatch(texts: string[], options?: MemoryEmbedOptions): Promise<number[][]>;
+}
+
+export interface MemorySearchResult {
+  name: string;
+  description: string;
+  type: string;
+  /** How it matched: `semantic` (score = cosine similarity) or `keyword` (score = full-text rank). */
+  match: 'semantic' | 'keyword';
+  score: number;
+}
+
+/**
+ * `semantic` when embeddings ranked the results (keyword matches among
+ * memories without an embedding follow the semantic ones); `keyword` when the
+ * search fell back to full-text search alone.
+ */
+export interface MemorySearchResponse {
+  mode: 'semantic' | 'keyword';
+  results: MemorySearchResult[];
+}

@@ -21,6 +21,32 @@ const UNKNOWN_TYPE_WEIGHT = 0.5;
 // together (0.3), so any match outranks every non-match.
 const WEIGHTS = { keyword: 0.7, type: 0.1, recency: 0.1, confidence: 0.1 };
 
+/**
+ * Meaning match against the query's embedding, added on top of the score
+ * above. Cosine similarity maps linearly from 0 at SEMANTIC_SIMILARITY_FLOOR
+ * to 1 at SEMANTIC_SIMILARITY_STRONG. A strong match (0.5) then outweighs
+ * type, recency and confidence together (0.3), as a keyword match does; a
+ * weaker one only lifts a memory among its peers. Measured with
+ * text-embedding-3-large (1536 dims), question vs. memory: "How much money do
+ * we have for the launch?" / "The launch budget is 40k euros." 0.71,
+ * "what's our go-to-market order for the apps?" / "Decided to ship the mobile
+ * app before the web app." 0.47, "when should I book the sync with Dana?" /
+ * "Prefers meetings in the morning, before noon." 0.30; unrelated pairs
+ * ("hey wassup" against any memory) 0.00-0.14, so small talk adds nothing.
+ */
+export const SEMANTIC_WEIGHT = 0.5;
+export const SEMANTIC_SIMILARITY_FLOOR = 0.25;
+export const SEMANTIC_SIMILARITY_STRONG = 0.6;
+
+/** 0..1: how strongly a cosine similarity counts as a meaning match. */
+export function semanticStrength(similarity: number | null | undefined): number {
+  if (similarity === null || similarity === undefined || !Number.isFinite(similarity)) return 0;
+  const strength =
+    (similarity - SEMANTIC_SIMILARITY_FLOOR) /
+    (SEMANTIC_SIMILARITY_STRONG - SEMANTIC_SIMILARITY_FLOOR);
+  return Math.min(1, Math.max(0, strength));
+}
+
 export interface RankableMemory {
   id: string;
   type: string;
@@ -28,12 +54,18 @@ export interface RankableMemory {
   lastReferencedAt: Date;
   /** Postgres `ts_rank` against the request's query; 0 when no query or no match. */
   keywordRank: number;
+  /**
+   * Cosine similarity to the query's embedding. Absent when the query wasn't
+   * embedded (no query, timeout, failure) or the memory has no embedding;
+   * the memory then ranks exactly as by keywords alone.
+   */
+  semanticSimilarity?: number | null;
 }
 
 /**
- * Orders memories for injection. Memories matching the request's keywords come
- * first, strongest match first; type, recency of use and confidence order the
- * rest and break ties.
+ * Orders memories for injection. Memories matching the request's keywords or
+ * meaning come first, strongest match first; type, recency of use and
+ * confidence order the rest and break ties.
  */
 export function rankMemories<T extends RankableMemory>(
   rows: readonly T[],
@@ -53,7 +85,8 @@ export function rankMemories<T extends RankableMemory>(
         WEIGHTS.keyword * keyword +
         WEIGHTS.type * type +
         WEIGHTS.recency * recency +
-        WEIGHTS.confidence * confidence;
+        WEIGHTS.confidence * confidence +
+        SEMANTIC_WEIGHT * semanticStrength(row.semanticSimilarity);
       return { ...row, score };
     })
     .sort(
