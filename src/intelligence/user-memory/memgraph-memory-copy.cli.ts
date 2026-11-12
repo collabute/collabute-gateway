@@ -5,11 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { loadEnv } from '@/core/config/env';
 import { createDatabasePoolConfig } from '@/database/pool';
 import * as schema from '@/database/schema';
-import {
-  graphDbAuthToken,
-  graphDbDriverConfig,
-  resolveGraphDbConfig,
-} from '@/intelligence/context-graph/graph-db-connection';
+import { graphDbAuthToken, graphDbDriverConfig, resolveGraphDbConfig } from './memgraph-connection';
 import {
   DEFAULT_COPY_BATCH_SIZE,
   copyMemgraphMemories,

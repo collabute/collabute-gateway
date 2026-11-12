@@ -6,7 +6,7 @@ import { FeedbackAiService } from '@/intelligence/ai/feedback-ai.service';
 import { FileStorageService } from '@/core/storage/file-storage.service';
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { ContextPublisherService } from '@/intelligence/context-graph/services/context-publisher.service';
-import { GraphDbService, graphInt } from '@/intelligence/context-graph/graph-db.service';
+import { vectorParam } from '@/intelligence/context-graph/context-sql';
 import type {
   UploadFeedbackInput,
   SyncFeedbackInput,
@@ -26,7 +26,6 @@ export class FeedbackService {
     private readonly fileStorage: FileStorageService,
     private readonly inngest: InngestService,
     private readonly contextPublisher: ContextPublisherService,
-    private readonly graphDb: GraphDbService,
   ) {}
 
   /**
@@ -435,7 +434,7 @@ export class FeedbackService {
   }
 
   /**
-   * Search feedback semantically (using the context graph vector index)
+   * Search feedback semantically (pgvector on feedback_items.embedding)
    */
   async searchFeedback(
     organizationId: string,
@@ -462,39 +461,27 @@ export class FeedbackService {
 
     const limit = options.limit ?? 20;
 
-    if (!this.graphDb.isAvailable()) {
-      this.logger.warn('Context graph not available, falling back to text search');
-      return this.listFeedback({
-        organizationId,
-        sourceType: options.sourceType as
-          | import('@/database/schema/feedback').FeedbackSourceType
-          | undefined,
-        search: query,
-        limit,
-      });
-    }
-
     try {
-      const k = Math.min(limit * 2, 40);
-      const sourceTypeFilter = options.sourceType != null ? ' AND f.sourceType = $sourceType' : '';
-      const result = await this.graphDb.runQuery(
-        `
-        ${this.graphDb.vectorSearchClause('feedback_embedding', 'f', 'score')}
-        WHERE f.organizationId = $orgId${sourceTypeFilter}
-        RETURN f.id AS id
-        ORDER BY score DESC
-        LIMIT $limit
-        `,
-        {
-          embedding: queryEmbedding,
-          orgId: organizationId,
-          k: graphInt(k),
-          limit: graphInt(limit),
-          ...(options.sourceType != null && { sourceType: options.sourceType }),
-        },
-      );
+      const distance = sql`${feedbackItems.embedding} <=> ${vectorParam(queryEmbedding)}`;
+      const ranked = await this.drizzle.db
+        .select({ id: feedbackItems.id })
+        .from(feedbackItems)
+        .where(
+          and(
+            eq(feedbackItems.organizationId, organizationId),
+            sql`${feedbackItems.embedding} is not null`,
+            options.sourceType != null
+              ? eq(
+                  feedbackItems.sourceType,
+                  options.sourceType as import('@/database/schema/feedback').FeedbackSourceType,
+                )
+              : undefined,
+          ),
+        )
+        .orderBy(distance)
+        .limit(limit);
 
-      const ids = result.records.map((r) => r.get('id') as string);
+      const ids = ranked.map((row) => row.id);
       if (ids.length === 0) {
         return { feedback: [], total: 0, limit, offset: 0 };
       }
@@ -517,7 +504,7 @@ export class FeedbackService {
         offset: 0,
       };
     } catch (error) {
-      this.logger.warn('Context graph vector search failed, falling back to text search', error);
+      this.logger.warn('Feedback vector search failed, falling back to text search', error);
       return this.listFeedback({
         organizationId,
         sourceType: options.sourceType as

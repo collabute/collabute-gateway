@@ -6,7 +6,9 @@ import {
   hasMeaningfulPreferences,
   trackGatewayEvent,
 } from '@/intelligence/analytics/collabute-analytics';
-import { GraphDbService } from '../graph-db.service';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { DrizzleService } from '@/database/drizzle.service';
+import { contextSuggestionOutcomes } from '@/database/schema/context-memory';
 import { RedisService } from '@/core/redis/redis.service';
 import type { UserPreferenceData } from '../interfaces/user-preference.interface';
 
@@ -21,7 +23,7 @@ export class UserPreferenceService {
   private readonly logger = new Logger(UserPreferenceService.name);
 
   constructor(
-    private readonly graphDb: GraphDbService,
+    private readonly drizzle: DrizzleService,
     private readonly redis: RedisService,
     private readonly analytics: PosthogAnalyticsService,
   ) {}
@@ -34,25 +36,24 @@ export class UserPreferenceService {
       if (cached) return cached;
     }
 
-    if (!this.graphDb.isAvailable()) return null;
-
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (u:User {id: $userId})-[:REVIEWED]->(o:Outcome {organizationId: $orgId})
-        WHERE o.ruleId IS NOT NULL
-        RETURN o.ruleId AS ruleId, o.action AS action, count(*) AS cnt
-        `,
-        { userId, orgId: organizationId },
-      );
+      const outcomes = await this.drizzle.db
+        .select({
+          ruleId: sql<string>`${contextSuggestionOutcomes.ruleId}`,
+          action: contextSuggestionOutcomes.action,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(contextSuggestionOutcomes)
+        .where(
+          and(
+            eq(contextSuggestionOutcomes.userId, userId),
+            eq(contextSuggestionOutcomes.organizationId, organizationId),
+            isNotNull(contextSuggestionOutcomes.ruleId),
+          ),
+        )
+        .groupBy(contextSuggestionOutcomes.ruleId, contextSuggestionOutcomes.action);
 
-      if (result.records.length === 0) return null;
-
-      const outcomes = result.records.map((r) => ({
-        ruleId: r.get('ruleId') as string,
-        action: r.get('action') as string,
-        count: (r.get('cnt') as { toNumber?: () => number })?.toNumber?.() ?? 0,
-      }));
+      if (outcomes.length === 0) return null;
 
       const preferences = this.computeRates(outcomes);
 

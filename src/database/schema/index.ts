@@ -79,3 +79,4 @@ export * from './agent-sandboxes';
 export { createId } from './utils';
 export * from './mcp-connectors';
 export * from './user-memories';
+export * from './context-memory';

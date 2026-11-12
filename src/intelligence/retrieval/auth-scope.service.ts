@@ -7,7 +7,6 @@ import {
 import { and, eq } from 'drizzle-orm';
 import type { Request } from 'express';
 import type { RequestUser } from '@/identity/session/types';
-import { GraphDbService } from '@/intelligence/context-graph/graph-db.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { meetings } from '@/database/schema/meetings';
 import { RETRIEVAL_ERROR_CODES } from './retrieval.types';
@@ -21,10 +20,7 @@ export interface MeetingConnectionsBasics {
 
 @Injectable()
 export class AuthScopeService {
-  constructor(
-    private readonly graphDb: GraphDbService,
-    private readonly drizzle: DrizzleService,
-  ) {}
+  constructor(private readonly drizzle: DrizzleService) {}
 
   requireOrganization(user: RequestUser, requestId: string): string {
     if (!user.activeOrganizationId) {
@@ -71,36 +67,6 @@ export class AuthScopeService {
       user,
       requestId,
     });
-
-    if (!this.graphDb.isAvailable()) return;
-
-    const result = await this.graphDb.runQuery(
-      `
-      MATCH (m:Meeting {id: $meetingId, organizationId: $orgId})
-      OPTIONAL MATCH (u:User)-[:ATTENDED]->(m)
-      WITH m, collect(DISTINCT u.id) AS attendeeIds
-      RETURN m.id AS meetingId, attendeeIds
-      LIMIT 1
-      `,
-      {
-        meetingId,
-        orgId: organizationId,
-      },
-    );
-
-    if (result.records.length === 0) {
-      throw new NotFoundException({
-        message: 'Meeting not found',
-        details: {
-          code: RETRIEVAL_ERROR_CODES.RETRIEVAL_MEETING_NOT_FOUND,
-          requestId,
-          meetingId,
-        },
-      });
-    }
-
-    // Relational access above is authoritative. Graph attendance can lag and
-    // must never broaden or revoke access independently.
   }
 
   async getMeetingBasicsForConnections(
@@ -198,20 +164,5 @@ export class AuthScopeService {
         meetingId,
       },
     });
-  }
-
-  /**
-   * Visibility guard for org + user scoped retrieval.
-   * Uses organization boundary first, then user-level fields when present.
-   */
-  buildVisibilityPredicate(nodeAlias = 'n'): string {
-    return `
-      ${nodeAlias}.organizationId = $orgId AND (
-        COALESCE(${nodeAlias}.visibility, 'org') IN ['org', 'public'] OR
-        ${nodeAlias}.userId = $userId OR
-        ${nodeAlias}.ownerUserId = $userId OR
-        ${nodeAlias}.createdByUserId = $userId
-      )
-    `;
   }
 }

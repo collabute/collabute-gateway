@@ -39,7 +39,7 @@ export function readString(record: unknown, key: string): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-/** Graph values may be plain numbers or driver Integers. */
+/** Values may be plain numbers or numeric objects with toNumber(). */
 export function readNumber(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (value && typeof (value as { toNumber?: unknown }).toNumber === 'function') {
@@ -49,8 +49,8 @@ export function readNumber(value: unknown): number | null {
   return null;
 }
 
-/** A Decision node's properties as the trail needs them, or null if unusable. */
-export function decisionFromGraph(props: Record<string, unknown>): {
+/** A decision row's fields as the trail needs them, or null if unusable. */
+export function decisionFromRecord(props: Record<string, unknown>): {
   id: string;
   title: string;
   quote: string | null;
