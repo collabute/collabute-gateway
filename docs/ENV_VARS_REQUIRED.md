@@ -97,11 +97,6 @@ These have defaults or are only needed for specific features:
 #### Redis (optional - only if using Redis features)
 - `REDIS_URL` - Redis connection URL
 
-#### Context Graph (optional - only if using memory graph features)
-- `GRAPH_DB_URI` - only for the one-off Memgraph copy scripts (`docs/memgraph-memory-copy.md`); the app doesn't read it. AWS Memgraph Bolt URI, for example `bolt://100.56.133.25:7687`
-- `GRAPH_DB_USERNAME` - Memgraph username, if auth is enabled
-- `GRAPH_DB_PASSWORD` - Memgraph password, if auth is enabled
-
 #### OpenRouter (optional - only if using AI features)
 - `OPENROUTER_API_KEY` - OpenRouter API key for all text-generation and embedding calls
 - Text generation is pinned to `anthropic/claude-haiku-5.5`

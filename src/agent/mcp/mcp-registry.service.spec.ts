@@ -1173,6 +1173,168 @@ describe('McpRegistryService Flow memory tools', () => {
     });
   });
 
+  describe('memory.list with query', () => {
+    const auth = memoryAuth('usr_1', ['memory:read']);
+    const found = {
+      mode: 'semantic' as const,
+      results: [
+        {
+          name: 'prefers-short-answers',
+          description: 'Keep replies to a few sentences',
+          type: 'preference',
+          match: 'semantic' as const,
+          score: 0.72,
+        },
+        {
+          name: 'weekly-report-format',
+          description: 'Bullet points, no tables',
+          type: 'preference',
+          match: 'keyword' as const,
+          score: 0.1,
+        },
+      ],
+    };
+
+    function setupSearch() {
+      const { service, store } = setup();
+      const userMemory = (service as unknown as { userMemory: UserMemoryService }).userMemory;
+      const search = jest.spyOn(userMemory, 'search').mockResolvedValue(found);
+      return { service, store, search };
+    }
+
+    it('says in its description and schema that query searches by meaning', () => {
+      const tool = createService()
+        .listTools(['memory:read'])
+        .tools.find((candidate) => candidate.name === 'memory.list');
+
+      expect(tool?.description).toContain('Pass query');
+      expect(tool?.description).toContain('by meaning');
+      expect(tool?.inputSchema).toMatchObject({
+        properties: {
+          query: { type: 'string' },
+          limit: { type: 'integer', minimum: 1, maximum: 20 },
+        },
+        additionalProperties: false,
+      });
+    });
+
+    it.each([
+      [{ query: 'pricing' }],
+      [{ query: 'how they like reports', limit: 1 }],
+      [{ query: 'pricing', limit: 20 }],
+    ])('accepts %j', async (args) => {
+      const { service } = setupSearch();
+
+      await expect(service.callTool({ name: 'memory.list', args, auth })).resolves.toMatchObject({
+        isError: false,
+      });
+    });
+
+    it.each([
+      [{ limit: 5 }],
+      [{ query: 'pricing', limit: 21 }],
+      [{ query: 'pricing', limit: 0 }],
+      [{ query: 'pricing', limit: 2.5 }],
+      [{ query: '   ' }],
+      [{ query: 42 }],
+      [{ query: 'pricing', userId: 'usr_2' }],
+    ])('rejects %j', async (args) => {
+      const { service, search } = setupSearch();
+
+      await expect(service.callTool({ name: 'memory.list', args, auth })).rejects.toThrow();
+      expect(search).not.toHaveBeenCalled();
+    });
+
+    it('searches the token user’s memories in the token’s org, 10 by default, best first', async () => {
+      const { service, search } = setupSearch();
+
+      const result = await service.callTool({
+        name: 'memory.list',
+        args: { query: '  pricing  ' },
+        auth,
+      });
+
+      expect(search).toHaveBeenCalledWith({
+        userId: 'usr_1',
+        organizationId: 'org_1',
+        query: 'pricing',
+        limit: 10,
+      });
+      expect(result).toMatchObject({
+        isError: false,
+        data: {
+          query: 'pricing',
+          mode: 'semantic',
+          memories: [
+            {
+              name: 'prefers-short-answers',
+              description: 'Keep replies to a few sentences',
+              type: 'preference',
+              score: 0.72,
+              match: 'semantic',
+            },
+            {
+              name: 'weekly-report-format',
+              description: 'Bullet points, no tables',
+              type: 'preference',
+              score: 0.1,
+              match: 'keyword',
+            },
+          ],
+        },
+      });
+    });
+
+    it('passes the limit through', async () => {
+      const { service, search } = setupSearch();
+
+      await service.callTool({ name: 'memory.list', args: { query: 'pricing', limit: 3 }, auth });
+
+      expect(search).toHaveBeenCalledWith(expect.objectContaining({ limit: 3 }));
+    });
+
+    it('without query, lists the index exactly as before and never searches', async () => {
+      const { service, store, search } = setupSearch();
+      const writer = memoryAuth('usr_1', ['memory:read', 'memory:write']);
+      await service.callTool({ name: 'memory.write', args: preference, auth: writer });
+      const index = await new UserMemoryService(store).getIndex('usr_1', 'org_1');
+
+      const listed = await service.callTool({ name: 'memory.list', args: {}, auth });
+
+      expect(search).not.toHaveBeenCalled();
+      expect(listed).toEqual({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(
+              {
+                total: index.total,
+                truncated: index.truncated,
+                index: index.text,
+                memories: index.entries,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+        data: {
+          total: 1,
+          truncated: false,
+          index: '- prefers-short-answers (preference): Keep replies to a few sentences',
+          memories: [
+            {
+              name: 'prefers-short-answers',
+              description: 'Keep replies to a few sentences',
+              type: 'preference',
+            },
+          ],
+        },
+        isError: false,
+      });
+    });
+  });
+
   it('rejects oversized bodies and malformed names', async () => {
     const { service, store } = setup();
     const auth = memoryAuth('usr_1', ['memory:read', 'memory:write']);

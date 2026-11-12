@@ -122,6 +122,36 @@ export function buildKeywordQuery(text: string | undefined | null): string | nul
   return terms.size > 0 ? [...terms].join(' or ') : null;
 }
 
+/**
+ * Longest text sent to the embedding model. Its limit is 8,191 tokens; text
+ * in scripts the tokenizer splits finely (CJK, Thai, Arabic…) can take up to
+ * about two tokens per character, so 4,000 characters stays under it.
+ */
+export const MEMORY_EMBEDDING_TEXT_MAX_CHARS = 4_000;
+
+/**
+ * The text a memory's embedding is made from: title, description and body,
+ * one per line. A part that only repeats the start of the next one (a title
+ * or description derived from the body) is left out, so it isn't counted
+ * twice.
+ */
+export function memoryEmbeddingText(memory: {
+  title: string;
+  description: string;
+  body: string;
+}): string {
+  const parts = [memory.title, memory.description, memory.body]
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const kept = parts.filter((part, i) => {
+    const next = parts[i + 1];
+    if (!next) return true;
+    const norm = normalizeMemoryText(part);
+    return !normalizeMemoryText(next).startsWith(norm);
+  });
+  return kept.join('\n').slice(0, MEMORY_EMBEDDING_TEXT_MAX_CHARS);
+}
+
 /** UTF-8 size of a string in bytes. */
 export function byteLength(text: string): number {
   return Buffer.byteLength(text, 'utf8');

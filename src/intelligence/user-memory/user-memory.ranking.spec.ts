@@ -1,4 +1,11 @@
-import { buildMemoryIndex, rankMemories, type RankableMemory } from './user-memory.ranking';
+import {
+  SEMANTIC_SIMILARITY_FLOOR,
+  SEMANTIC_SIMILARITY_STRONG,
+  buildMemoryIndex,
+  rankMemories,
+  semanticStrength,
+  type RankableMemory,
+} from './user-memory.ranking';
 
 const NOW = new Date('2026-10-29T12:00:00Z');
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000);
@@ -12,6 +19,71 @@ function memory(overrides: Partial<RankableMemory> & { id: string }): RankableMe
     ...overrides,
   };
 }
+
+describe('rankMemories by meaning', () => {
+  const strongest = memory({
+    id: 'pref',
+    type: 'preference',
+    confidence: 1,
+    lastReferencedAt: NOW,
+  });
+
+  it('puts a strong meaning match above otherwise stronger memories', () => {
+    const ranked = rankMemories(
+      [
+        strongest,
+        memory({
+          id: 'meaning',
+          type: 'context',
+          confidence: 0,
+          lastReferencedAt: daysAgo(365),
+          semanticSimilarity: SEMANTIC_SIMILARITY_STRONG,
+        }),
+      ],
+      NOW,
+    );
+    expect(ranked.map((row) => row.id)).toEqual(['meaning', 'pref']);
+  });
+
+  it('ignores similarity below the floor, so small talk ranks as without it', () => {
+    const rows = [
+      strongest,
+      memory({ id: 'other', type: 'context', semanticSimilarity: SEMANTIC_SIMILARITY_FLOOR }),
+    ];
+    const plain = rows.map(({ semanticSimilarity: _ignored, ...row }) => row);
+    expect(rankMemories(rows, NOW).map((row) => row.score)).toEqual(
+      rankMemories(plain, NOW).map((row) => row.score),
+    );
+  });
+
+  it('scores a memory without an embedding exactly as by keywords alone', () => {
+    const row = memory({ id: 'a', keywordRank: 0.1 });
+    const [withNull] = rankMemories([{ ...row, semanticSimilarity: null }], NOW);
+    const [without] = rankMemories([row], NOW);
+    expect(withNull.score).toBe(without.score);
+  });
+
+  it('adds meaning to a keyword match, so the closer one wins', () => {
+    const ranked = rankMemories(
+      [
+        memory({ id: 'keyword', keywordRank: 0.1 }),
+        memory({ id: 'both', keywordRank: 0.1, semanticSimilarity: 0.5 }),
+      ],
+      NOW,
+    );
+    expect(ranked.map((row) => row.id)).toEqual(['both', 'keyword']);
+  });
+
+  it('maps similarity linearly between the floor and a strong match', () => {
+    expect(semanticStrength(undefined)).toBe(0);
+    expect(semanticStrength(Number.NaN)).toBe(0);
+    expect(semanticStrength(SEMANTIC_SIMILARITY_FLOOR - 0.1)).toBe(0);
+    expect(
+      semanticStrength((SEMANTIC_SIMILARITY_FLOOR + SEMANTIC_SIMILARITY_STRONG) / 2),
+    ).toBeCloseTo(0.5);
+    expect(semanticStrength(0.99)).toBe(1);
+  });
+});
 
 describe('rankMemories', () => {
   it('puts a keyword match above otherwise stronger memories', () => {

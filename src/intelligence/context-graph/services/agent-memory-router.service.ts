@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { UserMemoryService } from '@/intelligence/user-memory/user-memory.service';
 import type {
   MemoryReadPurpose,
+  MemorySearchResponse,
   UserMemoryIndex,
 } from '@/intelligence/user-memory/user-memory.types';
 import type { AgentMemory, AgentMemoryStoreRequest } from '../interfaces/agent-memory.interface';
@@ -27,6 +28,16 @@ export class AgentMemoryRouterService {
   }): Promise<{ memories: AgentMemory[]; memoryIndex?: UserMemoryIndex }> {
     const { memories, index } = await this.userMemory.getForInjection(request);
     return { memories, memoryIndex: index };
+  }
+
+  /** Searches the user's memories by meaning, with keywords as the fallback. */
+  async search(request: {
+    userId: string;
+    organizationId: string;
+    query: string;
+    limit?: number;
+  }): Promise<MemorySearchResponse> {
+    return this.userMemory.search(request);
   }
 
   /** Forgets what was learned from one chat. */

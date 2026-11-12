@@ -13,6 +13,16 @@ const CACHE_PREFIX = 'emb:';
 /** Cached vectors derive from customer content, so Redis must not hold them indefinitely. */
 const EMBEDDING_CACHE_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 
+/** Per-call options for embedBatch. Defaults keep the original behaviour. */
+export interface EmbedBatchOptions {
+  /** Aborts the provider request, e.g. when the caller's time budget ran out. */
+  signal?: AbortSignal;
+  /** Provider retries; the client's default (2) when unset. */
+  maxRetries?: number;
+  /** How long new embeddings stay in Redis; 0 skips caching them. Default 30 days. */
+  cacheTtlSeconds?: number;
+}
+
 @Injectable()
 export class EmbeddingService {
   private readonly logger = new Logger(EmbeddingService.name);
@@ -40,7 +50,7 @@ export class EmbeddingService {
   }
 
   /** Generate embeddings for multiple texts with caching */
-  async embedBatch(texts: string[]): Promise<number[][]> {
+  async embedBatch(texts: string[], options: EmbedBatchOptions = {}): Promise<number[][]> {
     if (!this.client) {
       throw new Error('Embedding service not configured');
     }
@@ -69,11 +79,17 @@ export class EmbeddingService {
     if (uncachedTexts.length > 0) {
       try {
         const startedAt = Date.now();
-        const response = await this.client.embeddings.create({
-          model: EMBEDDING_MODEL,
-          input: uncachedTexts,
-          dimensions: EMBEDDING_DIMENSIONS,
-        });
+        const response = await this.client.embeddings.create(
+          {
+            model: EMBEDDING_MODEL,
+            input: uncachedTexts,
+            dimensions: EMBEDDING_DIMENSIONS,
+          },
+          {
+            ...(options.signal ? { signal: options.signal } : {}),
+            ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+          },
+        );
         this.posthogClient?.capture({
           event: 'ai_embedding_batch_completed',
           distinctId: 'system',
@@ -92,10 +108,13 @@ export class EmbeddingService {
           const originalIndex = uncachedIndices[i];
           results[originalIndex] = embedding;
 
-          // Cache for EMBEDDING_CACHE_TTL_SECONDS (same text = same embedding)
-          void this.cacheEmbedding(texts[originalIndex], embedding);
+          // Same text = same embedding, so cache it unless the caller opted out.
+          const ttl = options.cacheTtlSeconds ?? EMBEDDING_CACHE_TTL_SECONDS;
+          if (ttl > 0) void this.cacheEmbedding(texts[originalIndex], embedding, ttl);
         }
       } catch (error) {
+        // The caller gave up (its time budget ran out): not a provider failure.
+        if (options.signal?.aborted) throw error;
         this.logger.error('Embedding generation failed', error);
         this.posthogClient?.capture({
           event: 'ai_embedding_batch_failed',
@@ -136,11 +155,15 @@ export class EmbeddingService {
     }
   }
 
-  private async cacheEmbedding(text: string, embedding: number[]): Promise<void> {
+  private async cacheEmbedding(
+    text: string,
+    embedding: number[],
+    ttlSeconds: number,
+  ): Promise<void> {
     if (!this.redis.isAvailable()) return;
 
     try {
-      await this.redis.setJSON(this.cacheKey(text), embedding, EMBEDDING_CACHE_TTL_SECONDS);
+      await this.redis.setJSON(this.cacheKey(text), embedding, ttlSeconds);
     } catch (error) {
       this.logger.debug('Failed to cache embedding', error);
     }

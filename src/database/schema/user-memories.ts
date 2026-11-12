@@ -1,5 +1,5 @@
 import { type InferInsertModel, type InferSelectModel } from 'drizzle-orm';
-import { index, pgTable, real, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { index, pgTable, real, text, timestamp, uniqueIndex, vector } from 'drizzle-orm/pg-core';
 import { user } from './auth';
 import { createId } from './utils';
 
@@ -46,6 +46,12 @@ export const userMemories = pgTable(
     lastReferencedAt: timestamp('last_referenced_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    // Embedding of title, description and body (EmbeddingService, 1536 dims),
+    // for merging reworded copies and ranking by meaning. Null until embedded:
+    // when the embedding call failed or was unavailable, or for rows written
+    // before this column (backfill-user-memory-embeddings fills those).
+    // No vector index: reads compare one user's rows (at most the cap) exactly.
+    embedding: vector('embedding', { dimensions: 1536 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -70,7 +76,11 @@ export const userMemories = pgTable(
   }),
 );
 
-export type UserMemory = InferSelectModel<typeof userMemories>;
+/**
+ * A memory row as the store reads it: every column but `embedding`, which is
+ * large (1536 floats) and only ever compared inside Postgres.
+ */
+export type UserMemory = Omit<InferSelectModel<typeof userMemories>, 'embedding'>;
 export type NewUserMemory = InferInsertModel<typeof userMemories>;
 
 export const USER_MEMORY_TOMBSTONE_REASONS = [
