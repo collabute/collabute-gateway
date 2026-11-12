@@ -181,3 +181,79 @@ describe('DrizzleUserMemoryStore SQL', () => {
     expect(queries[0].text).toContain('on conflict ("legacy_memgraph_id") do nothing');
   });
 });
+
+describe('DrizzleUserMemoryStore embeddings SQL', () => {
+  it('never reads the embedding column back', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.findByFingerprint('user_1', 'org_1', 'fp');
+    await store.findByName('user_1', 'org_1', 'name');
+    await store.getByIds('user_1', ['mem_1']);
+    await store.insert({
+      userId: 'user_1',
+      name: 'n',
+      title: 't',
+      description: 'd',
+      type: 'fact',
+      body: 'b',
+      source: 'conversation',
+      contentFingerprint: 'fp',
+      embedding: [0.5, 0.25],
+    });
+
+    for (const query of queries.slice(0, 3)) expect(query.text).not.toContain('"embedding"');
+    const [insertSql, returning] = queries[3].text.split(' returning ');
+    expect(insertSql).toContain('"embedding"');
+    expect(returning).not.toContain('"embedding"');
+    expect(queries[3].values).toContain('[0.5,0.25]');
+  });
+
+  it('finds a similar memory of the same type, user and org, by exact distance', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.findSimilar('user_1', 'org_1', 'fact', [0.1, 0.2], 0.8, NOW);
+
+    const [query] = queries;
+    expect(query.text).toContain('"user_memories"."user_id" = $');
+    expect(query.text).toContain('"user_memories"."organization_id" = $');
+    expect(query.text).toContain('"user_memories"."type" = $');
+    expect(query.text).toContain('"user_memories"."embedding" is not null');
+    expect(query.text).toMatch(/1 - \("user_memories"\."embedding" <=> \$\d+::vector\) >= \$/);
+    // Ordered by similarity, not the bare distance an HNSW scan would serve
+    // before filtering by user.
+    expect(query.text).toMatch(
+      /order by 1 - \("user_memories"\."embedding" <=> \$\d+::vector\) desc/,
+    );
+    expect(query.values).toEqual(
+      expect.arrayContaining(['user_1', 'org_1', 'fact', '[0.1,0.2]', 0.8]),
+    );
+  });
+
+  it('scores every embedded active memory of the user against a query', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.listSimilarities('user_1', null, [0.1, 0.2], NOW);
+
+    const [query] = queries;
+    expect(query.text).toContain('<=> $1::vector');
+    expect(query.text).toContain('"user_memories"."user_id" = $');
+    expect(query.text).toContain('"user_memories"."embedding" is not null');
+    expect(query.text).not.toContain('organization_id');
+    expect(query.text).not.toContain('order by');
+  });
+
+  it('backfills only rows still without an embedding and with the text it embedded', async () => {
+    const { store, queries } = capturingStore();
+
+    await store.listMissingEmbeddings('mem_9', 20);
+    await store.setEmbedding({ id: 'mem_1', title: 't', description: 'd', body: 'b' }, [1, 0]);
+
+    expect(queries[0].text).toContain('"user_memories"."embedding" is null');
+    expect(queries[0].text).toContain('"user_memories"."id" > $');
+    expect(queries[0].text).toContain('order by "user_memories"."id"');
+    expect(queries[1].text).toContain('"updated_at" = "user_memories"."updated_at"');
+    expect(queries[1].text).toContain('"user_memories"."embedding" is null');
+    expect(queries[1].text).toContain('"user_memories"."body" = $');
+    expect(queries[1].values).toEqual(expect.arrayContaining(['[1,0]', 'mem_1', 't', 'd', 'b']));
+  });
+});

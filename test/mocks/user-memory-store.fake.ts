@@ -3,8 +3,11 @@ import type {
   ActiveLegacyMemory,
   CapResult,
   LegacyMemoryCopyTarget,
+  MemoryEmbeddingBackfillTarget,
+  MemoryMissingEmbedding,
   MemoryOrgScope,
   UserMemoryCandidate,
+  UserMemorySimilarity,
   UserMemoryStore,
 } from '@/intelligence/user-memory/user-memory.repository';
 import { normalizeMemoryText } from '@/intelligence/user-memory/user-memory.text';
@@ -14,6 +17,18 @@ function untouchedLegacy(row: UserMemory): boolean {
   return row.legacyMemgraphId !== null && row.updatedAt.getTime() === row.createdAt.getTime();
 }
 
+function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  return dot / Math.sqrt(normA * normB);
+}
+
 /**
  * In-memory UserMemoryStore for unit tests. Mirrors the Drizzle store's
  * contract: per-user scoping, org visibility (the org's memories plus those
@@ -21,10 +36,17 @@ function untouchedLegacy(row: UserMemory): boolean {
  * candidates newest-used first, and a tombstone for every deleted copied
  * memory. Keyword rank stands in for Postgres `ts_rank`: the share of query
  * terms found in the memory text. With `foreignKeys`, inserts for unknown
- * users fail like Postgres does (code 23503).
+ * users fail like Postgres does (code 23503). Embeddings live apart from the
+ * rows, as the Drizzle store never reads them back; similarity is cosine.
  */
-export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTarget {
+export class FakeUserMemoryStore
+  implements UserMemoryStore, LegacyMemoryCopyTarget, MemoryEmbeddingBackfillTarget
+{
   rows: UserMemory[] = [];
+  /** Embedding per row id; absent means NULL. */
+  embeddings = new Map<string, number[]>();
+  /** Every listSimilarities call, to check what read by meaning. */
+  similarityReads: Array<{ userId: string; org: MemoryOrgScope }> = [];
   users = new Set<string>();
   lockedUsers: string[] = [];
   tombstones = new Map<string, { userId: string; reason: UserMemoryTombstoneReason }>();
@@ -58,6 +80,44 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
         )
         .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0] ?? null
     );
+  }
+
+  async findSimilar(
+    userId: string,
+    org: MemoryOrgScope,
+    type: string,
+    embedding: number[],
+    minSimilarity: number,
+    now: Date,
+  ): Promise<UserMemory | null> {
+    return (
+      this.active(userId, now)
+        .filter((row) => visible(row, org) && row.type === type && this.embeddings.has(row.id))
+        .map((row) => ({ row, similarity: cosine(this.embeddings.get(row.id)!, embedding) }))
+        .filter(({ similarity }) => similarity >= minSimilarity)
+        .sort(
+          (a, b) =>
+            b.similarity - a.similarity || b.row.updatedAt.getTime() - a.row.updatedAt.getTime(),
+        )[0]?.row ?? null
+    );
+  }
+
+  async listSimilarities(
+    userId: string,
+    org: MemoryOrgScope,
+    embedding: number[],
+    now: Date,
+  ): Promise<UserMemorySimilarity[]> {
+    this.similarityReads.push({ userId, org });
+    return this.active(userId, now)
+      .filter((row) => visible(row, org) && this.embeddings.has(row.id))
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        type: row.type,
+        similarity: cosine(this.embeddings.get(row.id)!, embedding),
+      }));
   }
 
   async findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null> {
@@ -113,12 +173,46 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
       updatedAt: row.updatedAt ?? now,
     };
     this.rows.push(inserted);
+    if (row.embedding) this.embeddings.set(inserted.id, row.embedding);
     return inserted;
   }
 
   async update(userId: string, id: string, patch: Partial<NewUserMemory>): Promise<void> {
     const row = this.rows.find((candidate) => candidate.userId === userId && candidate.id === id);
-    if (row) Object.assign(row, patch, { updatedAt: new Date() });
+    if (!row) return;
+    const { embedding, ...rest } = patch;
+    Object.assign(row, rest, { updatedAt: new Date() });
+    if (embedding) this.embeddings.set(id, embedding);
+    else if (embedding === null) this.embeddings.delete(id);
+  }
+
+  async countMissingEmbeddings(): Promise<number> {
+    return this.rows.filter((row) => !this.embeddings.has(row.id)).length;
+  }
+
+  async listMissingEmbeddings(
+    afterId: string | null,
+    limit: number,
+  ): Promise<MemoryMissingEmbedding[]> {
+    return this.rows
+      .filter((row) => !this.embeddings.has(row.id) && (afterId === null || row.id > afterId))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .slice(0, limit)
+      .map(({ id, title, description, body }) => ({ id, title, description, body }));
+  }
+
+  async setEmbedding(memory: MemoryMissingEmbedding, embedding: number[]): Promise<boolean> {
+    const row = this.rows.find((candidate) => candidate.id === memory.id);
+    if (!row || this.embeddings.has(row.id)) return false;
+    if (
+      row.title !== memory.title ||
+      row.description !== memory.description ||
+      row.body !== memory.body
+    ) {
+      return false;
+    }
+    this.embeddings.set(row.id, embedding);
+    return true;
   }
 
   async enforceCap(userId: string, cap: number, now: Date): Promise<CapResult> {
@@ -271,6 +365,7 @@ export class FakeUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTar
   ): UserMemory[] {
     const removed = this.rows.filter(match);
     this.rows = this.rows.filter((row) => !match(row));
+    removed.forEach((row) => this.embeddings.delete(row.id));
     for (const row of removed) {
       if (row.legacyMemgraphId && !this.tombstones.has(row.legacyMemgraphId)) {
         this.tombstones.set(row.legacyMemgraphId, { userId: row.userId, reason });

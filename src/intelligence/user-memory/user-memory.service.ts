@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   USER_MEMORY_SOURCES,
@@ -12,7 +12,8 @@ import type {
   AgentMemory,
   AgentMemoryStoreRequest,
 } from '@/intelligence/context-graph/interfaces/agent-memory.interface';
-import { buildMemoryIndex, rankMemories } from './user-memory.ranking';
+import { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
+import { SEMANTIC_SIMILARITY_FLOOR, buildMemoryIndex, rankMemories } from './user-memory.ranking';
 import {
   UserMemoryRepository,
   type MemoryOrgScope,
@@ -20,6 +21,7 @@ import {
 } from './user-memory.repository';
 import {
   MEMORY_DESCRIPTION_MAX_LENGTH,
+  MEMORY_EMBEDDING_TEXT_MAX_CHARS,
   MEMORY_NAME_MAX_LENGTH,
   MEMORY_NAME_PATTERN,
   MEMORY_TITLE_MAX_LENGTH,
@@ -28,11 +30,14 @@ import {
   deriveMemoryDescription,
   deriveMemoryName,
   deriveMemoryTitle,
+  memoryEmbeddingText,
   memoryFingerprint,
   singleLine,
 } from './user-memory.text';
 import type {
+  MemoryEmbedder,
   MemoryReadPurpose,
+  MemorySearchResponse,
   UserMemoryEntry,
   UserMemoryIndex,
   UserMemoryWriteInput,
@@ -47,6 +52,71 @@ export const INJECTED_MEMORY_LIMIT = 20;
 /** Longer bodies are cut in injections; agents read the full text with memory.read. */
 const INJECTED_CONTENT_MAX_CHARS = 2_000;
 const NAME_SUFFIX_ATTEMPTS = 99;
+
+/**
+ * Cosine similarity at or above which a new memory is the same as an existing
+ * one of the same type, so it refreshes that one instead of adding a copy.
+ * Measured with text-embedding-3-large (1536 dims) on title + description +
+ * body. Reworded copies: "Prefers short, direct answers without long
+ * explanations." / "Likes concise replies and doesn't want lengthy
+ * explanations." 0.84; "Works at Acme as a staff engineer on the platform
+ * team." / "Is a staff engineer at Acme, on the platform team." 0.93; morning
+ * meetings, reworded, 0.85; weekly Friday status report, reworded, 0.87; "Drinks
+ * tea, never coffee." / "Doesn't drink coffee; always has tea instead." 0.79;
+ * "Decided to ship the mobile app before the web app." / "The team chose to
+ * launch mobile first, then web." 0.71. Different but related facts: staff
+ * engineer on platform / product manager on growth, both at Acme, 0.76; launch
+ * budget 40k / marketing budget 15k 0.68; meetings before noon / meetings of
+ * 30 minutes or less 0.66; lives in Lisbon / lives in Berlin 0.65; short
+ * answers / detailed answers 0.58. The two ranges overlap, so the threshold
+ * sits above the highest different pair: merging two different facts loses
+ * one, while a missed copy only costs a slot.
+ */
+export const MEMORY_MERGE_SIMILARITY = 0.8;
+/**
+ * Longest a chat read waits to embed its query and score memories by meaning
+ * (a cached query embedding answers in a few ms). Past it the ranking is by
+ * keywords alone, as before embeddings, so a read is never slower than this.
+ */
+export const QUERY_EMBEDDING_BUDGET_MS = 300;
+/** Longest a write waits on embeddings; past it the memory is stored without one. */
+export const STORE_EMBEDDING_TIMEOUT_MS = 5_000;
+/** Longest a search waits to embed its query before falling back to keywords. */
+export const SEARCH_EMBEDDING_TIMEOUT_MS = 2_000;
+/** Most results one memory search returns. */
+export const MEMORY_SEARCH_MAX_LIMIT = 20;
+/** Texts per embedding request (EmbeddingService's batch limit). */
+const EMBEDDING_BATCH_SIZE = 20;
+
+/**
+ * Runs `work` for at most `ms`. Resolves to its result, or null when it fails
+ * or runs out of time; `expired()` tells `work` the caller stopped waiting.
+ */
+async function withinBudget<T>(
+  ms: number,
+  work: (expired: () => boolean) => Promise<T | null>,
+  onError: (error: unknown) => void,
+): Promise<T | null> {
+  let expired = false;
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve(null);
+    }, ms);
+  });
+  const run = Promise.resolve()
+    .then(() => work(() => expired))
+    .catch((error: unknown) => {
+      if (!expired) onError(error);
+      return null;
+    });
+  try {
+    return await Promise.race([run, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const userMemoryNameSchema = z
   .string()
@@ -139,34 +209,70 @@ function clampConfidence(value: number): number {
 export class UserMemoryService {
   private readonly logger = new Logger(UserMemoryService.name);
 
-  constructor(@Inject(UserMemoryRepository) private readonly store: UserMemoryStore) {}
+  private readonly embedder: MemoryEmbedder | null;
+
+  constructor(
+    @Inject(UserMemoryRepository) private readonly store: UserMemoryStore,
+    @Optional() @Inject(EmbeddingService) embedder?: MemoryEmbedder | null,
+  ) {
+    this.embedder = embedder ?? null;
+  }
 
   /**
    * Stores memories extracted from a chat. Near-identical content (same
-   * normalized text) updates the memory the user already has instead of
-   * adding a copy. Returns how many memories were stored or refreshed.
+   * normalized text), or content of the same type that means the same
+   * (embeddings at least MEMORY_MERGE_SIMILARITY alike), updates the memory
+   * the user already has instead of adding a copy; a match by meaning keeps
+   * the chat the memory is tied to. Without embeddings only exact copies
+   * merge. Returns how many memories were stored or refreshed.
    */
   async storeAgentMemories(request: AgentMemoryStoreRequest): Promise<number> {
     if (request.memories.length === 0) return 0;
     const now = new Date();
+    const bodies = request.memories.map((memory) => memory.content.trim());
+    // Embedded before taking the lock, so writes for the user never wait on it.
+    const embeddings = await this.embedTexts(
+      bodies.map((body) =>
+        body
+          ? memoryEmbeddingText({
+              title: deriveMemoryTitle(body),
+              description: deriveMemoryDescription(body),
+              body,
+            })
+          : '',
+      ),
+    );
 
     return this.store.withUserLock(request.userId, async (store) => {
       let stored = 0;
-      for (const memory of request.memories) {
-        const body = memory.content.trim();
+      for (const [i, memory] of request.memories.entries()) {
+        const body = bodies[i];
         if (!body) continue;
         const fingerprint = memoryFingerprint(body);
-        const existing = await store.findByFingerprint(
+        const embedding = embeddings[i];
+        const copy = await store.findByFingerprint(
           request.userId,
           request.organizationId,
           fingerprint,
         );
+        const similar =
+          !copy && embedding
+            ? await store.findSimilar(
+                request.userId,
+                request.organizationId,
+                memory.type,
+                embedding,
+                MEMORY_MERGE_SIMILARITY,
+                now,
+              )
+            : null;
+        const existing = copy ?? similar;
 
         if (existing) {
           await store.update(
             request.userId,
             existing.id,
-            this.mergeExtracted(existing, memory, request, now),
+            this.mergeExtracted(existing, memory, request, now, { sameText: copy !== null }),
           );
         } else {
           await store.insert({
@@ -188,6 +294,7 @@ export class UserMemoryService {
             conversationId: request.conversationId ?? null,
             expiresAt: parseDate(memory.expiresAt),
             lastReferencedAt: now,
+            embedding,
           });
         }
         stored += 1;
@@ -203,7 +310,9 @@ export class UserMemoryService {
 
   /**
    * The user's memories for a prompt, best first, plus the compact index.
-   * Ranking weighs a Postgres full-text match against `query`, the memory
+   * Ranking weighs a Postgres full-text match against `query`, how close in
+   * meaning a memory is to `query` (when the query embeds within
+   * QUERY_EMBEDDING_BUDGET_MS and the memory has an embedding), the memory
    * type, how recently it was used and its confidence. Only memories of
    * `organizationId` or of no org are considered. Each memory carries when it
    * was last used before this read; unless `purpose` is `background`, the
@@ -216,17 +325,28 @@ export class UserMemoryService {
     purpose?: MemoryReadPurpose;
   }): Promise<{ memories: AgentMemory[]; index: UserMemoryIndex }> {
     const now = new Date();
-    const candidates = await this.store.listCandidates(
-      input.userId,
-      input.organizationId,
-      buildKeywordQuery(input.query),
-      now,
-    );
+    // The query embeds while the candidates load, and gives up after the
+    // budget, so this read waits at most QUERY_EMBEDDING_BUDGET_MS longer.
+    const [candidates, similarities] = await Promise.all([
+      this.store.listCandidates(
+        input.userId,
+        input.organizationId,
+        buildKeywordQuery(input.query),
+        now,
+      ),
+      this.querySimilarities(input.userId, input.organizationId, input.query, now),
+    ]);
     const index = buildMemoryIndex(
       candidates.map(({ name, description, type }) => ({ name, description, type })),
     );
 
-    const top = rankMemories(candidates, now).slice(0, INJECTED_MEMORY_LIMIT);
+    const rankable = similarities
+      ? candidates.map((candidate) => ({
+          ...candidate,
+          semanticSimilarity: similarities.get(candidate.id) ?? null,
+        }))
+      : candidates;
+    const top = rankMemories(rankable, now).slice(0, INJECTED_MEMORY_LIMIT);
     const ids = top.map((candidate) => candidate.id);
     const rows = new Map(
       (await this.store.getByIds(input.userId, ids)).map((row) => [row.id, row]),
@@ -246,6 +366,75 @@ export class UserMemoryService {
       }
     }
     return { memories, index };
+  }
+
+  /**
+   * Searches all of the user's active memories (of `organizationId` or of no
+   * org) by meaning, closest first, dropping those below
+   * SEMANTIC_SIMILARITY_FLOOR; `score` is the cosine similarity. Falls back
+   * to keyword search (`score` is the full-text rank) when the query can't be
+   * embedded or none of the memories has an embedding yet. Searching does
+   * not count as using a memory.
+   */
+  async search(input: {
+    userId: string;
+    organizationId: MemoryOrgScope;
+    query: string;
+    limit?: number;
+  }): Promise<MemorySearchResponse> {
+    const limit = Math.min(
+      MEMORY_SEARCH_MAX_LIMIT,
+      Math.max(1, Math.floor(input.limit ?? MEMORY_SEARCH_MAX_LIMIT)),
+    );
+    const query = input.query.trim();
+    const now = new Date();
+
+    const [embedding] = await this.embedTexts([query], SEARCH_EMBEDDING_TIMEOUT_MS);
+    if (embedding) {
+      const rows = await this.store.listSimilarities(
+        input.userId,
+        input.organizationId,
+        embedding,
+        now,
+      );
+      if (rows.length > 0) {
+        return {
+          mode: 'semantic',
+          results: rows
+            .filter((row) => row.similarity >= SEMANTIC_SIMILARITY_FLOOR)
+            .sort((a, b) => b.similarity - a.similarity || a.name.localeCompare(b.name))
+            .slice(0, limit)
+            .map(({ name, description, type, similarity }) => ({
+              name,
+              description,
+              type,
+              score: similarity,
+            })),
+        };
+      }
+    }
+
+    const keywordQuery = buildKeywordQuery(query);
+    if (!keywordQuery) return { mode: 'keyword', results: [] };
+    const candidates = await this.store.listCandidates(
+      input.userId,
+      input.organizationId,
+      keywordQuery,
+      now,
+    );
+    return {
+      mode: 'keyword',
+      results: candidates
+        .filter((candidate) => candidate.keywordRank > 0)
+        .sort((a, b) => b.keywordRank - a.keywordRank)
+        .slice(0, limit)
+        .map(({ name, description, type, keywordRank }) => ({
+          name,
+          description,
+          type,
+          score: keywordRank,
+        })),
+    };
   }
 
   /** The compact index alone: `name (type): description` per active memory. */
@@ -287,11 +476,14 @@ export class UserMemoryService {
     if (byteLength(body) > MEMORY_BODY_MAX_BYTES) throw new UserMemoryTooLargeError();
     const fingerprint = memoryFingerprint(body);
     const now = new Date();
+    const title = input.title.trim();
+    const description = singleLine(input.description);
+    const [embedding] = await this.embedTexts([memoryEmbeddingText({ title, description, body })]);
 
     return this.store.withUserLock(userId, async (store) => {
       const fields = {
-        title: input.title.trim(),
-        description: singleLine(input.description),
+        title,
+        description,
         type: input.type,
         body,
         source: 'user_explicit' as const,
@@ -300,6 +492,8 @@ export class UserMemoryService {
         lastReferencedAt: now,
         expiresAt: null,
         conversationId: null,
+        // The text changed, so an embedding that failed now is cleared rather than left stale.
+        embedding,
       };
 
       let name = input.name;
@@ -312,6 +506,8 @@ export class UserMemoryService {
       if (named) {
         await store.update(userId, named.id, fields);
       } else {
+        // Only exact copies: a memory the user asked to keep never overwrites
+        // one that merely means something similar.
         const duplicate = await store.findByFingerprint(userId, organizationId, fingerprint);
         if (duplicate) {
           name = name ?? duplicate.name;
@@ -341,11 +537,81 @@ export class UserMemoryService {
     return this.store.deleteByConversation(userId, conversationId);
   }
 
+  /**
+   * Embeddings for `texts`, in order; null for an empty text and for every
+   * text when embedding is unavailable, fails or takes longer than
+   * `timeoutMs`. Never throws.
+   */
+  private async embedTexts(
+    texts: string[],
+    timeoutMs: number = STORE_EMBEDDING_TIMEOUT_MS,
+  ): Promise<Array<number[] | null>> {
+    const none = texts.map(() => null);
+    const embedder = this.embedder;
+    const wanted = texts.flatMap((text, i) => (text ? [i] : []));
+    if (!embedder || wanted.length === 0 || !embedder.isAvailable()) return none;
+
+    const vectors = await withinBudget(
+      timeoutMs,
+      async () => {
+        const out: number[][] = [];
+        for (let start = 0; start < wanted.length; start += EMBEDDING_BATCH_SIZE) {
+          const batch = wanted
+            .slice(start, start + EMBEDDING_BATCH_SIZE)
+            .map((i) => texts[i].slice(0, MEMORY_EMBEDDING_TEXT_MAX_CHARS));
+          out.push(...(await embedder.embedBatch(batch)));
+        }
+        return out;
+      },
+      (error) => this.logger.warn(`Memory embedding failed: ${String(error)}`),
+    );
+    if (!vectors || vectors.length !== wanted.length) return none;
+    const result: Array<number[] | null> = [...none];
+    wanted.forEach((textIndex, i) => (result[textIndex] = vectors[i] ?? null));
+    return result;
+  }
+
+  /**
+   * Similarity of each of the user's embedded memories to `query`, or null
+   * when there is no query, embedding is unavailable, or embedding the query
+   * and scoring the memories fails or misses QUERY_EMBEDDING_BUDGET_MS.
+   */
+  private async querySimilarities(
+    userId: string,
+    organizationId: MemoryOrgScope,
+    query: string | undefined,
+    now: Date,
+  ): Promise<Map<string, number> | null> {
+    const text = query?.trim().slice(0, MEMORY_EMBEDDING_TEXT_MAX_CHARS);
+    const embedder = this.embedder;
+    if (!text || !embedder?.isAvailable()) return null;
+
+    return withinBudget(
+      QUERY_EMBEDDING_BUDGET_MS,
+      async (expired) => {
+        const [embedding] = await embedder.embedBatch([text]);
+        // Past the budget the read has moved on; skip the query.
+        if (!embedding || expired()) return null;
+        const rows = await this.store.listSimilarities(userId, organizationId, embedding, now);
+        return new Map(rows.map((row) => [row.id, row.similarity]));
+      },
+      (error) =>
+        this.logger.warn(`Ranking memories by meaning failed for user ${userId}: ${String(error)}`),
+    );
+  }
+
+  /**
+   * The update for an extracted memory the user already has. `sameText` is
+   * false when it was matched by meaning only: the existing memory then stays
+   * tied to the chat it was learned in, so deleting the newer chat doesn't
+   * forget a memory first learned elsewhere.
+   */
   private mergeExtracted(
     existing: UserMemory,
     memory: AgentMemory,
     request: AgentMemoryStoreRequest,
     now: Date,
+    { sameText }: { sameText: boolean },
   ): Partial<NewUserMemory> {
     const explicit = existing.source === 'user_explicit';
     const incomingExpiry = parseDate(memory.expiresAt);
@@ -361,8 +627,8 @@ export class UserMemoryService {
       // Re-learned in a newer chat: forgetting that chat forgets it. A memory
       // that was never tied to a chat stays untied.
       conversationId:
-        existing.conversationId === null
-          ? null
+        existing.conversationId === null || !sameText
+          ? existing.conversationId
           : (request.conversationId ?? existing.conversationId),
       organizationId: existing.organizationId ?? request.organizationId,
     };

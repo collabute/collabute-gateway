@@ -42,7 +42,10 @@ import {
   type TrustOutcomeInput,
 } from './interfaces/behavior-learning.interface';
 import { AgentMemoryRouterService } from './services/agent-memory-router.service';
-import { MEMORY_READ_PURPOSES } from '@/intelligence/user-memory/user-memory.types';
+import {
+  MEMORY_READ_PURPOSES,
+  type MemorySearchResponse,
+} from '@/intelligence/user-memory/user-memory.types';
 import { CompanyBrainService, type CompanyBrainSourceType } from './services/company-brain.service';
 
 const companyBrainIngestSchema = z.object({
@@ -270,6 +273,14 @@ const agentMemoryStoreSchema = z.object({
   organizationId: z.string().trim().min(1).max(160),
   conversationId: z.string().trim().min(1).max(200).optional(),
   memories: z.array(agentMemorySchema).min(1).max(8),
+});
+
+const memorySearchSchema = z.object({
+  userId: z.string().trim().min(1).max(160),
+  organizationId: z.string().trim().min(1).max(160),
+  query: z.string().trim().min(1).max(10_000),
+  // Larger limits are capped at MEMORY_SEARCH_MAX_LIMIT (20).
+  limit: z.number().int().min(1).optional(),
 });
 
 const forgetConversationSchema = z.object({
@@ -691,6 +702,34 @@ export class InternalContextController {
 
     const stored = await this.agentMemory.store(parsed.data);
     return { success: true, stored };
+  }
+
+  /**
+   * POST /internal/context/memory/search
+   * Searches all of a user's memories (of this org or of none) by meaning,
+   * closest first, at most 20; keyword search when embeddings are
+   * unavailable. Doesn't count as using the memories.
+   */
+  @Post('memory/search')
+  @Public()
+  async searchMemories(
+    @Headers('x-internal-key') internalKey: string | undefined,
+    @Body() body: unknown,
+  ): Promise<MemorySearchResponse> {
+    this.validateInternalKey(internalKey);
+
+    const parsed = memorySearchSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new HttpException(parsed.error.issues, HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      return await this.agentMemory.search(parsed.data);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error(`Failed to search memories: ${message}`);
+      throw new HttpException('Failed to search memories', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
   }
 
   /** Forget the memories, and the graph's traces, from one chat the user deleted. */

@@ -4,6 +4,7 @@ import {
   count,
   desc,
   eq,
+  getTableColumns,
   gt,
   inArray,
   isNotNull,
@@ -35,6 +36,16 @@ const TEXT_SEARCH_CONFIG = 'english';
 /** Upper bound on rows read for ranking; the per-user cap keeps users well below it. */
 const MAX_CANDIDATES = 1_000;
 
+/** Every column but `embedding`: reads never pull the 1536-float vector out of Postgres. */
+const { embedding: embeddingColumn, ...memoryColumns } = getTableColumns(userMemories);
+
+/** Cosine similarity (1 = same direction) between a row's embedding and `embedding`. */
+function similarityTo(embedding: number[]): SQL<number> {
+  return sql<number>`1 - (${embeddingColumn} <=> ${JSON.stringify(embedding)}::vector)`.mapWith(
+    Number,
+  );
+}
+
 /** A memory without its body, plus how well it matches the request's keywords. */
 export interface UserMemoryCandidate {
   id: string;
@@ -44,6 +55,16 @@ export interface UserMemoryCandidate {
   confidence: number;
   lastReferencedAt: Date;
   keywordRank: number;
+}
+
+/** A memory with an embedding, and how close in meaning it is to a query. */
+export interface UserMemorySimilarity {
+  id: string;
+  name: string;
+  description: string;
+  type: string;
+  /** Cosine similarity of the two embeddings, -1..1 (in practice 0..1). */
+  similarity: number;
 }
 
 /**
@@ -72,6 +93,26 @@ export interface UserMemoryStore {
     org: MemoryOrgScope,
     fingerprint: string,
   ): Promise<UserMemory | null>;
+  /**
+   * The active memory of this type closest in meaning to `embedding`, if its
+   * cosine similarity is at least `minSimilarity`. Memories without an
+   * embedding never match.
+   */
+  findSimilar(
+    userId: string,
+    org: MemoryOrgScope,
+    type: string,
+    embedding: number[],
+    minSimilarity: number,
+    now: Date,
+  ): Promise<UserMemory | null>;
+  /** Every active memory that has an embedding, with its similarity to `embedding`, unordered. */
+  listSimilarities(
+    userId: string,
+    org: MemoryOrgScope,
+    embedding: number[],
+    now: Date,
+  ): Promise<UserMemorySimilarity[]>;
   findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null>;
   /** Names equal to `base` or starting with `base-`. */
   namesLike(userId: string, base: string): Promise<string[]>;
@@ -130,6 +171,27 @@ export interface LegacyMemoryCopyTarget {
   ): Promise<string[]>;
 }
 
+/** A memory still waiting for its embedding, with the text it is made from. */
+export interface MemoryMissingEmbedding {
+  id: string;
+  title: string;
+  description: string;
+  body: string;
+}
+
+/** What the embedding backfill needs from storage. Spans every user. */
+export interface MemoryEmbeddingBackfillTarget {
+  countMissingEmbeddings(): Promise<number>;
+  /** Up to `limit` memories with no embedding and an id after `afterId`, by id. */
+  listMissingEmbeddings(afterId: string | null, limit: number): Promise<MemoryMissingEmbedding[]>;
+  /**
+   * Sets the embedding of `memory` unless the row has one already or its
+   * title, description or body changed since it was read, keeping
+   * `updated_at`. Returns whether it wrote.
+   */
+  setEmbedding(memory: MemoryMissingEmbedding, embedding: number[]): Promise<boolean>;
+}
+
 /**
  * Copied rows nothing has changed since the copy: the copy writes
  * `updated_at = created_at`, and `update()` (a write to an existing name or
@@ -158,7 +220,9 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopyTarget {
+export class DrizzleUserMemoryStore
+  implements UserMemoryStore, LegacyMemoryCopyTarget, MemoryEmbeddingBackfillTarget
+{
   constructor(private readonly getDb: () => UserMemoryDb) {}
 
   private get db(): UserMemoryDb {
@@ -181,7 +245,7 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     fingerprint: string,
   ): Promise<UserMemory | null> {
     const [row] = await this.db
-      .select()
+      .select(memoryColumns)
       .from(userMemories)
       .where(
         and(
@@ -195,9 +259,66 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     return row ?? null;
   }
 
+  // Both queries below compute the exact distance for every row of one user
+  // (at most the per-user cap). If a vector index is ever added, keep it from
+  // serving these: an approximate scan takes the nearest rows across all
+  // users first and filters by user after, which can miss a user's rows.
+  async findSimilar(
+    userId: string,
+    org: MemoryOrgScope,
+    type: string,
+    embedding: number[],
+    minSimilarity: number,
+    now: Date,
+  ): Promise<UserMemory | null> {
+    const similarity = similarityTo(embedding);
+    const [row] = await this.db
+      .select(memoryColumns)
+      .from(userMemories)
+      .where(
+        and(
+          eq(userMemories.userId, userId),
+          visibleTo(org),
+          eq(userMemories.type, type),
+          activeAt(now),
+          isNotNull(embeddingColumn),
+          sql`${similarity} >= ${minSimilarity}`,
+        ),
+      )
+      .orderBy(desc(similarity), desc(userMemories.updatedAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async listSimilarities(
+    userId: string,
+    org: MemoryOrgScope,
+    embedding: number[],
+    now: Date,
+  ): Promise<UserMemorySimilarity[]> {
+    return this.db
+      .select({
+        id: userMemories.id,
+        name: userMemories.name,
+        description: userMemories.description,
+        type: userMemories.type,
+        similarity: similarityTo(embedding),
+      })
+      .from(userMemories)
+      .where(
+        and(
+          eq(userMemories.userId, userId),
+          visibleTo(org),
+          activeAt(now),
+          isNotNull(embeddingColumn),
+        ),
+      )
+      .limit(MAX_CANDIDATES);
+  }
+
   async findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null> {
     const [row] = await this.db
-      .select()
+      .select(memoryColumns)
       .from(userMemories)
       .where(and(eq(userMemories.userId, userId), visibleTo(org), eq(userMemories.name, name)))
       .limit(1);
@@ -218,7 +339,7 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
   }
 
   async insert(row: NewUserMemory): Promise<UserMemory> {
-    const [inserted] = await this.db.insert(userMemories).values(row).returning();
+    const [inserted] = await this.db.insert(userMemories).values(row).returning(memoryColumns);
     return inserted;
   }
 
@@ -295,7 +416,7 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
   async getByIds(userId: string, ids: string[]): Promise<UserMemory[]> {
     if (ids.length === 0) return [];
     return this.db
-      .select()
+      .select(memoryColumns)
       .from(userMemories)
       .where(and(eq(userMemories.userId, userId), inArray(userMemories.id, ids)));
   }
@@ -419,6 +540,51 @@ export class DrizzleUserMemoryStore implements UserMemoryStore, LegacyMemoryCopy
     return rows.flatMap((row) =>
       row.legacyMemgraphId ? [{ userId: row.userId, legacyMemgraphId: row.legacyMemgraphId }] : [],
     );
+  }
+
+  async countMissingEmbeddings(): Promise<number> {
+    const [row] = await this.db
+      .select({ total: count() })
+      .from(userMemories)
+      .where(isNull(embeddingColumn));
+    return Number(row?.total ?? 0);
+  }
+
+  async listMissingEmbeddings(
+    afterId: string | null,
+    limit: number,
+  ): Promise<MemoryMissingEmbedding[]> {
+    return this.db
+      .select({
+        id: userMemories.id,
+        title: userMemories.title,
+        description: userMemories.description,
+        body: userMemories.body,
+      })
+      .from(userMemories)
+      .where(and(isNull(embeddingColumn), afterId ? gt(userMemories.id, afterId) : undefined))
+      .orderBy(userMemories.id)
+      .limit(limit);
+  }
+
+  async setEmbedding(memory: MemoryMissingEmbedding, embedding: number[]): Promise<boolean> {
+    // Raw set so `updated_at` keeps meaning "content last changed" (the
+    // Memgraph copy reads `updated_at = created_at` as untouched).
+    const updated = await this.db
+      .update(userMemories)
+      .set({ embedding, updatedAt: sql`${userMemories.updatedAt}` })
+      .where(
+        and(
+          eq(userMemories.id, memory.id),
+          isNull(embeddingColumn),
+          // The text compared, not `updated_at`: a JS Date drops its microseconds.
+          eq(userMemories.title, memory.title),
+          eq(userMemories.description, memory.description),
+          eq(userMemories.body, memory.body),
+        ),
+      )
+      .returning({ id: userMemories.id });
+    return updated.length > 0;
   }
 }
 

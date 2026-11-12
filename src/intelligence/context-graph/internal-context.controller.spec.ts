@@ -1,4 +1,11 @@
 import { HttpException } from '@nestjs/common';
+import { UserMemoryService } from '@/intelligence/user-memory/user-memory.service';
+import {
+  BASE_VECTOR,
+  FakeMemoryEmbedder,
+  vectorAt,
+} from '../../../test/mocks/memory-embedder.fake';
+import { FakeUserMemoryStore } from '../../../test/mocks/user-memory-store.fake';
 import { InternalContextController } from './internal-context.controller';
 
 const KEY = 'internal-key';
@@ -152,5 +159,86 @@ describe('InternalContextController memory endpoints', () => {
         conversationId: 'chat_1',
       }),
     ).rejects.toBeInstanceOf(HttpException);
+  });
+});
+
+describe('InternalContextController memory search', () => {
+  // The endpoint over the real service, with in-memory storage and embeddings.
+  async function searchController() {
+    const store = new FakeUserMemoryStore(['user_1', 'user_2']);
+    const embedder = new FakeMemoryEmbedder([
+      ['launch money', BASE_VECTOR],
+      ['launch budget', vectorAt(0.8, 1)],
+      ['org two budget', vectorAt(0.9, 2)],
+      ['user two budget', vectorAt(0.95, 3)],
+    ]);
+    const userMemory = new UserMemoryService(store, embedder);
+    const add = (userId: string, organizationId: string, content: string) =>
+      userMemory.storeAgentMemories({
+        userId,
+        organizationId,
+        memories: [
+          { ...memory, type: 'fact', source: 'conversation', userId, organizationId, content },
+        ],
+      });
+    await add('user_1', 'org_1', 'The launch budget is 40k euros');
+    await add('user_1', 'org_2', 'Org two budget is secret');
+    await add('user_2', 'org_1', 'User two budget is secret');
+
+    const { controller, agentMemory } = createController();
+    Object.assign(agentMemory, {
+      search: jest.fn((request: Parameters<UserMemoryService['search']>[0]) =>
+        userMemory.search(request),
+      ),
+    });
+    return { controller, agentMemory: agentMemory as typeof agentMemory & { search: jest.Mock } };
+  }
+
+  it('finds only the requesting user’s memories of that org (or of none)', async () => {
+    const { controller } = await searchController();
+
+    await expect(
+      controller.searchMemories(KEY, {
+        userId: 'user_1',
+        organizationId: 'org_1',
+        query: 'How much launch money do we have?',
+        limit: 50,
+      }),
+    ).resolves.toEqual({
+      mode: 'semantic',
+      results: [
+        {
+          name: 'the-launch-budget-is-40k-euros',
+          description: 'The launch budget is 40k euros',
+          type: 'fact',
+          score: expect.closeTo(0.8, 5),
+        },
+      ],
+    });
+  });
+
+  it('rejects a missing or wrong internal key before searching', async () => {
+    const { controller, agentMemory } = await searchController();
+    const body = { userId: 'user_1', organizationId: 'org_1', query: 'budget' };
+
+    await expect(controller.searchMemories(undefined, body)).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(controller.searchMemories('wrong', body)).rejects.toMatchObject({ status: 401 });
+    expect(agentMemory.search).not.toHaveBeenCalled();
+  });
+
+  it('requires userId, organizationId and a query', async () => {
+    const { controller, agentMemory } = await searchController();
+
+    for (const body of [
+      { organizationId: 'org_1', query: 'budget' },
+      { userId: 'user_1', query: 'budget' },
+      { userId: 'user_1', organizationId: 'org_1', query: '  ' },
+      { userId: 'user_1', organizationId: 'org_1', query: 'budget', limit: 0 },
+    ]) {
+      await expect(controller.searchMemories(KEY, body)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(agentMemory.search).not.toHaveBeenCalled();
   });
 });

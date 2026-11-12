@@ -49,3 +49,23 @@ export interface UserMemoryWriteInput {
  */
 export const MEMORY_READ_PURPOSES = ['interactive', 'background'] as const;
 export type MemoryReadPurpose = (typeof MEMORY_READ_PURPOSES)[number];
+
+/** Turns text into embeddings (EmbeddingService); at most 20 texts per call. */
+export interface MemoryEmbedder {
+  isAvailable(): boolean;
+  embedBatch(texts: string[]): Promise<number[][]>;
+}
+
+export interface MemorySearchResult {
+  name: string;
+  description: string;
+  type: string;
+  /** Cosine similarity in `semantic` mode, the full-text rank in `keyword` mode. */
+  score: number;
+}
+
+/** `semantic` when ranked by embeddings, `keyword` when it fell back to full-text search. */
+export interface MemorySearchResponse {
+  mode: 'semantic' | 'keyword';
+  results: MemorySearchResult[];
+}
