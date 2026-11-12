@@ -29,8 +29,8 @@ const vector = customType<{ data: number[]; driverData: string }>({
 /**
  * Org memory that used to live as nodes in Memgraph. Meetings, tasks, topics
  * and participants are read from their own tables; these hold what had no
- * other home. `legacy` rows were copied once from Memgraph by
- * `scripts/copy-memgraph-context.ts`.
+ * other home. Rows from before 2026-11-12 were copied once from Memgraph
+ * (collabute-gateway#257), which has since been deleted.
  */
 
 /** Decisions from `decision.extracted` events (Slack and meetings). */
