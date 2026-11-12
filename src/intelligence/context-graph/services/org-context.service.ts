@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GraphDbService } from '../graph-db.service';
-import type { OrganizationContextNode } from '../interfaces';
+import { eq, sql } from 'drizzle-orm';
+import { DrizzleService } from '@/database/drizzle.service';
+import {
+  contextDecisions,
+  contextSuggestionOutcomes,
+  organizationContexts,
+} from '@/database/schema/context-memory';
 
 /** Thresholds for auto-learning triggers */
 const MEETINGS_BEFORE_RECALC = 5;
@@ -25,36 +30,42 @@ export class OrgContextService {
   private reviewCounters = new Map<string, number>();
   private decisionCounters = new Map<string, number>();
 
-  constructor(private readonly graphDb: GraphDbService) {}
+  constructor(private readonly drizzle: DrizzleService) {}
 
-  /** Get or create organization context */
+  /** The organization's learned context, or null before anything was learned. */
   async getContext(organizationId: string): Promise<OrganizationContextData | null> {
-    if (!this.graphDb.isAvailable()) return null;
-
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (oc:OrganizationContext {organizationId: $orgId})
-        RETURN oc
-        `,
-        { orgId: organizationId },
-      );
-
-      if (result.records.length === 0) return null;
-
-      const node = result.records[0].get('oc').properties as OrganizationContextNode;
+      const [row] = await this.drizzle.db
+        .select()
+        .from(organizationContexts)
+        .where(eq(organizationContexts.organizationId, organizationId))
+        .limit(1);
+      if (!row) return null;
       return {
-        terminology: node.terminology ?? [],
-        decisionFramework: node.decisionFramework ?? '',
-        communicationPreferences: this.parseJson(node.communicationPreferences),
-        commonTopics: node.commonTopics ?? [],
-        teamPatterns: this.parseJson(node.teamPatterns),
-        priorityBias: node.priorityBias ?? 'neutral',
+        terminology: row.terminology,
+        decisionFramework: row.decisionFramework,
+        communicationPreferences: row.communicationPreferences,
+        commonTopics: row.commonTopics,
+        teamPatterns: row.teamPatterns,
+        priorityBias: row.priorityBias,
       };
     } catch (error) {
       this.logger.error(`Failed to get org context for ${organizationId}`, error);
       return null;
     }
+  }
+
+  private async save(
+    organizationId: string,
+    patch: Partial<typeof organizationContexts.$inferInsert>,
+  ): Promise<void> {
+    await this.drizzle.db
+      .insert(organizationContexts)
+      .values({ organizationId, ...patch })
+      .onConflictDoUpdate({
+        target: organizationContexts.organizationId,
+        set: { ...patch, updatedAt: new Date() },
+      });
   }
 
   /** Signal a meeting was completed, potentially triggering recalculation */
@@ -90,45 +101,28 @@ export class OrgContextService {
     }
   }
 
-  /** Recalculate common topics and terminology from graph data */
+  /** Recalculate common topics and terminology from the topics of the org's meetings */
   private async recalculateTopicsAndTerminology(organizationId: string): Promise<void> {
-    if (!this.graphDb.isAvailable()) return;
-
     try {
-      await this.graphDb.runWriteQuery(
-        `
-        // Gather top topics by mention frequency
-        OPTIONAL MATCH (t:Topic {organizationId: $orgId})<-[:DISCUSSED]-(m:Meeting)
-        WITH t, count(m) AS mentions
-        WHERE t IS NOT NULL
-        ORDER BY mentions DESC
-        LIMIT 20
-        WITH collect(t.name) AS topicNames
-
-        // Merge into OrganizationContext
-        MERGE (oc:OrganizationContext {organizationId: $orgId})
-        ON CREATE SET
-          oc.id = $orgId + '_context',
-          oc.terminology = topicNames,
-          oc.commonTopics = topicNames,
-          oc.decisionFramework = '',
-          oc.communicationPreferences = '{}',
-          oc.teamPatterns = '{}',
-          oc.priorityBias = 'neutral',
-          oc.updatedAt = datetime()
-        ON MATCH SET
-          oc.terminology = topicNames,
-          oc.commonTopics = topicNames,
-          oc.updatedAt = datetime()
-
-        // Link to Organization
-        WITH oc
-        MERGE (o:Organization {id: $orgId})
-        MERGE (oc)-[:HAS_CONTEXT]->(o)
-        `,
-        { orgId: organizationId },
-      );
-
+      const result = await this.drizzle.db.execute<{ name: string }>(sql`
+        select min(topic->>'name') as name
+        from meetings m
+        join transcriptions t on t.meeting_id = m.id
+        join meeting_summaries ms on ms.transcription_id = t.id
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(ms.topics) = 'array' then ms.topics else '[]'::jsonb end
+        ) as topic
+        where m.organization_id = ${organizationId}
+          and coalesce(topic->>'name', '') <> ''
+        group by lower(topic->>'name')
+        order by count(distinct m.id) desc
+        limit 20
+      `);
+      const topicNames = result.rows.map((row) => row.name);
+      await this.save(organizationId, {
+        terminology: topicNames,
+        commonTopics: topicNames,
+      });
       this.logger.log(`Recalculated topics/terminology for org ${organizationId}`);
     } catch (error) {
       this.logger.error(`Failed to recalculate topics for ${organizationId}`, error);
@@ -137,105 +131,57 @@ export class OrgContextService {
 
   /** Recalculate communication preferences from suggestion outcomes, including per-rule effectiveness */
   private async recalculateCommunicationPreferences(organizationId: string): Promise<void> {
-    if (!this.graphDb.isAvailable()) return;
-
     try {
-      // Overall stats
-      const overallResult = await this.graphDb.runQuery(
-        `
-        MATCH (o:Outcome {organizationId: $orgId})
-        WITH
-          count(*) AS total,
-          sum(CASE WHEN o.action IN ['approved', 'sent'] THEN 1 ELSE 0 END) AS approved,
-          sum(CASE WHEN o.priorityModified = true THEN 1 ELSE 0 END) AS priorityChanges,
-          sum(CASE WHEN o.titleModified = true THEN 1 ELSE 0 END) AS titleChanges
-        RETURN total, approved, priorityChanges, titleChanges
-        `,
-        { orgId: organizationId },
-      );
+      const outcomes = await this.drizzle.db
+        .select({
+          action: contextSuggestionOutcomes.action,
+          ruleId: contextSuggestionOutcomes.ruleId,
+          priorityModified: contextSuggestionOutcomes.priorityModified,
+        })
+        .from(contextSuggestionOutcomes)
+        .where(eq(contextSuggestionOutcomes.organizationId, organizationId));
 
-      if (overallResult.records.length === 0) return;
-
-      const record = overallResult.records[0];
-      const total = record.get('total')?.toNumber?.() ?? 0;
-      const approved = record.get('approved')?.toNumber?.() ?? 0;
-      const priorityChanges = record.get('priorityChanges')?.toNumber?.() ?? 0;
-
+      const total = outcomes.length;
       if (total === 0) return;
 
+      const approved = outcomes.filter(
+        (o) => o.action === 'approved' || o.action === 'sent',
+      ).length;
+      const priorityChanges = outcomes.filter((o) => o.priorityModified).length;
       const approvalRate = approved / total;
       const modificationRate = priorityChanges / total;
       let priorityBias = 'neutral';
       if (modificationRate > 0.3) priorityBias = 'increase';
       else if (modificationRate < 0.1) priorityBias = 'decrease';
 
-      // Per-rule effectiveness
-      const ruleResult = await this.graphDb.runQuery(
-        `
-        MATCH (o:Outcome {organizationId: $orgId})
-        WHERE o.ruleId IS NOT NULL
-        WITH o.ruleId AS ruleId, o.action AS action, count(*) AS cnt
-        RETURN ruleId, action, cnt
-        `,
-        { orgId: organizationId },
-      );
-
       const ruleEffectiveness: Record<
         string,
         { sent: number; skipped: number; rate: number; volume: number }
       > = {};
-      for (const r of ruleResult.records) {
-        const ruleId = r.get('ruleId') as string;
-        const action = r.get('action') as string;
-        const cnt = (r.get('cnt') as { toNumber?: () => number })?.toNumber?.() ?? 0;
-
-        if (!ruleEffectiveness[ruleId]) {
-          ruleEffectiveness[ruleId] = { sent: 0, skipped: 0, rate: 0, volume: 0 };
-        }
-
-        if (action === 'sent' || action === 'approved') {
-          ruleEffectiveness[ruleId].sent += cnt;
-        } else if (action === 'skipped' || action === 'rejected') {
-          ruleEffectiveness[ruleId].skipped += cnt;
-        }
+      for (const { ruleId, action } of outcomes) {
+        if (!ruleId) continue;
+        const rule = (ruleEffectiveness[ruleId] ??= {
+          sent: 0,
+          skipped: 0,
+          rate: 0,
+          volume: 0,
+        });
+        if (action === 'sent' || action === 'approved') rule.sent += 1;
+        else if (action === 'skipped' || action === 'rejected') rule.skipped += 1;
       }
-
-      for (const ruleId of Object.keys(ruleEffectiveness)) {
-        const rule = ruleEffectiveness[ruleId];
+      for (const rule of Object.values(ruleEffectiveness)) {
         rule.volume = rule.sent + rule.skipped;
         rule.rate = rule.volume > 0 ? rule.sent / rule.volume : 0;
       }
 
-      const preferences = JSON.stringify({
-        approvalRate,
-        modificationRate,
-        ruleEffectiveness,
+      await this.save(organizationId, {
+        communicationPreferences: {
+          approvalRate,
+          modificationRate,
+          ruleEffectiveness,
+        },
+        priorityBias,
       });
-
-      await this.graphDb.runWriteQuery(
-        `
-        MERGE (oc:OrganizationContext {organizationId: $orgId})
-        ON CREATE SET
-          oc.id = $orgId + '_context',
-          oc.terminology = [],
-          oc.commonTopics = [],
-          oc.decisionFramework = '',
-          oc.communicationPreferences = $prefs,
-          oc.teamPatterns = '{}',
-          oc.priorityBias = $bias,
-          oc.updatedAt = datetime()
-        ON MATCH SET
-          oc.communicationPreferences = $prefs,
-          oc.priorityBias = $bias,
-          oc.updatedAt = datetime()
-
-        WITH oc
-        MERGE (o:Organization {id: $orgId})
-        MERGE (oc)-[:HAS_CONTEXT]->(o)
-        `,
-        { orgId: organizationId, prefs: preferences, bias: priorityBias },
-      );
-
       this.logger.log(`Recalculated communication preferences for org ${organizationId}`);
     } catch (error) {
       this.logger.error(`Failed to recalculate comm prefs for ${organizationId}`, error);
@@ -244,60 +190,25 @@ export class OrgContextService {
 
   /** Recalculate decision framework from decision patterns */
   private async recalculateDecisionFramework(organizationId: string): Promise<void> {
-    if (!this.graphDb.isAvailable()) return;
-
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (d:Decision {organizationId: $orgId})
-        WITH d.decisionType AS dtype, count(*) AS cnt,
-             avg(d.confidence) AS avgConf
-        ORDER BY cnt DESC
-        RETURN collect({type: dtype, count: cnt, avgConfidence: avgConf}) AS distribution
-        `,
-        { orgId: organizationId },
-      );
+      const distribution = await this.drizzle.db
+        .select({
+          type: contextDecisions.decisionType,
+          count: sql<number>`count(*)::int`,
+          avgConfidence: sql<number>`avg(${contextDecisions.confidence})::float`,
+        })
+        .from(contextDecisions)
+        .where(eq(contextDecisions.organizationId, organizationId))
+        .groupBy(contextDecisions.decisionType)
+        .orderBy(sql`count(*) desc`);
+      if (distribution.length === 0) return;
 
-      if (result.records.length === 0) return;
-
-      const distribution = result.records[0].get('distribution');
-      const framework = JSON.stringify(distribution);
-
-      await this.graphDb.runWriteQuery(
-        `
-        MERGE (oc:OrganizationContext {organizationId: $orgId})
-        ON CREATE SET
-          oc.id = $orgId + '_context',
-          oc.terminology = [],
-          oc.commonTopics = [],
-          oc.decisionFramework = $framework,
-          oc.communicationPreferences = '{}',
-          oc.teamPatterns = '{}',
-          oc.priorityBias = 'neutral',
-          oc.updatedAt = datetime()
-        ON MATCH SET
-          oc.decisionFramework = $framework,
-          oc.updatedAt = datetime()
-
-        WITH oc
-        MERGE (o:Organization {id: $orgId})
-        MERGE (oc)-[:HAS_CONTEXT]->(o)
-        `,
-        { orgId: organizationId, framework },
-      );
-
+      await this.save(organizationId, {
+        decisionFramework: JSON.stringify(distribution),
+      });
       this.logger.log(`Recalculated decision framework for org ${organizationId}`);
     } catch (error) {
       this.logger.error(`Failed to recalculate decision framework for ${organizationId}`, error);
-    }
-  }
-
-  private parseJson(value: string | undefined): Record<string, unknown> {
-    if (!value) return {};
-    try {
-      return JSON.parse(value) as Record<string, unknown>;
-    } catch {
-      return {};
     }
   }
 }

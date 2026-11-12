@@ -4,7 +4,7 @@ import type {
   MeetingContext,
   TaskContext,
   TopicContext,
-} from '../services/graph-rag.service';
+} from '../services/context-store.service';
 import type { BehaviorAdaptationProfile } from './behavior-learning.interface';
 import type { AgentMemory, AgentMemoryUserContext } from './agent-memory.interface';
 import type {

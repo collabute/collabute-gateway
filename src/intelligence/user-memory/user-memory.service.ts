@@ -129,8 +129,7 @@ function clampConfidence(value: number): number {
 
 /**
  * Flow's per-user memories in Postgres: one short markdown note each, named by
- * a kebab-case slug. Replaces the Memgraph AgentMemory nodes (see
- * AgentMemoryService) behind the same internal endpoints, and backs the MCP
+ * a kebab-case slug. Serves the internal memory endpoints and backs the MCP
  * memory.* tools. Every method is scoped to one user. Reads, rewrites and
  * deletes made for an organization see only memories learned in that org or
  * in none (`organization_id IS NULL OR organization_id = :org`); the per-user

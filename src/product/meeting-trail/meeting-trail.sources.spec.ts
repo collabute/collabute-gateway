@@ -1,6 +1,6 @@
 import {
   clipQuote,
-  decisionFromGraph,
+  decisionFromRecord,
   readNumber,
   readString,
   recipientLabel,
@@ -45,7 +45,7 @@ describe('meeting trail sources', () => {
 
   it('maps a decision node and skips ones without a title', () => {
     expect(
-      decisionFromGraph({
+      decisionFromRecord({
         id: 'dec_1',
         title: 'Ship Thursday',
         sourceQuote: '  We ship   Thursday. ',
@@ -59,6 +59,6 @@ describe('meeting trail sources', () => {
       segmentId: 'seg_4',
       startTime: 151,
     });
-    expect(decisionFromGraph({ id: 'dec_2', title: '  ' })).toBeNull();
+    expect(decisionFromRecord({ id: 'dec_2', title: '  ' })).toBeNull();
   });
 });

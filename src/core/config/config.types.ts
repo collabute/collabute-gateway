@@ -116,18 +116,6 @@ export const ConfigSchema = z
     // Redis (for integration codes, caching)
     REDIS_URL: z.string().url().optional(),
 
-    // Memgraph context graph (Bolt protocol)
-    GRAPH_DB_URI: z.string().optional(),
-    GRAPH_DB_USERNAME: z.string().optional(),
-    GRAPH_DB_PASSWORD: z.string().optional(),
-    // PEM (or base64 PEM) of the CA that signed the Memgraph server certificate.
-    // When set, Bolt uses TLS and only trusts that CA. GRAPH_DB_URI stays bolt://.
-    GRAPH_DB_CA_CERT: z.string().optional(),
-    // Where Flow's per-user memories live. Defaults to `memgraph` (the old
-    // AgentMemory nodes) for this release; set `postgres` once the copy has run
-    // and verified (docs/memgraph-memory-copy.md). A follow-up flips the default.
-    MEMORY_STORE_BACKEND: z.enum(['postgres', 'memgraph']).default('memgraph'),
-
     // OpenRouter (all text-generation and embedding model access)
     OPENROUTER_API_KEY: z.string().min(1).optional(),
     // Vercel AI Gateway — ephemeral streaming transcription tokens and schedule icons

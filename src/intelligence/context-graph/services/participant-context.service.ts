@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GraphDbService, graphInt } from '../graph-db.service';
-import { GraphRAGService } from './graph-rag.service';
+import { sql } from 'drizzle-orm';
+import { DrizzleService } from '@/database/drizzle.service';
+import { textArray } from '../context-sql';
+import { ContextRetrievalService } from './context-retrieval.service';
+import { ContextStoreService } from './context-store.service';
 
 export type ParticipantSource = 'calendar' | 'meeting_transcript';
 
@@ -93,20 +96,20 @@ interface PreparedParticipant {
 const MAX_LIST_ITEMS = 10;
 
 /**
- * Owns the participant-entity layer of the context graph used by the
- * pre-meeting briefings feature. Persons are modelled as first-class nodes
- * (internal + external), keyed by normalized email per organization, linked to
- * the internal User when the email matches, and connected to past Meetings /
- * CalendarEvents. Provides the idempotent upsert path and the relationship
- * traversal that grounds the briefing.
+ * Participant context for the pre-meeting briefings feature, read from
+ * meeting_participants. A participant (internal or external) is matched by
+ * normalized email per organization, or by name when emailless, and counts as
+ * internal when the email belongs to a member. Provides the relationship
+ * context that grounds the briefing.
  */
 @Injectable()
 export class ParticipantContextService {
   private readonly logger = new Logger(ParticipantContextService.name);
 
   constructor(
-    private readonly graphDb: GraphDbService,
-    private readonly graphRAG: GraphRAGService,
+    private readonly drizzle: DrizzleService,
+    private readonly store: ContextStoreService,
+    private readonly contextRetrieval: ContextRetrievalService,
   ) {}
 
   /**
@@ -152,115 +155,28 @@ export class ParticipantContextService {
   }
 
   /**
-   * Idempotent upsert of participant Person nodes. Re-running never duplicates
-   * (MERGE on the derived key). Links Person→User when the email matches a User
-   * in the same org. When meetingId is provided, creates the participation edge:
-   * ATTENDED→Meeting (meeting_transcript) or INVITED_TO→CalendarEvent (calendar).
+   * Meeting participants already live in Postgres (meeting_participants, with
+   * matched_user_id), so there is nothing to store here. Kept so
+   * meeting-service's calls still succeed; reports how many participants were
+   * usable and how many match a member of the organization.
    */
   async upsertParticipants(input: UpsertParticipantsInput): Promise<UpsertParticipantsResult> {
-    if (!this.graphDb.isAvailable()) {
-      this.logger.warn('Context graph not available - skipping participant upsert');
-      return { upserted: 0, linkedToUsers: 0 };
-    }
-
     const prepared = input.participants
       .map((participant) => this.prepareParticipant(participant, input.organizationId))
       .filter((participant): participant is PreparedParticipant => participant !== null);
+    const emails = prepared.filter((p) => !p.emptyEmail).map((p) => p.email);
+    if (emails.length === 0) return { upserted: prepared.length, linkedToUsers: 0 };
 
-    if (prepared.length === 0) {
-      return { upserted: 0, linkedToUsers: 0 };
-    }
-
-    const now = new Date().toISOString();
-    const rows = prepared.map((participant) => ({
-      key: participant.key,
-      email: participant.email,
-      name: participant.name,
-      emptyEmail: participant.emptyEmail,
-      now,
-    }));
-
-    // Upsert Person nodes + link to internal Users (idempotent).
-    const upsertResult = await this.graphDb.runWriteQuery(
-      `
-      UNWIND $rows AS row
-      MERGE (p:Person {key: row.key})
-      ON CREATE SET
-        p.firstSeenAt = row.now,
-        p.source = $source
-      SET
-        p.lastSeenAt = row.now,
-        p.organizationId = $orgId,
-        p.email = row.email,
-        p.emptyEmail = row.emptyEmail,
-        // Prefer the longest non-empty name; never overwrite a good name with empty.
-        p.name = CASE
-          WHEN row.name IS NULL OR row.name = '' THEN p.name
-          WHEN p.name IS NULL OR p.name = '' THEN row.name
-          WHEN size(row.name) > size(coalesce(p.name, '')) THEN row.name
-          ELSE p.name
-        END
-
-      WITH p, row
-      OPTIONAL MATCH (u:User)
-      WHERE row.emptyEmail = false
-        AND row.email <> ''
-        AND toLower(coalesce(u.email, '')) = row.email
-        AND (u.organizationId = $orgId OR exists((u)-[:MEMBER_OF]->(:Organization {id: $orgId})))
-      FOREACH (_ IN CASE WHEN u IS NULL THEN [] ELSE [1] END |
-        MERGE (p)-[:IS_USER]->(u)
-      )
-
-      RETURN
-        count(DISTINCT p) AS upserted,
-        count(DISTINCT CASE WHEN u IS NOT NULL THEN p END) AS linkedToUsers
-      `,
-      { rows, orgId: input.organizationId, source: input.source },
-    );
-
-    const record = upsertResult.records[0]?.toObject() ?? {};
-    const result: UpsertParticipantsResult = {
-      upserted: this.toInt(record.upserted),
-      linkedToUsers: this.toInt(record.linkedToUsers),
+    const result = await this.drizzle.db.execute<{ linked: number }>(sql`
+      select count(distinct lower(u.email))::int as linked
+      from "user" u
+      join member mb on mb.user_id = u.id and mb.organization_id = ${input.organizationId}
+      where lower(u.email) = any(${textArray(emails)})
+    `);
+    return {
+      upserted: prepared.length,
+      linkedToUsers: Number(result.rows[0]?.linked ?? 0),
     };
-
-    // Create participation edges to the meeting/event when provided.
-    if (input.meetingId) {
-      const keys = prepared.map((participant) => participant.key);
-
-      if (input.source === 'meeting_transcript') {
-        await this.graphDb.runWriteQuery(
-          `
-          MERGE (m:Meeting {id: $meetingId})
-          ON CREATE SET m.organizationId = $orgId
-          WITH m
-          UNWIND $keys AS key
-          MATCH (p:Person {key: key})
-          MERGE (p)-[:ATTENDED]->(m)
-          `,
-          { meetingId: input.meetingId, orgId: input.organizationId, keys },
-        );
-      } else {
-        await this.graphDb.runWriteQuery(
-          `
-          MERGE (ce:CalendarEvent {id: $meetingId})
-          SET ce.organizationId = $orgId
-          WITH ce
-          UNWIND $keys AS key
-          MATCH (p:Person {key: key})
-          MERGE (p)-[:INVITED_TO]->(ce)
-          `,
-          { meetingId: input.meetingId, orgId: input.organizationId, keys },
-        );
-      }
-    }
-
-    this.logger.debug(
-      `Upserted ${result.upserted} participants (${result.linkedToUsers} linked to users) ` +
-        `for org=${input.organizationId} source=${input.source}`,
-    );
-
-    return result;
   }
 
   /**
@@ -293,7 +209,7 @@ export class ParticipantContextService {
     userId: string,
     organizationId: string,
   ): Promise<RelationshipContextResult['self']> {
-    const context = await this.graphRAG.getUserContext(userId, organizationId);
+    const context = await this.contextRetrieval.getUserContext(userId, organizationId);
 
     return {
       recentMeetings: context.recentMeetings.slice(0, MAX_LIST_ITEMS).map((meeting) => ({
@@ -330,59 +246,98 @@ export class ParticipantContextService {
       knownContext: null,
     };
 
-    if (!prepared || !this.graphDb.isAvailable()) {
+    if (!prepared) {
       return empty;
     }
 
     try {
-      const result = await this.graphDb.runQuery(
-        `
-        MATCH (me:User {id: $userId})
-        OPTIONAL MATCH (p:Person {key: $personKey})
-        OPTIONAL MATCH (p)-[:IS_USER]->(pu:User)
-        WITH me, p, pu, (pu IS NOT NULL) AS isInternal
+      const { userId, organizationId } = input;
+      const matchesParticipant = prepared.emptyEmail
+        ? sql`lower(mp.display_name) = ${prepared.name.toLowerCase()}`
+        : sql`lower(mp.email) = ${prepared.email}`;
 
-        OPTIONAL MATCH (me)-[:ATTENDED]->(sm:Meeting)<-[:ATTENDED]-(p)
-          WHERE sm.organizationId = $orgId
-        OPTIONAL MATCH (dec:Decision)-[:MADE_DURING]->(sm)
-        OPTIONAL MATCH (sm)-[:DISCUSSED]->(top:Topic)
-        WITH me, pu, isInternal,
-          collect(DISTINCT sm) AS sharedMeetings,
-          collect(DISTINCT dec) AS jointDecisions,
-          collect(DISTINCT top) AS commonTopics
+      const [internalUser, sharedMeetings] = await Promise.all([
+        prepared.emptyEmail
+          ? Promise.resolve(null)
+          : this.drizzle.db
+              .execute<{ id: string }>(
+                sql`
+                select u.id from "user" u
+                join member mb on mb.user_id = u.id and mb.organization_id = ${organizationId}
+                where lower(u.email) = ${prepared.email}
+                limit 1
+              `,
+              )
+              .then((result) => result.rows[0]?.id ?? null),
+        this.drizzle.db
+          .execute<Record<string, unknown>>(
+            sql`
+            select meetings.id, meetings.title,
+              coalesce(meetings.actual_start, meetings.scheduled_start, meetings.created_at) as start_time
+            from meetings
+            where ${this.store.attended({ userId, organizationId })}
+              and exists (
+                select 1 from meeting_participants mp
+                where mp.meeting_id = meetings.id and ${matchesParticipant}
+              )
+            order by start_time desc
+            limit ${MAX_LIST_ITEMS}
+          `,
+          )
+          .then((result) =>
+            result.rows.map((row) => ({
+              id: String(row.id),
+              title: String(row.title ?? ''),
+              startTime:
+                row.start_time instanceof Date
+                  ? row.start_time.toISOString()
+                  : String(row.start_time ?? ''),
+            })),
+          ),
+      ]);
 
-        OPTIONAL MATCH (me)-[:ASSIGNED_TO|CREATED]->(tk:Task)<-[:ASSIGNED_TO|CREATED]-(pu)
-          WHERE tk.organizationId = $orgId
-            AND tk.status IN ['TODO', 'IN_PROGRESS', 'IN_REVIEW']
-        WITH isInternal, sharedMeetings, jointDecisions, commonTopics,
-          collect(DISTINCT tk) AS openSharedTasks
+      const meetingIds = sharedMeetings.map((meeting) => meeting.id);
+      const [decisionRows, topicsByMeeting, taskRows] = await Promise.all([
+        this.store.decisionsForMeetings(organizationId, meetingIds),
+        this.store.topicsForMeetings(meetingIds),
+        internalUser
+          ? this.drizzle.db
+              .execute<Record<string, unknown>>(
+                sql`
+                select tk.id, tk.title, tk.status
+                from tasks tk
+                join meetings m on m.id = tk.meeting_id
+                where m.organization_id = ${organizationId}
+                  and tk.status::text in ('PENDING', 'IN_PROGRESS')
+                  and (tk.assignee_id = ${userId} or tk.created_by_id = ${userId})
+                  and (tk.assignee_id = ${internalUser} or tk.created_by_id = ${internalUser})
+                order by tk.created_at desc
+                limit ${MAX_LIST_ITEMS}
+              `,
+              )
+              .then((result) => result.rows)
+          : Promise.resolve([]),
+      ]);
 
-        RETURN
-          isInternal AS isInternalUser,
-          [m IN sharedMeetings | properties(m)] AS sharedMeetings,
-          [d IN jointDecisions | properties(d)] AS jointDecisions,
-          [t IN commonTopics | properties(t)] AS commonTopics,
-          [t IN openSharedTasks | properties(t)] AS openSharedTasks
-        LIMIT $limit
-        `,
-        {
-          userId: input.userId,
-          orgId: input.organizationId,
-          personKey: prepared.key,
-          limit: graphInt(1),
-        },
+      const isInternalUser = internalUser !== null;
+      const jointDecisions = this.mapDecisions(
+        decisionRows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          decisionType: row.decision_type,
+          madeAt: row.made_at instanceof Date ? row.made_at.toISOString() : row.made_at,
+        })),
       );
-
-      const record = result.records[0]?.toObject();
-      if (!record) {
-        return empty;
-      }
-
-      const isInternalUser = Boolean(record.isInternalUser);
-      const sharedMeetings = this.mapMeetings(record.sharedMeetings);
-      const jointDecisions = this.mapDecisions(record.jointDecisions);
-      const commonTopics = this.mapTopics(record.commonTopics);
-      const openSharedTasks = this.mapTasks(record.openSharedTasks);
+      const topicSeen = new Set<string>();
+      const commonTopics = this.mapTopics(
+        [...topicsByMeeting.values()].flat().filter((topic) => {
+          const key = topic.name.toLowerCase();
+          if (topicSeen.has(key)) return false;
+          topicSeen.add(key);
+          return true;
+        }),
+      );
+      const openSharedTasks = this.mapTasks(taskRows);
 
       return {
         email,
@@ -407,17 +362,6 @@ export class ParticipantContextService {
       );
       return empty;
     }
-  }
-
-  private mapMeetings(value: unknown): RelationshipMeeting[] {
-    return this.asRecords(value)
-      .slice(0, MAX_LIST_ITEMS)
-      .map((m) => ({
-        id: m.id as string,
-        title: (m.title as string) ?? '',
-        startTime: (m.startTime as string) ?? '',
-        ...(m.summary ? { summary: m.summary as string } : {}),
-      }));
   }
 
   private mapDecisions(value: unknown): RelationshipDecision[] {
@@ -498,7 +442,7 @@ export class ParticipantContextService {
 
   /**
    * Active blockers and open decision requests whose source meeting was
-   * attended by one of the given emails. Empty when the graph is unavailable.
+   * attended by one of the given emails.
    */
   async getOpenProblemsForAttendees(input: {
     organizationId: string;
@@ -511,68 +455,51 @@ export class ParticipantContextService {
           .filter((email) => email.includes('@')),
       ),
     ];
-    if (emails.length === 0 || !this.graphDb.isAvailable()) {
+    if (emails.length === 0) {
       return [];
     }
 
     try {
+      const attendedBy = (meetingId: ReturnType<typeof sql>) => sql`exists (
+        select 1 from meeting_participants mp
+        where mp.meeting_id = ${meetingId} and lower(coalesce(mp.email, '')) = any(${textArray(emails)})
+      )`;
       const [blockers, decisions] = await Promise.all([
-        this.graphDb.runQuery(
-          `
-          MATCH (b:BlockerSignal {organizationId: $orgId})
-          WHERE coalesce(b.status, 'ACTIVE') = 'ACTIVE'
-          MATCH (b)-[:BLOCKS]->(m:Meeting)
-          MATCH (p:Person)-[:ATTENDED]->(m)
-          WHERE toLower(coalesce(p.email, '')) IN $emails
-          RETURN DISTINCT
-            b.id AS id,
-            coalesce(b.title, 'Blocker') AS title,
-            coalesce(b.description, b.evidenceSnippet, '') AS detail,
-            m.id AS sourceMeetingId,
-            coalesce(m.title, '') AS sourceMeetingTitle
-          LIMIT 8
-          `,
-          { orgId: input.organizationId, emails },
-        ),
-        this.graphDb.runQuery(
-          `
-          MATCH (r:DecisionRequest {organizationId: $orgId})
-          WHERE coalesce(r.status, 'OPEN') = 'OPEN'
-          MATCH (r)-[:RAISED_IN]->(m:Meeting)
-          MATCH (p:Person)-[:ATTENDED]->(m)
-          WHERE toLower(coalesce(p.email, '')) IN $emails
-          RETURN DISTINCT
-            r.id AS id,
-            coalesce(r.title, 'Decision needed') AS title,
-            coalesce(r.question, r.description, r.title, '') AS detail,
-            m.id AS sourceMeetingId,
-            coalesce(m.title, '') AS sourceMeetingTitle
-          LIMIT 8
-          `,
-          { orgId: input.organizationId, emails },
-        ),
+        this.drizzle.db.execute<Record<string, unknown>>(sql`
+          select b.id, b.title, coalesce(nullif(b.description, ''), b.evidence_snippet, '') as detail,
+            m.id as source_meeting_id, coalesce(m.title, '') as source_meeting_title
+          from context_blocker_signals b
+          join meetings m on m.id = b.source_id and m.organization_id = b.organization_id
+          where b.organization_id = ${input.organizationId}
+            and b.status = 'ACTIVE'
+            and ${attendedBy(sql`m.id`)}
+          limit 8
+        `),
+        this.drizzle.db.execute<Record<string, unknown>>(sql`
+          select r.id, r.title, coalesce(nullif(r.question, ''), r.title, '') as detail,
+            m.id as source_meeting_id, coalesce(m.title, '') as source_meeting_title
+          from context_decision_requests r
+          join meetings m on m.id = r.source_meeting_id and m.organization_id = r.organization_id
+          where r.organization_id = ${input.organizationId}
+            and r.status = 'OPEN'
+            and ${attendedBy(sql`m.id`)}
+          limit 8
+        `),
       ]);
 
-      const mapRows = (
-        records: Array<{ toObject: () => Record<string, unknown> }>,
-        kind: OpenProblem['kind'],
-      ): OpenProblem[] =>
-        records.map((record) => {
-          const row = record.toObject();
-          return {
+      const mapRows = (rows: Record<string, unknown>[], kind: OpenProblem['kind']): OpenProblem[] =>
+        rows
+          .map((row) => ({
             kind,
             id: String(row.id ?? ''),
             title: String(row.title ?? ''),
             detail: String(row.detail ?? ''),
-            sourceMeetingId: row.sourceMeetingId ? String(row.sourceMeetingId) : null,
-            sourceMeetingTitle: row.sourceMeetingTitle ? String(row.sourceMeetingTitle) : null,
-          };
-        }).filter((problem) => problem.id.length > 0);
+            sourceMeetingId: row.source_meeting_id ? String(row.source_meeting_id) : null,
+            sourceMeetingTitle: row.source_meeting_title ? String(row.source_meeting_title) : null,
+          }))
+          .filter((problem) => problem.id.length > 0);
 
-      return [
-        ...mapRows(blockers.records, 'blocker'),
-        ...mapRows(decisions.records, 'decision_request'),
-      ];
+      return [...mapRows(blockers.rows, 'blocker'), ...mapRows(decisions.rows, 'decision_request')];
     } catch (error) {
       this.logger.warn(
         `Open-problem lookup failed for org=${input.organizationId}`,
@@ -580,15 +507,5 @@ export class ParticipantContextService {
       );
       return [];
     }
-  }
-
-  /** Safely convert a graph-driver integer (number | bigint | Integer) to a JS number. */
-  private toInt(value: unknown): number {
-    if (typeof value === 'number') return value;
-    if (typeof value === 'bigint') return Number(value);
-    if (value && typeof value === 'object' && 'toNumber' in value) {
-      return (value as { toNumber: () => number }).toNumber();
-    }
-    return 0;
   }
 }

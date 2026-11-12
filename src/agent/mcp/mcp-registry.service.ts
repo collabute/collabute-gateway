@@ -9,7 +9,6 @@ import {
   userMemoryNameSchema,
   userMemoryWriteSchema,
 } from '@/intelligence/user-memory/user-memory.service';
-import { MemoryStoreBackendService } from '@/intelligence/user-memory/memory-store-backend.service';
 import { USER_MEMORY_TYPES } from '@/database/schema';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
@@ -128,18 +127,6 @@ const memoryListArgsSchema = z.object({}).strict();
 const memoryNameArgsSchema = z.object({ name: userMemoryNameSchema }).strict();
 
 const memoryWriteArgsSchema = userMemoryWriteSchema.strict();
-
-/**
- * Tools over the Postgres memory store. Listed and callable only when
- * MEMORY_STORE_BACKEND is `postgres`: on `memgraph`, Flow's memories live in
- * Memgraph and these tools would read and write a store nothing else uses.
- */
-const POSTGRES_MEMORY_TOOLS: ReadonlySet<string> = new Set([
-  'memory.list',
-  'memory.read',
-  'memory.write',
-  'memory.delete',
-]);
 
 const jiraSearchArgsSchema = z.object({
   query: z.string().trim().min(1).optional(),
@@ -692,7 +679,6 @@ export class McpRegistryService {
     private readonly config: ConfigService,
     private readonly connectorTools: McpConnectorToolsService,
     private readonly userMemory: UserMemoryService,
-    private readonly memoryBackend: MemoryStoreBackendService,
     private readonly agentMessages: AgentMessagesService,
   ) {}
 
@@ -1874,17 +1860,13 @@ export class McpRegistryService {
       },
     ];
 
-    const enabled = this.memoryBackend.usesPostgres()
-      ? tools
-      : tools.filter((tool) => !POSTGRES_MEMORY_TOOLS.has(tool.name));
-
     if (!availableScopes || availableScopes.length === 0) {
-      return { tools: enabled };
+      return { tools };
     }
 
     const set = new Set(availableScopes);
     return {
-      tools: enabled.filter((tool) => {
+      tools: tools.filter((tool) => {
         const requiredScope = TOOL_SCOPE_REQUIREMENTS[tool.name];
         return !requiredScope || set.has(requiredScope);
       }),
@@ -1964,9 +1946,6 @@ export class McpRegistryService {
     auth: McpAuthContext;
   }): Promise<Record<string, unknown>> {
     this.assertScopeForTool(input.name, input.auth.scopes);
-    if (POSTGRES_MEMORY_TOOLS.has(input.name) && !this.memoryBackend.usesPostgres()) {
-      return this.fail('MCP_TOOL_UNAVAILABLE', `Tool ${input.name} is not available yet.`);
-    }
     if (input.name.startsWith('posthog.')) {
       await this.assertIntegrationUse(input.auth, 'posthog');
     }

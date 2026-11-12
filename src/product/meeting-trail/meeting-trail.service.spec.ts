@@ -8,6 +8,7 @@ import {
   transcriptionSegments,
   type ImplementationRun,
 } from '@/database/schema';
+import { contextDecisions } from '@/database/schema/context-memory';
 import type { RequestUser } from '@/identity/session/types';
 import { MeetingTrailService } from './meeting-trail.service';
 import { meetingShareLinksReadModel } from './meeting-share-links.read-model';
@@ -18,14 +19,19 @@ const request = { meetingId: 'meeting_1', organizationId: 'org_1', user };
 const at = (time: string) => new Date(`2026-10-07T${time}Z`);
 
 /** A query builder that answers every chained call with the rows for its table. */
-function fakeDrizzle(rowsByTable: Map<unknown, unknown[]>, inserted: unknown[] = []) {
+function fakeDrizzle(rowsByTable: Map<unknown, unknown[] | Error>, inserted: unknown[] = []) {
   const query = (table: unknown) => {
     const builder: Record<string, unknown> = {};
     for (const method of ['where', 'limit', 'orderBy', 'innerJoin']) {
       builder[method] = () => builder;
     }
-    builder.then = (resolve: (rows: unknown[]) => unknown, reject: (e: unknown) => unknown) =>
-      Promise.resolve(rowsByTable.get(table) ?? []).then(resolve, reject);
+    builder.then = (resolve: (rows: unknown[]) => unknown, reject: (e: unknown) => unknown) => {
+      const rows = rowsByTable.get(table) ?? [];
+      return (rows instanceof Error ? Promise.reject(rows) : Promise.resolve(rows)).then(
+        resolve,
+        reject,
+      );
+    };
     return builder;
   };
   return {
@@ -74,11 +80,12 @@ const runRow = {
 
 function service(options: {
   accessible?: boolean | null;
-  graph?: { available: boolean; decisions?: Record<string, unknown>[]; fails?: boolean };
+  decisions?: Record<string, unknown>[] | Error;
   refreshRuns?: (runs: ImplementationRun[]) => Promise<ImplementationRun[]>;
   inserted?: unknown[];
 }) {
-  const rows = new Map<unknown, unknown[]>([
+  const rows = new Map<unknown, unknown[] | Error>([
+    [contextDecisions, options.decisions ?? []],
     [
       meetings,
       options.accessible == null ? [] : [{ id: 'meeting_1', accessible: options.accessible }],
@@ -117,21 +124,12 @@ function service(options: {
     [meetingShareLinksReadModel, [{ accessMode: 'private', createdAt: at('09:45:00') }]],
   ]);
 
-  const graph = options.graph ?? { available: false };
-  const graphDb = {
-    isAvailable: () => graph.available,
-    runQuery: async () => {
-      if (graph.fails) throw new Error('connection refused');
-      return {
-        records: (graph.decisions ?? []).map((decision) => ({ get: () => decision })),
-      };
-    },
+  const pullRequests = {
+    refreshRuns: options.refreshRuns ?? (async (runs) => runs),
   };
-  const pullRequests = { refreshRuns: options.refreshRuns ?? (async (runs) => runs) };
 
   return new MeetingTrailService(
     fakeDrizzle(rows, options.inserted) as never,
-    graphDb as never,
     pullRequests as never,
   );
 }
@@ -152,18 +150,15 @@ describe('MeetingTrailService', () => {
   it('joins a follow-up to the decision said with it, and lists meeting messages', async () => {
     const trail = await service({
       accessible: true,
-      graph: {
-        available: true,
-        decisions: [
-          {
-            id: 'dec_1',
-            title: 'Signed-in users skip the login screen',
-            sourceQuote: 'Signed-in users skip the login screen.',
-            sourceSegmentId: 'seg_9',
-            sourceStartTime: 1711,
-          },
-        ],
-      },
+      decisions: [
+        {
+          id: 'dec_1',
+          title: 'Signed-in users skip the login screen',
+          sourceQuote: 'Signed-in users skip the login screen.',
+          sourceSegmentId: 'seg_9',
+          sourceStartTime: 1711,
+        },
+      ],
     }).getTrail(request);
 
     expect(trail.decisionsAvailable).toBe(true);
@@ -204,10 +199,10 @@ describe('MeetingTrailService', () => {
     ]);
   });
 
-  it('still loads when the memory graph is down, and says so', async () => {
+  it('still loads when the decisions read fails, and says so', async () => {
     const trail = await service({
       accessible: true,
-      graph: { available: true, fails: true },
+      decisions: new Error('connection refused'),
     }).getTrail(request);
 
     expect(trail.decisionsAvailable).toBe(false);

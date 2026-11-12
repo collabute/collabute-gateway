@@ -3,7 +3,7 @@ import { ContextGraphModule } from '@/intelligence/context-graph/context-graph.m
 import { RetrievalController } from './retrieval.controller';
 import { RetrievalService } from './retrieval.service';
 import { QueryExpansionService } from './query-expansion.service';
-import { GraphRetrieverService } from './graph-retriever.service';
+import { MemoryRetrieverService } from './memory-retriever.service';
 import { RerankerService } from './reranker.service';
 import { AuthScopeService } from './auth-scope.service';
 import { RetrievalMetricsService } from './retrieval.metrics';
@@ -14,7 +14,7 @@ import { RetrievalMetricsService } from './retrieval.metrics';
   providers: [
     RetrievalService,
     QueryExpansionService,
-    GraphRetrieverService,
+    MemoryRetrieverService,
     RerankerService,
     AuthScopeService,
     RetrievalMetricsService,

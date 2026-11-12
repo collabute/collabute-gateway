@@ -1,3 +1,5 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { MorningBriefingService } from './morning-briefing.service';
 import type { MorningBriefingAction } from '../insight-engine.types';
 
@@ -9,6 +11,9 @@ function createSelectLimitMock<T>(rows: T[]) {
   return { select, from, where, limit };
 }
 
+const dialect = new PgDialect();
+const sqlText = (query: unknown) => dialect.sqlToQuery(query as SQL).sql;
+
 function createInsertReturningMock<T>(row: T) {
   const returning = jest.fn().mockResolvedValue([row]);
   const onConflictDoUpdate = jest.fn().mockReturnValue({ returning });
@@ -18,10 +23,6 @@ function createInsertReturningMock<T>(row: T) {
 }
 
 describe('MorningBriefingService', () => {
-  const graphDb = {
-    isAvailable: jest.fn(),
-    runQuery: jest.fn(),
-  };
   const decisions = {
     listDecisions: jest.fn(),
   };
@@ -35,7 +36,6 @@ describe('MorningBriefingService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    graphDb.isAvailable.mockReturnValue(true);
     decisions.listDecisions.mockResolvedValue([]);
     topics.getTopicClusters.mockResolvedValue([]);
     ai.isAvailable.mockReturnValue(false);
@@ -68,7 +68,6 @@ describe('MorningBriefingService', () => {
     const drizzle = { db: { select: cacheSelect.select } };
     const service = new MorningBriefingService(
       drizzle as never,
-      graphDb as never,
       decisions as never,
       topics as never,
       ai as never,
@@ -86,11 +85,9 @@ describe('MorningBriefingService', () => {
 
     expect(result.freshness).toBe('cached');
     expect(result.actions).toEqual([cachedAction]);
-    expect(graphDb.runQuery).not.toHaveBeenCalled();
   });
 
   it('regenerates a valid cached briefing when task evidence changes', async () => {
-    graphDb.runQuery.mockResolvedValue({ records: [] });
     const cached = {
       id: 'brief_old',
       localDate: '2026-05-29',
@@ -116,8 +113,13 @@ describe('MorningBriefingService', () => {
       })),
     });
     const service = new MorningBriefingService(
-      { db: { select, execute: jest.fn().mockResolvedValue({ rows: [] }), insert } } as never,
-      graphDb as never,
+      {
+        db: {
+          select,
+          execute: jest.fn().mockResolvedValue({ rows: [] }),
+          insert,
+        },
+      } as never,
       decisions as never,
       topics as never,
       ai as never,
@@ -156,14 +158,12 @@ describe('MorningBriefingService', () => {
       profile: 'pm',
     });
 
-    graphDb.runQuery.mockImplementation(async (query: string) => {
-      if (query.includes('DecisionRequest')) {
-        return { records: [] };
-      }
-      return {
-        records: [
-          {
-            toObject: () => ({
+    const execute = jest.fn(async (query: unknown) => {
+      const text = sqlText(query);
+      if (text.includes('from context_blocker_signals')) {
+        return {
+          rows: [
+            {
               id: 'blocker_1',
               title: 'API migration blocked',
               description: 'Waiting on infra approval',
@@ -173,10 +173,22 @@ describe('MorningBriefingService', () => {
               sourceTitle: 'Platform sync',
               sourceUrl: null,
               detectedAt: '2026-05-28T10:00:00.000Z',
-            }),
-          },
-        ],
-      };
+            },
+          ],
+        };
+      }
+      if (text.includes('from meetings') && text.includes('limit 1')) {
+        return {
+          rows: [
+            {
+              id: 'meeting_1',
+              title: 'Platform sync',
+              start_time: '2026-05-28T09:00:00.000Z',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
     });
 
     insert.returning.mockResolvedValue([
@@ -214,14 +226,13 @@ describe('MorningBriefingService', () => {
     const drizzle = {
       db: {
         select,
-        execute: jest.fn().mockResolvedValue({ rows: [] }),
+        execute,
         insert: insert.insert,
       },
     };
 
     const service = new MorningBriefingService(
       drizzle as never,
-      graphDb as never,
       decisions as never,
       topics as never,
       ai as never,
@@ -242,14 +253,12 @@ describe('MorningBriefingService', () => {
   });
 
   it('raises an evidence-backed action for an unattended Linear backlog', async () => {
-    graphDb.runQuery.mockResolvedValue({ records: [] });
-
     const limit = jest.fn().mockResolvedValue([]);
     const orderBy = jest.fn().mockReturnValue({ limit });
     const where = jest.fn().mockReturnValue({ orderBy, limit });
     const from = jest.fn().mockReturnValue({ where });
     const select = jest.fn().mockReturnValue({ from });
-    const execute = jest.fn().mockResolvedValue({
+    const backlogRows = {
       rows: [
         {
           provider_type: 'LINEAR',
@@ -270,6 +279,13 @@ describe('MorningBriefingService', () => {
           ],
         },
       ],
+    };
+    const execute = jest.fn(async (query: unknown) => {
+      const text = sqlText(query);
+      if (text.includes('context_blocker_signals') || text.includes('context_decision_requests')) {
+        return { rows: [] };
+      }
+      return backlogRows;
     });
     const insert = jest.fn().mockReturnValue({
       values: jest.fn().mockImplementation((values: Record<string, unknown>) => ({
@@ -281,7 +297,6 @@ describe('MorningBriefingService', () => {
 
     const service = new MorningBriefingService(
       { db: { select, execute, insert } } as never,
-      graphDb as never,
       decisions as never,
       topics as never,
       ai as never,
@@ -314,8 +329,7 @@ describe('MorningBriefingService', () => {
     );
   });
 
-  it('returns empty briefing when graph is unavailable and there is no cache', async () => {
-    graphDb.isAvailable.mockReturnValue(false);
+  it('returns an empty briefing when there is nothing to report and no cache', async () => {
     const limit = jest.fn().mockResolvedValueOnce([]);
     const where = jest.fn().mockReturnValue({ limit });
     const from = jest.fn().mockReturnValue({ where });
@@ -340,7 +354,6 @@ describe('MorningBriefingService', () => {
     };
     const service = new MorningBriefingService(
       drizzle as never,
-      graphDb as never,
       decisions as never,
       topics as never,
       ai as never,
