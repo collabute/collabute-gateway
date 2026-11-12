@@ -1,4 +1,4 @@
-CREATE TABLE "company_brain_chunks" (
+CREATE TABLE IF NOT EXISTS "company_brain_chunks" (
 	"id" text PRIMARY KEY NOT NULL,
 	"source_id" text NOT NULL,
 	"organization_id" text NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE "company_brain_chunks" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "company_brain_sources" (
+CREATE TABLE IF NOT EXISTS "company_brain_sources" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"created_by" text NOT NULL,
@@ -29,7 +29,7 @@ CREATE TABLE "company_brain_sources" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "context_blocker_signals" (
+CREATE TABLE IF NOT EXISTS "context_blocker_signals" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"title" text NOT NULL,
@@ -44,7 +44,7 @@ CREATE TABLE "context_blocker_signals" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "context_decision_requests" (
+CREATE TABLE IF NOT EXISTS "context_decision_requests" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"title" text NOT NULL,
@@ -60,7 +60,7 @@ CREATE TABLE "context_decision_requests" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "context_decisions" (
+CREATE TABLE IF NOT EXISTS "context_decisions" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"title" text NOT NULL,
@@ -83,7 +83,7 @@ CREATE TABLE "context_decisions" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "context_suggestion_outcomes" (
+CREATE TABLE IF NOT EXISTS "context_suggestion_outcomes" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"user_id" text NOT NULL,
@@ -100,7 +100,7 @@ CREATE TABLE "context_suggestion_outcomes" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "document_chat_contexts" (
+CREATE TABLE IF NOT EXISTS "document_chat_contexts" (
 	"id" text PRIMARY KEY NOT NULL,
 	"selected_ids" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"excluded_ids" jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -108,7 +108,7 @@ CREATE TABLE "document_chat_contexts" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "hub_document_sections" (
+CREATE TABLE IF NOT EXISTS "hub_document_sections" (
 	"id" text PRIMARY KEY NOT NULL,
 	"document_id" text NOT NULL,
 	"index" integer NOT NULL,
@@ -117,7 +117,7 @@ CREATE TABLE "hub_document_sections" (
 	"embedding" vector(1536)
 );
 --> statement-breakpoint
-CREATE TABLE "hub_documents" (
+CREATE TABLE IF NOT EXISTS "hub_documents" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
 	"owner_id" text NOT NULL,
@@ -138,7 +138,7 @@ CREATE TABLE "hub_documents" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "organization_contexts" (
+CREATE TABLE IF NOT EXISTS "organization_contexts" (
 	"organization_id" text PRIMARY KEY NOT NULL,
 	"terminology" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"common_topics" jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -149,15 +149,37 @@ CREATE TABLE "organization_contexts" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "company_brain_chunks" ADD CONSTRAINT "company_brain_chunks_source_id_company_brain_sources_id_fk" FOREIGN KEY ("source_id") REFERENCES "public"."company_brain_sources"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "hub_document_sections" ADD CONSTRAINT "hub_document_sections_document_id_hub_documents_id_fk" FOREIGN KEY ("document_id") REFERENCES "public"."hub_documents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "company_brain_chunks_source_idx" ON "company_brain_chunks" USING btree ("source_id","chunk_index");--> statement-breakpoint
-CREATE INDEX "company_brain_chunks_org_idx" ON "company_brain_chunks" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "company_brain_sources_org_updated_idx" ON "company_brain_sources" USING btree ("organization_id","updated_at");--> statement-breakpoint
-CREATE INDEX "context_blocker_signals_org_status_idx" ON "context_blocker_signals" USING btree ("organization_id","status");--> statement-breakpoint
-CREATE INDEX "context_decision_requests_org_status_idx" ON "context_decision_requests" USING btree ("organization_id","status");--> statement-breakpoint
-CREATE INDEX "context_decisions_org_made_at_idx" ON "context_decisions" USING btree ("organization_id","made_at");--> statement-breakpoint
-CREATE INDEX "context_decisions_org_source_idx" ON "context_decisions" USING btree ("organization_id","source_id");--> statement-breakpoint
-CREATE INDEX "context_suggestion_outcomes_org_user_idx" ON "context_suggestion_outcomes" USING btree ("organization_id","user_id");--> statement-breakpoint
-CREATE INDEX "hub_document_sections_document_idx" ON "hub_document_sections" USING btree ("document_id","index");--> statement-breakpoint
-CREATE INDEX "hub_documents_org_created_idx" ON "hub_documents" USING btree ("organization_id","created_at");
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'company_brain_chunks_source_id_company_brain_sources_id_fk'
+  ) THEN
+    ALTER TABLE "company_brain_chunks"
+      ADD CONSTRAINT "company_brain_chunks_source_id_company_brain_sources_id_fk"
+      FOREIGN KEY ("source_id") REFERENCES "public"."company_brain_sources"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'hub_document_sections_document_id_hub_documents_id_fk'
+  ) THEN
+    ALTER TABLE "hub_document_sections"
+      ADD CONSTRAINT "hub_document_sections_document_id_hub_documents_id_fk"
+      FOREIGN KEY ("document_id") REFERENCES "public"."hub_documents"("id") ON DELETE cascade ON UPDATE no action;
+  END IF;
+END $$;--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "company_brain_chunks_source_idx" ON "company_brain_chunks" USING btree ("source_id","chunk_index");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "company_brain_chunks_org_idx" ON "company_brain_chunks" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "company_brain_sources_org_updated_idx" ON "company_brain_sources" USING btree ("organization_id","updated_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "context_blocker_signals_org_status_idx" ON "context_blocker_signals" USING btree ("organization_id","status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "context_decision_requests_org_status_idx" ON "context_decision_requests" USING btree ("organization_id","status");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "context_decisions_org_made_at_idx" ON "context_decisions" USING btree ("organization_id","made_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "context_decisions_org_source_idx" ON "context_decisions" USING btree ("organization_id","source_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "context_suggestion_outcomes_org_user_idx" ON "context_suggestion_outcomes" USING btree ("organization_id","user_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "hub_document_sections_document_idx" ON "hub_document_sections" USING btree ("document_id","index");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "hub_documents_org_created_idx" ON "hub_documents" USING btree ("organization_id","created_at");
