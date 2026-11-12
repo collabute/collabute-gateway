@@ -284,6 +284,15 @@ export const companyBrainChunks = pgTable(
   }),
 );
 
+/**
+ * One row per Memgraph node type the one-off context copy has finished, so a
+ * re-run knows documents were already copied and doesn't restore deleted ones.
+ */
+export const memgraphCopyMarkers = pgTable('memgraph_copy_markers', {
+  label: text('label').primaryKey(),
+  copiedAt: timestamp('copied_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export type ContextDecision = InferSelectModel<typeof contextDecisions>;
 export type HubDocument = InferSelectModel<typeof hubDocuments>;
 export type CompanyBrainSource = InferSelectModel<typeof companyBrainSources>;

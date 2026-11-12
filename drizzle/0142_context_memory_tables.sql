@@ -138,6 +138,11 @@ CREATE TABLE IF NOT EXISTS "hub_documents" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE IF NOT EXISTS "memgraph_copy_markers" (
+	"label" text PRIMARY KEY NOT NULL,
+	"copied_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "organization_contexts" (
 	"organization_id" text PRIMARY KEY NOT NULL,
 	"terminology" jsonb DEFAULT '[]'::jsonb NOT NULL,

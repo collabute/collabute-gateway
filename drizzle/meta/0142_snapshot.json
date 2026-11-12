@@ -1,5 +1,5 @@
 {
-  "id": "d0925b84-c92f-47cc-bbe1-2e468c931b07",
+  "id": "f74dedf6-548e-4dd7-aeb5-32be24623033",
   "prevId": "e2d22bc2-1d81-40f1-a80f-179ace8f8e18",
   "version": "7",
   "dialect": "postgresql",
@@ -32373,6 +32373,32 @@
           "with": {}
         }
       },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.memgraph_copy_markers": {
+      "name": "memgraph_copy_markers",
+      "schema": "",
+      "columns": {
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "copied_at": {
+          "name": "copied_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

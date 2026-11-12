@@ -15,6 +15,7 @@ import {
   contextSuggestionOutcomes,
   documentChatContexts,
   hubDocumentSections,
+  memgraphCopyMarkers,
   hubDocuments,
   organizationContexts,
 } from '@/database/schema/context-memory';
@@ -391,7 +392,10 @@ export interface ContextCopyReport {
 }
 
 /** Fills only the fields a partial live row left empty, so the org's copied vocabulary isn't lost. */
-export async function fillOrganizationContexts(db: Db, rows: Record<string, unknown>[]): Promise<number> {
+export async function fillOrganizationContexts(
+  db: Db,
+  rows: Record<string, unknown>[],
+): Promise<number> {
   let filled = 0;
   for (const row of rows) {
     const result = await db.execute(sql`
@@ -423,41 +427,57 @@ export async function copyMemgraphContext(input: {
   write: boolean;
 }): Promise<ContextCopyReport[]> {
   const reports: ContextCopyReport[] = [];
-  /** On a dry run nothing is written, so children count the parents that would have been. */
-  const pendingParents = new Map<PgTable, string[]>();
+  /** On a dry run nothing is written, so children also count the parents it would add. */
+  const addedParents = new Map<string, string[]>();
+  const markers = await input.db.execute<{ label: string }>(
+    sql`select label from memgraph_copy_markers`,
+  );
+  const copiedLabels = new Set(markers.rows.map((row) => String(row.label)));
   for (const spec of COPY_SPECS) {
     const { rows, invalid } = await readRows(input.session, spec);
     const present = await existingKeys(input.db, spec);
     let toInsert = rows.filter((row) => !present.has(rowKey(spec, row)));
     let skipped = 0;
-    // Documents are hard-deleted in Postgres, so once any was copied, a
-    // missing one was deleted by its owner since and must stay deleted.
-    if (spec.table === hubDocuments && rows.length > toInsert.length) {
+    // Documents are hard-deleted in Postgres, so after the first finished
+    // copy, a missing one was deleted by its owner and must stay deleted.
+    if (spec.table === hubDocuments && copiedLabels.has(spec.label)) {
       skipped = toInsert.length;
       toInsert = [];
     }
-    // Children only for parents now in Postgres (a deleted document's sections stay out).
+    // Children only for a parent this run adds, or one in Postgres with none
+    // yet: a deleted document's sections stay out, and a source re-imported
+    // since doesn't get the old chunks mixed into its new ones.
     const parent =
       spec.table === hubDocumentSections
-        ? { table: hubDocuments, key: 'documentId' }
+        ? {
+            table: 'hub_documents',
+            child: 'hub_document_sections',
+            fk: 'document_id',
+            key: 'documentId',
+          }
         : spec.table === companyBrainChunks
-          ? { table: companyBrainSources, key: 'sourceId' }
+          ? {
+              table: 'company_brain_sources',
+              child: 'company_brain_chunks',
+              fk: 'source_id',
+              key: 'sourceId',
+            }
           : null;
     if (parent) {
-      const parents = input.write
-        ? await existingKeys(input.db, { ...spec, table: parent.table })
-        : new Set([
-            ...(await existingKeys(input.db, { ...spec, table: parent.table })),
-            ...(pendingParents.get(parent.table) ?? []),
-          ]);
+      const childless = await input.db.execute<{ id: string }>(sql`
+        select p.id from ${sql.identifier(parent.table)} p
+        where not exists (
+          select 1 from ${sql.identifier(parent.child)} c where c.${sql.identifier(parent.fk)} = p.id
+        )
+      `);
+      const parents = new Set([
+        ...childless.rows.map((row) => String(row.id)),
+        ...(addedParents.get(parent.table) ?? []),
+      ]);
       const kept = toInsert.filter((row) => parents.has(String(row[parent.key])));
       skipped += toInsert.length - kept.length;
       toInsert = kept;
     }
-    pendingParents.set(
-      spec.table,
-      toInsert.map((row) => rowKey(spec, row)),
-    );
     let inserted = 0;
     if (input.write && spec.table === organizationContexts) {
       const existing = rows.filter((row) => present.has(rowKey(spec, row)));
@@ -474,6 +494,17 @@ export async function copyMemgraphContext(input: {
           .returning();
         inserted += result.length;
       }
+    }
+    const tableName = getTableName(spec.table);
+    if (tableName === 'hub_documents' || tableName === 'company_brain_sources') {
+      // On a dry run, count the parents it would add.
+      addedParents.set(tableName, input.write ? [] : toInsert.map((row) => rowKey(spec, row)));
+    }
+    if (input.write && spec.table === hubDocuments && inserted === toInsert.length) {
+      await input.db
+        .insert(memgraphCopyMarkers)
+        .values({ label: spec.label })
+        .onConflictDoNothing();
     }
     reports.push({
       label: spec.label,

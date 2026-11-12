@@ -60,7 +60,7 @@ type Row = Record<string, unknown>;
 
 const MEETING_START = sql`coalesce(meetings.actual_start, meetings.scheduled_start, meetings.created_at)`;
 /** Meetings that have started and been recorded, as in the graph (it only held meetings that sent `meeting.completed`). */
-export const MEETING_HELD = sql`(${MEETING_START} <= now() and meetings.status <> 'SCHEDULED')`;
+export const MEETING_HELD = sql`(${MEETING_START} <= now() and meetings.status in ('PROCESSING', 'TRANSCRIPT_READY', 'COMPLETED'))`;
 const MEETING_SUMMARY = sql`(
   select ms.summary
   from transcriptions t

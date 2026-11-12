@@ -83,7 +83,9 @@ describe('ContextStoreService held meetings and user-scoped decisions', () => {
   it('leaves upcoming meetings out of recent meetings', async () => {
     const { store, lastQuery } = setup();
     await store.recentMeetings({ access, limit: 5 });
-    expect(lastQuery().sql).toContain("<= now() and meetings.status <> 'SCHEDULED'");
+    expect(lastQuery().sql).toContain(
+      "<= now() and meetings.status in ('PROCESSING', 'TRANSCRIPT_READY', 'COMPLETED')",
+    );
   });
 
   it('filters org decisions to what the user can see only when given a user', async () => {
