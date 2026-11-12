@@ -89,7 +89,6 @@
     "ioredis": "^5.10.1",
     "jose": "^5.10.0",
     "mammoth": "^1.12.2",
-    "neo4j-driver": "^6.0.1",
     "nestjs-pino": "^4.6.1",
     "openai": "^6.35.0",
     "pdf-parse": "^2.4.5",
