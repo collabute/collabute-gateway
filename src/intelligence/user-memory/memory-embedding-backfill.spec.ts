@@ -122,37 +122,40 @@ describe('backfillMemoryEmbeddings', () => {
     ).rejects.toThrow('OPENROUTER_API_KEY');
   });
 
-  it('leaves a failed batch null and goes on with the next', async () => {
+  it('retries a failed batch one by one, so one bad memory doesn’t hold back the rest', async () => {
     const store = await seed(3);
     const embedder = new FakeMemoryEmbedder();
-    const embedBatch = embedder.embedBatch.bind(embedder);
-    let call = 0;
-    embedder.embedBatch = async (texts) => {
-      call += 1;
-      if (call === 1) throw new Error('rate limited');
-      return embedBatch(texts);
-    };
+    embedder.failWhen = (texts) => texts.some((text) => text.includes('memory 1'));
+    const log: string[] = [];
 
-    const stats = await backfillMemoryEmbeddings({
+    const first = await backfillMemoryEmbeddings({
       target: store,
       embedder,
       dryRun: false,
       batchSize: 2,
+      log: (line) => log.push(line),
     });
 
-    expect(stats).toMatchObject({ batches: 2, embedded: 1, failed: 2 });
-    expect([...store.embeddings.keys()]).toEqual(['mem_002']);
+    expect(embedder.calls.map((batch) => batch.length)).toEqual([2, 1, 1, 1]);
+    expect(first).toMatchObject({ batches: 2, embedded: 2, failed: 1, failedIds: ['mem_001'] });
+    expect([...store.embeddings.keys()].sort()).toEqual(['mem_000', 'mem_002']);
+    expect(log.join('\n')).toContain('mem_001');
+
+    // A rerun only retries the memory still missing one.
+    const second = await backfillMemoryEmbeddings({ target: store, embedder, dryRun: false });
+    expect(second).toMatchObject({ missing: 1, embedded: 0, failedIds: ['mem_001'] });
   });
 
-  it(`stops after ${MAX_CONSECUTIVE_FAILED_BATCHES} failed batches in a row`, async () => {
+  it(`stops after ${MAX_CONSECUTIVE_FAILED_BATCHES} batches in a row fail entirely`, async () => {
     const store = await seed(10);
     const embedder = new FakeMemoryEmbedder();
     embedder.fail = true;
 
     await expect(
       backfillMemoryEmbeddings({ target: store, embedder, dryRun: false, batchSize: 1 }),
-    ).rejects.toThrow(`Stopped after ${MAX_CONSECUTIVE_FAILED_BATCHES} failed batches`);
-    expect(embedder.calls).toHaveLength(MAX_CONSECUTIVE_FAILED_BATCHES);
+    ).rejects.toThrow(`Stopped after ${MAX_CONSECUTIVE_FAILED_BATCHES} batches in a row`);
+    // Each batch: the batch request, then one request per memory.
+    expect(embedder.calls).toHaveLength(MAX_CONSECUTIVE_FAILED_BATCHES * 2);
   });
 
   it('rejects batch sizes the embedding service does not take', async () => {

@@ -46,6 +46,7 @@ import {
   MEMORY_READ_PURPOSES,
   type MemorySearchResponse,
 } from '@/intelligence/user-memory/user-memory.types';
+import { safeErrorSummary } from '@/intelligence/user-memory/user-memory.embedding';
 import { CompanyBrainService, type CompanyBrainSourceType } from './services/company-brain.service';
 
 const companyBrainIngestSchema = z.object({
@@ -726,8 +727,8 @@ export class InternalContextController {
     try {
       return await this.agentMemory.search(parsed.data);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`Failed to search memories: ${message}`);
+      // A summary only: query errors carry the query vector and memory text.
+      this.logger.error(`Failed to search memories: ${safeErrorSummary(error)}`);
       throw new HttpException('Failed to search memories', HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }

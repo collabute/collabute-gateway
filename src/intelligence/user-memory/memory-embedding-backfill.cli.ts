@@ -12,6 +12,7 @@ import {
   MAX_BACKFILL_BATCH_SIZE,
   backfillMemoryEmbeddings,
 } from './memory-embedding-backfill';
+import { safeErrorSummary } from './user-memory.embedding';
 import { DrizzleUserMemoryStore } from './user-memory.repository';
 import type { MemoryEmbedder } from './user-memory.types';
 
@@ -135,8 +136,15 @@ export async function runBackfillCli(argv: string[]): Promise<number> {
       batchSize: options.batchSize,
       log: (line) => console.log(line),
     });
-    console.log(JSON.stringify({ mode: options.mode, ...stats }, null, 2));
+    const { failedIds, ...summary } = stats;
+    console.log(JSON.stringify({ mode: options.mode, ...summary }, null, 2));
+    for (const id of failedIds.slice(0, 50)) console.log(`FAILED id=${id}`);
+    if (failedIds.length > 50) console.log(`FAILED … and ${failedIds.length - 50} more`);
     return stats.failed > 0 ? 1 : 0;
+  } catch (error) {
+    // A summary only: a failed write's error carries the vector and memory text.
+    console.error(`Backfill stopped: ${safeErrorSummary(error)}`);
+    return 1;
   } finally {
     await pool.end().catch(() => undefined);
   }

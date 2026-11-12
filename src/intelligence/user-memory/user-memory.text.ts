@@ -122,8 +122,12 @@ export function buildKeywordQuery(text: string | undefined | null): string | nul
   return terms.size > 0 ? [...terms].join(' or ') : null;
 }
 
-/** Longest text sent to the embedding model; the model's own limit is about 8k tokens. */
-export const MEMORY_EMBEDDING_TEXT_MAX_CHARS = 8_000;
+/**
+ * Longest text sent to the embedding model. Its limit is 8,191 tokens; text
+ * in scripts the tokenizer splits finely (CJK, Thai, Arabic…) can take up to
+ * about two tokens per character, so 4,000 characters stays under it.
+ */
+export const MEMORY_EMBEDDING_TEXT_MAX_CHARS = 4_000;
 
 /**
  * The text a memory's embedding is made from: title, description and body,

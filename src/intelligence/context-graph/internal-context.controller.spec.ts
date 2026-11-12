@@ -1,4 +1,4 @@
-import { HttpException } from '@nestjs/common';
+import { HttpException, Logger } from '@nestjs/common';
 import { UserMemoryService } from '@/intelligence/user-memory/user-memory.service';
 import {
   BASE_VECTOR,
@@ -211,6 +211,7 @@ describe('InternalContextController memory search', () => {
           name: 'the-launch-budget-is-40k-euros',
           description: 'The launch budget is 40k euros',
           type: 'fact',
+          match: 'semantic',
           score: expect.closeTo(0.8, 5),
         },
       ],
@@ -226,6 +227,25 @@ describe('InternalContextController memory search', () => {
     });
     await expect(controller.searchMemories('wrong', body)).rejects.toMatchObject({ status: 401 });
     expect(agentMemory.search).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed search without the query vector', async () => {
+    const { controller, agentMemory } = await searchController();
+    const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    agentMemory.search.mockRejectedValue(
+      Object.assign(new Error('Failed query: select 1\nparams: [0.123456,0.654321]'), {
+        cause: Object.assign(new Error('connection terminated'), { code: '57P01' }),
+      }),
+    );
+
+    await expect(
+      controller.searchMemories(KEY, { userId: 'user_1', organizationId: 'org_1', query: 'x' }),
+    ).rejects.toMatchObject({ status: 500 });
+
+    const logged = errorLog.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
+    expect(logged).toContain('57P01');
+    expect(logged).not.toContain('0.123456');
+    errorLog.mockRestore();
   });
 
   it('requires userId, organizationId and a query', async () => {

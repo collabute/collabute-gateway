@@ -46,6 +46,15 @@ function similarityTo(embedding: number[]): SQL<number> {
   );
 }
 
+/**
+ * Rows whose similarity is a real number. A zero vector on either side makes
+ * the cosine distance NaN, and Postgres sorts NaN above every number (and
+ * counts it >= any threshold), so those rows are left out.
+ */
+function finiteSimilarity(similarity: SQL<number>): SQL {
+  return sql`${similarity} <> 'NaN'::double precision`;
+}
+
 /** A memory without its body, plus how well it matches the request's keywords. */
 export interface UserMemoryCandidate {
   id: string;
@@ -106,7 +115,10 @@ export interface UserMemoryStore {
     minSimilarity: number,
     now: Date,
   ): Promise<UserMemory | null>;
-  /** Every active memory that has an embedding, with its similarity to `embedding`, unordered. */
+  /**
+   * Every active memory that has an embedding, with its similarity to
+   * `embedding`, unordered; rows whose similarity isn't a number are left out.
+   */
   listSimilarities(
     userId: string,
     org: MemoryOrgScope,
@@ -282,6 +294,7 @@ export class DrizzleUserMemoryStore
           eq(userMemories.type, type),
           activeAt(now),
           isNotNull(embeddingColumn),
+          finiteSimilarity(similarity),
           sql`${similarity} >= ${minSimilarity}`,
         ),
       )
@@ -296,13 +309,14 @@ export class DrizzleUserMemoryStore
     embedding: number[],
     now: Date,
   ): Promise<UserMemorySimilarity[]> {
+    const similarity = similarityTo(embedding);
     return this.db
       .select({
         id: userMemories.id,
         name: userMemories.name,
         description: userMemories.description,
         type: userMemories.type,
-        similarity: similarityTo(embedding),
+        similarity,
       })
       .from(userMemories)
       .where(
@@ -311,6 +325,7 @@ export class DrizzleUserMemoryStore
           visibleTo(org),
           activeAt(now),
           isNotNull(embeddingColumn),
+          finiteSimilarity(similarity),
         ),
       )
       .limit(MAX_CANDIDATES);

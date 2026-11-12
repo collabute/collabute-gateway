@@ -109,15 +109,19 @@ export class FakeUserMemoryStore
     now: Date,
   ): Promise<UserMemorySimilarity[]> {
     this.similarityReads.push({ userId, org });
-    return this.active(userId, now)
-      .filter((row) => visible(row, org) && this.embeddings.has(row.id))
-      .map((row) => ({
-        id: row.id,
-        name: row.name,
-        description: row.description,
-        type: row.type,
-        similarity: cosine(this.embeddings.get(row.id)!, embedding),
-      }));
+    return (
+      this.active(userId, now)
+        .filter((row) => visible(row, org) && this.embeddings.has(row.id))
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          type: row.type,
+          similarity: cosine(this.embeddings.get(row.id)!, embedding),
+        }))
+        // As the SQL: a zero vector makes the cosine NaN, and those rows are left out.
+        .filter((row) => Number.isFinite(row.similarity))
+    );
   }
 
   async findByName(userId: string, org: MemoryOrgScope, name: string): Promise<UserMemory | null> {

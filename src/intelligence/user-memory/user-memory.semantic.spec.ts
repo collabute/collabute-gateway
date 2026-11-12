@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { AgentMemory } from '@/intelligence/context-graph/interfaces/agent-memory.interface';
 import {
   BASE_VECTOR,
@@ -5,10 +6,13 @@ import {
   vectorAt,
 } from '../../../test/mocks/memory-embedder.fake';
 import { FakeUserMemoryStore } from '../../../test/mocks/user-memory-store.fake';
+import { memoryFingerprint } from './user-memory.text';
+import { SemanticRankingStats } from './user-memory.embedding';
 import {
   MEMORY_MERGE_SIMILARITY,
   MEMORY_SEARCH_MAX_LIMIT,
   QUERY_EMBEDDING_BUDGET_MS,
+  QUERY_EMBEDDING_CACHE_TTL_SECONDS,
   UserMemoryService,
 } from './user-memory.service';
 
@@ -46,8 +50,6 @@ function store(service: UserMemoryService, memories: AgentMemory[], conversation
   });
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('UserMemoryService: merging memories that mean the same', () => {
   const above = vectorAt(MEMORY_MERGE_SIMILARITY + 0.05);
   const below = vectorAt(MEMORY_MERGE_SIMILARITY - 0.05);
@@ -61,41 +63,217 @@ describe('UserMemoryService: merging memories that mean the same', () => {
     expect(rows.embeddings.get(rows.rows[0].id)).toEqual(BASE);
   });
 
-  it('refreshes the existing memory when a reworded copy of the same type comes in', async () => {
+  it('replaces an inferred memory with the newer reworded text, keeping its name', async () => {
     const { store: rows, service } = setup([
       ['short answers', BASE],
       ['concise replies', above],
     ]);
-    await store(service, [extracted('Prefers short answers.')], 'chat_1');
+    await store(service, [extracted('Prefers short answers.', { confidence: 0.9 })], 'chat_1');
 
     await store(
       service,
-      [extracted('Likes concise replies over long ones.', { confidence: 0.9 })],
+      [extracted('Likes concise replies over long ones.', { confidence: 0.6 })],
+      'chat_2',
+    );
+
+    const [row] = rows.forUser('user_1');
+    expect(rows.forUser('user_1')).toHaveLength(1);
+    expect(row).toMatchObject({
+      name: 'prefers-short-answers',
+      title: 'Likes concise replies over long ones',
+      description: 'Likes concise replies over long ones.',
+      body: 'Likes concise replies over long ones.',
+      contentFingerprint: memoryFingerprint('Likes concise replies over long ones.'),
+      confidence: 0.6,
+      conversationId: 'chat_2',
+    });
+    expect(rows.embeddings.get(row.id)).toEqual(above);
+  });
+
+  it('a correction replaces the stale value instead of raising its confidence', async () => {
+    const { store: rows, service } = setup([
+      ['budget is 40k', BASE],
+      ['budget is now 50k', above],
+    ]);
+    await store(service, [
+      extracted('The launch budget is 40k euros.', { type: 'fact', confidence: 0.7 }),
+    ]);
+
+    await store(service, [
+      extracted('The launch budget is now 50k euros.', { type: 'fact', confidence: 0.9 }),
+    ]);
+
+    expect(rows.forUser('user_1')).toEqual([
+      expect.objectContaining({
+        name: 'the-launch-budget-is-40k-euros',
+        body: 'The launch budget is now 50k euros.',
+        confidence: 0.9,
+      }),
+    ]);
+  });
+
+  it('an explicit memory said in chat replaces an inferred one and becomes explicit', async () => {
+    const { store: rows, service } = setup([
+      ['budget is 40k', BASE],
+      ['budget is now 50k', above],
+    ]);
+    await store(
+      service,
+      [extracted('The launch budget is 40k euros.', { type: 'fact' })],
+      'chat_1',
+    );
+
+    await store(
+      service,
+      [extracted('The launch budget is now 50k euros.', { type: 'fact', source: 'user_explicit' })],
       'chat_2',
     );
 
     expect(rows.forUser('user_1')).toEqual([
       expect.objectContaining({
-        name: 'prefers-short-answers',
-        body: 'Prefers short answers.',
-        confidence: 0.9,
-        conversationId: 'chat_1',
+        name: 'the-launch-budget-is-40k-euros',
+        body: 'The launch budget is now 50k euros.',
+        source: 'user_explicit',
+        conversationId: 'chat_2',
       }),
     ]);
   });
 
-  it('keeps a memory merged by meaning tied to its own chat, so forgetting the newer one keeps it', async () => {
+  it('an inferred memory never replaces an explicit one said in chat; only its last use moves', async () => {
+    const { store: rows, service } = setup([
+      ['budget is 40k', BASE],
+      ['budget is now 50k', above],
+    ]);
+    const expiresAt = '2030-01-01T00:00:00.000Z';
+    await store(
+      service,
+      [
+        extracted('The launch budget is 40k euros.', {
+          type: 'fact',
+          source: 'user_explicit',
+          confidence: 0.8,
+          expiresAt,
+        }),
+      ],
+      'chat_1',
+    );
+    const [before] = rows.forUser('user_1').map((row) => ({ ...row }));
+    rows.rows[0].lastReferencedAt = new Date('2026-01-01T00:00:00Z');
+
+    await store(
+      service,
+      [extracted('The launch budget is now 50k euros.', { type: 'fact', confidence: 1 })],
+      'chat_2',
+    );
+
+    const [after] = rows.forUser('user_1');
+    expect(rows.forUser('user_1')).toHaveLength(1);
+    expect(after).toMatchObject({
+      body: before.body,
+      title: before.title,
+      contentFingerprint: before.contentFingerprint,
+      source: 'user_explicit',
+      confidence: 0.8,
+      expiresAt: new Date(expiresAt),
+      conversationId: 'chat_1',
+    });
+    expect(after.lastReferencedAt.getTime()).toBeGreaterThan(
+      new Date('2026-01-01T00:00:00Z').getTime(),
+    );
+    expect(rows.embeddings.get(after.id)).toEqual(BASE);
+  });
+
+  it('keeps the existing org on a merge by meaning: a memory with no org stays without one', async () => {
     const { store: rows, service } = setup([
       ['short answers', BASE],
       ['concise replies', above],
     ]);
+    await rows.insert({
+      userId: 'user_1',
+      organizationId: null,
+      name: 'prefers-short-answers',
+      title: 'Prefers short answers',
+      description: 'Prefers short answers.',
+      type: 'preference',
+      body: 'Prefers short answers.',
+      source: 'conversation',
+      contentFingerprint: memoryFingerprint('Prefers short answers.'),
+      embedding: BASE,
+    });
+
+    await store(service, [extracted('Likes concise replies over long ones.')]);
+
+    expect(rows.forUser('user_1')).toEqual([
+      expect.objectContaining({
+        organizationId: null,
+        body: 'Likes concise replies over long ones.',
+      }),
+    ]);
+  });
+
+  it('keeps the existing source and type when inferred text replaces inferred text', async () => {
+    const { store: rows, service } = setup([
+      ['short answers', BASE],
+      ['concise replies', above],
+    ]);
+    await store(service, [extracted('Prefers short answers.', { source: 'meeting' })]);
+
+    await store(service, [extracted('Likes concise replies over long ones.')]);
+
+    expect(rows.forUser('user_1')).toEqual([
+      expect.objectContaining({
+        source: 'meeting',
+        type: 'preference',
+        body: 'Likes concise replies over long ones.',
+      }),
+    ]);
+  });
+
+  it('takes the expiry of the text it keeps', async () => {
+    const { store: rows, service } = setup([
+      ['standup moved', BASE],
+      ['standup is at', above],
+    ]);
+    await store(service, [
+      extracted('Standup moved to 10am.', {
+        type: 'context',
+        expiresAt: '2030-01-01T00:00:00.000Z',
+      }),
+    ]);
+
+    await store(service, [extracted('Standup is at 10am now.', { type: 'context' })]);
+
+    expect(rows.forUser('user_1')).toEqual([
+      expect.objectContaining({ body: 'Standup is at 10am now.', expiresAt: null }),
+    ]);
+  });
+
+  it('forgetting the newer chat forgets text that came from it, but not an explicit memory it only touched', async () => {
+    const { store: rows, service } = setup([
+      ['short answers', BASE],
+      ['concise replies', above],
+      ['tea, never coffee', [0, 0, 0, 0, 0, 1, 0, 0]],
+      ['has tea instead', [0, 0, 0, 0, 0, 0.95, Math.sqrt(1 - 0.95 ** 2), 0]],
+    ]);
     await store(service, [extracted('Prefers short answers.')], 'chat_1');
-    await store(service, [extracted('Likes concise replies over long ones.')], 'chat_2');
+    await store(
+      service,
+      [extracted('Drinks tea, never coffee.', { source: 'user_explicit' })],
+      'chat_1',
+    );
+    await store(
+      service,
+      [
+        extracted('Likes concise replies over long ones.'),
+        extracted("Doesn't drink coffee; always has tea instead."),
+      ],
+      'chat_2',
+    );
 
     await service.forgetConversation('user_1', 'chat_2');
 
     expect(rows.forUser('user_1')).toEqual([
-      expect.objectContaining({ name: 'prefers-short-answers', conversationId: 'chat_1' }),
+      expect.objectContaining({ body: 'Drinks tea, never coffee.', conversationId: 'chat_1' }),
     ]);
   });
 
@@ -373,24 +551,92 @@ describe('UserMemoryService.getForInjection: ranking by meaning', () => {
     expect(memories.map((memory) => memory.content)).toEqual(keywordOrder);
   });
 
-  it(`gives up on a slow query embedding after ${QUERY_EMBEDDING_BUDGET_MS} ms and ranks by keywords`, async () => {
-    const { service, embedder, store: rows } = await seeded();
-    embedder.delayMs = QUERY_EMBEDDING_BUDGET_MS + 300;
+  describe('time budget', () => {
+    afterEach(() => jest.useRealTimers());
 
-    const started = Date.now();
+    it(`aborts a slow query embedding after ${QUERY_EMBEDDING_BUDGET_MS} ms and ranks by keywords`, async () => {
+      const { service, embedder, store: rows } = await seeded();
+      jest.useFakeTimers();
+      embedder.delayMs = QUERY_EMBEDDING_BUDGET_MS * 3;
+      let settled = false;
+
+      const read = service
+        .getForInjection({ userId: 'user_1', organizationId: 'org_1', query })
+        .finally(() => (settled = true));
+      await jest.advanceTimersByTimeAsync(QUERY_EMBEDDING_BUDGET_MS - 1);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      const { memories } = await read;
+
+      expect(memories.map((memory) => memory.content)).toEqual(keywordOrder);
+      // The provider request was cancelled, not left running, and never retried.
+      expect(embedder.aborted).toBe(1);
+      expect(embedder.options.at(-1)).toMatchObject({
+        maxRetries: 0,
+        cacheTtlSeconds: QUERY_EMBEDDING_CACHE_TTL_SECONDS,
+      });
+      await jest.advanceTimersByTimeAsync(QUERY_EMBEDDING_BUDGET_MS * 3);
+      expect(rows.similarityReads).toEqual([]);
+    });
+
+    it('ranks by meaning when the embedding answers within the budget', async () => {
+      const { service, embedder } = await seeded();
+      jest.useFakeTimers();
+      embedder.delayMs = QUERY_EMBEDDING_BUDGET_MS - 50;
+
+      const read = service.getForInjection({ userId: 'user_1', organizationId: 'org_1', query });
+      await jest.advanceTimersByTimeAsync(QUERY_EMBEDDING_BUDGET_MS - 50);
+      const { memories } = await read;
+
+      expect(embedder.aborted).toBe(0);
+      expect(memories[0].content).toBe('The launch budget is 40k euros');
+    });
+  });
+
+  it('counts how each read ranked, for the periodic summary', async () => {
+    const { service, embedder } = await seeded();
+    const stats = (service as unknown as { rankingStats: SemanticRankingStats }).rankingStats;
+    const read = () =>
+      service.getForInjection({ userId: 'user_1', organizationId: 'org_1', query });
+
+    await read();
+    embedder.fail = true;
+    await read();
+    embedder.available = false;
+    await read();
+    await service.getForInjection({ userId: 'user_1', organizationId: 'org_1' });
+
+    expect(stats.snapshot()).toEqual({ ranked: 1, timeout: 0, failed: 1, unavailable: 1 });
+  });
+
+  it('logs a failed similarity query without the query vector', async () => {
+    const { service, store: rows } = await seeded();
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    rows.listSimilarities = async () => {
+      throw Object.assign(
+        new Error(
+          'Failed query: select 1 - ("embedding" <=> $1::vector)\nparams: [0.123456,0.654321]',
+        ),
+        {
+          cause: Object.assign(
+            new Error('invalid input syntax for type vector: "[0.123456,0.654321,0.5,0.25]"'),
+            { code: '22P02' },
+          ),
+        },
+      );
+    };
+
     const { memories } = await service.getForInjection({
       userId: 'user_1',
       organizationId: 'org_1',
       query,
     });
-    const elapsed = Date.now() - started;
 
-    expect(elapsed).toBeGreaterThanOrEqual(QUERY_EMBEDDING_BUDGET_MS - 20);
-    expect(elapsed).toBeLessThan(QUERY_EMBEDDING_BUDGET_MS + 200);
     expect(memories.map((memory) => memory.content)).toEqual(keywordOrder);
-    // The late embedding doesn't go on to score memories once the read moved on.
-    await sleep(400);
-    expect(rows.similarityReads).toEqual([]);
+    const logged = warn.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
+    expect(logged).toContain('22P02');
+    expect(logged).not.toContain('0.123456');
+    warn.mockRestore();
   });
 
   it('keeps the index order and marks the returned memories as used', async () => {
@@ -442,7 +688,7 @@ describe('UserMemoryService.search', () => {
   }
 
   it('returns the user’s memories of this org by meaning, closest first', async () => {
-    const { service } = await seeded();
+    const { service, embedder } = await seeded();
 
     const result = await service.search({
       userId: 'user_1',
@@ -456,15 +702,64 @@ describe('UserMemoryService.search', () => {
         name: 'the-launch-budget-is-40k-euros',
         description: 'The launch budget is 40k euros',
         type: 'context',
+        match: 'semantic',
         score: expect.closeTo(0.7, 5),
       },
       {
         name: 'the-marketing-budget-is-15k-euros',
         description: 'The marketing budget is 15k euros',
         type: 'fact',
+        match: 'semantic',
         score: expect.closeTo(0.5, 5),
       },
     ]);
+    // A search query is cached briefly, not for the 30 days memory texts get.
+    expect(embedder.options.at(-1)).toMatchObject({
+      cacheTtlSeconds: QUERY_EMBEDDING_CACHE_TTL_SECONDS,
+    });
+  });
+
+  it('adds keyword matches among memories without an embedding, once each', async () => {
+    const { service, store: rows } = await seeded();
+    await rows.insert({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      name: 'travel-spend-limit',
+      title: 'Travel spend limit',
+      description: 'The travel spend limit is 2k euros',
+      type: 'fact',
+      body: 'The travel spend limit is 2k euros',
+      source: 'conversation',
+      contentFingerprint: 'fp-travel',
+    });
+
+    const result = await service.search({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      query: 'How much can we spend on the budget?',
+    });
+
+    expect(result.mode).toBe('semantic');
+    expect(result.results.map(({ name, match }) => [name, match])).toEqual([
+      ['the-launch-budget-is-40k-euros', 'semantic'],
+      ['the-marketing-budget-is-15k-euros', 'semantic'],
+      ['travel-spend-limit', 'keyword'],
+    ]);
+  });
+
+  it('falls back to keyword search when no memory is close enough in meaning', async () => {
+    const { service } = await seeded();
+
+    const result = await service.search({
+      userId: 'user_1',
+      organizationId: 'org_1',
+      query: 'Lisbon',
+    });
+
+    expect(result).toEqual({
+      mode: 'keyword',
+      results: [expect.objectContaining({ name: 'lives-in-lisbon', match: 'keyword' })],
+    });
   });
 
   it(`honours the limit and caps it at ${MEMORY_SEARCH_MAX_LIMIT}`, async () => {

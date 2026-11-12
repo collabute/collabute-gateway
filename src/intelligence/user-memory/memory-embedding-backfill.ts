@@ -1,11 +1,15 @@
-import type { MemoryEmbeddingBackfillTarget } from './user-memory.repository';
+import { safeErrorSummary } from './user-memory.embedding';
+import type {
+  MemoryEmbeddingBackfillTarget,
+  MemoryMissingEmbedding,
+} from './user-memory.repository';
 import { memoryEmbeddingText } from './user-memory.text';
 import type { MemoryEmbedder } from './user-memory.types';
 
 /** Memories embedded per request; EmbeddingService takes at most 20 texts. */
 export const DEFAULT_BACKFILL_BATCH_SIZE = 20;
 export const MAX_BACKFILL_BATCH_SIZE = 20;
-/** Batches in a row whose embedding call failed before the run gives up. */
+/** Batches in a row in which no memory could be embedded before the run gives up. */
 export const MAX_CONSECUTIVE_FAILED_BATCHES = 3;
 
 export interface BackfillStats {
@@ -19,13 +23,17 @@ export interface BackfillStats {
   wouldEmbed: number;
   /** Rows that got an embedding or new text while the batch was embedding; left as they are. */
   skipped: number;
-  /** Rows whose embedding call failed; still null, so a rerun retries them. */
+  /** Rows that failed to embed, even alone; still null, so a rerun retries them. */
   failed: number;
+  /** Ids of the rows counted in `failed`. */
+  failedIds: string[];
 }
 
 /**
  * Embeds every memory whose `embedding` is null, `batchSize` at a time, in id
- * order. Idempotent: it only writes rows still without an embedding and
+ * order. When a batch's request fails, its memories are retried one by one,
+ * so one memory the model rejects doesn't hold back the others; those that
+ * still fail are reported in `failedIds` and left for a rerun. Idempotent: it only writes rows still without an embedding and
  * whose text is unchanged since they were read, so it can be rerun or run
  * beside live writes. A dry run reads and counts, and neither embeds nor writes.
  */
@@ -55,6 +63,7 @@ export async function backfillMemoryEmbeddings(options: {
     wouldEmbed: 0,
     skipped: 0,
     failed: 0,
+    failedIds: [],
   };
 
   let afterId: string | null = null;
@@ -70,19 +79,17 @@ export async function backfillMemoryEmbeddings(options: {
       continue;
     }
 
-    let vectors: number[][];
-    try {
-      vectors = await embedder.embedBatch(rows.map((row) => memoryEmbeddingText(row)));
-      if (vectors.length !== rows.length) {
-        throw new Error(`expected ${rows.length} embeddings, got ${vectors.length}`);
-      }
-    } catch (error) {
-      stats.failed += rows.length;
+    const vectors = await embedEach(embedder, rows, (row, error) =>
+      log(`Memory ${row.id} failed to embed: ${safeErrorSummary(error)}`),
+    );
+    const failedRows = rows.filter((_, i) => vectors[i] === null);
+    stats.failed += failedRows.length;
+    stats.failedIds.push(...failedRows.map((row) => row.id));
+    if (failedRows.length === rows.length) {
       failedInARow += 1;
-      log(`Batch ${stats.batches} failed: ${error instanceof Error ? error.message : error}`);
       if (failedInARow >= MAX_CONSECUTIVE_FAILED_BATCHES) {
         throw new Error(
-          `Stopped after ${failedInARow} failed batches in a row (${stats.embedded} embedded so far)`,
+          `Stopped after ${failedInARow} batches in a row failed to embed (${stats.embedded} embedded so far)`,
         );
       }
       continue;
@@ -90,10 +97,44 @@ export async function backfillMemoryEmbeddings(options: {
     failedInARow = 0;
 
     for (const [i, row] of rows.entries()) {
-      if (await target.setEmbedding(row, vectors[i])) stats.embedded += 1;
+      const vector = vectors[i];
+      if (!vector) continue;
+      if (await target.setEmbedding(row, vector)) stats.embedded += 1;
       else stats.skipped += 1;
     }
-    log(`Batch ${stats.batches}: ${stats.embedded} embedded, ${stats.skipped} skipped so far`);
+    log(
+      `Batch ${stats.batches}: ${stats.embedded} embedded, ${stats.skipped} skipped, ` +
+        `${stats.failed} failed so far`,
+    );
   }
   return stats;
+}
+
+/**
+ * Embeddings for `rows` in order: one request for the batch, and if that
+ * fails, one request per memory. Null where a memory failed alone.
+ */
+async function embedEach(
+  embedder: MemoryEmbedder,
+  rows: MemoryMissingEmbedding[],
+  onRowError: (row: MemoryMissingEmbedding, error: unknown) => void,
+): Promise<Array<number[] | null>> {
+  const texts = rows.map((row) => memoryEmbeddingText(row));
+  try {
+    const vectors = await embedder.embedBatch(texts);
+    if (vectors.length === rows.length) return vectors;
+  } catch {
+    // Retried one by one below.
+  }
+  const vectors: Array<number[] | null> = [];
+  for (const [i, row] of rows.entries()) {
+    try {
+      const [vector] = await embedder.embedBatch([texts[i]]);
+      vectors.push(vector ?? null);
+    } catch (error) {
+      onRowError(row, error);
+      vectors.push(null);
+    }
+  }
+  return vectors;
 }
