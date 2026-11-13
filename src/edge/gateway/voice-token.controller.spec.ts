@@ -3,7 +3,7 @@ import type { RequestUser } from '@/identity/session/types';
 import { VoiceTokenController } from './voice-token.controller';
 
 describe('VoiceTokenController', () => {
-  const entitlement = { getEntitlement: jest.fn() };
+  const entitlement = { getEntitlement: jest.fn(), getUserEntitlement: jest.fn() };
   const redis = { isAvailable: jest.fn(), consumeFixedWindow: jest.fn() };
   const mint = { mint: jest.fn() };
   const response = { setHeader: jest.fn() };
@@ -47,6 +47,36 @@ describe('VoiceTokenController', () => {
     await expect(controller.create(user, response as never)).rejects.toBeInstanceOf(HttpException);
     expect(response.setHeader).toHaveBeenCalledWith('Retry-After', '91');
     expect(mint.mint).not.toHaveBeenCalled();
+  });
+
+  it('rejects a user without a workspace on the old billing model', async () => {
+    const noOrg = { id: 'user-1', activeOrganizationId: null } as unknown as RequestUser;
+    await expect(controller.create(noOrg, response as never)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(mint.mint).not.toHaveBeenCalled();
+  });
+
+  it('mints for a user without a workspace on personal plans, with only the user limit', async () => {
+    const previous = process.env.BILLING_V2;
+    process.env.BILLING_V2 = '1';
+    entitlement.getUserEntitlement.mockResolvedValue({
+      tier: 'free',
+      gates: { canDictate: true },
+      obvee: { includedSeconds: 0, usedSeconds: 0, creditSeconds: 0 },
+    });
+    const noOrg = { id: 'user-1', activeOrganizationId: null } as unknown as RequestUser;
+    try {
+      await expect(controller.create(noOrg, response as never)).resolves.toMatchObject({
+        token: 'token',
+      });
+    } finally {
+      if (previous === undefined) delete process.env.BILLING_V2;
+      else process.env.BILLING_V2 = previous;
+    }
+    expect(entitlement.getUserEntitlement).toHaveBeenCalledWith('user-1');
+    expect(redis.consumeFixedWindow).toHaveBeenCalledTimes(1);
+    expect(mint.mint).toHaveBeenCalledTimes(1);
   });
 
   it('fails closed in production when Redis is unavailable', async () => {
