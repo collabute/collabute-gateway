@@ -13,6 +13,7 @@ import type {
   AgentMemoryStoreRequest,
 } from '@/intelligence/context-graph/interfaces/agent-memory.interface';
 import { EmbeddingService } from '@/intelligence/context-graph/services/embedding.service';
+import { backfillMemoryEmbeddings } from './memory-embedding-backfill';
 import {
   SemanticRankingStats,
   safeErrorSummary,
@@ -22,6 +23,7 @@ import {
 import { SEMANTIC_SIMILARITY_FLOOR, buildMemoryIndex, rankMemories } from './user-memory.ranking';
 import {
   UserMemoryRepository,
+  type MemoryEmbeddingBackfillTarget,
   type MemoryOrgScope,
   type UserMemoryStore,
 } from './user-memory.repository';
@@ -109,6 +111,28 @@ export const QUERY_EMBEDDING_CACHE_TTL_SECONDS = 60 * 60;
 export const MEMORY_SEARCH_MAX_LIMIT = 20;
 /** Texts per embedding request (EmbeddingService's batch limit). */
 const EMBEDDING_BATCH_SIZE = 20;
+/**
+ * Most memories one embedMissing run reads: 100 requests of 20. The cron runs
+ * every 15 minutes, so a backlog clears at up to 8,000 memories an hour (a
+ * 20,000-memory backfill in about 2.5 hours); at roughly 300 tokens a memory
+ * a full run is about 600k tokens of text-embedding-3-large.
+ */
+export const MISSING_EMBEDDINGS_MAX_ROWS = 2_000;
+/**
+ * Longest one embedMissing run spends embedding before it stops and leaves
+ * the rest for the next. 100 batch requests take about 1-2 minutes; this
+ * leaves the cron's other tasks most of its 15-minute interval.
+ */
+export const MISSING_EMBEDDINGS_TIME_BUDGET_MS = 5 * 60_000;
+
+/** What one embedMissing run did, and how many memories still have no embedding. */
+export interface MissingEmbeddingsRun {
+  embedded: number;
+  /** Rows that got an embedding or new text while the run was embedding them. */
+  skipped: number;
+  failed: number;
+  remaining: number;
+}
 
 /** A usable vector: finite numbers, not all zero (cosine with a zero vector is NaN). */
 function isUsableVector(vector: number[] | null | undefined): vector is number[] {
@@ -220,7 +244,8 @@ export class UserMemoryService {
    * silently turning embeddings off. Unit tests may pass none.
    */
   constructor(
-    @Inject(UserMemoryRepository) private readonly store: UserMemoryStore,
+    @Inject(UserMemoryRepository)
+    private readonly store: UserMemoryStore & MemoryEmbeddingBackfillTarget,
     @Inject(EmbeddingService) embedder?: MemoryEmbedder | null,
   ) {
     this.embedder = embedder ?? null;
@@ -232,25 +257,25 @@ export class UserMemoryService {
    * (embeddings at least MEMORY_MERGE_SIMILARITY alike), updates the memory
    * the user already has instead of adding a copy (see mergeByMeaning for
    * how a match by meaning is merged). Without embeddings only exact copies
-   * merge. Returns how many memories were stored or refreshed.
+   * merge. An exact copy that has no embedding yet takes the one just made,
+   * when its text is the text that was embedded. Returns how many memories
+   * were stored or refreshed.
    */
   async storeAgentMemories(request: AgentMemoryStoreRequest): Promise<number> {
     if (request.memories.length === 0) return 0;
     const now = new Date();
     const bodies = request.memories.map((memory) => memory.content.trim());
-    // Embedded before taking the lock, so writes for the user never wait on it.
-    const embeddings = await this.embedTexts(
-      bodies.map((body) =>
-        body
-          ? memoryEmbeddingText({
-              title: deriveMemoryTitle(body),
-              description: deriveMemoryDescription(body),
-              body,
-            })
-          : '',
-      ),
-      { timeoutMs: STORE_EMBEDDING_TIMEOUT_MS },
+    const texts = bodies.map((body) =>
+      body
+        ? memoryEmbeddingText({
+            title: deriveMemoryTitle(body),
+            description: deriveMemoryDescription(body),
+            body,
+          })
+        : '',
     );
+    // Embedded before taking the lock, so writes for the user never wait on it.
+    const embeddings = await this.embedTexts(texts, { timeoutMs: STORE_EMBEDDING_TIMEOUT_MS });
 
     return this.store.withUserLock(request.userId, async (store) => {
       let stored = 0;
@@ -282,6 +307,9 @@ export class UserMemoryService {
             copy.id,
             this.mergeExtracted(copy, memory, request, now),
           );
+          if (embedding && memoryEmbeddingText(copy) === texts[i]) {
+            await store.setEmbedding(copy, embedding);
+          }
         } else if (similar) {
           await store.update(
             request.userId,
@@ -494,9 +522,12 @@ export class UserMemoryService {
     const now = new Date();
     const title = input.title.trim();
     const description = singleLine(input.description);
-    const [embedding] = await this.embedTexts([memoryEmbeddingText({ title, description, body })], {
-      timeoutMs: STORE_EMBEDDING_TIMEOUT_MS,
-    });
+    const text = memoryEmbeddingText({ title, description, body });
+    const [embedding] = await this.embedTexts([text], { timeoutMs: STORE_EMBEDDING_TIMEOUT_MS });
+    // When embedding failed, a rewrite keeps the memory's embedding if its
+    // text is unchanged, and clears it if the text changed (it would be stale).
+    const embeddingFor = (existing: UserMemory) =>
+      embedding || memoryEmbeddingText(existing) !== text ? { embedding } : {};
 
     return this.store.withUserLock(userId, async (store) => {
       const fields = {
@@ -510,8 +541,6 @@ export class UserMemoryService {
         lastReferencedAt: now,
         expiresAt: null,
         conversationId: null,
-        // The text changed, so an embedding that failed now is cleared rather than left stale.
-        embedding,
       };
 
       let name = input.name;
@@ -522,19 +551,19 @@ export class UserMemoryService {
         throw new UserMemoryNameConflictError(named.name);
       }
       if (named) {
-        await store.update(userId, named.id, fields);
+        await store.update(userId, named.id, { ...fields, ...embeddingFor(named) });
       } else {
         // Only exact copies: a memory the user asked to keep never overwrites
         // one that merely means something similar.
         const duplicate = await store.findByFingerprint(userId, organizationId, fingerprint);
         if (duplicate) {
           name = name ?? duplicate.name;
-          await store.update(userId, duplicate.id, { ...fields, name });
+          await store.update(userId, duplicate.id, { ...fields, name, ...embeddingFor(duplicate) });
         } else {
           name =
             name ??
             (await uniqueMemoryName(store, userId, deriveMemoryName(fields.title), fingerprint));
-          await store.insert({ ...fields, userId, organizationId, name });
+          await store.insert({ ...fields, embedding, userId, organizationId, name });
           created = true;
         }
       }
@@ -553,6 +582,38 @@ export class UserMemoryService {
   /** Forgets every memory extracted from one chat. Returns how many were deleted. */
   async forgetConversation(userId: string, conversationId: string): Promise<number> {
     return this.store.deleteByConversation(userId, conversationId);
+  }
+
+  /**
+   * Embeds memories of every user that have no embedding (rows from before
+   * the column, and saves whose embedding failed or timed out), reading at
+   * most `maxRows` and stopping after `timeoutMs`; the cron runs it, so each
+   * run picks up where the last left off. Only rows whose text is unchanged
+   * since they were read are written. Null when embedding is unavailable, and
+   * when the provider keeps failing (logged).
+   */
+  async embedMissing(
+    limits: { maxRows: number; timeoutMs: number } = {
+      maxRows: MISSING_EMBEDDINGS_MAX_ROWS,
+      timeoutMs: MISSING_EMBEDDINGS_TIME_BUDGET_MS,
+    },
+  ): Promise<MissingEmbeddingsRun | null> {
+    const embedder = this.embedder;
+    if (!embedder?.isAvailable()) return null;
+    try {
+      const { embedded, skipped, failed } = await backfillMemoryEmbeddings({
+        target: this.store,
+        embedder,
+        dryRun: false,
+        maxRows: limits.maxRows,
+        signal: AbortSignal.timeout(limits.timeoutMs),
+        log: (line) => this.logger.debug(line),
+      });
+      return { embedded, skipped, failed, remaining: await this.store.countMissingEmbeddings() };
+    } catch (error) {
+      this.logger.warn(`Embedding memories without one stopped: ${safeErrorSummary(error)}`);
+      return null;
+    }
   }
 
   /**

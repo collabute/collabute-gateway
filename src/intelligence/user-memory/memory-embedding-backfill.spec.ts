@@ -158,6 +158,64 @@ describe('backfillMemoryEmbeddings', () => {
     expect(embedder.calls).toHaveLength(MAX_CONSECUTIVE_FAILED_BATCHES * 2);
   });
 
+  it('reads at most maxRows memories', async () => {
+    const store = await seed(5);
+    const embedder = new FakeMemoryEmbedder();
+
+    const stats = await backfillMemoryEmbeddings({
+      target: store,
+      embedder,
+      dryRun: false,
+      batchSize: 2,
+      maxRows: 3,
+    });
+
+    expect(embedder.calls.map((batch) => batch.length)).toEqual([2, 1]);
+    expect(stats).toMatchObject({ missing: 5, batches: 2, embedded: 3 });
+    expect([...store.embeddings.keys()].sort()).toEqual(['mem_000', 'mem_001', 'mem_002']);
+  });
+
+  it('writes nothing more once its signal aborts', async () => {
+    const store = await seed(4);
+    const embedder = new FakeMemoryEmbedder();
+    const controller = new AbortController();
+    const embedBatch = embedder.embedBatch.bind(embedder);
+    embedder.embedBatch = async (texts, options) => {
+      controller.abort();
+      return embedBatch(texts, options);
+    };
+
+    const stats = await backfillMemoryEmbeddings({
+      target: store,
+      embedder,
+      dryRun: false,
+      batchSize: 2,
+      signal: controller.signal,
+    });
+
+    expect(embedder.calls).toHaveLength(1);
+    expect(embedder.options[0]).toEqual({ signal: controller.signal, cacheTtlSeconds: 0 });
+    expect(stats).toMatchObject({ batches: 1, embedded: 0, failed: 0 });
+    expect(store.embeddings.size).toBe(0);
+  });
+
+  it('aborts the request in flight and skips the one-by-one retry when its signal aborts', async () => {
+    const store = await seed(3);
+    const embedder = new FakeMemoryEmbedder();
+    embedder.delayMs = 60_000;
+
+    const stats = await backfillMemoryEmbeddings({
+      target: store,
+      embedder,
+      dryRun: false,
+      signal: AbortSignal.timeout(20),
+    });
+
+    expect(embedder.calls).toHaveLength(1);
+    expect(embedder.aborted).toBe(1);
+    expect(stats).toMatchObject({ embedded: 0, failed: 0 });
+  });
+
   it('rejects batch sizes the embedding service does not take', async () => {
     const store = await seed(1);
     await expect(

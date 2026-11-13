@@ -5,6 +5,7 @@ import { loadEnv } from '@/core/config/env';
 import { AppModule } from '@/app.module';
 import { MorningBriefingService } from '@/intelligence/insight-engine/services/morning-briefing.service';
 import { ProactiveDeckService } from '@/intelligence/insight-engine/services/proactive-deck.service';
+import { UserMemoryService } from '@/intelligence/user-memory';
 import { GoogleOAuthService } from '@/integrations/google-oauth/google-oauth.service';
 import { MicrosoftOAuthService } from '@/integrations/microsoft-oauth/microsoft-oauth.service';
 import { SchedulesService } from '@/product/schedules/schedules.service';
@@ -125,6 +126,11 @@ async function main() {
         batchSize: parsePositiveInt(process.env.SCHEDULE_DISPATCH_BATCH_SIZE, 50),
       });
       logger.log(`Schedule dispatch complete: ${JSON.stringify(result)}`);
+    }
+
+    if (tasks.includes('embed-user-memories')) {
+      const result = await app.get(UserMemoryService).embedMissing();
+      if (result) logger.log(`Memory embedding catch-up complete: ${JSON.stringify(result)}`);
     }
   } finally {
     await app.close();

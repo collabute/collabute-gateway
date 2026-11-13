@@ -1,14 +1,16 @@
 # Embedding Database Usage Report
-**Date**: February 3, 2026  
+**Date**: February 3, 2026 (updated November 13, 2026)  
 **Services Analyzed**: Gateway, Meeting, Task, Communication
+
+> **Update, 2026-11-13.** The original report described a dual-storage setup with a Neo4j (later Memgraph) context graph. That graph was removed on 2026-11-12: its data was copied once into PostgreSQL and the graph hosts were deleted. Every embedding now lives in PostgreSQL with pgvector, and the gateway has no graph-database client. The gateway sections below describe the current state; the meeting, task and communication sections keep the original findings, with the graph references corrected. See `docs/platform-architecture.md` §12 for the context graph as it is today.
 
 ---
 
 ## Summary
 
-| Service | PostgreSQL + pgvector | Neo4j | Purpose |
-|---------|----------------------|-------|---------|
-| **Gateway** | ✅ YES | ✅ YES | Dual storage: pgvector for summaries, Neo4j for context graph |
+| Service | PostgreSQL + pgvector | Graph DB | Purpose |
+|---------|----------------------|----------|---------|
+| **Gateway** | ✅ YES | ❌ NO (removed 2026-11-12) | All embeddings: decisions, meeting search, documents, company brain, feedback, product insights, user memories |
 | **Meeting** | ✅ YES | ❌ NO | Stores meeting summary embeddings in PostgreSQL |
 | **Task** | ❌ NO | ❌ NO | Delegates to Gateway via API client |
 | **Communication** | ❌ NO | ❌ NO | Delegates to Gateway via API client |
@@ -19,43 +21,34 @@
 
 ### PostgreSQL + pgvector
 - **Status**: ✅ **USES**
-- **Purpose**: Store meeting summary embeddings
-- **Schema**: `meeting_summaries` table with `embedding` column
-- **Vector Type**: `vector(1536)` - OpenAI text-embedding-3-large
-- **Location**: 
-  - Schema: `src/database/schema/summaries.ts`
-  - Migration: `drizzle/0005_update_meeting_summary_embedding_dim.sql`
-- **Index**: IVFFlat index for cosine similarity search
-- **Embedding Service**: `src/context-graph/services/embedding.service.ts`
-  - Uses OpenAI API (`text-embedding-3-large`)
-  - 1536 dimensions
-  - Redis caching for embeddings
+- **Vector Type**: `vector(1536)`, `EMBEDDING_MODEL` (`src/intelligence/ai/model-constants.ts`) through OpenRouter
+- **Embedding Service**: `src/intelligence/context-graph/services/embedding.service.ts`
+  - Batches of at most 20 texts
+  - Redis caching for embeddings (30 days by default)
+- **Columns**:
 
-### Neo4j
-- **Status**: ✅ **USES**
-- **Purpose**: Context graph with vector indexes for semantic search
-- **Service**: `src/context-graph/neo4j.service.ts`
-- **Vector Indexes** (1536 dimensions, cosine similarity):
-  1. `meeting_embedding` - Meeting nodes
-  2. `decision_embedding` - Decision nodes
-  3. `topic_embedding` - Topic nodes
-  4. `message_embedding` - Message nodes
-- **Graph Schema**: Stores nodes (User, Organization, Meeting, Decision, AITrace, Topic, Message) with relationships
-- **Use Cases**:
-  - GraphRAG (Graph Retrieval-Augmented Generation)
-  - Semantic search across meetings, decisions, topics, messages
-  - Context assembly for AI agents
-- **Architecture**: 
-  - Consumes events from Redis (published by Meeting/Communication services)
-  - Writes to Neo4j graph database
-  - Provides context retrieval via `GraphRAGService` and `AgentContextService`
+| Column | Schema | Used for |
+|--------|--------|----------|
+| `context_decisions.embedding` | `src/database/schema/context-memory.ts` | Decisions related to a query |
+| `hub_document_sections.embedding` | `src/database/schema/context-memory.ts` | Document search |
+| `company_brain_chunks.embedding` | `src/database/schema/context-memory.ts` | Company brain search |
+| `meeting_search_chunks.embedding` | `src/database/schema/meeting-search-chunks.ts` | Meeting search (HNSW index, `drizzle/0038`) |
+| `feedback_items.embedding` | `src/database/schema/feedback.ts` | Similar feedback |
+| `product_insights.embedding` | `src/database/schema/product-insights.ts` | Product insights |
+| `user_memories.embedding` | `src/database/schema/user-memories.ts` | Merging reworded memories, ranking and searching memories by meaning |
+
+- **Meeting summaries**: `meeting_summaries.embedding` was dropped in `drizzle/0011`; meetings are found through `meeting_search_chunks`.
+- **User memories without an embedding** (written before the column existed, or whose embedding call failed or timed out on save) are embedded by the `embed-user-memories` cron task, at most 2,000 per 15-minute run, or by hand with `scripts/backfill-user-memory-embeddings.ts`.
+
+### Graph database
+- **Status**: ❌ **REMOVED** on 2026-11-12. Org memory that lived as graph nodes (decisions, blockers, decision requests, suggestion outcomes, org context, documents, company brain) has its own Postgres tables (`drizzle/0142`); meetings, topics, tasks and participants are read from the tables that own them.
+- **Leftovers**: `user_memories.legacy_memgraph_id` and `user_memory_legacy_tombstones` remain from the one-off copy. Dropping them needs a gateway migration.
 
 ### Key Files
-- `src/context-graph/neo4j.service.ts` - Neo4j driver wrapper
-- `src/context-graph/services/embedding.service.ts` - OpenAI embedding generation
-- `src/context-graph/services/graph-rag.service.ts` - Hybrid vector + graph retrieval
-- `src/context-graph/services/context-graph-consumer.service.ts` - Consumes events, writes to Neo4j
-- `src/database/schema/summaries.ts` - PostgreSQL schema with pgvector
+- `src/intelligence/context-graph/services/embedding.service.ts` - Embedding generation
+- `src/intelligence/context-graph/services/context-store.service.ts` - Postgres reads for meetings, decisions, topics and tasks
+- `src/intelligence/context-graph/services/context-graph-consumer.service.ts` - Consumes context events, writes to Postgres
+- `src/intelligence/user-memory/` - Flow's per-user memories and their embeddings
 
 ---
 
@@ -69,14 +62,10 @@
 - **Location**: `src/database/schema/summaries.ts`
 - **Note**: Schema shows 768 dimensions, but gateway migration uses 1536 - potential inconsistency
 
-### Neo4j
-- **Status**: ❌ **DOES NOT USE DIRECTLY**
-- **Architecture**: Publishes events to Redis, Gateway consumes and writes to Neo4j
+### Graph database
+- **Status**: ❌ **DOES NOT USE**
+- **Architecture**: Publishes context events to Redis; the Gateway consumes them and writes to Postgres
 - **Publisher**: `src/context-graph/context-graph-publisher.service.ts`
-- **Events Published**:
-  - Meeting completed events
-  - Decision extracted events
-  - Chat completed events
 
 ### Key Files
 - `src/database/schema/summaries.ts` - PostgreSQL schema with pgvector
@@ -91,14 +80,11 @@
 - **Status**: ❌ **DOES NOT USE**
 - **Note**: No embedding storage in this service
 
-### Neo4j
+### Graph database
 - **Status**: ❌ **DOES NOT USE**
 - **Architecture**: Delegates to Gateway via API client
 - **Client**: `src/common/clients/gateway-memory.client.ts`
 - **Usage**: Calls Gateway's memory injection endpoint for context retrieval
-
-### Key Files
-- `src/common/clients/gateway-memory.client.ts` - Gateway API client for memory/embeddings
 
 ---
 
@@ -108,17 +94,13 @@
 - **Status**: ❌ **DOES NOT USE**
 - **Note**: No embedding storage in this service
 
-### Neo4j
-- **Status**: ❌ **DOES NOT USE DIRECTLY**
-- **Architecture**: 
+### Graph database
+- **Status**: ❌ **DOES NOT USE**
+- **Architecture**:
   - Publishes context events to Gateway (via Redis)
   - Delegates embedding/memory queries to Gateway via API client
 - **Publisher**: `src/context-graph/context-publisher.service.ts`
 - **Client**: `src/common/clients/gateway-memory.client.ts`
-
-### Key Files
-- `src/context-graph/context-publisher.service.ts` - Publishes events to Redis
-- `src/common/clients/gateway-memory.client.ts` - Gateway API client for memory/embeddings
 
 ---
 
@@ -129,62 +111,46 @@
 │                    EMBEDDING ARCHITECTURE                    │
 └─────────────────────────────────────────────────────────────┘
 
-PostgreSQL + pgvector (Gateway & Meeting Service)
-├── Gateway: meeting_summaries.embedding (vector(1536))
-└── Meeting: meeting_summaries.embedding (vector(768) - schema mismatch?)
-
-Neo4j (Gateway Only)
-├── Meeting nodes with embedding property
-├── Decision nodes with embedding property
-├── Topic nodes with embedding property
-└── Message nodes with embedding property
+PostgreSQL + pgvector (one shared database; schema owned by the Gateway)
+├── context_decisions, hub_document_sections, company_brain_chunks
+├── meeting_search_chunks, feedback_items, product_insights
+└── user_memories
 
 Event Flow:
-Meeting Service ──► Redis ──► Gateway Consumer ──► Neo4j
-Communication Service ──► Redis ──► Gateway Consumer ──► Neo4j
+Gateway / Task / Communication ──► Redis (context-graph-events) ──► Gateway Consumer ──► Postgres
 
 API Delegation:
-Task Service ──► Gateway Memory API ──► Neo4j/PostgreSQL
-Communication Service ──► Gateway Memory API ──► Neo4j/PostgreSQL
+Task Service ──► Gateway Memory API ──► Postgres
+Communication Service ──► Gateway Memory API ──► Postgres
 ```
 
 ---
 
 ## Key Findings
 
-### 1. Dual Storage Strategy
-- **PostgreSQL + pgvector**: Used for structured meeting summary embeddings (relational data)
-- **Neo4j**: Used for graph-based context with vector indexes (relationships, semantic search)
+### 1. Single Storage
+- **PostgreSQL + pgvector** holds every embedding. Similarity is cosine distance (`<=>`) in SQL, filtered by organization or user.
 
 ### 2. Service Responsibilities
 - **Gateway**: Central hub for all embedding operations
-  - Generates embeddings (OpenAI)
-  - Stores in both PostgreSQL and Neo4j
-  - Provides GraphRAG and context retrieval
-- **Meeting Service**: 
+  - Generates embeddings (OpenRouter)
+  - Stores them in Postgres
+  - Provides context retrieval and memory injection
+- **Meeting Service**:
   - Generates embeddings for meeting summaries
   - Stores in PostgreSQL
-  - Publishes events for Neo4j (via Gateway)
-- **Task/Communication Services**: 
+  - Publishes context events (consumed by the Gateway)
+- **Task/Communication Services**:
   - No direct embedding storage
   - Use Gateway's API for context retrieval
 
 ### 3. Potential Issues
-- **Schema Mismatch**: Meeting service schema shows `vector(768)` but gateway uses `vector(1536)`
-  - Gateway migration: `drizzle/0005_update_meeting_summary_embedding_dim.sql` updates to 1536
-  - Meeting service schema: Still shows 768 dimensions
-  - **Recommendation**: Update meeting service schema to match gateway (1536)
-
-### 4. Embedding Dimensions
-- **PostgreSQL (Gateway)**: 1536 dimensions (text-embedding-3-large)
-- **PostgreSQL (Meeting)**: 768 dimensions in schema (inconsistent)
-- **Neo4j**: 1536 dimensions (text-embedding-3-large)
+- **Schema Mismatch** (from the original report): Meeting service schema shows `vector(768)`, while the gateway's `meeting_summaries.embedding` was 1536 before `drizzle/0011` dropped it. Check whether the meeting service still writes that column.
 
 ---
 
 ## Recommendations
 
-1. **Fix Schema Mismatch**: Update meeting service schema to use `vector(1536)` to match gateway
-2. **Documentation**: Document the dual-storage strategy (PostgreSQL for structured, Neo4j for graph)
-3. **Consistency**: Ensure all services use the same embedding dimensions (1536)
-4. **Monitoring**: Track embedding generation and storage across both databases
+1. **Schema Mismatch**: Align or remove the meeting service's `meeting_summaries.embedding` now that the gateway schema no longer has it
+2. **Consistency**: Keep every embedding at 1536 dimensions from `EmbeddingService`
+3. **Cleanup**: Drop the user-memory legacy column and tombstone table in a future gateway migration
