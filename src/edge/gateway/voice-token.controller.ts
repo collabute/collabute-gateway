@@ -4,8 +4,6 @@ import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import { RedisService } from '@/core/redis/redis.service';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
 import type { RequestUser } from '@/identity/session/types';
-import { Permission } from '@/identity/permissions/permissions.constants';
-import { RequirePermissions } from '@/identity/permissions/permissions.guard';
 import { VoiceTokenService } from './voice-token.service';
 import { issueVoiceToken } from './voice-token-issuer';
 
@@ -28,8 +26,9 @@ export class VoiceTokenController {
     };
   }
 
+  // No ORG_VIEW: on personal plans a signed-in user without a workspace may
+  // dictate (the issuer still requires a workspace on the old billing model).
   @Post()
-  @RequirePermissions(Permission.ORG_VIEW)
   create(@CurrentUser() user: RequestUser, @Res({ passthrough: true }) response: Response) {
     return issueVoiceToken(this.deps, {
       userId: user.id,

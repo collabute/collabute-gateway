@@ -44,12 +44,19 @@ export async function issueVoiceToken(
   },
 ) {
   const { userId, organizationId, setHeader } = input;
-  if (!organizationId) throw new ForbiddenException('Organization membership required');
 
   if (isBillingV2Enabled()) {
+    // Personal plans: dictation belongs to the user, so it works before they
+    // join or create a workspace (onboarding asks them to try Flow first).
     // Voice transcription is dictation: unlimited on every plan and not metered.
     assertPersonalGate(await deps.entitlementService.getUserEntitlement(userId), 'canDictate');
   } else {
+    if (!organizationId) {
+      throw new ForbiddenException({
+        code: 'ORGANIZATION_REQUIRED',
+        message: 'Organization membership required',
+      });
+    }
     const entitlement = await deps.entitlementService.getEntitlement(organizationId);
     if (!entitlement.gates.canUseAI) {
       throw new ForbiddenException({
@@ -65,16 +72,20 @@ export async function issueVoiceToken(
     }
   } else {
     try {
-      const [userLimit, organizationLimit] = await Promise.all([
+      const limits = await Promise.all([
         deps.redis.consumeFixedWindow(`voice-token:user:${hashIdentifier(userId)}`, 60, 10 * 60),
-        deps.redis.consumeFixedWindow(
-          `voice-token:organization:${hashIdentifier(organizationId)}`,
-          600,
-          60 * 60,
-        ),
+        ...(organizationId
+          ? [
+              deps.redis.consumeFixedWindow(
+                `voice-token:organization:${hashIdentifier(organizationId)}`,
+                600,
+                60 * 60,
+              ),
+            ]
+          : []),
       ]);
 
-      const denied = [userLimit, organizationLimit].filter((limit) => !limit.allowed);
+      const denied = limits.filter((limit) => !limit.allowed);
       if (denied.length > 0) {
         const retryAfter = Math.max(...denied.map((limit) => limit.retryAfterSeconds));
         setHeader('Retry-After', String(retryAfter));
