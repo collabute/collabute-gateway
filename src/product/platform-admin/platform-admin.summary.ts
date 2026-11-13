@@ -247,6 +247,7 @@ export interface PersonalPlanRow {
   trialEndsAt: Date | null;
   compTier: string | null;
   compUntil: Date | null;
+  lifetimeTier?: string | null;
 }
 
 export interface PersonalPlanSummary {

@@ -29,6 +29,8 @@ export interface PersonalBillingRow {
   trialEndsAt: Date | null;
   compTier: string | null;
   compUntil: Date | null;
+  /** Never billed and never expires (AppSumo). Optional for rows read without it. */
+  lifetimeTier?: string | null;
 }
 
 /** Columns of `user_usage_counters` the rules read. */
@@ -68,15 +70,21 @@ export function activeCompTier(billing: PersonalBillingRow | null, now: Date): P
   return billing.compUntil.getTime() > now.getTime() ? tier : null;
 }
 
-/** The tier the user can use right now: the paid tier or an active comp, whichever is higher. */
+/**
+ * The tier the user can use right now: the highest of the paid tier, an
+ * active comp, and a lifetime grant.
+ */
 export function effectivePersonalTier(billing: PersonalBillingRow | null, now: Date): PersonalTier {
   const paid =
     billing && billing.status && LIVE_SUBSCRIPTION_STATUSES.has(billing.status)
       ? (normalizePersonalTier(billing.currentTier) ?? 'free')
       : 'free';
-  const comp = activeCompTier(billing, now);
-  if (!comp) return paid;
-  return isPersonalTierAtLeast(comp, paid) ? comp : paid;
+  const lifetime = normalizePersonalTier(billing?.lifetimeTier) ?? 'free';
+  const comp = activeCompTier(billing, now) ?? 'free';
+  return [lifetime, comp].reduce(
+    (best, tier) => (isPersonalTierAtLeast(tier, best) ? tier : best),
+    paid,
+  );
 }
 
 export function addUtcMonths(date: Date, months: number): Date {

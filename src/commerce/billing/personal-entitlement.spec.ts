@@ -188,6 +188,36 @@ describe('comp tier', () => {
   });
 });
 
+describe('lifetime tier (AppSumo)', () => {
+  it.each([
+    ['lite', 10, 0],
+    ['pro', 100, 6_000],
+    ['ultra', null, 12_000],
+  ] as const)('grants %s limits with no subscription and no expiry', (tier, meetings, obveeSeconds) => {
+    const result = entitlement(billing({ lifetimeTier: tier }));
+    expect(result.tier).toBe(tier);
+    expect(result.meetings.included).toBe(meetings);
+    expect(result.obvee.includedSeconds).toBe(obveeSeconds);
+    expect(result.gates.canDictate).toBe(true);
+    expect(result.gates.canTranscribeMeetings).toBe(true);
+    expect(result.gates.canUseObvee).toBe(tier !== 'lite');
+    expect(result.compUntil).toBeNull();
+  });
+
+  it('takes the higher of a lifetime grant, a paid plan, and a comp', () => {
+    expect(entitlement(subscribed('ultra', { lifetimeTier: 'lite' })).tier).toBe('ultra');
+    expect(entitlement(subscribed('lite', { lifetimeTier: 'pro' })).tier).toBe('pro');
+    const ultraComp = { compTier: 'ultra', compUntil: new Date('2027-01-01T00:00:00.000Z') };
+    expect(entitlement(billing({ lifetimeTier: 'lite', ...ultraComp })).tier).toBe('ultra');
+    const expiredComp = { compTier: 'pro', compUntil: new Date('2026-11-01T00:00:00.000Z') };
+    expect(entitlement(billing({ lifetimeTier: 'pro', ...expiredComp })).tier).toBe('pro');
+  });
+
+  it('is free again once the grant is removed', () => {
+    expect(entitlement(billing({ lifetimeTier: null })).tier).toBe('free');
+  });
+});
+
 describe('past due', () => {
   it.each(['past_due', 'unpaid'])('%s blocks everything except dictation', (status) => {
     const result = entitlement(subscribed('ultra', { status }));

@@ -293,6 +293,7 @@ export class PlatformAdminService {
           trialEndsAt: userBilling.trialEndsAt,
           compTier: userBilling.compTier,
           compUntil: userBilling.compUntil,
+          lifetimeTier: userBilling.lifetimeTier,
         })
         .from(userBilling),
       this.drizzle.db
