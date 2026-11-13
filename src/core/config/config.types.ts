@@ -276,6 +276,12 @@ export const ConfigSchema = z
     STRIPE_CONNECT_SECRET_KEY: z.string().min(1).optional(),
     STRIPE_CONNECT_COUNTRY: z.string().length(2).default('US'),
 
+    // AppSumo Licensing API v2. Unset: the webhook answers 503 and OAuth activation is unavailable.
+    /** Partner API key; signs webhooks (X-Appsumo-Signature). */
+    APPSUMO_PRIVATE_KEY: z.string().min(1).optional(),
+    APPSUMO_CLIENT_ID: z.string().min(1).optional(),
+    APPSUMO_CLIENT_SECRET: z.string().min(1).optional(),
+
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
     // Request-path caches (per-instance, in-memory). 0 disables a cache —

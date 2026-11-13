@@ -39,6 +39,7 @@ import { ReferralModule } from './commerce/referral/referral.module';
 import { AffiliatesModule } from './commerce/affiliates/affiliates.module';
 import { GrowthModule } from './commerce/growth/growth.module';
 import { BillingModule } from './commerce/billing/billing.module';
+import { AppSumoModule } from './commerce/appsumo/appsumo.module';
 import { RetrievalModule } from './intelligence/retrieval/retrieval.module';
 import { VercelModule } from './integrations/vercel/vercel.module';
 import { GithubModule } from './integrations/github/github.module';
@@ -113,6 +114,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     JiraModule, // Jira OAuth (Atlassian Cloud) and integration endpoints
     ReferralModule, // Referral program and credits
     BillingModule, // Stripe subscriptions per organization
+    AppSumoModule, // AppSumo Licensing API v2 webhook, OAuth redirect, and lifetime grants
     AffiliatesModule, // Partner links, commissions, and Stripe Connect payouts
     GrowthModule, // 2,000-word referral gifts and bounties, /switch requests, perk codes
     RetrievalModule, // Memory-first retrieval endpoints and orchestration
