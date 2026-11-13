@@ -65,6 +65,7 @@ export class FakePersonalBillingStore
       trialEndsAt: null,
       compTier: null,
       compUntil: null,
+      lifetimeTier: null,
       createdAt: now,
       updatedAt: now,
     };

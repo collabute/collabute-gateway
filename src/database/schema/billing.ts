@@ -202,6 +202,8 @@ export const billingUpgradeRequestDeliveriesRelations = relations(
  * Personal plans (BILLING_V2): one Stripe customer and subscription per user.
  * `current_tier` is what Stripe bills; `comp_tier` until `comp_until` is a
  * complimentary plan (migration grants) and wins while it is higher.
+ * `lifetime_tier` is a grant that is never billed and never expires (AppSumo);
+ * it also wins while it is higher.
  */
 export const userBilling = pgTable(
   'user_billing',
@@ -226,6 +228,7 @@ export const userBilling = pgTable(
     trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
     compTier: text('comp_tier'),
     compUntil: timestamp('comp_until', { withTimezone: true }),
+    lifetimeTier: text('lifetime_tier'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .defaultNow()
