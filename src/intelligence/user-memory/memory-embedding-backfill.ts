@@ -36,15 +36,21 @@ export interface BackfillStats {
  * still fail are reported in `failedIds` and left for a rerun. Idempotent: it only writes rows still without an embedding and
  * whose text is unchanged since they were read, so it can be rerun or run
  * beside live writes. A dry run reads and counts, and neither embeds nor writes.
+ * With `maxRows` it reads at most that many memories; once `signal` aborts it
+ * aborts the request in flight, writes nothing more and returns, leaving the
+ * rest for a later run.
  */
 export async function backfillMemoryEmbeddings(options: {
   target: MemoryEmbeddingBackfillTarget;
   embedder: MemoryEmbedder | null;
   dryRun: boolean;
   batchSize?: number;
+  maxRows?: number;
+  signal?: AbortSignal;
   log?: (line: string) => void;
 }): Promise<BackfillStats> {
-  const { target, dryRun } = options;
+  const { target, dryRun, signal } = options;
+  const maxRows = options.maxRows ?? Number.POSITIVE_INFINITY;
   const batchSize = options.batchSize ?? DEFAULT_BACKFILL_BATCH_SIZE;
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_BACKFILL_BATCH_SIZE) {
     throw new Error(`batchSize must be 1..${MAX_BACKFILL_BATCH_SIZE}`);
@@ -68,9 +74,11 @@ export async function backfillMemoryEmbeddings(options: {
 
   let afterId: string | null = null;
   let failedInARow = 0;
-  for (;;) {
-    const rows = await target.listMissingEmbeddings(afterId, batchSize);
+  let read = 0;
+  while (read < maxRows && !signal?.aborted) {
+    const rows = await target.listMissingEmbeddings(afterId, Math.min(batchSize, maxRows - read));
     if (rows.length === 0) break;
+    read += rows.length;
     afterId = rows[rows.length - 1].id;
     stats.batches += 1;
 
@@ -79,9 +87,10 @@ export async function backfillMemoryEmbeddings(options: {
       continue;
     }
 
-    const vectors = await embedEach(embedder, rows, (row, error) =>
+    const vectors = await embedEach(embedder, rows, signal, (row, error) =>
       log(`Memory ${row.id} failed to embed: ${safeErrorSummary(error)}`),
     );
+    if (signal?.aborted) break;
     const failedRows = rows.filter((_, i) => vectors[i] === null);
     stats.failed += failedRows.length;
     stats.failedIds.push(...failedRows.map((row) => row.id));
@@ -112,26 +121,32 @@ export async function backfillMemoryEmbeddings(options: {
 
 /**
  * Embeddings for `rows` in order: one request for the batch, and if that
- * fails, one request per memory. Null where a memory failed alone.
+ * fails, one request per memory. Null where a memory failed alone, and for
+ * every memory not yet embedded when `signal` aborts.
  */
 async function embedEach(
   embedder: MemoryEmbedder,
   rows: MemoryMissingEmbedding[],
+  signal: AbortSignal | undefined,
   onRowError: (row: MemoryMissingEmbedding, error: unknown) => void,
 ): Promise<Array<number[] | null>> {
   const texts = rows.map((row) => memoryEmbeddingText(row));
+  // Each memory text is embedded once and kept in Postgres, so Redis needn't hold it too.
+  const embedOptions = { cacheTtlSeconds: 0, ...(signal ? { signal } : {}) };
   try {
-    const vectors = await embedder.embedBatch(texts);
+    const vectors = await embedder.embedBatch(texts, embedOptions);
     if (vectors.length === rows.length) return vectors;
   } catch {
     // Retried one by one below.
   }
   const vectors: Array<number[] | null> = [];
   for (const [i, row] of rows.entries()) {
+    if (signal?.aborted) return rows.map(() => null);
     try {
-      const [vector] = await embedder.embedBatch([texts[i]]);
+      const [vector] = await embedder.embedBatch([texts[i]], embedOptions);
       vectors.push(vector ?? null);
     } catch (error) {
+      if (signal?.aborted) return rows.map(() => null);
       onRowError(row, error);
       vectors.push(null);
     }

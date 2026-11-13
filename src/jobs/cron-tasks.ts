@@ -2,16 +2,18 @@ export type CronTaskName =
   | 'proactive-decks'
   | 'daily-briefings'
   | 'oauth-health-check'
-  | 'dispatch-due-schedules';
+  | 'dispatch-due-schedules'
+  | 'embed-user-memories';
 
 const DEFAULT_TASKS: CronTaskName[] = ['proactive-decks', 'daily-briefings'];
-const DISPATCH_TASK: CronTaskName = 'dispatch-due-schedules';
-const SKIP_DISPATCH_TASK = 'skip-dispatch-due-schedules';
+/** Run whatever COLLABUTE_CRON_TASKS lists, unless it lists `skip-<task>`. */
+const ALWAYS_TASKS: CronTaskName[] = ['dispatch-due-schedules', 'embed-user-memories'];
 const SUPPORTED_TASKS = new Set<CronTaskName>([
   'proactive-decks',
   'daily-briefings',
   'oauth-health-check',
   'dispatch-due-schedules',
+  'embed-user-memories',
 ]);
 
 export function parseCronTasks(raw: string | null | undefined): CronTaskName[] {
@@ -19,7 +21,6 @@ export function parseCronTasks(raw: string | null | undefined): CronTaskName[] {
     .split(',')
     .map((task) => task.trim())
     .filter(Boolean);
-  const skipDispatch = tokens.includes(SKIP_DISPATCH_TASK);
 
   const parsed = (!raw?.trim() ? [...DEFAULT_TASKS] : tokens)
     .flatMap((task): string[] =>
@@ -28,8 +29,8 @@ export function parseCronTasks(raw: string | null | undefined): CronTaskName[] {
     .filter((task): task is CronTaskName => SUPPORTED_TASKS.has(task as CronTaskName));
 
   const unique = [...new Set(parsed)];
-  if (!skipDispatch && !unique.includes(DISPATCH_TASK)) {
-    unique.push(DISPATCH_TASK);
+  for (const task of ALWAYS_TASKS) {
+    if (!tokens.includes(`skip-${task}`) && !unique.includes(task)) unique.push(task);
   }
 
   return unique;
