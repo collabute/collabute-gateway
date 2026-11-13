@@ -67,6 +67,7 @@ export class AppSumoOAuthController {
     }
 
     let licenseKey: string;
+    let licenseStatus: string | null;
     try {
       const license = await fetchAppSumoLicense(code, {
         clientId,
@@ -74,6 +75,7 @@ export class AppSumoOAuthController {
         redirectUri: new URL(APPSUMO_REDIRECT_PATH, appUrl).toString(),
       });
       licenseKey = license.licenseKey;
+      licenseStatus = license.status;
     } catch (error) {
       this.logger.warn(
         `AppSumo OAuth exchange failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -83,6 +85,15 @@ export class AppSumoOAuthController {
         HttpStatus.BAD_GATEWAY,
         "We couldn't confirm your license",
         `AppSumo didn't confirm your license. ${RETRY}`,
+      );
+    }
+
+    if (licenseStatus === 'deactivated') {
+      return this.send(
+        response,
+        HttpStatus.FORBIDDEN,
+        'This license is no longer active',
+        'AppSumo reports this license as deactivated, so it can’t be linked to a Collabute account. Contact support@collabute.com if you think this is wrong.',
       );
     }
 
