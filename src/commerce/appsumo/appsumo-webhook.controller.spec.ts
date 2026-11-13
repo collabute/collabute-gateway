@@ -95,6 +95,20 @@ describe('AppSumoWebhookController', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
+  it('rejects a correctly signed request dated more than 5 minutes ago', async () => {
+    const rawBody = Buffer.from(JSON.stringify({ ...base, event: 'activate' }));
+    const timestamp = String(Date.now() - 10 * 60 * 1000);
+    const signature = signAppSumoPayload(PRIVATE_KEY, timestamp, rawBody);
+    await expect(
+      controller.handleWebhook(
+        { rawBody, body: JSON.parse(rawBody.toString()) } as never,
+        signature,
+        timestamp,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(licensing.handleWebhook).not.toHaveBeenCalled();
+  });
+
   it('rejects a signed payload without a license key or event', async () => {
     await expect(deliver({ event: 'activate' })).rejects.toBeInstanceOf(BadRequestException);
     expect(licensing.handleWebhook).not.toHaveBeenCalled();

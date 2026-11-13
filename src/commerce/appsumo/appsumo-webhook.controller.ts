@@ -21,8 +21,8 @@ interface RawBodyRequest extends Request {
   rawBody?: Buffer;
 }
 
-/** The docs set no replay window, so a skewed timestamp is logged rather than rejected. */
-const TIMESTAMP_SKEW_WARN_MS = 5 * 60 * 1000;
+/** Signed requests older or newer than this are refused, so a captured request can't be replayed. */
+const MAX_TIMESTAMP_SKEW_MS = 5 * 60 * 1000;
 
 @Controller('api/webhooks/appsumo')
 export class AppSumoWebhookController {
@@ -59,8 +59,11 @@ export class AppSumoWebhookController {
     }
 
     const sentAt = Number(timestamp);
-    if (!Number.isFinite(sentAt) || Math.abs(Date.now() - sentAt) > TIMESTAMP_SKEW_WARN_MS) {
-      this.logger.warn(`AppSumo webhook timestamp ${timestamp} is more than 5 minutes from now`);
+    if (!Number.isFinite(sentAt) || Math.abs(Date.now() - sentAt) > MAX_TIMESTAMP_SKEW_MS) {
+      this.logger.warn(
+        `Rejected AppSumo webhook with timestamp ${timestamp}, more than 5 minutes from now`,
+      );
+      throw new UnauthorizedException({ success: false, message: 'Stale timestamp' });
     }
 
     const parsed = appsumoWebhookSchema.safeParse(request.body);
