@@ -1016,6 +1016,13 @@
       "when": 1794473105653,
       "tag": "0143_chunky_baron_strucker",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1794544593069,
+      "tag": "0144_open_infant_terrible",
+      "breakpoints": true
     }
   ]
 }

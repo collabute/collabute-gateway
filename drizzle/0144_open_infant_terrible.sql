@@ -1,0 +1,2 @@
+-- migration-doctor: allow-destructive (drops memgraph_copy_markers, written only by the one-off Memgraph copy tooling removed in #260; nothing reads or writes it and no FK or view depends on it)
+DROP TABLE IF EXISTS "memgraph_copy_markers";
