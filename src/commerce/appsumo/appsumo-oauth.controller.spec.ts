@@ -116,6 +116,22 @@ describe('AppSumoOAuthController', () => {
       expect(response.headers.location).toBeUndefined();
     });
 
+    it('refuses a license AppSumo reports as deactivated without starting a claim', async () => {
+      fetchSpy
+        .mockResolvedValueOnce(jsonResponse({ access_token: 'access-1', token_type: 'bearer' }))
+        .mockResolvedValueOnce(
+          jsonResponse({
+            license_key: 'd8bfa201-d8c0-4bc8-a27c-b1c12efa4a5a',
+            status: 'deactivated',
+          }),
+        );
+      const response = fakeResponse();
+      await controller.redirect({ query: { code: 'abc' } } as never, response as never);
+      expect(response.statusCode).toBe(403);
+      expect(response.headers.location).toBeUndefined();
+      expect(licensing.startClaim).not.toHaveBeenCalled();
+    });
+
     it('exchanges the code, fetches the license, and continues to the claim page', async () => {
       fetchSpy
         .mockResolvedValueOnce(
