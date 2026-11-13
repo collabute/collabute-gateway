@@ -914,7 +914,7 @@ GET /healthz   # Kubernetes-style probe
 | **Real-time** | Socket.IO |
 | **Jobs** | Inngest |
 | **Observability** | Langfuse, Pino |
-| **Graph Database** | Memgraph Community self-hosted, with Neo4j fallback during rollback window |
+| **Vector Search** | pgvector in PostgreSQL (1536-dim embeddings via OpenRouter) |
 | **Package Manager** | pnpm (backend services); bun (desktop app) |
 
 ---
@@ -923,214 +923,60 @@ GET /healthz   # Kubernetes-style probe
 
 ### Overview
 
-The Context Graph is an enterprise knowledge graph that captures organizational context from meetings, decisions, AI interactions, and user actions. It enables intelligent context retrieval for AI agents via GraphRAG (Graph Retrieval-Augmented Generation).
+The context graph is Flow's organizational memory: decisions, blockers, decision requests and suggestion outcomes captured from meetings, Slack and the task service, plus each user's own memories. All of it lives in PostgreSQL. Memgraph (and Neo4j before it) was removed on 2026-11-12, after its data was copied once into Postgres; the hosts are deleted, and the gateway has no graph-database client or `GRAPH_DB_*` settings.
 
 ### Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    Context Event Flow                            │
-└─────────────────────────────────────────────────────────────────┘
+  Gateway ───────────┐
+  Task Service       ├── Redis Pub/Sub ──► ContextGraphConsumerService ──► context_* tables
+  Communication Svc ─┘  (context-graph-events)
 
-  Meeting Service ──┐                         ┌── Meeting Nodes
-  (meeting.completed│                         ├── Decision Nodes
-   decision.extracted)── Redis Pub/Sub ──────►├── AITrace Nodes  ──► Neo4j
-  (chat.completed)  │    (events)             ├── User Actions
-                    │                         └── Relationships
-                    │
-           Gateway Consumer
-           (writes to Neo4j)
+  Internal callers ──► ContextRetrievalService / MemoryInjectorService
+                         ├── ContextStoreService ──► meetings, tasks, topics (their own tables)
+                         │                       └─► context_decisions (pgvector similarity)
+                         └── UserMemoryService ────► user_memories
 ```
 
-### Graph Schema
+### Tables
 
-#### Nodes
+Org memory with no other home has its own tables (`src/database/schema/context-memory.ts`, migration `0142`): `context_decisions`, `context_blocker_signals`, `context_decision_requests`, `context_suggestion_outcomes` and `organization_contexts`, plus Documents (`hub_documents`, `hub_document_sections`) and the company brain (`company_brain_sources`, `company_brain_chunks`). Meetings, topics, tasks and participants are read from the tables that own them, and meetings are always filtered by the caller's meeting access.
 
-| Node Type | Properties | Purpose |
-|-----------|------------|---------|
-| `User` | id, email, name, embedding | Platform users |
-| `Organization` | id, name, slug | Multi-tenant orgs |
-| `Meeting` | id, title, summary, embedding, status, startTime, endTime | Meeting records |
-| `Decision` | id, title, description, decisionType, confidence, embedding, status | Extracted decisions |
-| `AITrace` | id, traceId, conversationId, model, input, output, duration | AI interaction logs |
-| `TranscriptSegment` | id, text, speakerLabel, startTime, endTime | Meeting transcript chunks |
+Flow's per-user memories are `user_memories` (`src/database/schema/user-memories.ts`), served by `UserMemoryService` (`src/intelligence/user-memory/`).
 
-#### Relationships
+The `legacy_memgraph_id` column and tombstone table of `user_memories` are left over from the one-off copy. Nothing reads them any more (deleting a copied memory still writes its tombstone); dropping them needs a gateway migration.
 
-```cypher
-(User)-[:MEMBER_OF]->(Organization)
-(User)-[:ATTENDED]->(Meeting)
-(Meeting)-[:BELONGS_TO]->(Organization)
-(Meeting)-[:HAS_SEGMENT]->(TranscriptSegment)
-(Decision)-[:MADE_DURING]->(Meeting)
-(Decision)-[:BELONGS_TO]->(Organization)
-(User)-[:MADE]->(Decision)
-(User)-[:AGREED_TO]->(Decision)
-(AITrace)-[:BELONGS_TO]->(Organization)
-(AITrace)-[:INVOKED_BY]->(User)
-```
+### Embeddings
 
-#### Indexes
+Vectors are 1536-dim (`EmbeddingService`, through OpenRouter), stored in pgvector columns and compared by cosine distance (`<=>`) in SQL:
 
-```cypher
--- Unique constraints
-CREATE CONSTRAINT user_id IF NOT EXISTS FOR (u:User) REQUIRE u.id IS UNIQUE;
-CREATE CONSTRAINT org_id IF NOT EXISTS FOR (o:Organization) REQUIRE o.id IS UNIQUE;
-CREATE CONSTRAINT meeting_id IF NOT EXISTS FOR (m:Meeting) REQUIRE m.id IS UNIQUE;
-CREATE CONSTRAINT decision_id IF NOT EXISTS FOR (d:Decision) REQUIRE d.id IS UNIQUE;
-CREATE CONSTRAINT trace_id IF NOT EXISTS FOR (t:AITrace) REQUIRE t.traceId IS UNIQUE;
+| Column | Used for |
+|--------|----------|
+| `context_decisions.embedding` | Decisions related to a query (`ContextStoreService.semanticDecisions`) |
+| `meeting_search_chunks.embedding` | Meetings related to a query |
+| `hub_document_sections.embedding` | Document search |
+| `company_brain_chunks.embedding` | Company brain search |
+| `user_memories.embedding` | Merging reworded memories, and ranking and searching memories by meaning |
 
--- Vector indexes (for similarity search)
-CREATE VECTOR INDEX meeting_embedding IF NOT EXISTS
-FOR (m:Meeting) ON (m.embedding)
-OPTIONS {indexConfig: {`vector.dimensions`: 1536, `vector.similarity_function`: 'cosine'}};
-
-CREATE VECTOR INDEX decision_embedding IF NOT EXISTS
-FOR (d:Decision) ON (d.embedding)
-OPTIONS {indexConfig: {`vector.dimensions`: 1536, `vector.similarity_function`: 'cosine'}};
-
--- B-tree indexes for filtering
-CREATE INDEX meeting_org IF NOT EXISTS FOR (m:Meeting) ON (m.organizationId);
-CREATE INDEX decision_org IF NOT EXISTS FOR (d:Decision) ON (d.organizationId);
-CREATE INDEX trace_org IF NOT EXISTS FOR (t:AITrace) ON (t.organizationId);
-```
+A user memory without an embedding (written before the column existed, or whose embedding failed or timed out when it was saved) is found by keywords only until the `embed-user-memories` cron task embeds it: every 15 minutes, at most 2,000 memories and 5 minutes per run, skipped when `OPENROUTER_API_KEY` is unset. Each run logs how many it embedded, how many failed and how many remain. `scripts/backfill-user-memory-embeddings.ts` runs the same backfill by hand.
 
 ### Services
 
-#### Gateway Services
-
 | Service | File | Purpose |
 |---------|------|---------|
-| `GraphDbService` | `src/context-graph/graph-db.service.ts` | Memgraph driver wrapper, connection pooling |
-| `ContextPublisherService` | `src/context-graph/services/context-publisher.service.ts` | Publish events to Redis |
-| `ContextGraphConsumerService` | `src/context-graph/services/context-graph-consumer.service.ts` | Subscribe to Redis, write to Memgraph |
-| `GraphRAGService` | `src/context-graph/services/graph-rag.service.ts` | Hybrid vector + graph retrieval |
-| `AgentContextService` | `src/context-graph/services/agent-context.service.ts` | Assemble context for AI |
-| `UserActionService` | `src/context-graph/services/user-action.service.ts` | Track user actions |
-
-#### Meeting Service Services
-
-| Service | File | Purpose |
-|---------|------|---------|
-| `ContextGraphPublisherService` | `src/context-graph/context-graph-publisher.service.ts` | Emit events to Redis |
-| `DecisionExtractorService` | `src/context-graph/decision-extractor.service.ts` | AI decision extraction |
+| `ContextPublisherService` | `src/intelligence/context-graph/services/context-publisher.service.ts` | Publish context events to Redis |
+| `ContextGraphConsumerService` | `src/intelligence/context-graph/services/context-graph-consumer.service.ts` | Subscribe to `context-graph-events` and write org memory to Postgres |
+| `ContextStoreService` | `src/intelligence/context-graph/services/context-store.service.ts` | Postgres reads for meetings, decisions, topics and tasks |
+| `ContextRetrievalService` | `src/intelligence/context-graph/services/context-retrieval.service.ts` | Context for internal callers (meeting, task and communication services) |
+| `MemoryInjectorService` | `src/intelligence/context-graph/services/memory-injector.service.ts` | Assemble memory and context for AI prompts |
+| `UserMemoryService` | `src/intelligence/user-memory/user-memory.service.ts` | Flow's per-user memories |
 
 ### Event Types
 
-```typescript
-// Published when meeting processing completes
-interface MeetingCompletedEvent {
-  type: 'meeting.completed';
-  data: {
-    meetingId: string;
-    organizationId: string;
-    title: string;
-    summary?: string;
-    embedding?: number[];
-    startTime: string;
-    endTime: string;
-    participantIds: string[];
-    transcriptSegments?: TranscriptSegmentData[];
-  };
-}
-
-// Published when AI extracts a decision from transcript
-interface DecisionExtractedEvent {
-  type: 'decision.extracted';
-  data: {
-    id: string;
-    organizationId: string;
-    title: string;
-    description: string;
-    decisionType: 'technical' | 'process' | 'resource' | 'strategic';
-    confidence: number;
-    embedding?: number[];
-    sourceType: 'meeting' | 'slack' | 'manual';
-    sourceId: string;
-    madeByUserId?: string;
-    agreedByUserIds?: string[];
-  };
-}
-
-// Published after each AI chat interaction
-interface ChatCompletedEvent {
-  type: 'chat.completed';
-  data: {
-    traceId: string;
-    conversationId: string;
-    userId: string;
-    organizationId: string;
-    model: string;
-    input: string;
-    output: string;
-    duration?: number;
-    toolCalls: ToolCallData[];
-    contextSources: ContextSourceRef[];
-  };
-}
-```
-
-### GraphRAG Retrieval
-
-The `GraphRAGService` implements hybrid retrieval:
-
-1. **Vector Search** - Find semantically similar nodes using embedding indexes
-2. **Graph Traversal** - Expand context via relationships (max 2 hops)
-3. **Relevance Scoring** - Weight by recency, relationship type, similarity
-4. **Context Assembly** - Format for LLM consumption
-
-```typescript
-// Example: Retrieve context for a chat query
-const context = await graphRAGService.retrieveContext({
-  organizationId: 'org_123',
-  userId: 'user_456',
-  query: 'What did we decide about the API design?',
-  embedding: [...], // 1536-dim vector
-  limit: 10,
-});
-
-// Returns: meetings, decisions, related segments
-```
-
-### Environment Variables
-
-```env
-# Memgraph on AWS (Bolt protocol; uses neo4j-driver npm package)
-GRAPH_DB_URI=bolt://100.56.133.25:7687
-GRAPH_DB_USERNAME=gateway
-GRAPH_DB_PASSWORD=xxx
-```
-
-### Decision Extraction
-
-The `DecisionExtractorService` uses AI to extract decisions from meeting transcripts:
-
-```typescript
-// Decision types
-type DecisionType = 'technical' | 'process' | 'resource' | 'strategic';
-
-// Extraction prompt identifies:
-// - Explicit decisions ("Let's go with option A")
-// - Decision maker (who proposed)
-// - Agreers (who confirmed)
-// - Confidence score (0.0-1.0)
-// - Supporting quote from transcript
-```
-
-### Data Flow
-
-```
-1. Meeting ends → Inngest triggers processing
-2. AI extracts decisions → publishes decision.extracted events
-3. Meeting processor → publishes meeting.completed event
-4. Chat interaction → publishes chat.completed event
-5. Gateway consumer → writes all events to Memgraph
-6. GraphRAG → retrieves relevant context for future chats
-```
+The consumer stores `decision.extracted`, `blocker.signal`, `decision.requested`, `suggestion.reviewed` and `suggestion.feedback`, and `meeting.completed` refreshes the org context. Other events, such as chat traces and user actions, are ignored because nothing read them back.
 
 ### Graceful Degradation
 
-All context graph services are optional:
-- If `GRAPH_DB_URI` not set → context graph features disabled
-- If `REDIS_URL` not set → Redis pub/sub disabled
-- Chat and meetings continue to work without context graph
+- If `REDIS_URL` is not set, Redis pub/sub is disabled and no context events flow.
+- If `OPENROUTER_API_KEY` is not set, nothing is embedded, and Flow's memories are ranked and searched by keywords alone.
+- Chat and meetings keep working without either.

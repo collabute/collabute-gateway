@@ -638,6 +638,157 @@ describe('UserMemoryService: merging memories that mean the same', () => {
 
     expect(rows.embeddings.size).toBe(0);
   });
+
+  it('keeps the embedding when a rewrite with the same text fails to embed', async () => {
+    const { store: rows, embedder, service } = setup([['short answers', BASE]]);
+    const answers = {
+      name: 'answers',
+      title: 'Answers',
+      description: 'Prefers short answers',
+      type: 'preference' as const,
+      body: 'Prefers short answers.',
+    };
+    await service.write('user_1', 'org_1', answers);
+    embedder.fail = true;
+
+    await service.write('user_1', 'org_1', { ...answers, type: 'fact' });
+
+    expect(rows.forUser('user_1')).toEqual([expect.objectContaining({ type: 'fact' })]);
+    expect(rows.embeddings.get(rows.rows[0].id)).toEqual(BASE);
+  });
+
+  it('keeps the embedding when an explicit write of an exact copy fails to embed', async () => {
+    const { store: rows, embedder, service } = setup([['short answers', BASE]]);
+    const answers = {
+      title: 'Answers',
+      description: 'Prefers short answers',
+      type: 'preference' as const,
+      body: 'Prefers short answers.',
+    };
+    await service.write('user_1', 'org_1', answers);
+    embedder.fail = true;
+
+    const { created } = await service.write('user_1', 'org_1', answers);
+
+    expect(created).toBe(false);
+    expect(rows.embeddings.get(rows.rows[0].id)).toEqual(BASE);
+  });
+
+  it('gives an exact copy without an embedding the one just made', async () => {
+    const { store: rows, embedder, service } = setup([['short answers', BASE]]);
+    embedder.fail = true;
+    await store(service, [extracted('Prefers short answers.')], 'chat_1');
+    expect(rows.embeddings.size).toBe(0);
+    embedder.fail = false;
+
+    await store(service, [extracted('Prefers short answers.')], 'chat_2');
+
+    expect(rows.forUser('user_1')).toEqual([expect.objectContaining({ conversationId: 'chat_2' })]);
+    expect(rows.embeddings.get(rows.rows[0].id)).toEqual(BASE);
+  });
+
+  it('never replaces the embedding an exact copy already has', async () => {
+    const { store: rows, service } = setup([['short answers', BASE]]);
+    await store(service, [extracted('Prefers short answers.')], 'chat_1');
+    rows.embeddings.set(rows.rows[0].id, vectorAt(0.5));
+
+    await store(service, [extracted('Prefers short answers.')], 'chat_2');
+
+    expect(rows.embeddings.get(rows.rows[0].id)).toEqual(vectorAt(0.5));
+  });
+
+  it('leaves an exact copy whose title differs from the embedded text without one', async () => {
+    const { store: rows, embedder, service } = setup([['short answers', BASE]]);
+    embedder.fail = true;
+    await service.write('user_1', 'org_1', {
+      title: 'Answers',
+      description: 'How long answers should be',
+      type: 'preference',
+      body: 'Prefers short answers.',
+    });
+    embedder.fail = false;
+
+    await store(service, [extracted('Prefers short answers.')]);
+
+    expect(rows.forUser('user_1')).toHaveLength(1);
+    expect(rows.embeddings.size).toBe(0);
+  });
+});
+
+describe('UserMemoryService.embedMissing', () => {
+  async function unembedded(count: number) {
+    const ctx = setup([['short answers', BASE]]);
+    ctx.embedder.fail = true;
+    await store(
+      ctx.service,
+      Array.from({ length: count }, (_, i) => extracted(`Remembers fact number ${i}.`)),
+    );
+    ctx.embedder.fail = false;
+    ctx.embedder.calls = [];
+    expect(ctx.store.embeddings.size).toBe(0);
+    return ctx;
+  }
+
+  it('embeds memories saved without one, at most maxRows per run', async () => {
+    const { store: rows, embedder, service } = await unembedded(3);
+
+    const first = await service.embedMissing({ maxRows: 2, timeoutMs: 10_000 });
+
+    expect(first).toEqual({ embedded: 2, skipped: 0, failed: 0, remaining: 1 });
+    expect(embedder.calls.flat()).toHaveLength(2);
+    expect(rows.embeddings.size).toBe(2);
+
+    const second = await service.embedMissing({ maxRows: 2, timeoutMs: 10_000 });
+
+    expect(second).toEqual({ embedded: 1, skipped: 0, failed: 0, remaining: 0 });
+    expect(rows.embeddings.size).toBe(3);
+  });
+
+  it('skips without calling the provider when embedding is unavailable', async () => {
+    const { store: rows, embedder, service } = await unembedded(2);
+    embedder.available = false;
+
+    await expect(service.embedMissing()).resolves.toBeNull();
+
+    expect(embedder.calls).toHaveLength(0);
+    expect(rows.embeddings.size).toBe(0);
+  });
+
+  it('leaves memories that fail to embed for the next run', async () => {
+    const { store: rows, embedder, service } = await unembedded(2);
+    embedder.fail = true;
+
+    const stats = await service.embedMissing();
+
+    expect(stats).toEqual({ embedded: 0, skipped: 0, failed: 2, remaining: 2 });
+    expect(rows.embeddings.size).toBe(0);
+  });
+
+  it('stops at its time budget, aborting the request in flight', async () => {
+    const { store: rows, embedder, service } = await unembedded(2);
+    embedder.delayMs = 60_000;
+
+    const stats = await service.embedMissing({ maxRows: 10, timeoutMs: 20 });
+
+    expect(embedder.aborted).toBe(1);
+    expect(stats).toEqual({ embedded: 0, skipped: 0, failed: 0, remaining: 2 });
+    expect(rows.embeddings.size).toBe(0);
+  });
+
+  it('returns null and logs a summary when the run fails', async () => {
+    const { store: rows, service } = await unembedded(1);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    rows.countMissingEmbeddings = async () => {
+      throw new Error('connection terminated');
+    };
+
+    await expect(service.embedMissing()).resolves.toBeNull();
+
+    expect(warn.mock.calls.map((call) => call.map(String).join(' ')).join('\n')).toContain(
+      'connection terminated',
+    );
+    warn.mockRestore();
+  });
 });
 
 describe('UserMemoryService.getForInjection: ranking by meaning', () => {

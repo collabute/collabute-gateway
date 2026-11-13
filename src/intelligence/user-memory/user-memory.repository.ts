@@ -90,9 +90,8 @@ export interface CapResult {
 }
 
 /**
- * What UserMemoryService needs from storage. Every call is scoped to one user.
- * Every delete records the Memgraph id of a copied memory as a tombstone, so
- * the Memgraph copy never brings it back.
+ * What UserMemoryService needs from storage. Every call is scoped to one user,
+ * except setEmbedding, which addresses one row by id.
  */
 export interface UserMemoryStore {
   /** Runs `fn` in a transaction holding a per-user lock, so writes for one user never interleave. */
@@ -150,6 +149,12 @@ export interface UserMemoryStore {
   /** Every memory from one chat, whatever its org: chat ids are unique. */
   deleteByConversation(userId: string, conversationId: string): Promise<number>;
   deleteByName(userId: string, org: MemoryOrgScope, name: string): Promise<boolean>;
+  /**
+   * Sets the embedding of `memory` unless the row has one already or its
+   * title, description or body changed since it was read, keeping
+   * `updated_at`. Returns whether it wrote.
+   */
+  setEmbedding(memory: MemoryMissingEmbedding, embedding: number[]): Promise<boolean>;
 }
 
 /** A copied memory still active in Postgres and untouched since the copy. */
@@ -158,7 +163,10 @@ export interface ActiveLegacyMemory {
   legacyMemgraphId: string;
 }
 
-/** What the one-off Memgraph copy needs from storage. */
+/**
+ * What the one-off Memgraph copy used from storage. The copy has run and its
+ * tooling is removed; nothing in the gateway calls these any more.
+ */
 export interface LegacyMemoryCopyTarget {
   withUserLock<T>(
     userId: string,
@@ -195,16 +203,10 @@ export interface MemoryMissingEmbedding {
 }
 
 /** What the embedding backfill needs from storage. Spans every user. */
-export interface MemoryEmbeddingBackfillTarget {
+export interface MemoryEmbeddingBackfillTarget extends Pick<UserMemoryStore, 'setEmbedding'> {
   countMissingEmbeddings(): Promise<number>;
   /** Up to `limit` memories with no embedding and an id after `afterId`, by id. */
   listMissingEmbeddings(afterId: string | null, limit: number): Promise<MemoryMissingEmbedding[]>;
-  /**
-   * Sets the embedding of `memory` unless the row has one already or its
-   * title, description or body changed since it was read, keeping
-   * `updated_at`. Returns whether it wrote.
-   */
-  setEmbedding(memory: MemoryMissingEmbedding, embedding: number[]): Promise<boolean>;
 }
 
 /**
@@ -466,7 +468,8 @@ export class DrizzleUserMemoryStore
 
   /**
    * Deletes the matching rows and, in the same transaction, tombstones the
-   * Memgraph ids of those that were copied. Returns the rows deleted.
+   * Memgraph ids of those that were copied (see LegacyMemoryCopyTarget).
+   * Returns the rows deleted.
    */
   private async deleteWithTombstones(
     where: SQL | undefined,
@@ -586,8 +589,7 @@ export class DrizzleUserMemoryStore
   }
 
   async setEmbedding(memory: MemoryMissingEmbedding, embedding: number[]): Promise<boolean> {
-    // Raw set so `updated_at` keeps meaning "content last changed" (the
-    // Memgraph copy reads `updated_at = created_at` as untouched).
+    // Raw set so `updated_at` keeps meaning "content last changed".
     const updated = await this.db
       .update(userMemories)
       .set({ embedding, updatedAt: sql`${userMemories.updatedAt}` })
