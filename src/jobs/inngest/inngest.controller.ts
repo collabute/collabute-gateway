@@ -3,6 +3,7 @@ import { serve } from 'inngest/express';
 import type { Request, Response } from 'express';
 import { Public } from '@/core/common/decorators/public.decorator';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
+import { FounderOutreachService } from '@/core/email/founder-outreach.service';
 import { ImplementationLaunchService } from '@/implementation/implementation-launch.service';
 import { ImplementationStatusService } from '@/implementation/implementation-status.service';
 import { PullRequestTrackerService } from '@/implementation/pull-request-tracker.service';
@@ -11,6 +12,7 @@ import { ScheduleIconService } from '@/product/schedules/schedule-icon.service';
 import { inngest } from './inngest.client';
 import { INNGEST_GATEWAY_SERVE_PATH } from './inngest-sync';
 import { createEmailSendWorkflow } from './workflows/email-send.workflow';
+import { createFounderOutreachWorkflow } from './workflows/founder-outreach.workflow';
 import { createGranolaImportWorkflow } from './workflows/granola-import.workflow';
 import { createImplementationLaunchWorkflow } from './workflows/implementation-launch.workflow';
 import { createImplementationStatusPollWorkflow } from './workflows/implementation-status-poll.workflow';
@@ -40,6 +42,7 @@ export class InngestController {
 
   constructor(
     sender: EmailSenderWorker,
+    founderOutreach: FounderOutreachService,
     scheduleIconService: ScheduleIconService,
     launchService: ImplementationLaunchService,
     statusService: ImplementationStatusService,
@@ -50,6 +53,7 @@ export class InngestController {
       client: inngest,
       functions: [
         createEmailSendWorkflow({ sender }),
+        createFounderOutreachWorkflow({ founderOutreach }),
         createScheduleIconGenerateWorkflow({ scheduleIconService }),
         createImplementationLaunchWorkflow({ launchService }),
         createImplementationStatusPollWorkflow({ statusService, pullRequests }),

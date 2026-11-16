@@ -234,6 +234,7 @@ export class JITProvisioningService {
         name,
         notifyEmail: this.configService.get('SIGNUP_NOTIFY_EMAIL'),
       });
+      await emailService.startFounderOutreach(userId);
     } catch (error) {
       this.logger.warn(`Signup notification failed for ${email}: ${error}`);
     }

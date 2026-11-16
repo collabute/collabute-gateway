@@ -120,6 +120,7 @@ describe('JITProvisioningService profile synchronization', () => {
 
   it('emails the signup inbox only when a new user row is created', async () => {
     const notifyNewRegistration = jest.fn().mockResolvedValue(undefined);
+    const startFounderOutreach = jest.fn().mockResolvedValue(undefined);
     const drizzle = {
       db: {
         select: jest
@@ -140,7 +141,7 @@ describe('JITProvisioningService profile synchronization', () => {
       config as never,
       drizzle as never,
       { syncUser: jest.fn().mockResolvedValue(undefined) } as never,
-      { get: jest.fn().mockReturnValue({ notifyNewRegistration }) } as never,
+      { get: jest.fn().mockReturnValue({ notifyNewRegistration, startFounderOutreach }) } as never,
     );
 
     await service.provisionUser('user-new', 'ada@example.com', 'Ada Lovelace', null);
@@ -151,6 +152,7 @@ describe('JITProvisioningService profile synchronization', () => {
       name: 'Ada Lovelace',
       notifyEmail: 'behrooz@collabute.com',
     });
+    expect(startFounderOutreach).toHaveBeenCalledWith('user-new');
   });
 
   it('refuses to recreate a user whose WorkOS account was deleted', async () => {

@@ -57,6 +57,11 @@ export const ConfigSchema = z
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
     // Internal inbox notified once when a platform user is created.
     SIGNUP_NOTIFY_EMAIL: z.string().email().default('behrooz@collabute.com'),
+    // Sender of the founder welcome note and 3-day follow-up to new users.
+    // Its domain must be a verified SES identity; replies go to the reply-to.
+    FOUNDER_EMAIL_ADDRESS: z.string().email().default('behrooz@collabute.ai'),
+    FOUNDER_EMAIL_REPLY_TO: z.string().email().default('behrooz@collabute.com'),
+    FOUNDER_EMAIL_NAME: z.string().min(1).default('Behrooz'),
 
     // Internal service authentication (for service-to-service calls)
     INTERNAL_SERVICE_KEY: z.string().min(32).optional(),
