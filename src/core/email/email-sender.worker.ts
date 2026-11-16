@@ -29,6 +29,9 @@ export interface EmailSendEventData {
   items?: { title: string; description?: string | null }[];
   /** Overrides the user lookup. Used for internal alerts that must not go to the user. */
   to?: string;
+  /** Overrides the default From header, e.g. for personal notes from the founder. */
+  from?: string;
+  replyTo?: string;
 }
 
 @Injectable()
@@ -102,7 +105,8 @@ export class EmailSenderWorker {
     // writes a final FAILED status, so the row doesn't bounce between
     // states across retry attempts.
     const { messageId } = await this.mailer.send({
-      from: this.fromHeader,
+      from: data.from ?? this.fromHeader,
+      replyTo: data.replyTo,
       to: recipientEmail,
       subject,
       react,

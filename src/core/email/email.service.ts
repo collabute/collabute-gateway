@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InngestService } from '@/jobs/inngest/inngest.service';
+import { FOUNDER_OUTREACH_EVENT } from '@/jobs/inngest/inngest.types';
 import type { CreateNotificationInput } from '@/product/inbox/inbox.types';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
 import type { TransactionalEmailKind } from './transactional-templates.registry';
@@ -107,6 +108,14 @@ export class EmailService {
         title: 'New user registered',
         description: `${displayName} (${input.email}) just registered on Collabute.`,
       },
+    });
+  }
+
+  async startFounderOutreach(userId: string): Promise<void> {
+    await this.inngestService.send({
+      name: FOUNDER_OUTREACH_EVENT,
+      id: `founder-outreach:${userId}`,
+      data: { userId },
     });
   }
 }

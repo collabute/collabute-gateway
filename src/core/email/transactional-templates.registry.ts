@@ -4,6 +4,7 @@ import {
   ScheduleRunEmail,
   scheduleRunSubject,
 } from './templates/schedule-run';
+import { FounderNoteEmail } from './templates/founder-note';
 import { SimpleNotificationEmail } from './templates/simple-notification';
 
 export type TransactionalEmailKind =
@@ -15,7 +16,8 @@ export type TransactionalEmailKind =
   | 'SCHEDULE_RUN'
   | 'SCHEDULE_RUN_FAILED'
   | 'LIFECYCLE_NUDGE'
-  | 'NEW_USER_REGISTERED';
+  | 'NEW_USER_REGISTERED'
+  | 'FOUNDER_NOTE';
 
 export type TransactionalTemplate = (
   data: EmailSendEventData,
@@ -66,6 +68,10 @@ export const TRANSACTIONAL_TEMPLATES: Partial<Record<TransactionalEmailKind, Tra
   SCHEDULE_RUN: scheduleRunTemplate(false),
   SCHEDULE_RUN_FAILED: scheduleRunTemplate(true),
   NEW_USER_REGISTERED: simpleTransactionalTemplate,
+  FOUNDER_NOTE: (data) => ({
+    subject: data.title,
+    react: FounderNoteEmail({ body: data.description ?? '' }),
+  }),
   LIFECYCLE_NUDGE: (data, preferenceUrl) => ({
     subject: data.title,
     react: SimpleNotificationEmail({
