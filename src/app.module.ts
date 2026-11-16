@@ -27,6 +27,7 @@ import { OAuthTokenBackfillModule } from './integrations/shared/oauth-token-back
 import { InboxModule } from './product/inbox/inbox.module';
 import { OnboardingModule } from './identity/onboarding/onboarding.module';
 import { TeamModule } from './identity/team/team.module';
+import { AccountDeletionModule } from './identity/account-deletion/account-deletion.module';
 import { AgentPreferencesModule } from './agent/agent-preferences/agent-preferences.module';
 import { InsightEngineModule } from './intelligence/insight-engine/insight-engine.module';
 import { WorkosWebhookModule } from './identity/workos-webhook/workos-webhook.module';
@@ -104,6 +105,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     InboxModule, // User inbox notifications
     OnboardingModule, // Organization onboarding flow
     TeamModule, // Team member management and invitations
+    AccountDeletionModule, // In-app account deletion (DELETE /api/users/me)
     AgentPreferencesModule, // Agent autonomy preferences per user
     InsightEngineModule, // Cross-meeting intelligence and insights
     WorkosWebhookModule, // WorkOS webhook sync for invitations/memberships
