@@ -15,7 +15,7 @@ import {
   organizationIntegrationSettings,
   organizationActivityLog,
 } from '@/database/schema/organization-settings';
-import { eq, and, desc, inArray } from 'drizzle-orm';
+import { eq, and, asc, desc, inArray, ne } from 'drizzle-orm';
 import type {
   SendInvitationDto,
   TeamMemberResponse,
@@ -634,6 +634,41 @@ export class TeamService {
     // Return updated member
     const members = await this.listMembers(organizationId);
     return members.find((m) => m.id === memberId)!;
+  }
+
+  /**
+   * Hands the organization to a teammate when its only owner deletes their
+   * account: the earliest admin, else the earliest member. No-op when another
+   * owner exists or nobody else is in the organization.
+   */
+  async transferOwnershipFromDeletedOwner(
+    organizationId: string,
+    leavingUserId: string,
+  ): Promise<void> {
+    const others = await this.drizzle.db
+      .select({ id: member.id, userId: member.userId, role: member.role })
+      .from(member)
+      .where(and(eq(member.organizationId, organizationId), ne(member.userId, leavingUserId)))
+      .orderBy(asc(member.createdAt));
+    if (others.length === 0 || others.some((m) => m.role === 'owner')) return;
+
+    const successor = others.find((m) => m.role === 'admin') ?? others[0];
+    const membershipIds = await this.resolveWorkosOrganizationMembershipIds(
+      successor.userId,
+      organizationId,
+    );
+    for (const membershipId of membershipIds) {
+      await this.workos.userManagement.updateOrganizationMembership(membershipId, {
+        roleSlug: 'owner',
+      });
+    }
+    await this.drizzle.db.update(member).set({ role: 'owner' }).where(eq(member.id, successor.id));
+    await this.logActivity(leavingUserId, organizationId, 'member:role_updated', 'member', successor.id, {
+      oldRole: successor.role,
+      newRole: 'owner',
+      targetUserId: successor.userId,
+      reason: 'previous_owner_deleted_account',
+    });
   }
 
   async removeMember(actorId: string, organizationId: string, memberId: string): Promise<void> {
