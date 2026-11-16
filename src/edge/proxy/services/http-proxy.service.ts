@@ -27,8 +27,9 @@ import { safeRequestPath } from '@/core/common/utils/safe-request-path';
 
 // SSE streaming timeout (5 minutes for long-running AI responses)
 const SSE_TIMEOUT = 5 * 60 * 1000;
-// Chat runs can drive the desktop browser and wait on the user's fill review,
-// or generate a file (chat artifacts) for several minutes.
+// Chat runs (Home and a meeting's Ask tab) can drive the desktop browser and
+// wait on the user's fill review, or generate a file (chat artifacts) for
+// several minutes.
 const CHAT_STREAM_SSE_TIMEOUT = 15 * 60 * 1000;
 const CHAT_STREAM_PATH = /^\/api\/chat\/stream$/i;
 const LONG_CHAT_STREAM_PATH = /^\/api\/chat\/(?:stream|agent-stream)$/i;
@@ -326,10 +327,15 @@ export class HttpProxyService implements IBackendProxy {
     let clientDisconnected = false;
     let sawTerminalEvent = false;
     let sseLineBuffer = '';
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      controller.abort(new Error('SSE stream timeout'));
-    }, LONG_CHAT_STREAM_PATH.test(request.path) ? CHAT_STREAM_SSE_TIMEOUT : SSE_TIMEOUT);
+    const timeoutId = setTimeout(
+      () => {
+        timedOut = true;
+        controller.abort(new Error('SSE stream timeout'));
+      },
+      LONG_CHAT_STREAM_PATH.test(request.path) || QA_STREAM_PATH.test(request.path)
+        ? CHAT_STREAM_SSE_TIMEOUT
+        : SSE_TIMEOUT,
+    );
     const handleClientDisconnect = () => {
       if (response.writableEnded) return;
       clientDisconnected = true;
