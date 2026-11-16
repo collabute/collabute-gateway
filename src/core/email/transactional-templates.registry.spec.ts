@@ -4,6 +4,7 @@ import { TRANSACTIONAL_TEMPLATES } from './transactional-templates.registry';
 describe('TRANSACTIONAL_TEMPLATES', () => {
   it('is fully populated (role/billing kinds + schedule run kinds)', () => {
     expect(Object.keys(TRANSACTIONAL_TEMPLATES).sort()).toEqual([
+      'FOUNDER_NOTE',
       'LIFECYCLE_NUDGE',
       'MEMBER_REMOVED',
       'NEW_USER_REGISTERED',
@@ -44,6 +45,27 @@ describe('TRANSACTIONAL_TEMPLATES', () => {
     expect(subject).toContain('admin');
     const html = await render(react);
     expect(html).toContain('updated to admin');
+  });
+
+  it('FOUNDER_NOTE renders a plain note with paragraphs and line breaks', async () => {
+    const { subject, react } = TRANSACTIONAL_TEMPLATES.FOUNDER_NOTE!(
+      {
+        kind: 'transactional',
+        dedupeKey: 'founder-welcome:user_1',
+        userId: 'user_1',
+        transactionalKind: 'FOUNDER_NOTE',
+        title: 'Checking in from Collabute',
+        description: 'Hi Ada,\n\nBest,\nBehrooz',
+      },
+      'https://gateway.collabute.com/email-preferences?token=abc',
+    );
+
+    expect(subject).toBe('Checking in from Collabute');
+    const text = await render(react, { plainText: true });
+    expect(text).toContain('Hi Ada,');
+    expect(text).toMatch(/Best,\s*\n\s*Behrooz/);
+    const html = await render(react);
+    expect(html).not.toContain('email-preferences');
   });
 
   it('SCHEDULE_RUN renders structured content and a Collabute CTA', async () => {
