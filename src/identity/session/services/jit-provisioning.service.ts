@@ -21,6 +21,17 @@ interface WorkOSOrganizationMembership {
   status: string;
 }
 
+/**
+ * The token is still valid but its WorkOS user is gone (the account was
+ * deleted). The request must not recreate the user.
+ */
+export class DeletedWorkosUserError extends Error {
+  constructor(userId: string) {
+    super(`WorkOS user ${userId} no longer exists`);
+    this.name = 'DeletedWorkosUserError';
+  }
+}
+
 interface ProvisionedUser {
   id: string;
   email: string;
@@ -143,6 +154,10 @@ export class JITProvisioningService {
       await this.syncExistingUserImage(existingByEmail.id, existingByEmail.image, image);
       await this.linkWorkosAccount(userId, existingByEmail.id);
       return existingByEmail.id;
+    }
+
+    if (await this.isWorkosUserDeleted(userId)) {
+      throw new DeletedWorkosUserError(userId);
     }
 
     try {
@@ -333,6 +348,22 @@ export class JITProvisioningService {
           eq(invitation.status, 'pending'),
         ),
       );
+  }
+
+  /**
+   * Access tokens outlive a deleted WorkOS user by a few minutes. Only a 404
+   * counts as deleted, so a WorkOS outage never blocks a real sign-up.
+   */
+  private async isWorkosUserDeleted(userId: string): Promise<boolean> {
+    try {
+      const response = await fetch(`https://api.workos.com/user_management/users/${userId}`, {
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+      });
+      return response.status === 404;
+    } catch (error) {
+      this.logger.debug(`Error checking WorkOS user ${userId}: ${error}`);
+      return false;
+    }
   }
 
   /**

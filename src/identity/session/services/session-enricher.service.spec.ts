@@ -5,13 +5,14 @@ import {
   type MembershipBillingRow,
 } from './session-enricher.service';
 import { DrizzleService } from '@/database/drizzle.service';
-import { JITProvisioningService } from './jit-provisioning.service';
+import { DeletedWorkosUserError, JITProvisioningService } from './jit-provisioning.service';
 import type { SessionUser } from '../types';
 
 describe('SessionEnricherService', () => {
   let service: SessionEnricherService;
 
   let mockLimit: jest.Mock;
+  let jitProvisioning: { provisionUser: jest.Mock };
 
   beforeEach(async () => {
     mockLimit = jest.fn();
@@ -69,6 +70,7 @@ describe('SessionEnricherService', () => {
     }).compile();
 
     service = module.get<SessionEnricherService>(SessionEnricherService);
+    jitProvisioning = module.get(JITProvisioningService);
   });
 
   it('should be defined', () => {
@@ -90,6 +92,21 @@ describe('SessionEnricherService', () => {
     expect(result).toBeDefined();
     expect(result?.id).toBe(sessionUser.id);
     expect(result?.email).toBe(sessionUser.email);
+  });
+
+  it('rejects a still-valid token whose WorkOS user was deleted', async () => {
+    mockLimit.mockResolvedValueOnce([]);
+    jitProvisioning.provisionUser.mockRejectedValueOnce(new DeletedWorkosUserError('user-123'));
+
+    const result = await service.enrichUser({
+      id: 'user-123',
+      workosId: 'user-123',
+      email: 'gone@example.com',
+      name: null,
+      image: null,
+    });
+
+    expect(result).toBeNull();
   });
 
   it('should enrich user with membership and slack identity', async () => {
