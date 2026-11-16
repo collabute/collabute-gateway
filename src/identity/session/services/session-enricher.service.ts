@@ -10,7 +10,7 @@ import {
 import { eq } from 'drizzle-orm';
 import type { ISessionEnricher } from '../interfaces/session-validator.interface';
 import type { SessionUser, RequestUser } from '../types';
-import { JITProvisioningService } from './jit-provisioning.service';
+import { DeletedWorkosUserError, JITProvisioningService } from './jit-provisioning.service';
 import { getPermissionsForRole, RoleValue } from '@/identity/permissions/permissions.constants';
 import { isPaidStatus } from '@/commerce/billing/billing-status';
 import { isBillingV2Enabled } from '@/commerce/billing/billing.types';
@@ -56,6 +56,10 @@ export class SessionEnricherService implements ISessionEnricher {
       this.logger.debug(`Using fallback enrichment for user ${sessionUser.id}`);
       return this.createFallbackUserFromProvisioned(sessionUser, provisioned);
     } catch (error) {
+      if (error instanceof DeletedWorkosUserError) {
+        this.logger.log(`Rejecting token for deleted user ${sessionUser.id}`);
+        return null;
+      }
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Failed to enrich user, using fallback: ${errorMessage}`);
       return this.createFallbackUser(sessionUser);

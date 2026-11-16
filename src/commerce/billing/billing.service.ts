@@ -21,6 +21,7 @@ import {
   referral,
   startupGrantApplications,
   user,
+  userBilling,
   type OrganizationBilling,
 } from '@/database/schema';
 import { isPaidStatus } from './billing-status';
@@ -141,6 +142,45 @@ export class BillingService {
       throw new BadRequestException('Billing is not configured');
     }
     return this.stripe;
+  }
+
+  /**
+   * Stops billing for an account being deleted: the user's personal plan and
+   * every organization deleted along with it. Ends subscriptions immediately.
+   */
+  async cancelSubscriptionsForAccountDeletion(
+    userId: string,
+    organizationIds: string[],
+  ): Promise<void> {
+    const personal = await this.drizzle.db
+      .select({ subscriptionId: userBilling.stripeSubscriptionId })
+      .from(userBilling)
+      .where(eq(userBilling.userId, userId));
+    const organizations =
+      organizationIds.length === 0
+        ? []
+        : await this.drizzle.db
+            .select({ subscriptionId: organizationBilling.stripeSubscriptionId })
+            .from(organizationBilling)
+            .where(inArray(organizationBilling.organizationId, organizationIds));
+    const subscriptionIds = [...personal, ...organizations]
+      .map((row) => row.subscriptionId)
+      .filter((id): id is string => Boolean(id));
+    if (subscriptionIds.length === 0) return;
+
+    const stripe = this.getStripe();
+    for (const subscriptionId of subscriptionIds) {
+      try {
+        const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+        if (subscription.status === 'canceled' || subscription.status === 'incomplete_expired') {
+          continue;
+        }
+        await stripe.subscriptions.cancel(subscriptionId);
+      } catch (error) {
+        if ((error as { code?: string }).code === 'resource_missing') continue;
+        throw error;
+      }
+    }
   }
 
   async getReservedTeamCounts(organizationId: string): Promise<BillingTeamCounts> {
