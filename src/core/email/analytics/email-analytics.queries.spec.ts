@@ -22,7 +22,7 @@ describe('resolveRange', () => {
   });
 
   it('caps the range at a year and repairs an inverted one', () => {
-    expect(resolveRange('2020-01-01', '2026-11-17', now).from).toEqual(day('2025-11-16'));
+    expect(resolveRange('2020-01-01', '2026-11-17', now).from).toEqual(day('2025-11-17'));
     expect(resolveRange('2026-11-10', '2026-11-01', now)).toEqual({ from: day('2026-11-01'), to: day('2026-11-02') });
   });
 

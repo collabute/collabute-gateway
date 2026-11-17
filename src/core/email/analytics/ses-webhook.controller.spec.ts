@@ -30,8 +30,8 @@ describe('SesWebhookController', () => {
   let ingest: jest.Mock;
   let fetchSpy: jest.SpyInstance;
 
-  function controller(topic: string | undefined = TOPIC) {
-    const config = { get: (key: string) => (key === 'SES_EVENTS_TOPIC_ARN' ? topic : undefined) };
+  function controller(topic: string | null = TOPIC) {
+    const config = { get: (key: string) => (key === 'SES_EVENTS_TOPIC_ARN' ? (topic ?? undefined) : undefined) };
     return new SesWebhookController(
       config as unknown as ConfigService,
       { ingest } as unknown as EmailAnalyticsService,
@@ -67,7 +67,7 @@ describe('SesWebhookController', () => {
   });
 
   it('refuses everything until a topic is configured', async () => {
-    await expect(controller(undefined).receive(post(envelope()))).rejects.toBeInstanceOf(
+    await expect(controller(null).receive(post(envelope()))).rejects.toBeInstanceOf(
       ServiceUnavailableException,
     );
     expect(verify).not.toHaveBeenCalled();
