@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { SendEmailCommand, SESv2Client, type SendEmailCommandInput } from '@aws-sdk/client-sesv2';
 import { render } from '@react-email/render';
 import type { ReactElement } from 'react';
 import { ConfigService } from '@/core/config/config.service';
+import { EmailAnalyticsService } from './analytics/email-analytics.service';
 
 const DEFAULT_SES_REGION = 'us-east-1';
 
@@ -24,6 +25,11 @@ export interface MailerSendInput {
   text?: string;
   /** SES message tags (letters, digits, `_` and `-` only). */
   tags?: MailerTag[];
+  /** Template name shown in the admin email analytics, e.g. `support-reply`. */
+  template?: string;
+  /** The user and workspace the email is about, when known. */
+  userId?: string;
+  organizationId?: string;
 }
 
 export interface MailerSendResult {
@@ -47,7 +53,10 @@ export class MailerService {
   private readonly configurationSetName: string | undefined;
   private readonly defaultReplyTo: string | undefined;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    @Optional() private readonly analytics?: EmailAnalyticsService,
+  ) {
     const region =
       this.configService.get('SES_REGION')?.trim() ||
       this.configService.get('AWS_REGION')?.trim() ||
@@ -106,6 +115,40 @@ export class MailerService {
       throw new Error('SES accepted the email but returned no MessageId');
     }
     this.logger.debug(`Email sent via SES: ${response.MessageId}`);
+    await this.record(input, response.MessageId, { to, html });
     return { messageId: response.MessageId };
   }
+
+  /** A failure here is logged, never thrown: the email already went out. */
+  private async record(
+    input: MailerSendInput,
+    messageId: string,
+    rendered: { to: string[]; html: string | undefined },
+  ): Promise<void> {
+    if (!this.analytics) return;
+    try {
+      await this.analytics.recordSent({
+        sesMessageId: messageId,
+        template: input.template ?? 'other',
+        subject: input.subject,
+        from: input.from,
+        to: rendered.to,
+        cc: toList(input.cc),
+        bcc: toList(input.bcc),
+        userId: input.userId,
+        organizationId: input.organizationId,
+        tags: Object.fromEntries((input.tags ?? []).map((tag) => [tag.name, tag.value])),
+        html: rendered.html,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Email ${messageId} sent but not recorded: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}
+
+/** `TASK_ASSIGNED` -> `task-assigned`. */
+export function kebabTemplateName(value: string): string {
+  return value.toLowerCase().replace(/_/g, '-');
 }

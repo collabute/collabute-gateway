@@ -117,6 +117,7 @@ export class SwitchRequestsService {
       to: NOTIFY_EMAIL,
       replyTo: email,
       subject: `[Collabute] Switch request - ${row.name} (${row.app})`,
+      template: 'switch-request-notice',
       text: [
         'Switch request from collabute.ai/switch',
         '',
@@ -287,6 +288,7 @@ export class SwitchRequestsService {
       to: input.email,
       replyTo: NOTIFY_EMAIL,
       subject: switchRequestSubject(kind, SWITCH_PRO_DAYS),
+      template: `switch-request-${kind}`,
       react: SwitchRequestEmail({
         kind,
         firstName: switchFirstName(input.name),
@@ -299,7 +301,10 @@ export class SwitchRequestsService {
   }
 
   private async send(
-    input: { to: string; replyTo: string; subject: string } & ({ text: string } | { react: ReactElement }),
+    input: { to: string; replyTo: string; subject: string; template: string } & (
+      | { text: string }
+      | { react: ReactElement }
+    ),
   ): Promise<void> {
     try {
       await this.mailer.send({

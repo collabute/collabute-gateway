@@ -1053,6 +1053,7 @@ export class AffiliatesService {
         replyTo: input.replyTo,
         subject: input.subject,
         text: input.text,
+        template: 'affiliate-notice',
       });
       return true;
     } catch (error) {

@@ -65,6 +65,7 @@ export class SupportRequestsService {
         replyTo: created.email,
         subject: notice.subject,
         text: notice.text,
+        template: 'support-notice',
         tags: [
           { name: 'source', value: 'support-form' },
           { name: 'request_type', value: created.type },
@@ -146,6 +147,7 @@ export class SupportRequestsService {
         replyTo: SUPPORT_EMAIL,
         subject: email.subject,
         text: email.text,
+        template: 'support-reply',
         tags: [
           { name: 'source', value: 'support-reply' },
           { name: 'request_type', value: request.type },
