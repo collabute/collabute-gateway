@@ -1030,6 +1030,13 @@
       "when": 1794602189463,
       "tag": "0145_appsumo_licensing",
       "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "7",
+      "when": 1794938143754,
+      "tag": "0146_email_analytics",
+      "breakpoints": true
     }
   ]
 }

@@ -98,6 +98,7 @@ export class StartupGrantsService {
         to: NOTIFY_EMAIL,
         replyTo: email,
         subject: `[Collabute] Startup grant - ${name}`,
+        template: 'startup-grant-application',
         text: [
           'Startup grant application',
           '',
@@ -304,6 +305,7 @@ export class StartupGrantsService {
         to: input.email,
         subject: message.subject,
         react: StartupGrantDecisionEmail(input),
+        template: 'startup-grant-decision',
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'unknown email error';

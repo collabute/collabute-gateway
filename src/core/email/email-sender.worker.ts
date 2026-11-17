@@ -7,7 +7,7 @@ import { emailLog, users, type UserNotificationType } from '@/database/schema';
 import { isUniqueViolation } from '@/database/pg-error.util';
 import { signPreferenceToken } from './preference-token';
 import { formatEmailFromHeader } from './email-from';
-import { MailerService } from './mailer.service';
+import { kebabTemplateName, MailerService } from './mailer.service';
 import { EMAIL_TEMPLATES } from './email-templates.registry';
 import { DigestEmail } from './templates/digest-email';
 import type { TransactionalEmailKind } from './transactional-templates.registry';
@@ -110,6 +110,9 @@ export class EmailSenderWorker {
       to: recipientEmail,
       subject,
       react,
+      template: templateNameFor(data),
+      userId: data.userId,
+      organizationId: data.organizationId,
     });
 
     // The column predates the move to SES; it now holds the SES MessageId.
@@ -206,4 +209,11 @@ export class EmailSenderWorker {
       .set({ status, ...extra })
       .where(eq(emailLog.id, logId));
   }
+}
+
+/** The template name the admin email analytics groups this email under. */
+export function templateNameFor(data: EmailSendEventData): string {
+  if (data.kind === 'digest') return 'digest';
+  const kind = data.kind === 'transactional' ? data.transactionalKind : data.notificationType;
+  return kind ? kebabTemplateName(kind) : data.kind;
 }

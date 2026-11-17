@@ -2,6 +2,7 @@ import { Controller, All, Req, Res, Logger } from '@nestjs/common';
 import { serve } from 'inngest/express';
 import type { Request, Response } from 'express';
 import { Public } from '@/core/common/decorators/public.decorator';
+import { EmailAnalyticsService } from '@/core/email/analytics/email-analytics.service';
 import { EmailSenderWorker } from '@/core/email/email-sender.worker';
 import { FounderOutreachService } from '@/core/email/founder-outreach.service';
 import { ImplementationLaunchService } from '@/implementation/implementation-launch.service';
@@ -11,6 +12,7 @@ import { GranolaService } from '@/integrations/granola/granola.service';
 import { ScheduleIconService } from '@/product/schedules/schedule-icon.service';
 import { inngest } from './inngest.client';
 import { INNGEST_GATEWAY_SERVE_PATH } from './inngest-sync';
+import { createEmailBodyPurgeWorkflow } from './workflows/email-body-purge.workflow';
 import { createEmailSendWorkflow } from './workflows/email-send.workflow';
 import { createFounderOutreachWorkflow } from './workflows/founder-outreach.workflow';
 import { createGranolaImportWorkflow } from './workflows/granola-import.workflow';
@@ -48,6 +50,7 @@ export class InngestController {
     statusService: ImplementationStatusService,
     granolaService: GranolaService,
     pullRequests: PullRequestTrackerService,
+    emailAnalytics: EmailAnalyticsService,
   ) {
     this.handler = serve({
       client: inngest,
@@ -58,6 +61,7 @@ export class InngestController {
         createImplementationLaunchWorkflow({ launchService }),
         createImplementationStatusPollWorkflow({ statusService, pullRequests }),
         createGranolaImportWorkflow({ granolaService }),
+        createEmailBodyPurgeWorkflow({ analytics: emailAnalytics }),
         // Gateway also defines feedback-processing / recommendation-generation /
         // integration-sync / webhook-lifecycle functions in `./inngest.functions.ts`,
         // but those need their own service dependencies wired in — out of scope
