@@ -73,6 +73,7 @@ export * from './meeting-capture';
 export * from './meeting-capture-attribution';
 export * from './meeting-capture-attribution.contracts';
 export * from './email-log';
+export * from './email-analytics';
 export * from './schedules';
 export * from './agent-jobs';
 export * from './agent-sandboxes';

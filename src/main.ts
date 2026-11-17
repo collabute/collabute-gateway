@@ -3,7 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { json, Request, Response, NextFunction, urlencoded } from 'express';
+import { json, Request, Response, NextFunction, text, urlencoded } from 'express';
 import { IncomingMessage } from 'http';
 import { Duplex } from 'stream';
 import { loadEnv } from './core/config/env';
@@ -74,6 +74,9 @@ async function bootstrap() {
   // (no JS) submitted by real browsers, which POST as
   // application/x-www-form-urlencoded, not JSON.
   app.use('/email-preferences', urlencoded({ extended: false, limit: '20kb' }));
+
+  // SNS posts SES events as JSON with Content-Type text/plain.
+  app.use('/api/webhooks/ses', text({ type: () => true, limit: '256kb' }));
 
   // JSON body parser with route-specific limits
   // Default limit is conservative to prevent memory exhaustion attacks

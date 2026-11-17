@@ -54,6 +54,9 @@ export const ConfigSchema = z
     AWS_REGION: z.string().min(1).optional(),
     // Optional SES configuration set (event publishing, suppression).
     SES_CONFIGURATION_SET: z.string().min(1).optional(),
+    // SNS topic SES publishes that configuration set's events to. The SES
+    // webhook only accepts signed messages from this topic.
+    SES_EVENTS_TOPIC_ARN: z.string().min(1).optional(),
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
     // Internal inbox notified once when a platform user is created.
     SIGNUP_NOTIFY_EMAIL: z.string().email().default('behrooz@collabute.com'),
