@@ -1,0 +1,39 @@
+<!--
+slug: activate-your-workspace
+name: Activate your workspace
+category: lifecycle
+description: Nudge for people who signed up but never logged in, rebuilt in the house style with the original copy. Uses the older team positioning (Slack, Linear, Jira and team meetings).
+subject: Your AI teammate is waiting. Say hi
+preheader: Something's missing from your workspace — you.
+origin: Resend broadcast, sent 2026-02-23
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text padding="40px 24px 16px 24px">Hey {{first_name|there}},</mj-text>
+    <mj-text>We noticed you signed up for <strong>Collabute</strong> but haven’t had a chance to log in yet. Totally get it — life moves fast and inboxes are brutal.</mj-text>
+    <mj-text>No pressure. Just wanted to let you know: your workspace is already set up and waiting for you. Whenever you’re ready, you’re literally <strong>90 seconds away</strong> from something that’ll change how your team works together.</mj-text>
+    <mj-text css-class="t-ink px" padding="16px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">Here’s how easy it is</mj-text>
+    <x-steps>
+      <li><strong>Connect Slack, Linear, or Google Calendar.</strong><br>One click each. Done.</li>
+      <li><strong>Join or schedule your next team meeting.</strong><br>Any meeting works.</li>
+      <li><strong>That’s it. Collabute takes over.</strong><br>Every decision, task, and blocker — captured automatically. It proactively handles all the product work so you don’t have to.</li>
+    </x-steps>
+    <mj-text>No manual notes. No “wait, who’s doing what?” after the call. No chasing context across 4 different tools. <strong>It just works.</strong></mj-text>
+    <mj-text css-class="t-ink px" padding="16px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What teams are using Collabute for</mj-text>
+    <x-bullets>
+      <li><strong>Standups</strong> that actually produce tracked action items — not just vibes</li>
+      <li><strong>Sprint planning</strong> where decisions turn into Linear/Jira tasks in real time — while you’re still talking</li>
+      <li><strong>Cross-team syncs</strong> where everyone leaves aligned — not confused</li>
+      <li><strong>1:1s</strong> where follow-ups don’t disappear into the void</li>
+      <li><strong>Async catch-ups</strong> — teammates in different time zones wake up knowing exactly what happened</li>
+    </x-bullets>
+    <mj-text padding="8px 24px 16px 24px">You signed up because something about your current workflow isn’t working. <strong>We built Collabute to fix exactly that.</strong></mj-text>
+    <mj-button href="https://collabute.ai" padding="8px 24px 8px 24px">Log in and try your first meeting →</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">90 seconds to set up. One meeting to see the difference.</mj-text>
+    <mj-text padding="24px 24px 16px 24px">We’re genuinely here if you need anything — just reply to this email. Real humans. Real fast.</mj-text>
+    <mj-text><a href="https://x.com/collabute" style="color:#3a3a3c;text-decoration:underline;">X / Twitter</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="https://www.linkedin.com/company/collabute/posts/?feedView=all" style="color:#3a3a3c;text-decoration:underline;">LinkedIn</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="https://collabute.ai/" style="color:#3a3a3c;text-decoration:underline;">Collabute.ai</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="https://discord.com/invite/aNqUXQXP" style="color:#3a3a3c;text-decoration:underline;">Discord</a></mj-text>
+    <mj-text padding="8px 24px 0 24px">With love,<br><strong>Shahab from Team Collabute</strong></mj-text>
+  </mj-column>
+</mj-section>

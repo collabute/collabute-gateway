@@ -25,6 +25,8 @@ export interface MailerSendInput {
   text?: string;
   /** SES message tags (letters, digits, `_` and `-` only). */
   tags?: MailerTag[];
+  /** Extra headers, e.g. List-Unsubscribe and List-Unsubscribe-Post for bulk email. */
+  headers?: Array<{ name: string; value: string }>;
   /** Template name shown in the admin email analytics, e.g. `support-reply`. */
   template?: string;
   /** The user and workspace the email is about, when known. */
@@ -102,6 +104,9 @@ export class MailerService {
             ...(html !== undefined ? { Html: { Data: html, Charset: 'UTF-8' } } : {}),
             ...(text !== undefined ? { Text: { Data: text, Charset: 'UTF-8' } } : {}),
           },
+          ...(input.headers?.length
+            ? { Headers: input.headers.map((header) => ({ Name: header.name, Value: header.value })) }
+            : {}),
         },
       },
       ...(input.tags?.length

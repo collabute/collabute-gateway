@@ -17,6 +17,7 @@ import { AffiliatesService } from '@/commerce/affiliates/affiliates.service';
 import { BillingService } from './billing.service';
 import { isBillingV2Enabled } from './billing.types';
 import { PersonalBillingService } from './personal-billing.service';
+import { AutomationEventsService } from '@/core/email/composer/automation-events';
 import Stripe from 'stripe';
 
 interface RawBodyRequest extends Request {
@@ -34,6 +35,7 @@ export class StripeWebhookController {
     private readonly billingService: BillingService,
     private readonly affiliatesService: AffiliatesService,
     @Optional() private readonly personalBilling?: PersonalBillingService,
+    @Optional() private readonly automationEvents?: AutomationEventsService,
   ) {
     const secretKey = this.configService.get('STRIPE_SECRET_KEY' as keyof Config) as
       | string
@@ -76,6 +78,7 @@ export class StripeWebhookController {
 
     const personal = isBillingV2Enabled() ? (this.personalBilling ?? null) : null;
     if (personal && (await this.handlePersonalEvent(personal, event))) {
+      await this.automationEvents?.recordStripeEvent(event);
       return { received: true };
     }
 
@@ -184,6 +187,7 @@ export class StripeWebhookController {
         break;
     }
 
+    await this.automationEvents?.recordStripeEvent(event);
     return { received: true };
   }
 

@@ -1,0 +1,27 @@
+<!--
+slug: announcement
+name: Announcement
+category: announcement
+description: Feature release with a hero image, three highlights and one button. Placeholder copy: swap the feature, image and bullets.
+subject: New in Collabute: summaries in your language
+preheader: Pick a language once and every meeting summary follows it.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-accent px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">New in Collabute</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Summaries in your language.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, Collabute can now write your meeting summaries, decisions and follow-ups in the language you choose, even when the meeting itself was in another one.</mj-text>
+    <mj-image css-class="hero" src="https://collabute-email-assets.s3.amazonaws.com/email/brand/hero-default.jpg" alt="Collabute" width="552px" border-radius="14px" border="1px solid #ececf0" padding="16px 0 8px 0"></mj-image>
+    <mj-text css-class="t-ink px" padding="24px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What's new</mj-text>
+    <x-bullets>
+      <li><strong>Pick a language once.</strong> Set it in Settings and every new summary follows it.</li>
+      <li><strong>Mixed-language meetings.</strong> Switch languages mid-call and the transcript keeps both.</li>
+      <li><strong>Flow and Obvee too.</strong> Dictate and ask in the same language you use for meetings.</li>
+    </x-bullets>
+    <mj-button href="https://collabute.ai" padding="16px 24px 8px 24px">Try it in Collabute</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Already on the latest version? You'll find it in Settings, under Language.</mj-text>
+    <mj-text padding="32px 24px 0 24px">Thanks for using Collabute,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

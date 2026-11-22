@@ -1,0 +1,21 @@
+<!--
+preset: activation_day2
+subject: Record your first meeting
+preheader: One recorded meeting shows you what Collabute does. No bot joins the call.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Record your first meeting.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, you're in. The next step is one recorded meeting. Collabute captures it, writes the transcript, and pulls out the decisions and follow-ups so nothing gets lost.</mj-text>
+    <x-steps padding="8px 24px 16px 24px">
+      <li>Open Collabute on your Mac when your next call starts, on Zoom, Google Meet or Microsoft Teams.</li>
+      <li>Press record. No bot joins the call, so nobody else sees anything change.</li>
+      <li>A few minutes after the call ends, your transcript, summary and follow-ups are ready.</li>
+    </x-steps>
+    <mj-button href="{{app_url}}" padding="16px 24px 8px 24px">Record a meeting</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription is included from Lite, $9 a month, and you can try Lite or Pro for 7 days for $2. Flow stays free and unlimited either way.</mj-text>
+    <mj-text padding="32px 24px 0 24px">The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

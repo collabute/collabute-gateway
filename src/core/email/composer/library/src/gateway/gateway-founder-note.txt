@@ -1,0 +1,7 @@
+Hi {{first_name|there}},
+
+Thanks for trying Collabute. I wanted to say hello myself.
+
+If anything feels off or missing, just reply to this email. I read every reply.
+
+Behrooz

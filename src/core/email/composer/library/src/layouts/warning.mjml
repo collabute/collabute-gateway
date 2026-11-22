@@ -1,0 +1,36 @@
+<!--
+slug: warning
+name: Warning or security notice
+category: warning
+description: Calm notice that asks for one action, with an amber panel. Placeholder copy: replace the issue, the steps and the date.
+subject: Please update the Collabute Mac app by December 1
+preheader: A security fix is in the latest version. Updating takes about a minute.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-warn px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#8a6212">Security notice</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Please update the Mac app by December 1.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, we fixed a security issue in older versions of the Collabute Mac app. We've seen no sign that anyone used it, and your recordings and transcripts were not affected. To stay safe, please update.</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column css-class="panel-warn" background-color="#fbf6ea" border-radius="16px" border="1px solid #f0e3c2" padding="28px 24px 26px 24px">
+    <mj-text css-class="t-warn" padding="0 0 8px 0" font-size="14px" line-height="20px" font-weight="600" color="#8a6212">What to do</mj-text>
+    <x-steps padding="0 0 20px 0">
+      <li>Open Collabute and choose Check for updates in the menu bar.</li>
+      <li>Install the update and restart the app.</li>
+      <li>That's it. You're on the fixed version.</li>
+    </x-steps>
+    <mj-button href="https://collabute.ai" padding="0">Download the latest version</mj-button>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink px" padding="24px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What happens on December 1</mj-text>
+    <mj-text>Versions older than 3.2 stop connecting to Collabute on December 1. If you update before then, nothing changes for you.</mj-text>
+    <mj-text>If you have questions, reply to this email and a person on our side will answer.</mj-text>
+    <mj-text padding="16px 24px 0 24px">Thanks,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

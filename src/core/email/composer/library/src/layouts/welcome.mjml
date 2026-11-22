@@ -1,0 +1,26 @@
+<!--
+slug: welcome
+name: Welcome
+category: welcome
+description: Onboarding email with three numbered steps and a download button.
+subject: Welcome to Collabute
+preheader: Three things to try in your first ten minutes.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Welcome to Collabute.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, thanks for signing up. Collabute is a voice app for your Mac: Flow types what you say into any app, meetings are transcribed with no bot joining the call, and Obvee does tasks when you ask out loud.</mj-text>
+    <mj-text css-class="t-ink px" padding="16px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">Get started in three steps</mj-text>
+    <x-steps>
+      <li><strong>Get the Mac app.</strong> Download it from collabute.ai and sign in with this email address.</li>
+      <li><strong>Try Flow.</strong> Double-tap ⌘ in any app, talk, and clean text is typed where your cursor is. It's free and unlimited.</li>
+      <li><strong>Record a meeting.</strong> Start Collabute when a call begins. You get the transcript with every speaker labeled, a short summary, and the decisions and follow-ups.</li>
+    </x-steps>
+    <mj-button href="https://collabute.ai" padding="16px 24px 8px 24px">Download for Mac</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription starts on Lite at $9 a month. You can try Lite or Pro for 7 days for $2.</mj-text>
+    <mj-text padding="24px 24px 0 24px">Questions? Just reply to this email. A person reads every reply.</mj-text>
+    <mj-text padding="32px 24px 0 24px">Welcome aboard,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

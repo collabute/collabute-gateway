@@ -5,6 +5,8 @@ const HOME_CHAT_SESSION_SYNC_PATH = /^\/api\/chat\/home\/sessions\/[^/]+\/sync(?
 const CHAT_CLIENT_TOOL_RESULT_PATH = /^\/api\/chat\/client-tool-result(?:\?|$)/i;
 /** Granola CSV exports embed full transcripts, so they run tens of MB. */
 const GRANOLA_CSV_PREVIEW_PATH = /^\/api\/granola\/import\/preview-csv(?:\?|$)/i;
+/** The admin email composer saves whole MJML/HTML emails and pasted recipient lists. */
+const EMAIL_COMPOSER_PATH = /^\/api\/platform-admin\/email-composer\//i;
 
 export function jsonBodyLimitFor(url: string | undefined): string {
   if (url && CHAT_PATH.test(url)) return '50mb';
@@ -12,5 +14,6 @@ export function jsonBodyLimitFor(url: string | undefined): string {
   if (url && CHAT_CLIENT_TOOL_RESULT_PATH.test(url)) return '1mb';
   if (url && AUDIO_CHUNK_PATH.test(url)) return '20mb';
   if (url && GRANOLA_CSV_PREVIEW_PATH.test(url)) return '50mb';
+  if (url && EMAIL_COMPOSER_PATH.test(url)) return '2mb';
   return '100kb';
 }

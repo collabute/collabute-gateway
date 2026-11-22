@@ -1,0 +1,38 @@
+<!--
+slug: ios-testflight
+name: Collabute for iPhone (TestFlight)
+category: announcement
+description: The iPhone beta email: reply to get a TestFlight invite, with a mailto button to the Reply-To address. Same copy and merge tags as the sent version.
+subject: Collabute is on iPhone. Want in?
+preheader: Reply to this email and we'll add you to the TestFlight beta.
+origin: iOS TestFlight email, November 2026
+footer: plain
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 0 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Now on your iPhone.</mj-text>
+    <mj-text font-size="17px" line-height="26px" padding="16px 24px 0 24px">Hi {{first_name|there}}, Collabute for iPhone is here, in beta on TestFlight. Your meetings, Ask Collabute and Flow dictation now come with you, and we'd love you to try it.</mj-text>
+    <mj-image css-class="hero" src="https://collabute-email-assets.s3.amazonaws.com/email/ios-testflight-2026-11/hero.jpg" alt="The Collabute iPhone app showing today's meetings, on a lavender field" width="552px" border-radius="14px" border="1px solid #ececf0" padding="32px 0 0 0"></mj-image>
+    <mj-text css-class="t-ink px" padding="36px 24px 18px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What you can do on iPhone</mj-text>
+    <x-bullets padding="0 24px 0 24px">
+      <li><strong>Meetings.</strong> Record a meeting and get the transcript with every speaker labeled, the short version, and the decisions and follow&#8209;ups.</li>
+      <li><strong>Ask Collabute.</strong> Ask a question and get the answer from across all your meetings.</li>
+      <li><strong>Flow.</strong> Talk instead of typing. Flow cleans up what you said and copies it, ready to paste. Start it from the Action Button, Control Center or Siri.</li>
+      <li><strong>Obvee.</strong> The Collabute voice agent is in the app too.</li>
+    </x-bullets>
+      </mj-column>
+</mj-section>
+<mj-section padding="36px 0 0 0">
+  <mj-column css-class="panel" background-color="#f5f3fa" border-radius="16px" padding="32px 32px 32px 32px">
+    <mj-text css-class="t-ink" padding="0 0 10px 0" font-size="22px" line-height="28px" font-weight="600" letter-spacing="-0.015em" color="#111111">Want access? Just reply.</mj-text>
+    <mj-text padding="0 0 22px 0">Reply to this email and we'll add you to the TestFlight beta. Send your reply from the Apple ID email you want invited, or put that email in your reply.</mj-text>
+    <mj-button href="mailto:{{reply_to_email}}?subject=Collabute%20iPhone%20beta&amp;body=Please%20add%20me%20to%20the%20Collabute%20iPhone%20beta.%0A%0AApple%20ID%20email%3A%20" padding="0">Reply to get access</mj-button>
+    <mj-text css-class="t-muted" padding="14px 0 0 0" font-size="14px" line-height="20px" color="#6e6e73">If the button doesn't open your mail app, hitting reply works just as well. The beta needs an iPhone on iOS 26 or later.</mj-text>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text padding="32px 24px 0 24px">Thanks for using Collabute,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

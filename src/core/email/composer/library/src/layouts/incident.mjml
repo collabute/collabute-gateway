@@ -1,0 +1,36 @@
+<!--
+slug: incident
+name: Incident or maintenance
+category: incident
+description: Status note for an incident or planned maintenance, with a summary panel. For maintenance, change the chip to Scheduled and the times to the window.
+subject: Transcripts were delayed on November 20
+preheader: Everything has caught up, and no recordings were lost.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-info px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#345a8f">Service update</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Transcripts were delayed on November 20.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, for about 90 minutes some transcripts took much longer than usual to arrive. Everything has caught up now, and no recordings were lost.</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column css-class="panel-info" background-color="#eef3fa" border-radius="16px" border="1px solid #dbe5f3" padding="28px 24px 26px 24px">
+    <mj-text padding="0 0 14px 0"><span class="chip-info" style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:#dde8f6;color:#2f548a;font-size:13px;line-height:18px;font-weight:600;">Resolved</span></mj-text>
+    <mj-text padding="0"><strong>Started:</strong> November 20, 14:05 UTC<br><strong>Resolved:</strong> November 20, 15:40 UTC<br><strong>Affected:</strong> transcripts and summaries for meetings recorded in that window</mj-text>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink px" padding="24px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What happened</mj-text>
+    <mj-text>A change to our transcription queue slowed down how quickly new jobs were picked up. We rolled it back at 15:20 UTC and the backlog cleared by 15:40.</mj-text>
+    <mj-text css-class="t-ink px" padding="8px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What we're changing</mj-text>
+    <x-bullets>
+      <li>We now test queue changes against realistic load before they go live.</li>
+      <li>An alert fires as soon as transcripts start to slow down, before anyone has to notice.</li>
+    </x-bullets>
+    <mj-text padding="8px 24px 0 24px">If a transcript from that window still looks wrong, reply to this email and we'll look into it.</mj-text>
+    <mj-text padding="32px 24px 0 24px">Sorry for the wait,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

@@ -1,0 +1,18 @@
+<!--
+preset: team_invite_reminder
+subject: {{inviter_name}} invited you to {{team_name}} on Collabute
+preheader: Your invite is still open. Accept it in one click.
+footer: invite
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">{{inviter_name}} invited you to {{team_name}}.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, {{inviter_name}} invited you to join {{team_name}} on Collabute, and your invite is still open.</mj-text>
+    <mj-text>Collabute is a voice app for your Mac. It transcribes meetings with no bot joining the call, types what you say into any app with Flow, and gives you Obvee, a voice assistant you can talk to.</mj-text>
+    <mj-button href="{{invite_url}}" padding="8px 24px 8px 24px">Accept the invite</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="12px 24px 0 24px">If the button doesn't work, paste this link into your browser:<br><a href="{{invite_url}}" style="color:#6e6e73;text-decoration:underline;word-break:break-all;">{{invite_url}}</a></mj-text>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="12px 24px 0 24px">If you weren't expecting this invite, you can ignore this email.</mj-text>
+    <mj-text padding="32px 24px 0 24px">The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

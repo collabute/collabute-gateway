@@ -1,0 +1,39 @@
+Quick update: Collabute for Windows is live, and Jira is now part of the workflow.
+
+‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿ ‌ ‍‎‏﻿
+
+Hey Collabute People,
+
+Exciting new releases: Collabute for Windows https://collabute.ai is live, and Jira is now part of the workflow.
+
+If your team works on Windows, you can now use Collabute natively on desktop. And if Jira is where work gets tracked, you can turn notes and next steps into tickets without retyping everything.
+
+Open the app, capture the conversation, send the next step to Jira, and keep moving.
+
+Why this helps
+
+This release is for teams that already live in Windows and Jira. It keeps the handoff simple: talk through the work, capture the outcome, and push the next step into Jira with the context attached.
+
+Fewer copy-paste steps. Fewer dropped details. More momentum.
+
+What's new
+
+Windows app. Use Collabute directly on Windows so your meetings, notes, and follow-ups stay in one place.
+
+Jira integration. Turn decisions and action items into Jira issues faster, while the context is still right there.
+
+Try it in Collabute -> https://collabute.ai
+
+If your team runs on Windows and Jira, this one should feel immediately useful. Open Collabute, connect Jira, and give it a spin.
+
+X / Twitter https://x.com/collabute · LinkedIn https://www.linkedin.com/company/collabute/posts/?feedView=all · Collabute.ai https://collabute.ai/ · Discord https://discord.com/invite/aNqUXQXP
+
+Thanks,
+
+Team Collabute
+
+P.S. If you want help setting it up, just reply and we'll help.
+
+© 2026 Collabute. All rights reserved.
+
+You're receiving this because you subscribed to Collabute product updates. Unsubscribe {{unsubscribe_url}}

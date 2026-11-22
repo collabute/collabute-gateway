@@ -363,6 +363,29 @@ export class PlatformAdminService {
     }
   }
 
+  /**
+   * How each live Stripe customer pays right now (paying, trial, or covered
+   * by a coupon or credit), for email audiences. Null when Stripe is not set up.
+   */
+  async stripeCustomerBillingStatuses(): Promise<Map<string, 'paying' | 'trial' | 'comped'> | null> {
+    if (!this.stripe) return null;
+    const now = new Date();
+    const statuses = new Map<string, 'paying' | 'trial' | 'comped'>();
+    for (const subscription of await this.listLiveSubscriptions(this.stripe)) {
+      const workspace = moneyFromStripeSubscription(subscription, {
+        id: subscription.id,
+        name: '',
+        planNames: new Map(),
+        now,
+      });
+      if (!workspace) continue;
+      const customerId =
+        typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id;
+      if (statuses.get(customerId) !== 'paying') statuses.set(customerId, workspace.status);
+    }
+    return statuses;
+  }
+
   private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {
     const pages = await Promise.all(
       (['active', 'trialing'] as const).map((status) =>

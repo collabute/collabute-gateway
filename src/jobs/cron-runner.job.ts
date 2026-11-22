@@ -54,6 +54,8 @@ function parseWindowMinute(value: string | undefined, fallback: number): number 
 
 async function main() {
   const logger = new Logger('CollabuteCron');
+  // Cron tasks are short-lived; the email composer's sender runs in the API server only.
+  process.env.EMAIL_RUNNER_DISABLED = '1';
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: ['error', 'warn', 'log'],
   });
