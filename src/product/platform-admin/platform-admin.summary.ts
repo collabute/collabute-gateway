@@ -40,6 +40,8 @@ export interface MoneyWorkspace {
   id: string;
   name: string;
   tier: 'Pro' | 'Business';
+  /** The plan the Stripe price sells, such as Lite, Pro, Ultra or Team Pro. */
+  plan: string;
   interval: 'monthly' | 'annual';
   seats: number;
   /** What the customer is charged per month now; 0 unless paying. */
@@ -72,6 +74,11 @@ const TIER_LABEL = {
   big_teams: 'Business',
 } as const;
 
+const TEAM_PLAN_LABEL = {
+  small_teams: 'Team Pro',
+  big_teams: 'Business',
+} as const;
+
 const STATUS_ORDER: Record<MoneyStatus, number> = { paying: 0, trial: 1, comped: 2 };
 
 /**
@@ -92,6 +99,7 @@ export function summarizeMoney(rows: BillingSnapshot[]): MoneySummary {
       id: row.organizationId,
       name: row.organizationName,
       tier: TIER_LABEL[tier],
+      plan: TEAM_PLAN_LABEL[tier],
       interval,
       seats,
       monthlyCents: MONTHLY_CENTS[tier][interval] * seats,
@@ -155,11 +163,12 @@ function summarizeWorkspaces(
  */
 export function moneyFromStripeSubscription(
   subscription: Stripe.Subscription,
-  options: { id: string; name: string; businessPriceIds: Set<string>; now: Date },
+  options: { id: string; name: string; planNames: Map<string, string>; now: Date },
 ): MoneyWorkspace | null {
   if (subscription.status !== 'active' && subscription.status !== 'trialing') return null;
 
   let tier: MoneyWorkspace['tier'] = 'Pro';
+  let plan: string | undefined;
   let interval: MoneyWorkspace['interval'] = 'monthly';
   let seats = 0;
   let grossCents = 0;
@@ -176,7 +185,8 @@ export function moneyFromStripeSubscription(
           ? price.recurring.interval_count ?? 1
           : 1;
 
-    if (options.businessPriceIds.has(price.id) || price.lookup_key?.includes('business')) {
+    plan ??= options.planNames.get(price.id);
+    if (options.planNames.get(price.id) === 'Business' || price.lookup_key?.includes('business')) {
       tier = 'Business';
     }
     if (price.recurring?.interval === 'year') interval = 'annual';
@@ -212,6 +222,7 @@ export function moneyFromStripeSubscription(
     id: options.id,
     name: options.name,
     tier,
+    plan: plan ?? tier,
     interval,
     seats,
     monthlyCents: status === 'paying' ? monthlyCents : 0,

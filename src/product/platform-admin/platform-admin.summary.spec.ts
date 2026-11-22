@@ -119,7 +119,10 @@ describe('summarizeStripeMoney', () => {
   const options = {
     id: 'org_test',
     name: 'Test',
-    businessPriceIds: new Set(['price_business_annual']),
+    planNames: new Map([
+      ['price_business_annual', 'Business'],
+      ['price_ultra', 'Ultra'],
+    ]),
     now: new Date('2026-10-13T00:00:00.000Z'),
   };
 
@@ -153,7 +156,8 @@ describe('summarizeStripeMoney', () => {
       { ...options, id: 'org_comped' },
     );
 
-    expect(annual).toMatchObject({ tier: 'Business', interval: 'annual', seats: 2 });
+    expect(annual).toMatchObject({ tier: 'Business', plan: 'Business', interval: 'annual', seats: 2 });
+    expect(paying?.plan).toBe('Pro');
     expect(trial?.status).toBe('trial');
     expect(comped).toMatchObject({ status: 'comped', monthlyCents: 0 });
 
@@ -252,6 +256,15 @@ describe('summarizeStripeMoney', () => {
       coupon: { name: 'Perk', percentOff: 50, endsAt: null },
     });
     expect(summarizeStripeMoney([discounted!]).monthlyCents).toBe(1_450);
+  });
+
+  it('names the plan the Stripe price sells', () => {
+    const ultra = moneyFromStripeSubscription(
+      subscription({ status: 'active', priceId: 'price_ultra', unitAmount: 9_900, quantity: 1, interval: 'month' }),
+      options,
+    );
+
+    expect(ultra).toMatchObject({ tier: 'Pro', plan: 'Ultra', monthlyCents: 9_900 });
   });
 
   it('ignores canceled subscriptions', () => {
