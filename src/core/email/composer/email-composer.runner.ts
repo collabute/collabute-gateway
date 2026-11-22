@@ -310,6 +310,7 @@ export class EmailComposerRunner {
       }
     }
 
+    let messageId: string;
     try {
       const result = await this.sender.send(
         this.content(automation),
@@ -320,8 +321,7 @@ export class EmailComposerRunner {
           tags: { automation: automationTag(automation) },
         },
       );
-      await this.finishRun(run.id, 'sent', null, result.messageId);
-      return 'sent';
+      messageId = result.messageId;
     } catch (error) {
       if (run.attempts >= MAX_ATTEMPTS && !isThrottle(error)) {
         await this.finishRun(run.id, 'failed', errorMessage(error));
@@ -333,6 +333,12 @@ export class EmailComposerRunner {
         .where(eq(emailAutomationRuns.id, run.id));
       return 'retry';
     }
+    try {
+      await this.finishRun(run.id, 'sent', null, messageId);
+    } catch (error) {
+      this.logger.error(`Automation run ${run.id} was sent but not marked sent: ${errorMessage(error)}`);
+    }
+    return 'sent';
   }
 
   private content(row: EmailAutomationRow | EmailCampaignRow): ComposedContent {
@@ -412,17 +418,14 @@ export class EmailComposerRunner {
         .where(eq(emailCampaignRecipients.id, recipient.id));
       return 'skipped';
     }
+    let messageId: string;
     try {
       const result = await this.sender.send(
         this.content(campaign),
         { userId: recipient.userId, email: recipient.email, firstName: recipient.firstName },
         { kind: 'marketing', template: campaign.campaignTag, tags: { campaign: campaign.campaignTag } },
       );
-      await this.drizzle.db
-        .update(emailCampaignRecipients)
-        .set({ status: 'sent', sentAt: new Date(), sesMessageId: result.messageId, lastError: null })
-        .where(eq(emailCampaignRecipients.id, recipient.id));
-      return 'sent';
+      messageId = result.messageId;
     } catch (error) {
       const throttled = isThrottle(error);
       const failed = !throttled && recipient.attempts >= MAX_ATTEMPTS;
@@ -433,6 +436,15 @@ export class EmailComposerRunner {
       if (throttled) return 'throttled';
       return failed ? 'failed' : 'retry';
     }
+    try {
+      await this.drizzle.db
+        .update(emailCampaignRecipients)
+        .set({ status: 'sent', sentAt: new Date(), sesMessageId: messageId, lastError: null })
+        .where(eq(emailCampaignRecipients.id, recipient.id));
+    } catch (error) {
+      this.logger.error(`Campaign recipient ${recipient.id} was sent but not marked sent: ${errorMessage(error)}`);
+    }
+    return 'sent';
   }
 
   private async completeIfDone(campaignId: string): Promise<void> {
