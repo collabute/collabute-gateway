@@ -103,13 +103,19 @@ export class PreferenceController {
       return null;
     }
 
+    let tokenUserId: string;
     try {
-      const { userId } = await verifyPreferenceToken(token, secret);
-      return userId;
+      ({ userId: tokenUserId } = await verifyPreferenceToken(token, secret));
     } catch {
       res.status(400).type('html').send('<p>This link is invalid or has expired.</p>');
       return null;
     }
+
+    const userId = await this.preferences.resolveLinkUserId(tokenUserId);
+    if (!userId) {
+      res.status(400).type('html').send('<p>This link is invalid or has expired.</p>');
+    }
+    return userId;
   }
 }
 
