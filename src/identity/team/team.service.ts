@@ -9,7 +9,8 @@ import {
 import { WorkOS } from '@workos-inc/node';
 import { DrizzleService } from '@/database/drizzle.service';
 import { ConfigService } from '@/core/config/config.service';
-import { account, user, member, invitation } from '@/database/schema';
+import { account, user, member, invitation, organization } from '@/database/schema';
+import { recordAutomationEvent } from '@/core/email/composer/automation-events';
 import {
   organizationSettings,
   organizationIntegrationSettings,
@@ -182,6 +183,13 @@ export class TeamService {
       workosInvitation.id,
       { email },
     );
+    await this.recordInviteEvent({
+      invitationId: workosInvitation.id,
+      organizationId,
+      email,
+      inviterName: inviter?.name ?? null,
+      inviteUrl: workosInvitation.acceptInvitationUrl,
+    });
 
     return {
       id: workosInvitation.id,
@@ -192,6 +200,37 @@ export class TeamService {
       createdAt: new Date(),
       inviterName: inviter?.name ?? null,
     };
+  }
+
+  /** Lets email automations (the invite reminder) start from a sent invite. */
+  private async recordInviteEvent(input: {
+    invitationId: string;
+    organizationId: string;
+    email: string;
+    inviterName: string | null;
+    inviteUrl: string | null | undefined;
+  }): Promise<void> {
+    const [org] = await this.drizzle.db
+      .select({ name: organization.name })
+      .from(organization)
+      .where(eq(organization.id, input.organizationId))
+      .limit(1)
+      .catch(() => []);
+    await recordAutomationEvent(
+      this.drizzle.db,
+      {
+        name: 'team.invite_sent',
+        email: input.email,
+        data: {
+          invitation_id: input.invitationId,
+          inviter_name: input.inviterName ?? '',
+          team_name: org?.name ?? '',
+          invite_url: input.inviteUrl ?? '',
+        },
+        dedupeKey: `team.invite_sent:${input.invitationId}`,
+      },
+      this.logger,
+    );
   }
 
   async listMembers(organizationId: string): Promise<TeamMemberResponse[]> {
@@ -390,6 +429,13 @@ export class TeamService {
     );
 
     this.logger.log(`Invitation ${invitationId} approved by ${approverId}, WorkOS invite sent`);
+    await this.recordInviteEvent({
+      invitationId: workosInvitation.id,
+      organizationId,
+      email: inv.email,
+      inviterName: inviter?.name ?? null,
+      inviteUrl: workosInvitation.acceptInvitationUrl,
+    });
 
     return {
       id: workosInvitation.id,

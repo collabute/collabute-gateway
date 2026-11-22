@@ -1037,6 +1037,13 @@
       "when": 1794938143754,
       "tag": "0146_email_analytics",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "7",
+      "when": 1795361352526,
+      "tag": "0147_email_composer",
+      "breakpoints": true
     }
   ]
 }

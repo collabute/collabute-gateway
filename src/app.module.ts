@@ -65,6 +65,7 @@ import { PlatformAdminModule } from './product/platform-admin/platform-admin.mod
 import { InngestModule } from './jobs/inngest/inngest.module';
 import { EmailModule } from './core/email/email.module';
 import { MailerModule } from './core/email/mailer.module';
+import { EmailComposerModule } from './core/email/composer/email-composer.module';
 import { BrowserCompanionModule } from './product/browser-companion/browser-companion.module';
 import { DashboardIntegrationStatusModule } from './integrations/dashboard-status/dashboard-integration-status.module';
 import { LifecycleModule } from './product/lifecycle/lifecycle.module';
@@ -139,6 +140,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
     StartupGrantsModule, // Public startup grant applications from the landing page
     SupportRequestsModule, // Landing contact form, answered from the admin page
     PlatformAdminModule, // Founder-only users, billing, and grant overview
+    EmailComposerModule, // Admin email composer, campaigns and email automations
     PushTokensModule, // Device push-notification token registration
     PushProducerModule, // APNs producer; fans out to registered tokens
     InngestModule, // Serves gateway's own Inngest functions at /api/inngest-gateway

@@ -58,6 +58,13 @@ export const ConfigSchema = z
     // webhook only accepts signed messages from this topic.
     SES_EVENTS_TOPIC_ARN: z.string().min(1).optional(),
     EMAIL_PREFERENCE_TOKEN_SECRET: z.string().min(32).optional(),
+    // Admin email composer: extra addresses test sends may go to (comma separated),
+    // on top of the platform admin, and the bulk send rate cap per second.
+    EMAIL_TEST_RECIPIENTS: z.string().optional(),
+    EMAIL_BULK_RATE_PER_SECOND: z.coerce.number().positive().max(50).default(5),
+    // Public bucket for images in composed emails (only email/* is public).
+    EMAIL_ASSETS_BUCKET: z.string().min(1).default('collabute-email-assets'),
+    EMAIL_ASSETS_REGION: z.string().min(1).default('us-east-1'),
     // Internal inbox notified once when a platform user is created.
     SIGNUP_NOTIFY_EMAIL: z.string().email().default('behrooz@collabute.com'),
     // Sender of the founder welcome note and 3-day follow-up to new users.

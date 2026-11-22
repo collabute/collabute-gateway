@@ -1,0 +1,26 @@
+<!--
+slug: flow-launch
+name: Flow launch
+category: announcement
+description: Flow launch for Collabute users, rebuilt in the house style with the original copy. Plan details are from October 2026: Free now includes unlimited Flow, so update that line before reusing.
+subject: Meet Flow: talk anywhere on your Mac
+preheader: Double-tap ⌘, say it, and it’s typed into whatever app you’re in.
+origin: Resend broadcast, sent 2026-10-09
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-image css-class="hero" src="https://collabute-email-assets.vercel.app/flow/launch-hero.jpg" alt="Flow listening on a Mac desktop" width="552px" border-radius="14px" border="1px solid #ececf0" padding="32px 0 8px 0"></mj-image>
+    <mj-text css-class="t-ink h1 px" padding="24px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Meet Flow.<br>Talk anywhere on your Mac.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Flow is Collabute's new dictation for macOS. Say what you mean and it's typed into whatever app you're in: Slack, Mail, Cursor, Notes, anywhere.</mj-text>
+    <x-steps padding="8px 24px 24px 24px">
+      <li>Double-tap ⌘ to start</li>
+      <li>Talk naturally</li>
+      <li>Tap ⌘ once to finish</li>
+    </x-steps>
+    <mj-text><strong>Already in your plan.</strong> No separate subscription. Unlimited on Pro and Business, and 2,000 words a month on Free.</mj-text>
+    <mj-button href="https://collabute.ai/?utm_source=email&amp;utm_medium=broadcast&amp;utm_campaign=flow_launch&amp;utm_content=cta" padding="8px 24px 8px 24px">Try Flow at collabute.ai</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="12px 24px 0 24px"><a href="https://x.com/Behroz/status/2108580498490658908" style="color:#6e6e73;text-decoration:underline;">Watch the launch film on X</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;Already have the Mac app? Open Collabute and double-tap ⌘.</mj-text>
+  </mj-column>
+</mj-section>

@@ -1,0 +1,37 @@
+<!--
+slug: promotion
+name: Promotion
+category: promotion
+description: Time-limited offer with a price panel and fine print. Placeholder offer: set the plan, price, code and end date before sending.
+subject: Pro at half price for 3 months
+preheader: $14.50 a month instead of $29, until December 1.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-accent px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Offer ends December 1</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Pro, half price for 3 months.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, if you record a lot of meetings, Pro gives you 100 meetings a month and 100 minutes of Obvee, the voice assistant. Until December 1, your first 3 months are half price.</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column css-class="panel" background-color="#f5f3fa" border-radius="16px" padding="28px 24px 26px 24px">
+    <mj-text css-class="t-muted" padding="0 0 8px 0" font-size="14px" line-height="20px" font-weight="600" color="#6e6e73">Collabute Pro</mj-text>
+    <mj-text css-class="t-ink" padding="0 0 4px 0" font-size="40px" line-height="46px" font-weight="600" letter-spacing="-0.03em" color="#111111">$14.50<span style="font-size:17px;line-height:24px;font-weight:400;letter-spacing:0;color:#6e6e73;"> a month</span></mj-text>
+    <mj-text padding="0 0 18px 0">For your first 3 months, then $29 a month. Flat for your account.</mj-text>
+    <x-bullets padding="0 0 20px 0">
+      <li>100 meetings a month, transcribed with speaker labels</li>
+      <li>Obvee, 100 minutes a month</li>
+      <li>Unlimited Flow, as on every plan</li>
+    </x-bullets>
+    <mj-button href="https://collabute.ai/pricing" padding="0">Get Pro for $14.50</mj-button>
+    <mj-text css-class="t-muted" padding="14px 0 0 0" font-size="14px" line-height="20px" color="#6e6e73">Or use the code HALFPRO at checkout.</mj-text>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="16px 24px 0 24px">Offer ends December 1, 2026 at 23:59 UTC. For new Pro subscriptions, billed monthly. Cancel any time in Settings.</mj-text>
+    <mj-text padding="32px 24px 0 24px">Thanks for using Collabute,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

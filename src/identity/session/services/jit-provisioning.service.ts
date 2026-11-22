@@ -6,6 +6,7 @@ import { user, organization, member, account, invitation, createId } from '@/dat
 import { isUniqueViolation } from '@/database/pg-error.util';
 import { eq, and } from 'drizzle-orm';
 import { ResendAudienceService } from '@/integrations/resend/resend-audience.service';
+import { recordAutomationEvent } from '@/core/email/composer/automation-events';
 
 interface WorkOSOrganization {
   id: string;
@@ -171,6 +172,11 @@ export class JITProvisioningService {
       });
       await this.syncResendUser(email, name, 'jit_provisioning');
       await this.notifyNewRegistration(userId, email, name);
+      await recordAutomationEvent(
+        this.drizzle.db,
+        { name: 'user.signed_up', userId, dedupeKey: `user.signed_up:${userId}` },
+        this.logger,
+      );
       return userId;
     } catch (error) {
       // 23505 = unique_violation. User table unique constraints: email, referral_code.

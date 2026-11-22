@@ -1,0 +1,32 @@
+<!--
+preset: payment_failed
+subject: Your Collabute payment didn't go through
+preheader: Update your payment method to keep {{plan_name}}.
+footer: transactional
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-warn px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#8a6212">Payment issue</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Your payment didn't go through.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, we couldn't take the payment for your {{plan_name}} plan. This usually means the card expired, was replaced, or the bank declined the charge.</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column css-class="panel-warn" background-color="#fbf6ea" border-radius="16px" border="1px solid #f0e3c2" padding="28px 24px 26px 24px">
+    <mj-text css-class="t-warn" padding="0 0 8px 0" font-size="14px" line-height="20px" font-weight="600" color="#8a6212">How to fix it</mj-text>
+    <x-steps padding="0 0 20px 0">
+      <li>Open Collabute and go to Settings, then Billing.</li>
+      <li>Update your card or add another payment method.</li>
+      <li>We'll try the payment again automatically. There's nothing else to do.</li>
+    </x-steps>
+    <mj-button href="{{app_url}}" padding="0">Update payment method</mj-button>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text padding="16px 24px 16px 24px">Already fixed it? You can ignore this email.</mj-text>
+    <mj-text>If you think this is a mistake, reply to this email and we'll look into it.</mj-text>
+    <mj-text padding="16px 24px 0 24px">The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

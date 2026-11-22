@@ -1,0 +1,26 @@
+<!--
+preset: trial_ending
+subject: Your {{plan_name}} trial ends {{trial_end_date}}
+preheader: Here's what happens next, and how to change your plan if you want to.
+footer: transactional
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Your trial ends on {{trial_end_date}}.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, your {{plan_name}} trial ends on {{trial_end_date}}. When it ends, {{plan_name}} carries on as a monthly plan on the card you used for the trial. You don't need to do anything to keep it.</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column css-class="panel" background-color="#f5f3fa" border-radius="16px" padding="28px 24px 26px 24px">
+    <mj-text css-class="t-accent" padding="0 0 8px 0" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Want something different?</mj-text>
+    <mj-text padding="0 0 20px 0">You can switch plans or cancel any time before {{trial_end_date}} in Settings, under Billing. If you cancel, you move to Free, which keeps unlimited Flow.</mj-text>
+    <mj-button href="{{app_url}}" padding="0">Review my plan</mj-button>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text padding="16px 24px 0 24px">Questions about billing? Reply to this email and we'll help.</mj-text>
+    <mj-text padding="32px 24px 0 24px">The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

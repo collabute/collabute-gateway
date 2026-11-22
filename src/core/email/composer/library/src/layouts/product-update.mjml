@@ -1,0 +1,31 @@
+<!--
+slug: product-update
+name: Product update
+category: product_update
+description: Monthly changelog with New, Improved and Fixed items. Placeholder copy: replace the items and the month.
+subject: What's new in Collabute this month
+preheader: Flow in more places, faster transcripts and a calendar fix.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-accent px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Product update, November 2026</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">What's new in Collabute</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, here's what changed this month. Everything below is live in the latest version of the Mac app.</mj-text>
+    <mj-divider></mj-divider>
+    <mj-text css-class="t-accent px" padding="0 24px 6px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">New</mj-text>
+    <mj-text css-class="t-ink px" padding="0 24px 6px 24px" font-size="17px" line-height="24px" font-weight="600" color="#111111">Flow in more places</mj-text>
+    <mj-text padding="0 24px 0 24px">Flow now types into terminal apps and browser address bars, so you can say a command or a search instead of typing it.</mj-text>
+    <mj-divider></mj-divider>
+    <mj-text css-class="t-accent px" padding="0 24px 6px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Improved</mj-text>
+    <mj-text css-class="t-ink px" padding="0 24px 6px 24px" font-size="17px" line-height="24px" font-weight="600" color="#111111">Faster transcripts</mj-text>
+    <mj-text padding="0 24px 0 24px">Transcripts for long meetings are ready in about half the time they used to take.</mj-text>
+    <mj-divider></mj-divider>
+    <mj-text css-class="t-accent px" padding="0 24px 6px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Fixed</mj-text>
+    <mj-text css-class="t-ink px" padding="0 24px 6px 24px" font-size="17px" line-height="24px" font-weight="600" color="#111111">Calendar reminders</mj-text>
+    <mj-text padding="0 24px 0 24px">Reminders no longer pop up for events you've declined.</mj-text>
+    <mj-button href="https://collabute.ai" padding="32px 24px 8px 24px">Open Collabute</mj-button>
+    <mj-text padding="32px 24px 0 24px">Thanks for using Collabute,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>
