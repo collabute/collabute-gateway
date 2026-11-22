@@ -13,7 +13,9 @@ import {
   summarizeMoney,
   summarizePersonalPlans,
   summarizeStripeMoney,
+  summarizeTrialFees,
   type PersonalPlanSummary,
+  type TrialFeeSummary,
   type BillingSnapshot,
   type MoneySummary,
   type MoneyWorkspace,
@@ -24,6 +26,7 @@ const ACTIVITY_LIMIT = 40;
 const APPLICATION_LIMIT = 200;
 const STRIPE_SUBSCRIPTION_LIMIT = 1_000;
 const STRIPE_MONEY_CACHE_MS = 5 * 60 * 1000;
+const STRIPE_INVOICE_LIMIT = 10_000;
 const PLAN_PRICE_KEYS = [
   ['STRIPE_LITE_MONTHLY_PRICE_ID', 'Lite'],
   ['STRIPE_PRO_MONTHLY_PRICE_ID_V2', 'Pro'],
@@ -237,7 +240,11 @@ export class PlatformAdminService {
     }
 
     try {
-      const subscriptions = await this.listLiveSubscriptions(this.stripe);
+      const now = new Date();
+      const [subscriptions, trialFees] = await Promise.all([
+        this.listLiveSubscriptions(this.stripe),
+        this.summarizeTrialFees(this.stripe, now),
+      ]);
       const bySubscription = new Map(
         billingRows.flatMap((row) =>
           row.stripeSubscriptionId ? [[row.stripeSubscriptionId, row] as const] : [],
@@ -271,7 +278,6 @@ export class PlatformAdminService {
           return priceId ? [[priceId, plan] as const] : [];
         }),
       );
-      const now = new Date();
 
       const workspaces = subscriptions.flatMap((subscription, index): MoneyWorkspace[] => {
         const organizationId = organizationIds[index];
@@ -286,7 +292,7 @@ export class PlatformAdminService {
         return workspace ? [workspace] : [];
       });
 
-      const summary = summarizeStripeMoney(workspaces);
+      const summary = summarizeStripeMoney(workspaces, trialFees);
       this.stripeMoneyCache = { expiresAt: Date.now() + STRIPE_MONEY_CACHE_MS, summary };
       return summary;
     } catch (error) {
@@ -330,6 +336,18 @@ export class PlatformAdminService {
       creditSecondsSold30d: Number(credits[0]?.seconds ?? 0),
       now,
     });
+  }
+
+  /** Paid invoices since the trial-fee price was created, so the scan stays bounded. */
+  private async summarizeTrialFees(stripe: Stripe, now: Date): Promise<TrialFeeSummary | null> {
+    const feePriceId = this.configService.get('STRIPE_TRIAL_FEE_PRICE_ID')?.trim();
+    if (!feePriceId) return null;
+
+    const price = await stripe.prices.retrieve(feePriceId);
+    const invoices = await stripe.invoices
+      .list({ status: 'paid', created: { gte: price.created }, limit: 100 })
+      .autoPagingToArray({ limit: STRIPE_INVOICE_LIMIT });
+    return summarizeTrialFees(invoices, feePriceId, now);
   }
 
   private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {

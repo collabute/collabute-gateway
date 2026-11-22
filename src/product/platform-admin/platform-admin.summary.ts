@@ -51,12 +51,24 @@ export interface MoneyWorkspace {
   /** `comped`: a coupon or account credit covers the current period, so nothing was charged. */
   status: MoneyStatus;
   coupon: MoneyCoupon | null;
+  /** What a trialing subscription paid at signup, such as the trial fee; 0 otherwise. */
+  trialFeeCents: number;
+}
+
+/** Trial fees actually collected, this calendar month (UTC) and all time. */
+export interface TrialFeeSummary {
+  monthCents: number;
+  monthPeople: number;
+  allTimeCents: number;
+  allTimePeople: number;
 }
 
 export interface MoneySummary {
   source: 'stripe' | 'database';
   payingWorkspaces: number;
   trialingWorkspaces: number;
+  /** Trials, counted in trialingWorkspaces, that paid a trial fee. */
+  paidTrialWorkspaces: number;
   compedWorkspaces: number;
   seats: number;
   monthlyCents: number;
@@ -67,6 +79,7 @@ export interface MoneySummary {
     monthlyCents: number;
   }>;
   workspaces: MoneyWorkspace[];
+  trialFees: TrialFeeSummary | null;
 }
 
 const TIER_LABEL = {
@@ -106,20 +119,25 @@ export function summarizeMoney(rows: BillingSnapshot[]): MoneySummary {
       listMonthlyCents: MONTHLY_CENTS[tier][interval] * seats,
       status: row.status === 'active' ? 'paying' : 'trial',
       coupon: null,
+      trialFeeCents: 0,
     });
   }
 
-  return summarizeWorkspaces(workspaces, 'database');
+  return summarizeWorkspaces(workspaces, 'database', null);
 }
 
 /** Builds the money summary from the subscriptions Stripe actually holds. */
-export function summarizeStripeMoney(workspaces: MoneyWorkspace[]): MoneySummary {
-  return summarizeWorkspaces(workspaces, 'stripe');
+export function summarizeStripeMoney(
+  workspaces: MoneyWorkspace[],
+  trialFees: TrialFeeSummary | null,
+): MoneySummary {
+  return summarizeWorkspaces(workspaces, 'stripe', trialFees);
 }
 
 function summarizeWorkspaces(
   workspaces: MoneyWorkspace[],
   source: MoneySummary['source'],
+  trialFees: TrialFeeSummary | null,
 ): MoneySummary {
   const sorted = [...workspaces].sort(
     (left, right) =>
@@ -142,11 +160,15 @@ function summarizeWorkspaces(
     source,
     payingWorkspaces: paying.length,
     trialingWorkspaces: sorted.filter((workspace) => workspace.status === 'trial').length,
+    paidTrialWorkspaces: sorted.filter(
+      (workspace) => workspace.status === 'trial' && workspace.trialFeeCents > 0,
+    ).length,
     compedWorkspaces: sorted.filter((workspace) => workspace.status === 'comped').length,
     seats: paying.reduce((sum, workspace) => sum + workspace.seats, 0),
     monthlyCents: paying.reduce((sum, workspace) => sum + workspace.monthlyCents, 0),
     tiers,
     workspaces: sorted,
+    trialFees,
   };
 }
 
@@ -208,6 +230,14 @@ export function moneyFromStripeSubscription(
   const monthlyCents = Math.max(0, Math.round(chargedCents));
   const status: MoneyStatus =
     subscription.status === 'trialing' ? 'trial' : monthlyCents > 0 ? 'paying' : 'comped';
+  const signupInvoice = subscription.latest_invoice;
+  const trialFeeCents =
+    status === 'trial' &&
+    typeof signupInvoice === 'object' &&
+    signupInvoice?.billing_reason === 'subscription_create' &&
+    signupInvoice.status === 'paid'
+      ? signupInvoice.amount_paid
+      : 0;
 
   const invoiceDiscount = invoice?.discounts.find(
     (discount): discount is Stripe.Discount | Stripe.DeletedDiscount => typeof discount !== 'string',
@@ -229,7 +259,47 @@ export function moneyFromStripeSubscription(
     listMonthlyCents: Math.round(grossCents),
     status,
     coupon,
+    trialFeeCents,
   };
+}
+
+/**
+ * Sums the trial-fee lines on paid invoices, net of discounts and capped at
+ * what the invoice collected, and counts the distinct customers who paid.
+ */
+export function summarizeTrialFees(
+  invoices: Stripe.Invoice[],
+  feePriceId: string,
+  now: Date,
+): TrialFeeSummary {
+  const month = now.toISOString().slice(0, 7);
+  const summary = { monthCents: 0, monthPeople: 0, allTimeCents: 0, allTimePeople: 0 };
+  const monthCustomers = new Set<string>();
+  const allCustomers = new Set<string>();
+
+  for (const invoice of invoices) {
+    if (invoice.status !== 'paid' || invoice.amount_paid <= 0) continue;
+    const feeCents = invoice.lines.data
+      .filter((line) => line.pricing?.price_details?.price === feePriceId)
+      .reduce(
+        (sum, line) =>
+          sum + line.amount - (line.discount_amounts ?? []).reduce((total, entry) => total + entry.amount, 0),
+        0,
+      );
+    const paidCents = Math.min(feeCents, invoice.amount_paid);
+    if (paidCents <= 0) continue;
+
+    const customer =
+      (typeof invoice.customer === 'string' ? invoice.customer : invoice.customer?.id) ?? '';
+    summary.allTimeCents += paidCents;
+    allCustomers.add(customer);
+    if (new Date(invoice.created * 1000).toISOString().slice(0, 7) === month) {
+      summary.monthCents += paidCents;
+      monthCustomers.add(customer);
+    }
+  }
+
+  return { ...summary, monthPeople: monthCustomers.size, allTimePeople: allCustomers.size };
 }
 
 /** The latest invoice when it billed the current period (signup or renewal), else null. */
