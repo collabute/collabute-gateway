@@ -11,6 +11,8 @@ import { NOTIFICATION_CATEGORIES } from '@/database/schema';
 import { verifyPreferenceToken } from './preference-token';
 
 const DELIVERY_MODE_FIELD_PREFIX = 'deliveryMode_';
+const ONE_CLICK_FIELD = 'List-Unsubscribe';
+const ONE_CLICK_VALUE = 'One-Click';
 
 /**
  * Shape actually delivered by a native HTML form submit
@@ -66,18 +68,32 @@ export class PreferenceController {
     res.type('html').send(renderPreferencesPage(token, current));
   }
 
+  /**
+   * The preferences form posts here. So does a mail client's one-click
+   * unsubscribe (RFC 8058): it POSTs `List-Unsubscribe=One-Click` to the
+   * List-Unsubscribe URL, so the token comes from the query string, and it
+   * turns product emails off.
+   */
   @Post()
   @Public()
   async updatePreferences(
     @Body() body: UpdatePreferencesFormBody,
     @Res() res: Response,
+    @Query('token') queryToken?: string,
   ): Promise<void> {
-    const userId = await this.resolveUserId(body.token, res);
+    const token = body?.token ?? queryToken ?? '';
+    const userId = await this.resolveUserId(token, res);
     if (!userId) return;
+
+    if (body?.[ONE_CLICK_FIELD] === ONE_CLICK_VALUE) {
+      await this.preferences.update(userId, [{ category: 'PRODUCT_TIPS', deliveryMode: 'OFF' }]);
+      res.type('text').send('Unsubscribed.');
+      return;
+    }
 
     const updates = parseUpdatesFromFormBody(body);
     const updated = await this.preferences.update(userId, updates);
-    res.type('html').send(renderPreferencesPage(body.token, updated, 'Saved.'));
+    res.type('html').send(renderPreferencesPage(token, updated, 'Saved.'));
   }
 
   private async resolveUserId(token: string, res: Response): Promise<string | null> {
@@ -87,13 +103,19 @@ export class PreferenceController {
       return null;
     }
 
+    let tokenUserId: string;
     try {
-      const { userId } = await verifyPreferenceToken(token, secret);
-      return userId;
+      ({ userId: tokenUserId } = await verifyPreferenceToken(token, secret));
     } catch {
       res.status(400).type('html').send('<p>This link is invalid or has expired.</p>');
       return null;
     }
+
+    const userId = await this.preferences.resolveLinkUserId(tokenUserId);
+    if (!userId) {
+      res.status(400).type('html').send('<p>This link is invalid or has expired.</p>');
+    }
+    return userId;
   }
 }
 

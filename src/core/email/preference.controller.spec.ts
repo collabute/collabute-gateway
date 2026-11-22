@@ -8,6 +8,7 @@ describe('PreferenceController', () => {
     const preferences = {
       list: jest.fn().mockResolvedValue(listResult),
       update: jest.fn().mockResolvedValue(listResult),
+      resolveLinkUserId: jest.fn(async (id: string) => (id === 'workos_legacy' ? 'user_legacy' : id)),
     };
     const configService = { get: jest.fn(() => SECRET) };
     const controller = new PreferenceController(preferences as never, configService as never);
@@ -51,6 +52,31 @@ describe('PreferenceController', () => {
       { category: 'MEETING_SUMMARY', deliveryMode: 'OFF' },
     ]);
     expect(res.send).toHaveBeenCalledWith(expect.stringContaining('Saved'));
+  });
+
+  it('turns product emails off on a one-click unsubscribe with the token in the query string', async () => {
+    const { controller, preferences } = makeController();
+    const token = await signPreferenceToken('user_1', SECRET);
+    const res = { type: jest.fn().mockReturnThis(), send: jest.fn() };
+
+    await controller.updatePreferences({ 'List-Unsubscribe': 'One-Click' } as never, res as never, token);
+
+    expect(preferences.update).toHaveBeenCalledWith('user_1', [
+      { category: 'PRODUCT_TIPS', deliveryMode: 'OFF' },
+    ]);
+    expect(res.send).toHaveBeenCalledWith('Unsubscribed.');
+  });
+
+  it('maps a WorkOS user id in the token to the linked user', async () => {
+    const { controller, preferences } = makeController();
+    const token = await signPreferenceToken('workos_legacy', SECRET);
+    const res = { type: jest.fn().mockReturnThis(), send: jest.fn() };
+
+    await controller.updatePreferences({ 'List-Unsubscribe': 'One-Click' } as never, res as never, token);
+
+    expect(preferences.update).toHaveBeenCalledWith('user_legacy', [
+      { category: 'PRODUCT_TIPS', deliveryMode: 'OFF' },
+    ]);
   });
 
   it('ignores unexpected/garbage keys in the form body instead of crashing', async () => {

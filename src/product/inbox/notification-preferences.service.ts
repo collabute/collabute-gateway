@@ -2,8 +2,10 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
+  account,
   notificationPreferences,
   NOTIFICATION_CATEGORIES,
+  users,
   NOTIFICATION_DELIVERY_MODES,
   type NotificationCategory,
   type NotificationDeliveryMode,
@@ -118,6 +120,26 @@ export class NotificationPreferencesService {
       listed.preferences.find((preference) => preference.category === category)?.deliveryMode ??
       DEFAULT_NOTIFICATION_DELIVERY_MODE
     );
+  }
+
+  /**
+   * The user a preference link is for. Links can carry a WorkOS user id, which
+   * differs from ours for users who signed up before WorkOS and were linked later.
+   */
+  async resolveLinkUserId(id: string): Promise<string | null> {
+    const [byId] = await this.drizzle.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, id))
+      .limit(1);
+    if (byId) return byId.id;
+
+    const [byWorkosAccount] = await this.drizzle.db
+      .select({ userId: account.userId })
+      .from(account)
+      .where(and(eq(account.providerId, 'workos'), eq(account.accountId, id)))
+      .limit(1);
+    return byWorkosAccount?.userId ?? null;
   }
 }
 

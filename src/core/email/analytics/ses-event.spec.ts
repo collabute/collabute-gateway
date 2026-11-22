@@ -38,6 +38,25 @@ describe('parseSesEvent', () => {
     ).toMatchObject({ type: 'delivery_delay', details: { delayType: 'MailboxFull' } });
   });
 
+  it('reads the campaign of a tagged send and leaves untagged sends alone', () => {
+    const tagged = parse({
+      eventType: 'Send',
+      mail: {
+        ...mail,
+        tags: { campaign: ['ios-testflight-2026-11'], template: ['ios-testflight'], 'ses:configuration-set': ['collabute-prod'] },
+        commonHeaders: { from: ['Collabute <team@collabute.ai>'], subject: 'Collabute is on iPhone' },
+      },
+      send: {},
+    });
+    expect(tagged?.campaign).toEqual({
+      template: 'ios-testflight',
+      subject: 'Collabute is on iPhone',
+      from: 'Collabute <team@collabute.ai>',
+      tags: { campaign: 'ios-testflight-2026-11', template: 'ios-testflight' },
+    });
+    expect(parse({ eventType: 'Send', mail, send: {} })?.campaign).toBeUndefined();
+  });
+
   it('keeps the link, IP and user agent of opens and clicks', () => {
     expect(
       parse({ eventType: 'Open', mail, open: { timestamp: '2026-11-17T10:05:00.000Z', ipAddress: '1.2.3.4', userAgent: 'Mail' } }),
