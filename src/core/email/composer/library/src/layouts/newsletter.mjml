@@ -1,0 +1,38 @@
+<!--
+slug: newsletter
+name: Newsletter
+category: newsletter
+description: Founder letter with a lead story, two short updates and a tip. Placeholder copy.
+subject: Notes from November
+preheader: What we shipped, what's next, and one Flow tip.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-accent px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">The Collabute letter, November 2026</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Notes from November</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, here's a short note on what we worked on this month and what's coming next.</mj-text>
+    <mj-image css-class="hero" src="https://collabute-email-assets.s3.amazonaws.com/email/brand/hero-default.jpg" alt="Collabute" width="552px" border-radius="14px" border="1px solid #ececf0" padding="16px 0 8px 0"></mj-image>
+    <mj-text css-class="t-ink px" padding="24px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">Collabute on iPhone</mj-text>
+    <mj-text>The iPhone app is in beta on TestFlight. Your meetings, Flow and Obvee now come with you. If you'd like an invite, reply to this email and we'll add you.</mj-text>
+    <mj-text padding="0 24px 0 24px"><a href="https://collabute.ai">Read more on collabute.ai</a></mj-text>
+    <mj-divider></mj-divider>
+    <mj-text css-class="t-ink px" padding="0 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">Two smaller things</mj-text>
+    <x-bullets>
+      <li>Transcripts for long meetings now arrive in about half the time.</li>
+      <li>Flow works in more apps, including terminals and browser address bars.</li>
+    </x-bullets>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column css-class="panel" background-color="#f5f3fa" border-radius="16px" padding="28px 24px 26px 24px">
+    <mj-text css-class="t-accent" padding="0 0 8px 0" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">One tip</mj-text>
+    <mj-text padding="0">Double-tap ⌘ in any app, say what you want to write, and Flow types it where your cursor is. It's unlimited on every plan, including Free.</mj-text>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text padding="32px 24px 0 24px">Talk soon,<br>Behrooz, founder of Collabute</mj-text>
+  </mj-column>
+</mj-section>

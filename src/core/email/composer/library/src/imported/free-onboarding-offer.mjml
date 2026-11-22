@@ -1,0 +1,58 @@
+<!--
+slug: free-onboarding-offer
+name: Free onboarding offer
+category: promotion
+description: Early bird offer of free hands-on onboarding, rebuilt in the house style with the original copy (without the stock photos). Uses the older team positioning. The customer quote's name is a placeholder.
+subject: You're losing hours every week.
+preheader: Fix your time leakage right now
+origin: Resend broadcast, sent 2026-04-27
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-accent px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Early bird program</mj-text>
+    <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">You're losing hours every week.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Free hands-on onboarding with Collabute, just for you.</mj-text>
+    <mj-text padding="8px 24px 16px 24px">Hi {{first_name|there}},</mj-text>
+    <mj-text>As one of our early bird users, you already know that small inefficiencies add up. Status meetings, scattered updates, context-switching between tools, follow-ups that fall through the cracks.</mj-text>
+    <mj-text><strong>The average team loses around 8 hours per person every week</strong> to coordination overhead alone. That's exactly the problem Collabute was built to solve, and we'd like to set it up for you at no cost.</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="16px 0 8px 0">
+  <mj-column>
+    <mj-text css-class="t-ink px" padding="0 24px 4px 24px" font-size="40px" line-height="46px" font-weight="600" letter-spacing="-0.03em" color="#111111">8h</mj-text>
+    <mj-text css-class="t-muted px" padding="0 24px 16px 24px" font-size="14px" line-height="20px" color="#6e6e73">lost per person, per week</mj-text>
+  </mj-column>
+  <mj-column>
+    <mj-text css-class="t-ink px" padding="0 24px 4px 24px" font-size="40px" line-height="46px" font-weight="600" letter-spacing="-0.03em" color="#111111">100%</mj-text>
+    <mj-text css-class="t-muted px" padding="0 24px 16px 24px" font-size="14px" line-height="20px" color="#6e6e73">free for early bird users</mj-text>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink px" padding="16px 24px 14px 24px" font-size="19px" line-height="26px" font-weight="600" letter-spacing="-0.01em" color="#111111">What we'll do together</mj-text>
+    <mj-text>As a thank you for being with us early, we're offering free, hands-on onboarding for your team. We'll map your current workflow, identify where the time is leaking, and configure Collabute to plug those gaps.</mj-text>
+    <x-bullets padding="0 24px 20px 24px">
+      <li><strong>Workflow audit</strong></li>
+      <li><strong>Custom setup</strong></li>
+      <li><strong>Team training</strong></li>
+      <li><strong>Priority support</strong></li>
+    </x-bullets>
+    <mj-text>We're only opening this up to a limited group of early bird users this quarter, so if you'd like a spot, grab one below.</mj-text>
+    <mj-button href="https://cal.com/behrooz-evans/demo-with-collabute" padding="8px 24px 8px 24px">Claim my free setup</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Limited spots this quarter</mj-text>
+      </mj-column>
+</mj-section>
+<mj-section padding="24px 0 8px 0">
+  <mj-column css-class="panel" background-color="#f5f3fa" border-radius="16px" padding="28px 24px 26px 24px">
+    <mj-text css-class="t-ink" padding="0 0 12px 0" font-size="20px" line-height="28px" font-weight="600" letter-spacing="-0.01em" color="#111111">“Within two weeks of onboarding, our standups went from 45 minutes to 10. Game changer.”</mj-text>
+    <mj-text css-class="t-muted" padding="0" font-size="14px" line-height="20px" color="#6e6e73">Customer name, Company</mj-text>
+  </mj-column>
+</mj-section>
+<mj-section>
+  <mj-column>
+    <mj-text padding="24px 24px 16px 24px">If you have questions before booking, just reply to this email. A real person on our team will get back to you.</mj-text>
+    <mj-text padding="8px 24px 0 24px">Thanks for building with us,<br><strong>The Collabute Team</strong></mj-text>
+  </mj-column>
+</mj-section>

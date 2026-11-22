@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DrizzleService } from '@/database/drizzle.service';
 import { InboxService } from '@/product/inbox/inbox.service';
 import { resolveUserOrganizationId } from '@/identity/organization/resolve-user-organization';
+import { recordAutomationEvent } from '@/core/email/composer/automation-events';
 
 export type IntegrationName =
   | 'google'
@@ -35,6 +36,16 @@ export class IntegrationNotificationService {
 
   notifyConnected(userId: string, integration: IntegrationName): void {
     const label = INTEGRATION_LABELS[integration];
+    void recordAutomationEvent(
+      this.drizzle.db,
+      {
+        name: 'integration.connected',
+        userId,
+        data: { integration_name: label },
+        dedupeKey: `integration.connected:${userId}:${integration}`,
+      },
+      this.logger,
+    );
     void this.send(
       userId,
       integration,

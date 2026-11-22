@@ -1,0 +1,17 @@
+<!--
+preset: subscription_activated
+subject: You're on Collabute {{plan_name}}
+preheader: Your plan is active. Here's where to manage it.
+footer: transactional
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">You're on {{plan_name}}.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Thanks, {{first_name|there}}. Your {{plan_name}} plan is active on this account, and everything it includes is ready to use now.</mj-text>
+    <mj-text>You can see your plan, invoices and payment method any time in Settings, under Billing.</mj-text>
+    <mj-button href="{{app_url}}" padding="8px 24px 8px 24px">Open Collabute</mj-button>
+    <mj-text padding="24px 24px 0 24px">If anything about your plan looks wrong, reply to this email and we'll sort it out.</mj-text>
+    <mj-text padding="32px 24px 0 24px">The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

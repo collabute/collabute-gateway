@@ -1,0 +1,17 @@
+<!--
+preset: subscription_canceled
+subject: Your {{plan_name}} plan is canceled
+preheader: Thanks for giving it a try. Flow stays free and unlimited.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Your {{plan_name}} plan is canceled.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, we've canceled your {{plan_name}} plan. You keep your Collabute account, and Flow stays free and unlimited.</mj-text>
+    <mj-text>Thanks for giving {{plan_name}} a try. If something didn't work for you, I'd like to hear about it. Just reply to this email; I read every reply.</mj-text>
+    <mj-text>If you want {{plan_name}} back later, you can restart it from Settings whenever you like.</mj-text>
+    <mj-button href="https://collabute.ai/pricing" padding="8px 24px 8px 24px">See plans</mj-button>
+    <mj-text padding="32px 24px 0 24px">Thanks,<br>Behrooz, founder of Collabute</mj-text>
+  </mj-column>
+</mj-section>

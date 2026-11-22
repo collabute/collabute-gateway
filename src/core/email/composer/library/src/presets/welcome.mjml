@@ -1,0 +1,22 @@
+<!--
+preset: welcome
+subject: Welcome to Collabute
+preheader: Start with Flow: double-tap ⌘ in any app and talk.
+footer: marketing
+-->
+<x-brand></x-brand>
+<mj-section>
+  <mj-column>
+    <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Welcome to Collabute.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, thanks for signing up. Here's the quickest way to see what Collabute does.</mj-text>
+    <x-steps padding="8px 24px 16px 24px">
+      <li><strong>Open the Mac app</strong> and sign in with {{email}}.</li>
+      <li><strong>Try Flow.</strong> Double-tap ⌘ in any app, say what you want to write, and Flow types it where your cursor is. Flow is free and unlimited.</li>
+      <li><strong>Record your next meeting.</strong> No bot joins the call. You get the transcript with every speaker labeled, a short summary, and the decisions and follow-ups.</li>
+    </x-steps>
+    <mj-button href="{{app_url}}" padding="16px 24px 8px 24px">Open Collabute</mj-button>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription starts on Lite at $9 a month, with 10 meetings. You can try Lite or Pro for 7 days for $2.</mj-text>
+    <mj-text padding="24px 24px 0 24px">If you get stuck or something feels off, reply to this email. A person reads every reply.</mj-text>
+    <mj-text padding="32px 24px 0 24px">Welcome aboard,<br>The Collabute team</mj-text>
+  </mj-column>
+</mj-section>

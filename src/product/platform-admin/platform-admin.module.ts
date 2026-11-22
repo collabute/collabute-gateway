@@ -10,5 +10,6 @@ import { PlatformAdminService } from './platform-admin.service';
   imports: [StartupGrantsModule],
   controllers: [PlatformAdminController, PlatformAdminEmailsController],
   providers: [PlatformAdminService, PlatformAdminGuard, EmailAnalyticsQueries],
+  exports: [PlatformAdminService, PlatformAdminGuard, EmailAnalyticsQueries],
 })
 export class PlatformAdminModule {}
