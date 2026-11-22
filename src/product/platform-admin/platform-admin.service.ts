@@ -13,7 +13,9 @@ import {
   summarizeMoney,
   summarizePersonalPlans,
   summarizeStripeMoney,
+  summarizeTrialFees,
   type PersonalPlanSummary,
+  type TrialFeeSummary,
   type BillingSnapshot,
   type MoneySummary,
   type MoneyWorkspace,
@@ -23,6 +25,16 @@ const PEOPLE_LIMIT = 500;
 const ACTIVITY_LIMIT = 40;
 const APPLICATION_LIMIT = 200;
 const STRIPE_SUBSCRIPTION_LIMIT = 1_000;
+const STRIPE_MONEY_CACHE_MS = 5 * 60 * 1000;
+const PLAN_PRICE_KEYS = [
+  ['STRIPE_LITE_MONTHLY_PRICE_ID', 'Lite'],
+  ['STRIPE_PRO_MONTHLY_PRICE_ID_V2', 'Pro'],
+  ['STRIPE_ULTRA_MONTHLY_PRICE_ID', 'Ultra'],
+  ['STRIPE_PRO_MONTHLY_PRICE_ID', 'Team Pro'],
+  ['STRIPE_PRO_ANNUAL_PRICE_ID', 'Team Pro'],
+  ['STRIPE_BUSINESS_MONTHLY_PRICE_ID', 'Business'],
+  ['STRIPE_BUSINESS_ANNUAL_PRICE_ID', 'Business'],
+] as const;
 
 interface WorkOsUserPage {
   data?: unknown[];
@@ -33,6 +45,7 @@ interface WorkOsUserPage {
 export class PlatformAdminService {
   private readonly logger = new Logger(PlatformAdminService.name);
   private readonly stripe: Stripe | null;
+  private stripeMoneyCache: { expiresAt: number; summary: MoneySummary } | null = null;
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -212,6 +225,8 @@ export class PlatformAdminService {
   /**
    * Money comes from the Stripe account the gateway bills with, not from
    * organization_billing, which can keep stale rows after an account move.
+   * The Stripe summary is cached for a few minutes so page loads don't each
+   * page through every subscription.
    */
   private async summarizeMoney(
     billingRows: Array<
@@ -219,9 +234,16 @@ export class PlatformAdminService {
     >,
   ): Promise<MoneySummary> {
     if (!this.stripe) return summarizeMoney(billingRows);
+    if (this.stripeMoneyCache && this.stripeMoneyCache.expiresAt > Date.now()) {
+      return this.stripeMoneyCache.summary;
+    }
 
     try {
-      const subscriptions = await this.listLiveSubscriptions(this.stripe);
+      const now = new Date();
+      const [subscriptions, trialFees] = await Promise.all([
+        this.listLiveSubscriptions(this.stripe),
+        this.summarizeTrialFees(this.stripe, now),
+      ]);
       const bySubscription = new Map(
         billingRows.flatMap((row) =>
           row.stripeSubscriptionId ? [[row.stripeSubscriptionId, row] as const] : [],
@@ -249,13 +271,12 @@ export class PlatformAdminService {
         organizationIds.filter((id): id is string => id !== null),
       );
 
-      const businessPriceIds = new Set(
-        [
-          this.configService.get('STRIPE_BUSINESS_MONTHLY_PRICE_ID'),
-          this.configService.get('STRIPE_BUSINESS_ANNUAL_PRICE_ID'),
-        ].filter((id): id is string => Boolean(id)),
+      const planNames = new Map(
+        PLAN_PRICE_KEYS.flatMap(([key, plan]) => {
+          const priceId = this.configService.get(key)?.trim();
+          return priceId ? [[priceId, plan] as const] : [];
+        }),
       );
-      const now = new Date();
 
       const workspaces = subscriptions.flatMap((subscription, index): MoneyWorkspace[] => {
         const organizationId = organizationIds[index];
@@ -264,13 +285,15 @@ export class PlatformAdminService {
           name:
             (organizationId ? names.get(organizationId) : undefined) ??
             customerLabel(subscription.customer),
-          businessPriceIds,
+          planNames,
           now,
         });
         return workspace ? [workspace] : [];
       });
 
-      return summarizeStripeMoney(workspaces);
+      const summary = summarizeStripeMoney(workspaces, trialFees);
+      this.stripeMoneyCache = { expiresAt: Date.now() + STRIPE_MONEY_CACHE_MS, summary };
+      return summary;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown Stripe error';
       this.logger.warn(`Stripe money summary failed, using billing rows: ${message}`);
@@ -314,11 +337,41 @@ export class PlatformAdminService {
     });
   }
 
+  /**
+   * Reads paid invoices since the trial-fee price was created, so the scan
+   * stays bounded. A failure here leaves the subscription summary intact.
+   */
+  private async summarizeTrialFees(stripe: Stripe, now: Date): Promise<TrialFeeSummary | null> {
+    const feePriceId = this.configService.get('STRIPE_TRIAL_FEE_PRICE_ID')?.trim();
+    if (!feePriceId) return null;
+
+    try {
+      const price = await stripe.prices.retrieve(feePriceId);
+      const invoices: Stripe.Invoice[] = [];
+      for await (const invoice of stripe.invoices.list({
+        status: 'paid',
+        created: { gte: price.created },
+        limit: 100,
+      })) {
+        invoices.push(invoice);
+      }
+      return summarizeTrialFees(invoices, feePriceId, now);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown Stripe error';
+      this.logger.warn(`Stripe trial fee summary failed: ${message}`);
+      return null;
+    }
+  }
+
   private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {
     const pages = await Promise.all(
       (['active', 'trialing'] as const).map((status) =>
         stripe.subscriptions
-          .list({ status, limit: 100, expand: ['data.customer', 'data.discounts'] })
+          .list({
+            status,
+            limit: 100,
+            expand: ['data.customer', 'data.discounts', 'data.latest_invoice.discounts'],
+          })
           .autoPagingToArray({ limit: STRIPE_SUBSCRIPTION_LIMIT }),
       ),
     );
