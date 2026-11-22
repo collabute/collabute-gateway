@@ -339,10 +339,10 @@ export class EmailCampaignsService {
     return result;
   }
 
-  async stats(tags: string[], tagName = 'campaign'): Promise<Map<string, EmailStats>> {
+  async stats(tags: string[], tagName: 'campaign' | 'automation' = 'campaign'): Promise<Map<string, EmailStats>> {
     const result = new Map<string, EmailStats>();
     if (tags.length === 0) return result;
-    const tag = sql<string>`${emailMessages.tags} ->> ${tagName}`;
+    const tag = sql<string>`${emailMessages.tags} ->> ${sql.raw(`'${tagName}'`)}`;
     const rows = await this.drizzle.db
       .select({
         tag,
