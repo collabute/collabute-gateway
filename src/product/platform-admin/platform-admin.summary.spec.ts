@@ -92,6 +92,8 @@ function subscription(overrides: {
           created: PERIOD_START,
           discounts: [],
           total_discount_amounts: [],
+          starting_balance: 0,
+          ending_balance: 0,
           ...overrides.latestInvoice,
         }
       : null,
@@ -209,6 +211,21 @@ describe('summarizeStripeMoney', () => {
     );
 
     expect(credited).toMatchObject({ status: 'comped', monthlyCents: 0, coupon: null });
+  });
+
+  it('takes partly applied account credit off the amount charged', () => {
+    const credited = moneyFromStripeSubscription(
+      subscription({
+        status: 'active',
+        unitAmount: 2_900,
+        quantity: 1,
+        interval: 'month',
+        latestInvoice: { subtotal: 2_900, amount_due: 1_900, starting_balance: -1_000, ending_balance: 0 },
+      }),
+      options,
+    );
+
+    expect(credited).toMatchObject({ status: 'paying', monthlyCents: 1_900 });
   });
 
   it('counts a partly discounted subscription as paying at the amount charged', () => {

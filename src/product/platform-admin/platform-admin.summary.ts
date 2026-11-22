@@ -192,7 +192,8 @@ export function moneyFromStripeSubscription(
   const chargedCents = invoice
     ? invoice.amount_due === 0
       ? 0
-      : (invoice.subtotal - discountTotal(invoice)) / (interval === 'annual' ? 12 : 1)
+      : (invoice.subtotal - discountTotal(invoice) - creditApplied(invoice)) /
+        (interval === 'annual' ? 12 : 1)
     : applyDiscounts(grossCents, attached, interval);
   const monthlyCents = Math.max(0, Math.round(chargedCents));
   const status: MoneyStatus =
@@ -235,6 +236,11 @@ function currentPeriodInvoice(
 
 function discountTotal(invoice: Stripe.Invoice): number {
   return (invoice.total_discount_amounts ?? []).reduce((sum, entry) => sum + entry.amount, 0);
+}
+
+/** Account credit (a negative customer balance) the invoice used up. */
+function creditApplied(invoice: Stripe.Invoice): number {
+  return Math.max(0, (invoice.ending_balance ?? invoice.starting_balance) - invoice.starting_balance);
 }
 
 /**
