@@ -50,10 +50,10 @@ export function withPreheader(mjml: string, preheader: string | null | undefined
 }
 
 /** MJML is compiled here, never trusted from the browser; HTML content is used as written. */
-export function compileEmail(
+export async function compileEmail(
   format: EmailContentFormat,
   source: { mjml?: string | null; html?: string | null; preheader?: string | null },
-): CompiledEmail {
+): Promise<CompiledEmail> {
   if (format === 'html') {
     const html = source.html ?? '';
     return { html, text: html ? htmlToText(html) : '', errors: [] };
@@ -62,7 +62,7 @@ export function compileEmail(
   const mjml = withPreheader(source.mjml ?? '', source.preheader);
   if (!mjml.trim()) return { html: '', text: '', errors: ['The email is empty.'] };
   try {
-    const result = mjml2html(mjml, { validationLevel: 'soft', keepComments: false });
+    const result = await mjml2html(mjml, { validationLevel: 'soft', keepComments: false });
     const errors = result.errors.map((error) => error.formattedMessage ?? error.message);
     return { html: result.html, text: htmlToText(withoutPreview(result.html)), errors };
   } catch (error) {

@@ -104,7 +104,7 @@ export class EmailTemplatesService {
     if (id.startsWith(LIBRARY_PREFIX)) {
       const entry = EMAIL_LIBRARY.find((item) => item.slug === id.slice(LIBRARY_PREFIX.length));
       if (!entry) throw new NotFoundException('Template not found.');
-      return { ...librarySummary(entry), ...this.libraryContent(entry) };
+      return { ...librarySummary(entry), ...(await this.libraryContent(entry)) };
     }
     const row = await this.findRow(id);
     return { ...rowSummary(row), mjml: row.mjml, html: row.html, text: row.text };
@@ -113,7 +113,7 @@ export class EmailTemplatesService {
   async create(input: TemplateInput): Promise<TemplateDetail> {
     if (!input.name?.trim()) throw new BadRequestException('A template needs a name.');
     const format = input.format ?? 'mjml';
-    const compiled = compileEmail(format, input);
+    const compiled = await compileEmail(format, input);
     const [row] = await this.drizzle.db
       .insert(emailTemplates)
       .values({
@@ -141,7 +141,7 @@ export class EmailTemplatesService {
       html: input.html !== undefined ? input.html : row.html,
       preheader: input.preheader !== undefined ? input.preheader : row.preheader,
     };
-    const compiled = contentChanged ? compileEmail(format, source) : null;
+    const compiled = contentChanged ? await compileEmail(format, source) : null;
     await this.drizzle.db
       .update(emailTemplates)
       .set({
@@ -166,13 +166,13 @@ export class EmailTemplatesService {
       .where(eq(emailTemplates.id, row.id));
   }
 
-  private libraryContent(entry: LibraryEntry): { mjml: string | null; html: string; text: string } {
+  private async libraryContent(entry: LibraryEntry): Promise<{ mjml: string | null; html: string; text: string }> {
     if (entry.format === 'html') {
-      return { mjml: null, html: entry.content, text: entry.text ?? compileEmail('html', { html: entry.content }).text };
+      return { mjml: null, html: entry.content, text: entry.text ?? (await compileEmail('html', { html: entry.content })).text };
     }
     let compiled = this.compiled.get(entry.slug);
     if (!compiled) {
-      const result = compileEmail('mjml', { mjml: entry.content });
+      const result = await compileEmail('mjml', { mjml: entry.content, preheader: entry.preheader });
       compiled = { html: result.html, text: result.text };
       this.compiled.set(entry.slug, compiled);
     }

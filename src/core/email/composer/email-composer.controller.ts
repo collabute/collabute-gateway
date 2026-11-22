@@ -98,7 +98,7 @@ export class EmailComposerController {
   }
 
   @Post('render')
-  render(@Body() body: unknown) {
+  async render(@Body() body: unknown) {
     const input = parse(
       z.object({
         format,
@@ -110,7 +110,7 @@ export class EmailComposerController {
       }),
       body,
     );
-    const compiled = compileEmail(input.format, input);
+    const compiled = await compileEmail(input.format, input);
     const values = { ...sampleMergeValues(), ...input.sample };
     const unknown = unknownMergeTags(input.subject, compiled.html);
     const html = applyMergeTags(compiled.html, values, 'html');

@@ -22,17 +22,17 @@ describe('merge tags', () => {
 describe('compileEmail', () => {
   const mjml = '<mjml><mj-body><mj-section><mj-column><mj-text>Hello {{first_name|there}}</mj-text></mj-column></mj-section></mj-body></mjml>';
 
-  it('compiles MJML to table HTML and plain text without the preheader', () => {
-    const result = compileEmail('mjml', { mjml, preheader: 'Read me first' });
+  it('compiles MJML to table HTML and plain text without the preheader', async () => {
+    const result = await compileEmail('mjml', { mjml, preheader: 'Read me first' });
     expect(result.errors).toEqual([]);
     expect(result.html).toContain('<table');
     expect(result.html).toContain('Read me first');
     expect(result.text).toBe('Hello {{first_name|there}}');
   });
 
-  it('reports an empty email and passes HTML through', () => {
-    expect(compileEmail('mjml', { mjml: ' ' }).errors).toEqual(['The email is empty.']);
-    expect(compileEmail('html', { html: '<p>Hi <b>you</b></p>' })).toEqual({ html: '<p>Hi <b>you</b></p>', text: 'Hi you', errors: [] });
+  it('reports an empty email and passes HTML through', async () => {
+    expect((await compileEmail('mjml', { mjml: ' ' })).errors).toEqual(['The email is empty.']);
+    expect(await compileEmail('html', { html: '<p>Hi <b>you</b></p>' })).toEqual({ html: '<p>Hi <b>you</b></p>', text: 'Hi you', errors: [] });
   });
 
   it('makes the preheader the preview text', () => {

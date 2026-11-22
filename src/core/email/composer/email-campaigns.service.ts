@@ -80,11 +80,17 @@ export function contentHashOf(campaign: Pick<EmailCampaignRow, 'subject' | 'preh
 }
 
 /** What must be fixed before an email can go out. Pure, for tests. */
-export function sendProblems(content: { subject: string; html: string; text: string; mjml?: string | null; format: EmailContentFormat }): string[] {
+export async function sendProblems(content: {
+  subject: string;
+  html: string;
+  text: string;
+  mjml?: string | null;
+  format: EmailContentFormat;
+}): Promise<string[]> {
   const problems: string[] = [];
   if (!content.subject.trim()) problems.push('Add a subject.');
   if (!content.html.trim()) problems.push('The email has no content.');
-  if (content.format === 'mjml') problems.push(...compileEmail('mjml', { mjml: content.mjml }).errors);
+  if (content.format === 'mjml') problems.push(...(await compileEmail('mjml', { mjml: content.mjml })).errors);
   const unknown = unknownMergeTags(content.subject, content.html, content.text);
   if (unknown.length) problems.push(`Unknown merge tags: ${unknown.map((tag) => `{{${tag}}}`).join(', ')}.`);
   if (Buffer.byteLength(content.html, 'utf8') > GMAIL_CLIP_BYTES) {
@@ -158,7 +164,7 @@ export class EmailCampaignsService {
       html: patch.html !== undefined ? patch.html : row.html,
       preheader: patch.preheader !== undefined ? patch.preheader : row.preheader,
     };
-    const compiled = contentChanged ? compileEmail(format, source) : null;
+    const compiled = contentChanged ? await compileEmail(format, source) : null;
     await this.drizzle.db
       .update(emailCampaigns)
       .set({
@@ -223,7 +229,7 @@ export class EmailCampaignsService {
       suppressionListChecked: resolved.suppressionListChecked,
       contentHash: contentHashOf(row),
       subject: row.subject,
-      problems: sendProblems(row),
+      problems: await sendProblems(row),
       sample: resolved.recipients.slice(0, 5).map((recipient) => ({ firstName: recipient.firstName })),
       preview: { subject: preview.subject, html: preview.html, text: preview.text },
     };
@@ -235,7 +241,7 @@ export class EmailCampaignsService {
     if (!isAllowedTestRecipient(address, this.configService.get('EMAIL_TEST_RECIPIENTS'))) {
       throw new ForbiddenException('Test emails can only go to Behrooz.');
     }
-    this.assertSendable(row);
+    await this.assertSendable(row);
     await this.sender.send(
       this.content(row),
       { userId: admin.id, email: address, firstName: firstNameOf(admin.name) },
@@ -247,7 +253,7 @@ export class EmailCampaignsService {
 
   async send(id: string, confirm: { contentHash: string; recipients: number; subject: string }) {
     const row = await this.findDraft(id);
-    this.assertSendable(row);
+    await this.assertSendable(row);
     const resolved = await this.audience.resolve(row.audience);
     if (confirm.contentHash !== contentHashOf(row) || confirm.subject !== row.subject) {
       throw new ConflictException('The email changed since you reviewed it. Review it again before sending.');
@@ -311,9 +317,9 @@ export class EmailCampaignsService {
     return { format: row.format, subject: row.subject, html: row.html, text: row.text, fromName: row.fromName, replyTo: row.replyTo };
   }
 
-  private assertSendable(row: EmailCampaignRow) {
+  private async assertSendable(row: EmailCampaignRow) {
     if (!this.sender.isConfigured()) throw new BadRequestException('Email sending is not configured on this gateway.');
-    const problems = sendProblems(row);
+    const problems = await sendProblems(row);
     if (problems.length) throw new BadRequestException(problems.join(' '));
   }
 

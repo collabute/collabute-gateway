@@ -51,9 +51,9 @@ describe('campaign guards', () => {
     expect(contentHashOf(base)).not.toBe(contentHashOf({ ...base, audience: { kind: 'paying' } }));
   });
 
-  it('lists what blocks a send', () => {
-    expect(sendProblems({ ...base, format: 'html' })).toEqual([]);
-    expect(sendProblems({ ...base, subject: ' ', html: '<p>{{FIRST_NAME}}</p>', format: 'html' })).toEqual([
+  it('lists what blocks a send', async () => {
+    expect(await sendProblems({ ...base, format: 'html' })).toEqual([]);
+    expect(await sendProblems({ ...base, subject: ' ', html: '<p>{{FIRST_NAME}}</p>', format: 'html' })).toEqual([
       'Add a subject.',
       'Unknown merge tags: {{FIRST_NAME}}.',
     ]);

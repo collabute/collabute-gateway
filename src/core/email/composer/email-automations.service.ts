@@ -75,9 +75,9 @@ export class EmailAutomationsService {
 
   /** Creates any missing preset, switched off. Idempotent. */
   async ensurePresets(): Promise<void> {
-    const values = AUTOMATION_PRESETS.map((preset) => {
+    const values = await Promise.all(AUTOMATION_PRESETS.map(async (preset) => {
       const email = AUTOMATION_PRESET_EMAILS[preset.key];
-      const compiled = compileEmail('mjml', { mjml: email.mjml });
+      const compiled = await compileEmail('mjml', { mjml: email.mjml, preheader: email.preheader });
       return {
         presetKey: preset.key,
         name: preset.name,
@@ -96,7 +96,7 @@ export class EmailAutomationsService {
         html: compiled.html,
         text: compiled.text,
       };
-    });
+    }));
     await this.drizzle.db
       .insert(emailAutomations)
       .values(values)
@@ -186,7 +186,7 @@ export class EmailAutomationsService {
       html: patch.html !== undefined ? patch.html : row.html,
       preheader: patch.preheader !== undefined ? patch.preheader : row.preheader,
     };
-    const compiled = contentChanged ? compileEmail(format, source) : null;
+    const compiled = contentChanged ? await compileEmail(format, source) : null;
     await this.drizzle.db
       .update(emailAutomations)
       .set({
@@ -213,7 +213,7 @@ export class EmailAutomationsService {
     if (enabled) {
       if (confirm !== true) throw new BadRequestException('Confirm to turn this automation on.');
       if (!this.sender.isConfigured()) throw new BadRequestException('Email sending is not configured on this gateway.');
-      const problems = sendProblems(row);
+      const problems = await sendProblems(row);
       if (problems.length) throw new BadRequestException(problems.join(' '));
     }
     await this.drizzle.db
@@ -230,7 +230,7 @@ export class EmailAutomationsService {
       throw new ForbiddenException('Test emails can only go to Behrooz.');
     }
     if (!this.sender.isConfigured()) throw new BadRequestException('Email sending is not configured on this gateway.');
-    const problems = sendProblems(row);
+    const problems = await sendProblems(row);
     if (problems.length) throw new BadRequestException(problems.join(' '));
     const samples = sampleMergeValues();
     await this.sender.send(
