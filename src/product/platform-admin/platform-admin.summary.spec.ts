@@ -4,6 +4,7 @@ import {
   moneyFromStripeSubscription,
   summarizeMoney,
   summarizeStripeMoney,
+  summarizeTrialFees,
 } from './platform-admin.summary';
 
 describe('summarizeMoney', () => {
@@ -161,7 +162,7 @@ describe('summarizeStripeMoney', () => {
     expect(trial?.status).toBe('trial');
     expect(comped).toMatchObject({ status: 'comped', monthlyCents: 0 });
 
-    const summary = summarizeStripeMoney([paying!, annual!, trial!, comped!]);
+    const summary = summarizeStripeMoney([paying!, annual!, trial!, comped!], null);
 
     expect(summary.source).toBe('stripe');
     expect(summary.payingWorkspaces).toBe(2);
@@ -255,7 +256,7 @@ describe('summarizeStripeMoney', () => {
       listMonthlyCents: 2_900,
       coupon: { name: 'Perk', percentOff: 50, endsAt: null },
     });
-    expect(summarizeStripeMoney([discounted!]).monthlyCents).toBe(1_450);
+    expect(summarizeStripeMoney([discounted!], null).monthlyCents).toBe(1_450);
   });
 
   it('names the plan the Stripe price sells', () => {
@@ -265,6 +266,29 @@ describe('summarizeStripeMoney', () => {
     );
 
     expect(ultra).toMatchObject({ tier: 'Pro', plan: 'Ultra', monthlyCents: 9_900 });
+  });
+
+  it('marks a trial that paid its trial fee and counts it apart from free trials', () => {
+    const paidTrial = moneyFromStripeSubscription(
+      subscription({
+        status: 'trialing',
+        unitAmount: 2_900,
+        quantity: 1,
+        interval: 'month',
+        latestInvoice: { billing_reason: 'subscription_create', status: 'paid', subtotal: 200, amount_paid: 200 },
+      }),
+      options,
+    );
+    const freeTrial = moneyFromStripeSubscription(
+      subscription({ status: 'trialing', unitAmount: 2_900, quantity: 1, interval: 'month' }),
+      { ...options, id: 'org_free_trial' },
+    );
+
+    expect(paidTrial).toMatchObject({ status: 'trial', trialFeeCents: 200, monthlyCents: 0 });
+    expect(freeTrial?.trialFeeCents).toBe(0);
+
+    const summary = summarizeStripeMoney([paidTrial!, freeTrial!], null);
+    expect(summary).toMatchObject({ trialingWorkspaces: 2, paidTrialWorkspaces: 1, monthlyCents: 0 });
   });
 
   it('ignores canceled subscriptions', () => {
@@ -287,5 +311,46 @@ describe('fillWeeklySignups', () => {
     expect(trend).toHaveLength(8);
     expect(trend.at(-1)).toEqual({ week: '2026-09-28', signups: 4 });
     expect(trend[0]?.signups).toBe(0);
+  });
+});
+
+describe('summarizeTrialFees', () => {
+  function invoice(overrides: {
+    customer: string;
+    created: string;
+    status?: Stripe.Invoice.Status;
+    amountPaid: number;
+    lines: Array<{ price: string; amount: number; discount?: number }>;
+  }): Stripe.Invoice {
+    return {
+      id: 'in_' + overrides.customer,
+      customer: overrides.customer,
+      status: overrides.status ?? 'paid',
+      amount_paid: overrides.amountPaid,
+      created: Date.parse(overrides.created) / 1000,
+      lines: {
+        data: overrides.lines.map((line) => ({
+          amount: line.amount,
+          discount_amounts: line.discount ? [{ amount: line.discount, discount: 'di' }] : [],
+          pricing: { price_details: { price: line.price } },
+        })),
+      },
+    } as unknown as Stripe.Invoice;
+  }
+
+  it('sums collected trial fees this month and all time by distinct people', () => {
+    const fees = summarizeTrialFees(
+      [
+        invoice({ customer: 'cus_a', created: '2026-11-21T00:00:00Z', amountPaid: 200, lines: [{ price: 'price_fee', amount: 200 }, { price: 'price_pro', amount: 0 }] }),
+        invoice({ customer: 'cus_b', created: '2026-10-02T00:00:00Z', amountPaid: 3_100, lines: [{ price: 'price_fee', amount: 200 }, { price: 'price_pro', amount: 2_900 }] }),
+        invoice({ customer: 'cus_c', created: '2026-11-05T00:00:00Z', amountPaid: 0, lines: [{ price: 'price_fee', amount: 200, discount: 200 }] }),
+        invoice({ customer: 'cus_d', created: '2026-11-06T00:00:00Z', status: 'open', amountPaid: 0, lines: [{ price: 'price_fee', amount: 200 }] }),
+        invoice({ customer: 'cus_e', created: '2026-11-07T00:00:00Z', amountPaid: 2_900, lines: [{ price: 'price_pro', amount: 2_900 }] }),
+      ],
+      'price_fee',
+      new Date('2026-11-22T00:00:00Z'),
+    );
+
+    expect(fees).toEqual({ monthCents: 200, monthPeople: 1, allTimeCents: 400, allTimePeople: 2 });
   });
 });

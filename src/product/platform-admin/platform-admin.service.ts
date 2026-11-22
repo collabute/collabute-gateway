@@ -13,7 +13,9 @@ import {
   summarizeMoney,
   summarizePersonalPlans,
   summarizeStripeMoney,
+  summarizeTrialFees,
   type PersonalPlanSummary,
+  type TrialFeeSummary,
   type BillingSnapshot,
   type MoneySummary,
   type MoneyWorkspace,
@@ -237,7 +239,11 @@ export class PlatformAdminService {
     }
 
     try {
-      const subscriptions = await this.listLiveSubscriptions(this.stripe);
+      const now = new Date();
+      const [subscriptions, trialFees] = await Promise.all([
+        this.listLiveSubscriptions(this.stripe),
+        this.summarizeTrialFees(this.stripe, now),
+      ]);
       const bySubscription = new Map(
         billingRows.flatMap((row) =>
           row.stripeSubscriptionId ? [[row.stripeSubscriptionId, row] as const] : [],
@@ -271,7 +277,6 @@ export class PlatformAdminService {
           return priceId ? [[priceId, plan] as const] : [];
         }),
       );
-      const now = new Date();
 
       const workspaces = subscriptions.flatMap((subscription, index): MoneyWorkspace[] => {
         const organizationId = organizationIds[index];
@@ -286,7 +291,7 @@ export class PlatformAdminService {
         return workspace ? [workspace] : [];
       });
 
-      const summary = summarizeStripeMoney(workspaces);
+      const summary = summarizeStripeMoney(workspaces, trialFees);
       this.stripeMoneyCache = { expiresAt: Date.now() + STRIPE_MONEY_CACHE_MS, summary };
       return summary;
     } catch (error) {
@@ -330,6 +335,32 @@ export class PlatformAdminService {
       creditSecondsSold30d: Number(credits[0]?.seconds ?? 0),
       now,
     });
+  }
+
+  /**
+   * Reads paid invoices since the trial-fee price was created, so the scan
+   * stays bounded. A failure here leaves the subscription summary intact.
+   */
+  private async summarizeTrialFees(stripe: Stripe, now: Date): Promise<TrialFeeSummary | null> {
+    const feePriceId = this.configService.get('STRIPE_TRIAL_FEE_PRICE_ID')?.trim();
+    if (!feePriceId) return null;
+
+    try {
+      const price = await stripe.prices.retrieve(feePriceId);
+      const invoices: Stripe.Invoice[] = [];
+      for await (const invoice of stripe.invoices.list({
+        status: 'paid',
+        created: { gte: price.created },
+        limit: 100,
+      })) {
+        invoices.push(invoice);
+      }
+      return summarizeTrialFees(invoices, feePriceId, now);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown Stripe error';
+      this.logger.warn(`Stripe trial fee summary failed: ${message}`);
+      return null;
+    }
   }
 
   private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {
