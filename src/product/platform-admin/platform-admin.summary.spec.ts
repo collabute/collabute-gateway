@@ -55,6 +55,9 @@ describe('summarizeMoney', () => {
   });
 });
 
+const PERIOD_START = Date.parse('2026-10-01T00:00:00.000Z') / 1000;
+const PERIOD_END = Date.parse('2026-11-01T00:00:00.000Z') / 1000;
+
 function subscription(overrides: {
   status: Stripe.Subscription.Status;
   priceId?: string;
@@ -62,17 +65,41 @@ function subscription(overrides: {
   quantity: number;
   interval: 'month' | 'year';
   percentOff?: number;
+  latestInvoice?: Partial<Stripe.Invoice>;
 }): Stripe.Subscription {
   return {
     id: 'sub_test',
     status: overrides.status,
     customer: 'cus_test',
     discounts: overrides.percentOff
-      ? [{ id: 'di_test', end: null, coupon: { percent_off: overrides.percentOff, amount_off: null } }]
+      ? [
+          {
+            id: 'di_test',
+            end: null,
+            coupon: {
+              id: 'perk',
+              name: 'Perk',
+              percent_off: overrides.percentOff,
+              amount_off: null,
+              duration: 'forever',
+            },
+          },
+        ]
       : [],
+    latest_invoice: overrides.latestInvoice
+      ? {
+          billing_reason: 'subscription_cycle',
+          created: PERIOD_START,
+          discounts: [],
+          total_discount_amounts: [],
+          ...overrides.latestInvoice,
+        }
+      : null,
     items: {
       data: [
         {
+          current_period_start: PERIOD_START,
+          current_period_end: PERIOD_END,
           quantity: overrides.quantity,
           price: {
             id: overrides.priceId ?? 'price_pro',
@@ -133,8 +160,81 @@ describe('summarizeStripeMoney', () => {
     expect(summary.source).toBe('stripe');
     expect(summary.payingWorkspaces).toBe(2);
     expect(summary.trialingWorkspaces).toBe(1);
+    expect(summary.compedWorkspaces).toBe(1);
     expect(summary.seats).toBe(3);
     expect(summary.monthlyCents).toBe(2_400 + Math.round((29_900 * 2) / 12));
+  });
+
+  it('counts a subscription whose period a one-time coupon covered as comped until the period ends', () => {
+    const covered = moneyFromStripeSubscription(
+      subscription({
+        status: 'active',
+        unitAmount: 2_900,
+        quantity: 1,
+        interval: 'month',
+        latestInvoice: {
+          subtotal: 2_900,
+          amount_due: 0,
+          total_discount_amounts: [{ amount: 2_900, discount: 'di_once' }],
+          discounts: [
+            {
+              id: 'di_once',
+              end: null,
+              coupon: { id: 'hack', name: 'Hackathon', percent_off: null, amount_off: 20_000, duration: 'once' },
+            } as unknown as Stripe.Discount,
+          ],
+        },
+      }),
+      options,
+    );
+
+    expect(covered).toMatchObject({
+      status: 'comped',
+      monthlyCents: 0,
+      listMonthlyCents: 2_900,
+      coupon: { name: 'Hackathon', duration: 'once', endsAt: '2026-11-01T00:00:00.000Z' },
+    });
+  });
+
+  it('counts a period covered by account credit as comped without a coupon', () => {
+    const credited = moneyFromStripeSubscription(
+      subscription({
+        status: 'active',
+        unitAmount: 2_900,
+        quantity: 1,
+        interval: 'month',
+        latestInvoice: { subtotal: 2_900, amount_due: 0 },
+      }),
+      options,
+    );
+
+    expect(credited).toMatchObject({ status: 'comped', monthlyCents: 0, coupon: null });
+  });
+
+  it('counts a partly discounted subscription as paying at the amount charged', () => {
+    const discounted = moneyFromStripeSubscription(
+      subscription({
+        status: 'active',
+        unitAmount: 2_900,
+        quantity: 1,
+        interval: 'month',
+        percentOff: 50,
+        latestInvoice: {
+          subtotal: 2_900,
+          amount_due: 1_450,
+          total_discount_amounts: [{ amount: 1_450, discount: 'di_test' }],
+        },
+      }),
+      options,
+    );
+
+    expect(discounted).toMatchObject({
+      status: 'paying',
+      monthlyCents: 1_450,
+      listMonthlyCents: 2_900,
+      coupon: { name: 'Perk', percentOff: 50, endsAt: null },
+    });
+    expect(summarizeStripeMoney([discounted!]).monthlyCents).toBe(1_450);
   });
 
   it('ignores canceled subscriptions', () => {

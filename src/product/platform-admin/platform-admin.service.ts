@@ -23,6 +23,7 @@ const PEOPLE_LIMIT = 500;
 const ACTIVITY_LIMIT = 40;
 const APPLICATION_LIMIT = 200;
 const STRIPE_SUBSCRIPTION_LIMIT = 1_000;
+const STRIPE_MONEY_CACHE_MS = 5 * 60 * 1000;
 
 interface WorkOsUserPage {
   data?: unknown[];
@@ -33,6 +34,7 @@ interface WorkOsUserPage {
 export class PlatformAdminService {
   private readonly logger = new Logger(PlatformAdminService.name);
   private readonly stripe: Stripe | null;
+  private stripeMoneyCache: { expiresAt: number; summary: MoneySummary } | null = null;
 
   constructor(
     private readonly drizzle: DrizzleService,
@@ -212,6 +214,8 @@ export class PlatformAdminService {
   /**
    * Money comes from the Stripe account the gateway bills with, not from
    * organization_billing, which can keep stale rows after an account move.
+   * The Stripe summary is cached for a few minutes so page loads don't each
+   * page through every subscription.
    */
   private async summarizeMoney(
     billingRows: Array<
@@ -219,6 +223,9 @@ export class PlatformAdminService {
     >,
   ): Promise<MoneySummary> {
     if (!this.stripe) return summarizeMoney(billingRows);
+    if (this.stripeMoneyCache && this.stripeMoneyCache.expiresAt > Date.now()) {
+      return this.stripeMoneyCache.summary;
+    }
 
     try {
       const subscriptions = await this.listLiveSubscriptions(this.stripe);
@@ -270,7 +277,9 @@ export class PlatformAdminService {
         return workspace ? [workspace] : [];
       });
 
-      return summarizeStripeMoney(workspaces);
+      const summary = summarizeStripeMoney(workspaces);
+      this.stripeMoneyCache = { expiresAt: Date.now() + STRIPE_MONEY_CACHE_MS, summary };
+      return summary;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'unknown Stripe error';
       this.logger.warn(`Stripe money summary failed, using billing rows: ${message}`);
@@ -318,7 +327,11 @@ export class PlatformAdminService {
     const pages = await Promise.all(
       (['active', 'trialing'] as const).map((status) =>
         stripe.subscriptions
-          .list({ status, limit: 100, expand: ['data.customer', 'data.discounts'] })
+          .list({
+            status,
+            limit: 100,
+            expand: ['data.customer', 'data.discounts', 'data.latest_invoice.discounts'],
+          })
           .autoPagingToArray({ limit: STRIPE_SUBSCRIPTION_LIMIT }),
       ),
     );
