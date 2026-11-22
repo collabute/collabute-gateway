@@ -26,7 +26,6 @@ const ACTIVITY_LIMIT = 40;
 const APPLICATION_LIMIT = 200;
 const STRIPE_SUBSCRIPTION_LIMIT = 1_000;
 const STRIPE_MONEY_CACHE_MS = 5 * 60 * 1000;
-const STRIPE_INVOICE_LIMIT = 10_000;
 const PLAN_PRICE_KEYS = [
   ['STRIPE_LITE_MONTHLY_PRICE_ID', 'Lite'],
   ['STRIPE_PRO_MONTHLY_PRICE_ID_V2', 'Pro'],
@@ -338,16 +337,30 @@ export class PlatformAdminService {
     });
   }
 
-  /** Paid invoices since the trial-fee price was created, so the scan stays bounded. */
+  /**
+   * Reads paid invoices since the trial-fee price was created, so the scan
+   * stays bounded. A failure here leaves the subscription summary intact.
+   */
   private async summarizeTrialFees(stripe: Stripe, now: Date): Promise<TrialFeeSummary | null> {
     const feePriceId = this.configService.get('STRIPE_TRIAL_FEE_PRICE_ID')?.trim();
     if (!feePriceId) return null;
 
-    const price = await stripe.prices.retrieve(feePriceId);
-    const invoices = await stripe.invoices
-      .list({ status: 'paid', created: { gte: price.created }, limit: 100 })
-      .autoPagingToArray({ limit: STRIPE_INVOICE_LIMIT });
-    return summarizeTrialFees(invoices, feePriceId, now);
+    try {
+      const price = await stripe.prices.retrieve(feePriceId);
+      const invoices: Stripe.Invoice[] = [];
+      for await (const invoice of stripe.invoices.list({
+        status: 'paid',
+        created: { gte: price.created },
+        limit: 100,
+      })) {
+        invoices.push(invoice);
+      }
+      return summarizeTrialFees(invoices, feePriceId, now);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown Stripe error';
+      this.logger.warn(`Stripe trial fee summary failed: ${message}`);
+      return null;
+    }
   }
 
   private async listLiveSubscriptions(stripe: Stripe): Promise<Stripe.Subscription[]> {
