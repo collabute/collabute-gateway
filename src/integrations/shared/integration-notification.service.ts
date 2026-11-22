@@ -42,7 +42,7 @@ export class IntegrationNotificationService {
         name: 'integration.connected',
         userId,
         data: { integration_name: label },
-        dedupeKey: `integration.connected:${userId}:${integration}`,
+        dedupeKey: `integration.connected:${userId}:${integration}:${Math.floor(Date.now() / 60_000)}`,
       },
       this.logger,
     );
