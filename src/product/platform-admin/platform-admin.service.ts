@@ -24,6 +24,15 @@ const ACTIVITY_LIMIT = 40;
 const APPLICATION_LIMIT = 200;
 const STRIPE_SUBSCRIPTION_LIMIT = 1_000;
 const STRIPE_MONEY_CACHE_MS = 5 * 60 * 1000;
+const PLAN_PRICE_KEYS = [
+  ['STRIPE_LITE_MONTHLY_PRICE_ID', 'Lite'],
+  ['STRIPE_PRO_MONTHLY_PRICE_ID_V2', 'Pro'],
+  ['STRIPE_ULTRA_MONTHLY_PRICE_ID', 'Ultra'],
+  ['STRIPE_PRO_MONTHLY_PRICE_ID', 'Team Pro'],
+  ['STRIPE_PRO_ANNUAL_PRICE_ID', 'Team Pro'],
+  ['STRIPE_BUSINESS_MONTHLY_PRICE_ID', 'Business'],
+  ['STRIPE_BUSINESS_ANNUAL_PRICE_ID', 'Business'],
+] as const;
 
 interface WorkOsUserPage {
   data?: unknown[];
@@ -256,11 +265,11 @@ export class PlatformAdminService {
         organizationIds.filter((id): id is string => id !== null),
       );
 
-      const businessPriceIds = new Set(
-        [
-          this.configService.get('STRIPE_BUSINESS_MONTHLY_PRICE_ID'),
-          this.configService.get('STRIPE_BUSINESS_ANNUAL_PRICE_ID'),
-        ].filter((id): id is string => Boolean(id)),
+      const planNames = new Map(
+        PLAN_PRICE_KEYS.flatMap(([key, plan]) => {
+          const priceId = this.configService.get(key)?.trim();
+          return priceId ? [[priceId, plan] as const] : [];
+        }),
       );
       const now = new Date();
 
@@ -271,7 +280,7 @@ export class PlatformAdminService {
           name:
             (organizationId ? names.get(organizationId) : undefined) ??
             customerLabel(subscription.customer),
-          businessPriceIds,
+          planNames,
           now,
         });
         return workspace ? [workspace] : [];
