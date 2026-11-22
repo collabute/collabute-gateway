@@ -255,6 +255,7 @@ export class EmailComposerRunner {
 
   /** Sends automation emails whose wait is over. Returns how many sends it used. */
   async sendDueRuns(budget: number, rate: number): Promise<number> {
+    const lists = await this.exclusionLists();
     const claimed = await this.drizzle.db.execute<{ id: string }>(sql`
       update ${emailAutomationRuns} set status = 'sending', claimed_at = now(), attempts = attempts + 1
       where id in (
@@ -274,7 +275,6 @@ export class EmailComposerRunner {
       .from(emailAutomationRuns)
       .innerJoin(emailAutomations, eq(emailAutomations.id, emailAutomationRuns.automationId))
       .where(inArray(emailAutomationRuns.id, ids));
-    const lists = await this.exclusionLists();
     let used = 0;
     for (const { run, automation } of rows) {
       const outcome = await this.processRun(run, automation, lists);
@@ -367,8 +367,9 @@ export class EmailComposerRunner {
       .where(inArray(emailCampaigns.status, ['queued', 'sending']))
       .orderBy(asc(emailCampaigns.queuedAt))
       .limit(5);
+    const lists = campaigns.length > 0 ? await this.exclusionLists() : null;
     for (const campaign of campaigns) {
-      if (budget <= 0) return;
+      if (budget <= 0 || !lists) return;
       if (campaign.status === 'queued') {
         await this.drizzle.db
           .update(emailCampaigns)
@@ -380,6 +381,7 @@ export class EmailComposerRunner {
         where id in (
           select id from ${emailCampaignRecipients}
           where campaign_id = ${campaign.id} and status = 'pending'
+            and exists (select 1 from ${emailCampaigns} c where c.id = ${campaign.id} and c.status = 'sending')
           order by created_at
           limit ${budget}
           for update skip locked
@@ -391,18 +393,28 @@ export class EmailComposerRunner {
           .select()
           .from(emailCampaignRecipients)
           .where(inArray(emailCampaignRecipients.id, ids));
-        const lists = await this.exclusionLists();
-        for (const recipient of recipients) {
+        for (const [index, recipient] of recipients.entries()) {
           const outcome = await this.sendCampaignRecipient(campaign, recipient, lists);
           if (outcome !== 'skipped') {
             budget -= 1;
             await sleep(1000 / rate);
           }
-          if (outcome === 'throttled') return;
+          if (outcome === 'throttled') {
+            await this.releaseClaims(recipients.slice(index + 1).map((row) => row.id));
+            return;
+          }
         }
       }
       await this.completeIfDone(campaign.id);
     }
+  }
+
+  private async releaseClaims(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.drizzle.db
+      .update(emailCampaignRecipients)
+      .set({ status: 'pending', attempts: sql`${emailCampaignRecipients.attempts} - 1` })
+      .where(and(inArray(emailCampaignRecipients.id, ids), eq(emailCampaignRecipients.status, 'sending')));
   }
 
   private async sendCampaignRecipient(

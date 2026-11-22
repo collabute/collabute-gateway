@@ -300,10 +300,12 @@ export class EmailCampaignsService {
     if (!transition.from.includes(row.status as CampaignStatus)) {
       throw new ConflictException(`A ${row.status} campaign can't be ${action === 'cancel' ? 'cancelled' : `${action}d`}.`);
     }
-    await this.drizzle.db
+    const updated = await this.drizzle.db
       .update(emailCampaigns)
       .set({ status: transition.to, ...(action === 'cancel' ? { completedAt: new Date() } : {}) })
-      .where(eq(emailCampaigns.id, row.id));
+      .where(and(eq(emailCampaigns.id, row.id), inArray(emailCampaigns.status, transition.from)))
+      .returning({ id: emailCampaigns.id });
+    if (updated.length === 0) throw new ConflictException('The campaign changed while you were looking. Refresh and try again.');
     if (action === 'cancel') {
       await this.drizzle.db
         .update(emailCampaignRecipients)
