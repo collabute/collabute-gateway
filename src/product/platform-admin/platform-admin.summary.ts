@@ -27,20 +27,35 @@ export interface BillingSnapshot {
 
 export type MoneyStatus = 'paying' | 'trial' | 'comped';
 
+/** The coupon on a subscription; `endsAt` is null while it runs forever or until the next invoice. */
+export interface MoneyCoupon {
+  name: string;
+  percentOff: number | null;
+  amountOffCents: number | null;
+  duration: Stripe.Coupon.Duration;
+  endsAt: string | null;
+}
+
 export interface MoneyWorkspace {
   id: string;
   name: string;
   tier: 'Pro' | 'Business';
   interval: 'monthly' | 'annual';
   seats: number;
+  /** What the customer is charged per month now; 0 unless paying. */
   monthlyCents: number;
+  /** Price per month before any coupon or credit. */
+  listMonthlyCents: number;
+  /** `comped`: a coupon or account credit covers the current period, so nothing was charged. */
   status: MoneyStatus;
+  coupon: MoneyCoupon | null;
 }
 
 export interface MoneySummary {
   source: 'stripe' | 'database';
   payingWorkspaces: number;
   trialingWorkspaces: number;
+  compedWorkspaces: number;
   seats: number;
   monthlyCents: number;
   tiers: Array<{
@@ -80,7 +95,9 @@ export function summarizeMoney(rows: BillingSnapshot[]): MoneySummary {
       interval,
       seats,
       monthlyCents: MONTHLY_CENTS[tier][interval] * seats,
+      listMonthlyCents: MONTHLY_CENTS[tier][interval] * seats,
       status: row.status === 'active' ? 'paying' : 'trial',
+      coupon: null,
     });
   }
 
@@ -117,6 +134,7 @@ function summarizeWorkspaces(
     source,
     payingWorkspaces: paying.length,
     trialingWorkspaces: sorted.filter((workspace) => workspace.status === 'trial').length,
+    compedWorkspaces: sorted.filter((workspace) => workspace.status === 'comped').length,
     seats: paying.reduce((sum, workspace) => sum + workspace.seats, 0),
     monthlyCents: paying.reduce((sum, workspace) => sum + workspace.monthlyCents, 0),
     tiers,
@@ -125,9 +143,15 @@ function summarizeWorkspaces(
 }
 
 /**
- * Reads plan, seats and monthly value from a Stripe subscription. Annual prices
- * are spread over 12 months, and current discounts are applied, so a 100% coupon
- * reads as comped rather than paying.
+ * Reads plan, seats and monthly value from a Stripe subscription.
+ *
+ * An active subscription is `paying` only when money is charged for the
+ * current period. When the current period's invoice came to $0 because a
+ * coupon or account credit covered it, or an attached coupon still takes the
+ * price to $0, it is `comped`. A one-time coupon is gone from the
+ * subscription once used, so the current period's invoice is what shows it.
+ * `monthlyCents` is what paying subscriptions are charged after discounts,
+ * with annual prices spread over 12 months.
  */
 export function moneyFromStripeSubscription(
   subscription: Stripe.Subscription,
@@ -139,6 +163,8 @@ export function moneyFromStripeSubscription(
   let interval: MoneyWorkspace['interval'] = 'monthly';
   let seats = 0;
   let grossCents = 0;
+  let periodStart = Number.POSITIVE_INFINITY;
+  let periodEnd = 0;
 
   for (const item of subscription.items.data) {
     const price = item.price;
@@ -156,12 +182,31 @@ export function moneyFromStripeSubscription(
     if (price.recurring?.interval === 'year') interval = 'annual';
     seats += quantity;
     grossCents += ((price.unit_amount ?? 0) * quantity) / months;
+    if (item.current_period_start) periodStart = Math.min(periodStart, item.current_period_start);
+    if (item.current_period_end) periodEnd = Math.max(periodEnd, item.current_period_end);
   }
 
-  const monthlyCents = Math.max(
-    0,
-    Math.round(applyDiscounts(grossCents, activeDiscounts(subscription, options.now), interval)),
+  const attached = activeDiscounts(subscription, options.now);
+  const invoice =
+    subscription.status === 'active' ? currentPeriodInvoice(subscription, periodStart) : null;
+  const chargedCents = invoice
+    ? invoice.amount_due === 0
+      ? 0
+      : (invoice.subtotal - discountTotal(invoice) - creditApplied(invoice)) /
+        (interval === 'annual' ? 12 : 1)
+    : applyDiscounts(grossCents, attached, interval);
+  const monthlyCents = Math.max(0, Math.round(chargedCents));
+  const status: MoneyStatus =
+    subscription.status === 'trialing' ? 'trial' : monthlyCents > 0 ? 'paying' : 'comped';
+
+  const invoiceDiscount = invoice?.discounts.find(
+    (discount): discount is Stripe.Discount | Stripe.DeletedDiscount => typeof discount !== 'string',
   );
+  const coupon = attached[0]
+    ? couponSummary(attached[0].coupon, attached[0].end)
+    : invoiceDiscount
+      ? couponSummary(invoiceDiscount.coupon, periodEnd || null)
+      : null;
 
   return {
     id: options.id,
@@ -169,8 +214,46 @@ export function moneyFromStripeSubscription(
     tier,
     interval,
     seats,
-    monthlyCents,
-    status: subscription.status === 'trialing' ? 'trial' : monthlyCents > 0 ? 'paying' : 'comped',
+    monthlyCents: status === 'paying' ? monthlyCents : 0,
+    listMonthlyCents: Math.round(grossCents),
+    status,
+    coupon,
+  };
+}
+
+/** The latest invoice when it billed the current period (signup or renewal), else null. */
+function currentPeriodInvoice(
+  subscription: Stripe.Subscription,
+  periodStart: number,
+): Stripe.Invoice | null {
+  const invoice = subscription.latest_invoice;
+  if (!invoice || typeof invoice === 'string') return null;
+  if (invoice.billing_reason !== 'subscription_create' && invoice.billing_reason !== 'subscription_cycle') {
+    return null;
+  }
+  return invoice.created >= periodStart && invoice.subtotal > 0 ? invoice : null;
+}
+
+function discountTotal(invoice: Stripe.Invoice): number {
+  return (invoice.total_discount_amounts ?? []).reduce((sum, entry) => sum + entry.amount, 0);
+}
+
+/** Account credit (a negative customer balance) the invoice used up. */
+function creditApplied(invoice: Stripe.Invoice): number {
+  return Math.max(0, (invoice.ending_balance ?? invoice.starting_balance) - invoice.starting_balance);
+}
+
+/**
+ * `end` is the attached discount's end date, or the period end for a coupon
+ * used up on the current period's invoice. A forever coupon never ends.
+ */
+function couponSummary(coupon: Stripe.Coupon, end: number | null): MoneyCoupon {
+  return {
+    name: coupon.name || coupon.id,
+    percentOff: coupon.percent_off ?? null,
+    amountOffCents: coupon.amount_off ?? null,
+    duration: coupon.duration,
+    endsAt: end && coupon.duration !== 'forever' ? new Date(end * 1000).toISOString() : null,
   };
 }
 
