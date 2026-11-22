@@ -53,6 +53,19 @@ describe('PreferenceController', () => {
     expect(res.send).toHaveBeenCalledWith(expect.stringContaining('Saved'));
   });
 
+  it('turns product emails off on a one-click unsubscribe with the token in the query string', async () => {
+    const { controller, preferences } = makeController();
+    const token = await signPreferenceToken('user_1', SECRET);
+    const res = { type: jest.fn().mockReturnThis(), send: jest.fn() };
+
+    await controller.updatePreferences({ 'List-Unsubscribe': 'One-Click' } as never, res as never, token);
+
+    expect(preferences.update).toHaveBeenCalledWith('user_1', [
+      { category: 'PRODUCT_TIPS', deliveryMode: 'OFF' },
+    ]);
+    expect(res.send).toHaveBeenCalledWith('Unsubscribed.');
+  });
+
   it('ignores unexpected/garbage keys in the form body instead of crashing', async () => {
     const { controller, preferences } = makeController();
     const token = await signPreferenceToken('user_1', SECRET);

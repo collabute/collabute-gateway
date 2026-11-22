@@ -51,6 +51,14 @@ const EVENT_STATUS: Record<EmailEventType, EmailStatus> = {
   complaint: 'complained',
 };
 
+/** What the webhook needs to record a campaign email that no gateway mailer recorded. */
+export interface CampaignSend {
+  template: string;
+  subject: string;
+  from: string;
+  tags: Record<string, string>;
+}
+
 export interface NormalizedSesEvent {
   type: EmailEventType;
   sesMessageId: string;
@@ -62,6 +70,8 @@ export interface NormalizedSesEvent {
   details: Record<string, unknown>;
   /** sha256 of the SES payload: an SNS redelivery of the same event has the same key. */
   dedupeKey: string;
+  /** Set on a Send event that carries a `campaign` tag. */
+  campaign?: CampaignSend;
 }
 
 type Json = Record<string, unknown>;
@@ -96,6 +106,29 @@ function pick(source: Json, keys: string[]): Json {
   return Object.fromEntries(keys.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
 }
 
+/** Custom SES message tags (`{ name: [value] }`), without the `ses:` ones SES adds itself. */
+function customTags(value: unknown): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(asRecord(value))
+      .filter(([name]) => !name.startsWith('ses:'))
+      .map(([name, values]) => [name, Array.isArray(values) ? asString(values[0]) : asString(values)])
+      .filter((entry): entry is [string, string] => entry[1] !== null),
+  );
+}
+
+function campaignSend(mail: Json): CampaignSend | null {
+  const tags = customTags(mail.tags);
+  if (!tags.campaign) return null;
+  const headers = asRecord(mail.commonHeaders);
+  const from = Array.isArray(headers.from) ? asString(headers.from[0]) : null;
+  return {
+    template: tags.template ?? tags.campaign,
+    subject: asString(headers.subject) ?? '',
+    from: from ?? asString(mail.source) ?? '',
+    tags,
+  };
+}
+
 /**
  * Turns an SES event-publishing payload (the SNS `Message`) into one row.
  * Returns null for payloads that are not SES email events.
@@ -125,6 +158,7 @@ export function parseSesEvent(raw: string): NormalizedSesEvent | null {
     dedupeKey: createHash('sha256').update(raw).digest('hex'),
   };
   let section: Json = {};
+  let campaign: CampaignSend | null = null;
 
   switch (type) {
     case 'delivery': {
@@ -174,13 +208,16 @@ export function parseSesEvent(raw: string): NormalizedSesEvent | null {
       base.details = pick(asRecord(payload.failure), ['errorMessage', 'templateName']);
       break;
     }
-    case 'send':
+    case 'send': {
+      campaign = campaignSend(mail);
+      if (campaign) base.details = { tags: campaign.tags };
       break;
+    }
   }
 
   const occurredAt = parseDate(section.timestamp) ?? parseDate(mail.timestamp);
   if (!occurredAt) return null;
-  return { ...base, occurredAt };
+  return { ...base, occurredAt, ...(campaign ? { campaign } : {}) };
 }
 
 export interface RollupEvent {

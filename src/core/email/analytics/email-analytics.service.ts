@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, eq, isNull, lte } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
 import { emailEvents, emailMessageBodies, emailMessages } from '@/database/schema';
-import { normalizeAddress, rollUpEvents, type NormalizedSesEvent } from './ses-event';
+import { normalizeAddress, rollUpEvents, type CampaignSend, type NormalizedSesEvent } from './ses-event';
 
 /** Rendered HTML can hold customer meeting content, so it is kept this long and no longer. */
 export const EMAIL_HTML_RETENTION_DAYS = 30;
@@ -85,11 +85,14 @@ export class EmailAnalyticsService {
         .where(eq(emailMessages.sesMessageId, event.sesMessageId))
         .limit(1)
         .for('update');
+      const createdId =
+        !message && event.campaign ? await this.recordCampaignSend(tx, event, event.campaign) : null;
+      const messageId = message?.id ?? createdId;
 
       const [inserted] = await tx
         .insert(emailEvents)
         .values({
-          messageId: message?.id ?? null,
+          messageId,
           sesMessageId: event.sesMessageId,
           dedupeKey: event.dedupeKey,
           type: event.type,
@@ -104,7 +107,13 @@ export class EmailAnalyticsService {
         .returning({ id: emailEvents.id });
       if (!inserted) return 'duplicate';
 
-      if (message) await this.recompute(tx, message.id);
+      if (createdId) {
+        await tx
+          .update(emailEvents)
+          .set({ messageId: createdId })
+          .where(and(eq(emailEvents.sesMessageId, event.sesMessageId), isNull(emailEvents.messageId)));
+      }
+      if (messageId) await this.recompute(tx, messageId);
       return 'stored';
     });
   }
@@ -117,6 +126,37 @@ export class EmailAnalyticsService {
       .returning({ messageId: emailMessageBodies.messageId });
     if (deleted.length > 0) this.logger.log(`Purged ${deleted.length} expired email bodies`);
     return deleted.length;
+  }
+
+  /**
+   * Campaign emails are sent straight through SES, outside MailerService, so
+   * their Send event is the first the gateway hears of them.
+   */
+  private async recordCampaignSend(
+    tx: Tx,
+    event: NormalizedSesEvent,
+    campaign: CampaignSend,
+  ): Promise<string> {
+    const [row] = await tx
+      .insert(emailMessages)
+      .values({
+        sesMessageId: event.sesMessageId,
+        template: campaign.template,
+        subject: campaign.subject,
+        fromAddress: campaign.from,
+        toAddresses: event.recipients,
+        tags: campaign.tags,
+        sentAt: event.occurredAt,
+      })
+      .onConflictDoNothing({ target: emailMessages.sesMessageId })
+      .returning({ id: emailMessages.id });
+    if (row) return row.id;
+    const [existing] = await tx
+      .select({ id: emailMessages.id })
+      .from(emailMessages)
+      .where(eq(emailMessages.sesMessageId, event.sesMessageId))
+      .limit(1);
+    return existing!.id;
   }
 
   private async recompute(tx: Tx, messageId: string): Promise<void> {

@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, count, desc, eq, gt, gte, lt, or, sql, type SQL } from 'drizzle-orm';
 import { DrizzleService } from '@/database/drizzle.service';
-import { emailEvents, emailMessageBodies, emailMessages } from '@/database/schema';
+import {
+  emailEvents,
+  emailMessageBodies,
+  emailMessages,
+  notificationPreferences,
+  users,
+} from '@/database/schema';
 import { EMAIL_HTML_RETENTION_DAYS } from './email-analytics.service';
 import type { EmailStatus } from './ses-event';
 
@@ -350,4 +356,38 @@ export class EmailAnalyticsQueries {
       pageSize,
     };
   }
+
+  /**
+   * Addresses a bulk or campaign email must skip: users who turned product
+   * emails (PRODUCT_TIPS) off, permanent bounces and complaints.
+   */
+  async exclusions() {
+    const rows = await this.drizzle.db.execute<{ address: string; reason: ExclusionReason }>(sql`
+      select lower(u.email) as address, 'product_tips_off' as reason
+        from ${notificationPreferences} p
+        join ${users} u on u.id = p.user_id
+        where p.category = 'PRODUCT_TIPS' and p.delivery_mode = 'OFF'
+      union
+      select lower(r.address), 'hard_bounce'
+        from ${emailEvents} e
+        cross join lateral unnest(e.recipients) as r(address)
+        where e.type = 'bounce' and e.details->>'bounceType' = 'Permanent'
+      union
+      select lower(r.address), 'complaint'
+        from ${emailEvents} e
+        cross join lateral unnest(e.recipients) as r(address)
+        where e.type = 'complaint'`);
+
+    const byReason: Record<ExclusionReason, string[]> = { product_tips_off: [], hard_bounce: [], complaint: [] };
+    for (const row of rows.rows) byReason[row.reason].push(row.address);
+    for (const list of Object.values(byReason)) list.sort();
+    return {
+      addresses: [...new Set(rows.rows.map((row) => row.address))].sort(),
+      productTipsOff: byReason.product_tips_off,
+      hardBounced: byReason.hard_bounce,
+      complained: byReason.complaint,
+    };
+  }
 }
+
+type ExclusionReason = 'product_tips_off' | 'hard_bounce' | 'complaint';

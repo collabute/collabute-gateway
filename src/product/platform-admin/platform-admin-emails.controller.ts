@@ -54,6 +54,12 @@ export class PlatformAdminEmailsController {
     return this.queries.recipients(resolveRange(from, to), q, page, pageSize);
   }
 
+  /** Addresses to leave out of a bulk send: product emails off, hard bounces, complaints. */
+  @Get('exclusions')
+  exclusions() {
+    return this.queries.exclusions();
+  }
+
   @Get()
   list(@Query() query: unknown) {
     const { from, to, status, template, q, recipient, page, pageSize } = parse(listSchema, query);
