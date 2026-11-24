@@ -106,5 +106,6 @@ describe('trial renewal', () => {
     expect(renewalFrom({ amount_due: 2900, currency: 'usd' })).toEqual({ amount: '$29.00' });
     expect(renewalFrom({ amount_due: 1450, currency: 'usd' })).toEqual({ amount: '$14.50' });
     expect(renewalFrom({ amount_due: 0, currency: 'usd' })).toBeNull();
+    expect(renewalFrom({ amount_due: 3000, currency: 'jpy' })).toEqual({ amount: '¥3,000' });
   });
 });

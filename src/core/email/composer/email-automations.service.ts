@@ -258,6 +258,7 @@ export class EmailAutomationsService {
         values: {
           plan_name: samples.plan_name,
           trial_end_date: samples.trial_end_date,
+          next_charge: samples.next_charge,
           inviter_name: samples.inviter_name,
           team_name: samples.team_name,
           invite_url: samples.invite_url,

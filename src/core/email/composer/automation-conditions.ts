@@ -66,10 +66,9 @@ export function subscriptionRenews(
 /** The next charge from Stripe's invoice preview, or null when it is nothing (e.g. a 100% coupon). Pure, for tests. */
 export function renewalFrom(preview: Pick<Stripe.Invoice, 'amount_due' | 'currency'>): Renewal | null {
   if (preview.amount_due <= 0) return null;
-  const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: preview.currency.toUpperCase() }).format(
-    preview.amount_due / 100,
-  );
-  return { amount };
+  const format = new Intl.NumberFormat('en-US', { style: 'currency', currency: preview.currency.toUpperCase() });
+  const minorUnits = format.resolvedOptions().maximumFractionDigits ?? 2;
+  return { amount: format.format(preview.amount_due / 10 ** minorUnits) };
 }
 
 /**
