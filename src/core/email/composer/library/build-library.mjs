@@ -19,7 +19,7 @@ const GMAIL_CLIP_BYTES = 102 * 1024;
 const CATEGORIES = ['announcement', 'product_update', 'warning', 'incident', 'promotion', 'newsletter', 'welcome', 'transactional', 'lifecycle', 'imported'];
 const PRESET_KEYS = ['welcome', 'activation_day2', 'trial_ending', 'subscription_activated', 'subscription_canceled', 'payment_failed', 'team_invite_reminder'];
 const TAGS_ALL = ['first_name', 'email', 'unsubscribe_url', 'preferences_url', 'company_address', 'reply_to_email', 'current_year'];
-const TAGS_AUTOMATION = ['plan_name', 'trial_end_date', 'inviter_name', 'team_name', 'invite_url', 'integration_name', 'app_url'];
+const TAGS_AUTOMATION = ['plan_name', 'trial_end_date', 'next_charge', 'inviter_name', 'team_name', 'invite_url', 'integration_name', 'app_url'];
 const TAG_PATTERN = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\|([^}]*))?\}\}/g;
 
 // ---------------------------------------------------------------- house style
@@ -262,13 +262,13 @@ export function compileMjml(mjml) {
   return mjml2html(mjml, { validationLevel: 'strict', keepComments: false });
 }
 
-function check(label, content, format, allowedTags, lintCopy) {
+async function check(label, content, format, allowedTags, lintCopy) {
   const problems = [];
   let html = content;
   if (format === 'mjml') {
     let result;
     try {
-      result = compileMjml(content);
+      result = await compileMjml(content);
     } catch (error) {
       return [label + ': MJML strict validation failed: ' + error.message];
     }
@@ -288,7 +288,7 @@ function check(label, content, format, allowedTags, lintCopy) {
   return problems;
 }
 
-function validate({ entries, presets }) {
+async function validate({ entries, presets }) {
   const problems = [];
   const slugs = new Set();
   for (const e of entries) {
@@ -298,7 +298,7 @@ function validate({ entries, presets }) {
     if (!CATEGORIES.includes(e.category)) problems.push(label + ': bad category ' + e.category);
     for (const k of ['name', 'description', 'subject']) if (!e[k]) problems.push(label + ': missing ' + k);
     if (e.format === 'html' && !(e.text || '').trim()) problems.push(label + ': missing text version');
-    problems.push(...check(label, e.content, e.format, TAGS_ALL, e.source === 'layout'));
+    problems.push(...(await check(label, e.content, e.format, TAGS_ALL, e.source === 'layout')));
     for (const m of (e.text || '').matchAll(TAG_PATTERN)) if (!TAGS_ALL.includes(m[1])) problems.push(label + ' text: merge tag {{' + m[1] + '}} is not allowed');
   }
   const presetTags = [...TAGS_ALL, ...TAGS_AUTOMATION];
@@ -307,8 +307,8 @@ function validate({ entries, presets }) {
     if (!p) { problems.push('preset ' + key + ' is missing'); continue; }
     const label = path.relative(DIR, p.file);
     if (!p.subject || !p.preheader) problems.push(label + ': missing subject or preheader');
-    problems.push(...check(label, p.mjml, 'mjml', presetTags, true));
-    problems.push(...check(label + ' subject', p.subject + ' / ' + p.preheader, 'text', presetTags, true));
+    problems.push(...(await check(label, p.mjml, 'mjml', presetTags, true)));
+    problems.push(...(await check(label + ' subject', p.subject + ' / ' + p.preheader, 'text', presetTags, true)));
   }
   for (const key of Object.keys(presets)) if (!PRESET_KEYS.includes(key)) problems.push('unknown preset ' + key);
   return problems;
@@ -367,7 +367,7 @@ function render({ entries, presets }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const library = loadLibrary();
-  const problems = validate(library);
+  const problems = await validate(library);
   if (problems.length) {
     console.error(problems.join('\n'));
     console.error('\n' + problems.length + ' problem(s); library.generated.ts not written.');

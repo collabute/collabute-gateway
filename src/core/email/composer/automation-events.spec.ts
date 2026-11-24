@@ -23,7 +23,7 @@ describe('automationEventForStripe', () => {
     expect(automationEventForStripe(event('customer.subscription.deleted', { id: 'sub_1' }))).toMatchObject({ name: 'subscription.canceled', dedupeKey: 'stripe:evt_1' });
     expect(automationEventForStripe(event('customer.subscription.trial_will_end', { id: 'sub_1', trial_end: 1_800_000_000 }))).toMatchObject({
       name: 'trial.ending',
-      data: { trial_end_at: new Date(1_800_000_000_000).toISOString() },
+      data: { subscription_id: 'sub_1', trial_end_at: new Date(1_800_000_000_000).toISOString() },
       dedupeKey: 'stripe:trial-ending:sub_1:1800000000',
     });
     expect(automationEventForStripe(event('invoice.payment_failed', { id: 'in_1' }))).toMatchObject({ name: 'payment.failed', dedupeKey: 'stripe:payment-failed:in_1' });

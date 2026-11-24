@@ -35,6 +35,7 @@ const EXIT_SWEEP_MS = 10 * 60 * 1000;
 const EXCLUSIONS_CACHE_MS = 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5 * 60 * 1000;
+const NEXT_CHARGE_TAG = /\{\{\s*next_charge\b/;
 const EVENT_BATCH = 500;
 
 const PLAN_LABELS: Record<string, string> = { free: 'Free', lite: 'Lite', pro: 'Pro', ultra: 'Ultra' };
@@ -297,24 +298,38 @@ export class EmailComposerRunner {
       await this.finishRun(run.id, 'skipped', excluded);
       return 'skipped';
     }
-    const facts = this.conditions.factsFor(run);
-    const exit = await firstThatHolds(automation.exitConditions, facts);
-    if (exit) {
-      await this.finishRun(run.id, 'exited', `Stopped: ${this.conditionSentence(exit)}`);
-      return 'exited';
-    }
-    for (const condition of automation.conditions) {
-      if (!(await allHold([condition], facts))) {
-        await this.finishRun(run.id, 'skipped', `Not sent: ${this.conditionSentence({ ...condition, negate: !condition.negate })}`);
-        return 'skipped';
+    let values: Record<string, string>;
+    try {
+      const facts = this.conditions.factsFor(run);
+      const exit = await firstThatHolds(automation.exitConditions, facts);
+      if (exit) {
+        await this.finishRun(run.id, 'exited', `Stopped: ${this.conditionSentence(exit)}`);
+        return 'exited';
       }
+      for (const condition of automation.conditions) {
+        if (!(await allHold([condition], facts))) {
+          await this.finishRun(run.id, 'skipped', `Not sent: ${this.conditionSentence({ ...condition, negate: !condition.negate })}`);
+          return 'skipped';
+        }
+      }
+      values = await this.runValues(run);
+      if (NEXT_CHARGE_TAG.test(`${automation.subject}\n${automation.html}\n${automation.text}`)) {
+        const renewal = await this.conditions.renewal(run);
+        if (!renewal) {
+          await this.finishRun(run.id, 'skipped', "Not sent: their plan won't renew with a charge");
+          return 'skipped';
+        }
+        values.next_charge = renewal.amount;
+      }
+    } catch (error) {
+      return this.retryOrFail(run, error);
     }
 
     let messageId: string;
     try {
       const result = await this.sender.send(
         this.content(automation),
-        { userId: run.userId, email: run.email, firstName: run.firstName, values: await this.runValues(run) },
+        { userId: run.userId, email: run.email, firstName: run.firstName, values },
         {
           kind: marketing ? 'marketing' : 'transactional',
           template: `automation-${automation.presetKey ?? 'custom'}`.replace(/_/g, '-'),
@@ -323,15 +338,7 @@ export class EmailComposerRunner {
       );
       messageId = result.messageId;
     } catch (error) {
-      if (run.attempts >= MAX_ATTEMPTS && !isThrottle(error)) {
-        await this.finishRun(run.id, 'failed', errorMessage(error));
-        return 'failed';
-      }
-      await this.drizzle.db
-        .update(emailAutomationRuns)
-        .set({ status: 'waiting', reason: errorMessage(error), sendAt: new Date(Date.now() + RETRY_DELAY_MS) })
-        .where(eq(emailAutomationRuns.id, run.id));
-      return 'retry';
+      return this.retryOrFail(run, error);
     }
     try {
       await this.finishRun(run.id, 'sent', null, messageId);
@@ -339,6 +346,18 @@ export class EmailComposerRunner {
       this.logger.error(`Automation run ${run.id} was sent but not marked sent: ${errorMessage(error)}`);
     }
     return 'sent';
+  }
+
+  private async retryOrFail(run: EmailAutomationRunRow, error: unknown): Promise<'failed' | 'retry'> {
+    if (run.attempts >= MAX_ATTEMPTS && !isThrottle(error)) {
+      await this.finishRun(run.id, 'failed', errorMessage(error));
+      return 'failed';
+    }
+    await this.drizzle.db
+      .update(emailAutomationRuns)
+      .set({ status: 'waiting', reason: errorMessage(error), sendAt: new Date(Date.now() + RETRY_DELAY_MS) })
+      .where(eq(emailAutomationRuns.id, run.id));
+    return 'retry';
   }
 
   private content(row: EmailAutomationRow | EmailCampaignRow): ComposedContent {
