@@ -2,6 +2,7 @@ import { applyExclusions, firstNameOf, isInternalAddress, parsePastedEmails } fr
 import { campaignTagFor, contentHashOf, isAllowedTestRecipient, sendProblems } from './email-campaigns.service';
 import { emailAssetKey } from './email-assets.service';
 import { isExcluded } from './email-composer.runner';
+import { renewalFrom, subscriptionRenews } from './automation-conditions';
 
 const lists = () => ({
   productTipsOff: new Set(['off@x.com']),
@@ -86,5 +87,24 @@ describe('runner exclusions', () => {
     expect(isExcluded('OFF@x.com', lists(), true)).toBe('Turned product emails off');
     expect(isExcluded('off@x.com', lists(), false)).toBeNull();
     expect(isExcluded('bounce@x.com', lists(), false)).toBe('Address bounced before');
+  });
+});
+
+describe('trial renewal', () => {
+  const trialing = { status: 'trialing' as const, cancel_at_period_end: false, cancel_at: null, trial_end: 1_800_000_000 };
+
+  it('only renews a live subscription that is not set to end', () => {
+    expect(subscriptionRenews(trialing)).toBe(true);
+    expect(subscriptionRenews({ ...trialing, cancel_at_period_end: true })).toBe(false);
+    expect(subscriptionRenews({ ...trialing, cancel_at: 1_800_000_000 })).toBe(false);
+    expect(subscriptionRenews({ ...trialing, cancel_at: 1_900_000_000 })).toBe(true);
+    expect(subscriptionRenews({ ...trialing, status: 'canceled' })).toBe(false);
+    expect(subscriptionRenews({ ...trialing, status: 'active', trial_end: null, cancel_at: 1_900_000_000 })).toBe(false);
+  });
+
+  it('names the next charge after discounts, and nothing when a coupon covers it', () => {
+    expect(renewalFrom({ amount_due: 2900, currency: 'usd' })).toEqual({ amount: '$29.00' });
+    expect(renewalFrom({ amount_due: 1450, currency: 'usd' })).toEqual({ amount: '$14.50' });
+    expect(renewalFrom({ amount_due: 0, currency: 'usd' })).toBeNull();
   });
 });

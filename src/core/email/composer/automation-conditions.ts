@@ -1,5 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, gt, inArray, isNotNull, sql } from 'drizzle-orm';
+import Stripe from 'stripe';
+import { ConfigService } from '@/core/config/config.service';
+import type { Config } from '@/core/config/config.types';
 import { DrizzleService } from '@/database/drizzle.service';
 import {
   googleOAuthTokens,
@@ -46,13 +49,76 @@ export async function firstThatHolds(
 
 const exists = async (query: Promise<unknown[]>) => (await query).length > 0;
 
+export interface Renewal {
+  /** The next charge after discounts, e.g. "$29.00". */
+  amount: string;
+}
+
+/** False when the subscription is set to end rather than renew. Pure, for tests. */
+export function subscriptionRenews(
+  subscription: Pick<Stripe.Subscription, 'status' | 'cancel_at_period_end' | 'cancel_at' | 'trial_end'>,
+): boolean {
+  if (subscription.status !== 'trialing' && subscription.status !== 'active') return false;
+  if (subscription.cancel_at_period_end) return false;
+  return !subscription.cancel_at || (subscription.trial_end !== null && subscription.cancel_at > subscription.trial_end);
+}
+
+/** The next charge from Stripe's invoice preview, or null when it is nothing (e.g. a 100% coupon). Pure, for tests. */
+export function renewalFrom(preview: Pick<Stripe.Invoice, 'amount_due' | 'currency'>): Renewal | null {
+  if (preview.amount_due <= 0) return null;
+  const amount = new Intl.NumberFormat('en-US', { style: 'currency', currency: preview.currency.toUpperCase() }).format(
+    preview.amount_due / 100,
+  );
+  return { amount };
+}
+
 /**
  * Answers automation conditions from the shared database at the moment an
  * email is due, so nothing depends on PostHog events arriving.
  */
 @Injectable()
 export class AutomationConditions {
-  constructor(private readonly drizzle: DrizzleService) {}
+  private readonly stripe: Stripe | null;
+  private readonly renewals = new WeakMap<ConditionSubject, Promise<Renewal | null>>();
+
+  constructor(
+    private readonly drizzle: DrizzleService,
+    configService: ConfigService,
+  ) {
+    const secretKey = configService.get('STRIPE_SECRET_KEY' as keyof Config) as string | undefined;
+    this.stripe = secretKey ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' }) : null;
+  }
+
+  /**
+   * What the person's subscription will charge next, read from Stripe when the
+   * email is due. Null when it won't renew with a charge or Stripe isn't set up,
+   * so an email never promises a charge it can't confirm. Memoised per subject.
+   */
+  renewal(subject: ConditionSubject): Promise<Renewal | null> {
+    let value = this.renewals.get(subject);
+    if (!value) {
+      value = this.readRenewal(subject);
+      this.renewals.set(subject, value);
+    }
+    return value;
+  }
+
+  private async readRenewal(subject: ConditionSubject): Promise<Renewal | null> {
+    if (!this.stripe) return null;
+    let subscriptionId = subject.data.subscription_id || null;
+    if (!subscriptionId && subject.userId) {
+      const [billing] = await this.drizzle.db
+        .select({ subscriptionId: userBilling.stripeSubscriptionId })
+        .from(userBilling)
+        .where(eq(userBilling.userId, subject.userId))
+        .limit(1);
+      subscriptionId = billing?.subscriptionId ?? null;
+    }
+    if (!subscriptionId) return null;
+    const subscription = await this.stripe.subscriptions.retrieve(subscriptionId);
+    if (!subscriptionRenews(subscription)) return null;
+    return renewalFrom(await this.stripe.invoices.createPreview({ subscription: subscriptionId }));
+  }
 
   /** A memoised fact lookup for one person, so several conditions share queries. */
   factsFor(subject: ConditionSubject): (key: AutomationConditionKey) => Promise<boolean> {
@@ -131,6 +197,8 @@ export class AutomationConditions {
         return this.billingStatusIn(userId, ['active', 'trialing']);
       case 'payment_past_due':
         return this.billingStatusIn(userId, ['past_due', 'unpaid']);
+      case 'renews_with_charge':
+        return (await this.renewal(subject)) !== null;
       default:
         return false;
     }

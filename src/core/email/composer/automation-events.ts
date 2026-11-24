@@ -74,7 +74,7 @@ export function automationEventForStripe(
       return { name: 'subscription.canceled', customerId, data: {}, dedupeKey: `stripe:${event.id}` };
     case 'customer.subscription.trial_will_end': {
       const subscription = event.data.object as Stripe.Subscription;
-      const data: Record<string, string> = {};
+      const data: Record<string, string> = { subscription_id: subscription.id };
       if (subscription.trial_end) data.trial_end_at = new Date(subscription.trial_end * 1000).toISOString();
       return { name: 'trial.ending', customerId, data, dedupeKey: `stripe:trial-ending:${subscription.id}:${subscription.trial_end ?? ''}` };
     }

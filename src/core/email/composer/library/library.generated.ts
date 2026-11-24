@@ -2272,7 +2272,7 @@ a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !im
 <mj-section>
   <mj-column>
     <mj-text css-class="t-ink h1 px" padding="40px 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Your trial ends on {{trial_end_date}}.</mj-text>
-    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, your {{plan_name}} trial ends on {{trial_end_date}}. When it ends, {{plan_name}} carries on as a monthly plan on the card you used for the trial. You don't need to do anything to keep it.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, your {{plan_name}} trial ends on {{trial_end_date}}. When it ends, {{plan_name}} carries on as a monthly plan and we'll charge {{next_charge}} to the card you used for the trial. You don't need to do anything to keep it.</mj-text>
       </mj-column>
 </mj-section>
 <mj-section padding="16px 0 8px 0">

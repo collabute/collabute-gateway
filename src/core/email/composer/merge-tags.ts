@@ -18,6 +18,7 @@ export const MERGE_TAGS: MergeTagDefinition[] = [
   { tag: 'app_url', label: 'App link', sample: 'https://collabute.ai/app', scope: 'automation' },
   { tag: 'plan_name', label: 'Plan name', sample: 'Pro', scope: 'automation' },
   { tag: 'trial_end_date', label: 'Trial end date', sample: 'December 2, 2026', scope: 'automation' },
+  { tag: 'next_charge', label: 'Next charge', sample: '$29.00', scope: 'automation' },
   { tag: 'inviter_name', label: 'Inviter name', sample: 'Alex', scope: 'automation' },
   { tag: 'team_name', label: 'Team name', sample: 'Acme', scope: 'automation' },
   { tag: 'invite_url', label: 'Invite link', sample: 'https://collabute.ai/invite/sample', scope: 'automation' },

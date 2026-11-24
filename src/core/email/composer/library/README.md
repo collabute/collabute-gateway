@@ -10,7 +10,7 @@ From the gateway root (uses the gateway's own `mjml`):
 node src/core/email/composer/library/build-library.mjs
 ```
 
-The build compiles every MJML entry with mjml 4 at `validationLevel: 'strict'` and refuses to write the file if anything fails: a validation error, compiled HTML over 102 KB, an `http://` asset or link, a merge tag outside CONTRACT.md (layouts and imports may use only the `all` tags, presets may also use the automation tags), or a copy rule in layouts and presets (no em dashes, "per seat", "contact sales", hype words, misspelled Obvee).
+The build compiles every MJML entry with the gateway's mjml at `validationLevel: 'strict'` and refuses to write the file if anything fails: a validation error, compiled HTML over 102 KB, an `http://` asset or link, a merge tag outside CONTRACT.md (layouts and imports may use only the `all` tags, presets may also use the automation tags), or a copy rule in layouts and presets (no em dashes, "per seat", "contact sales", hype words, misspelled Obvee).
 
 ## Sources
 

@@ -94,6 +94,12 @@ export const AUTOMATION_CONDITIONS = [
     appliesTo: [],
   },
   {
+    key: 'renews_with_charge',
+    sentence: 'their plan renews with a charge',
+    negatedSentence: "their plan won't renew with a charge",
+    appliesTo: ['trial.ending'],
+  },
+  {
     key: 'payment_past_due',
     sentence: 'their payment is past due',
     negatedSentence: 'their payment is not past due',
@@ -156,7 +162,10 @@ export const AUTOMATION_PRESETS: AutomationPreset[] = [
     description: 'Three days before a trial ends, tells people what happens next and how to keep their plan.',
     triggerEvent: 'trial.ending',
     delayMinutes: 0,
-    conditions: [{ key: 'is_trialing', negate: false }],
+    conditions: [
+      { key: 'is_trialing', negate: false },
+      { key: 'renews_with_charge', negate: false },
+    ],
     exitConditions: [],
     frequency: 'every_time',
     kind: 'transactional',

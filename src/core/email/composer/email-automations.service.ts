@@ -73,7 +73,9 @@ export class EmailAutomationsService {
     private readonly configService: ConfigService,
   ) {}
 
-  /** Creates any missing preset, switched off. Idempotent. */
+  private presetsRefreshed = false;
+
+  /** Creates missing presets, and refreshes presets nobody has edited or switched on, so preset fixes reach them. */
   async ensurePresets(): Promise<void> {
     const values = await Promise.all(AUTOMATION_PRESETS.map(async (preset) => {
       const email = AUTOMATION_PRESET_EMAILS[preset.key];
@@ -101,6 +103,20 @@ export class EmailAutomationsService {
       .insert(emailAutomations)
       .values(values)
       .onConflictDoNothing({ target: emailAutomations.presetKey, where: sql`${emailAutomations.presetKey} IS NOT NULL` });
+    if (this.presetsRefreshed) return;
+    for (const value of values) {
+      await this.drizzle.db
+        .update(emailAutomations)
+        .set({ ...value, updatedAt: sql`${emailAutomations.createdAt}` })
+        .where(
+          and(
+            eq(emailAutomations.presetKey, value.presetKey),
+            eq(emailAutomations.enabled, false),
+            sql`${emailAutomations.updatedAt} = ${emailAutomations.createdAt}`,
+          ),
+        );
+    }
+    this.presetsRefreshed = true;
   }
 
   async list() {
