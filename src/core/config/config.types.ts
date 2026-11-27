@@ -30,6 +30,8 @@ export const ConfigSchema = z
 
     FRONTEND_URL: z.string().url().optional(),
     APP_URL: z.string().url().optional(),
+    // Base URL of meeting share links; same variable meeting-service builds them from.
+    SHARE_BASE_URL: z.string().url().optional(),
     LANDING_URL: z.string().url().default('https://collabute.ai'),
     BROWSER_COMPANION_INSTALL_URL: z.string().url().optional(),
     BROWSER_COMPANION_EXTENSION_ID: z

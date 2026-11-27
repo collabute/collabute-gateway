@@ -244,13 +244,43 @@ describe('MeetingTrailService', () => {
       target: '  dana@acme.com ',
     });
     expect(inserted).toEqual([
-      {
-        meetingId: 'meeting_1',
-        organizationId: 'org_1',
-        sharedByUserId: 'user_1',
-        channel: 'email',
-        targetLabel: 'dana@acme.com',
-      },
+      [
+        {
+          meetingId: 'meeting_1',
+          organizationId: 'org_1',
+          sharedByUserId: 'user_1',
+          channel: 'email',
+          targetLabel: 'dana@acme.com',
+          externalRef: null,
+        },
+      ],
+    ]);
+  });
+
+  it('records one email share per recipient of a sent recap', async () => {
+    const inserted: unknown[] = [];
+    await service({ accessible: true, inserted }).insertEmailShares({
+      meetingId: 'meeting_1',
+      organizationId: 'org_1',
+      userId: 'user_1',
+      recipients: [
+        { address: 'dana@acme.com', externalRef: 'ses_1' },
+        { address: 'sam@acme.com', externalRef: 'ses_2' },
+      ],
+    });
+    expect(inserted).toEqual([
+      [
+        expect.objectContaining({
+          targetLabel: 'dana@acme.com',
+          channel: 'email',
+          externalRef: 'ses_1',
+        }),
+        expect.objectContaining({
+          targetLabel: 'sam@acme.com',
+          channel: 'email',
+          externalRef: 'ses_2',
+        }),
+      ],
     ]);
   });
 
