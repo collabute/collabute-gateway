@@ -15,8 +15,8 @@ import { CurrentUser } from '@/core/common/decorators/current-user.decorator';
 import type { RequestUser } from '@/identity/session/types';
 import { Permission } from '@/identity/permissions/permissions.constants';
 import { RequirePermissions } from '@/identity/permissions/permissions.guard';
-import { recapEmailSchema } from './meeting-recap-email';
-import { MeetingRecapEmailService } from './meeting-recap-email.service';
+import { describeRecapEmailError, recapEmailSchema } from './meeting-recap-email';
+import { MeetingRecapEmailService, type SendRecapResult } from './meeting-recap-email.service';
 import { MeetingTrailService } from './meeting-trail.service';
 import type { MeetingTrailResponse } from './meeting-trail.types';
 
@@ -79,12 +79,17 @@ export class MeetingTrailController {
     @CurrentUser() user: RequestUser,
     @Param('meetingId') meetingId: string,
     @Body() body: unknown,
-  ): Promise<{ success: true; sent: number }> {
+  ): Promise<SendRecapResult> {
     const organizationId = user.activeOrganizationId;
     if (!organizationId) throw new ForbiddenException('Organization membership required');
 
     const parsed = recapEmailSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(parsed.error.issues);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        code: 'RECAP_EMAIL_INVALID',
+        message: describeRecapEmailError(parsed.error),
+      });
+    }
 
     return this.recapEmail.send({ meetingId, organizationId, user, ...parsed.data });
   }

@@ -4,7 +4,7 @@ export const RECAP_MAX_RECIPIENTS = 20;
 export const RECAP_MAX_MESSAGE_LENGTH = 20_000;
 
 /** meeting-service's fallback when SHARE_BASE_URL is unset (ShareLinkService.buildShareUrl). */
-const DEFAULT_SHARE_HOST = 'collabute.ai';
+export const DEFAULT_SHARE_BASE_URL = 'https://collabute.ai/share';
 
 export const recapEmailSchema = z.object({
   to: z
@@ -13,48 +13,34 @@ export const recapEmailSchema = z.object({
     .max(RECAP_MAX_RECIPIENTS)
     .transform((emails) => [...new Set(emails)]),
   message: z.string().trim().min(1).max(RECAP_MAX_MESSAGE_LENGTH),
-  linkUrl: z.string().trim().max(2048).optional(),
+  /** Add the meeting's active share link as the "Open meeting notes" button. */
+  includeLink: z.boolean().optional().default(false),
 });
 
 export type RecapEmailInput = z.output<typeof recapEmailSchema>;
 
-/**
- * Whether a link may go in an email sent from our domain. Only meeting share
- * links qualify: https, and either under SHARE_BASE_URL (the same variable
- * meeting-service builds share links from) or, when the gateway doesn't have
- * it, on collabute.ai or a subdomain of it.
- */
-export function isAllowedRecapLink(value: string, shareBaseUrl?: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
+/** One short message for a body the schema refused, for the app to show as is. */
+export function describeRecapEmailError(error: z.ZodError): string {
+  const issue = error.issues[0];
+  const field = issue?.path[0];
+  if (field === 'to') {
+    if (issue.code === 'too_big') return `Up to ${RECAP_MAX_RECIPIENTS} recipients per email.`;
+    if (issue.code === 'too_small') return 'Add at least one recipient.';
+    return 'One of the recipients is not a valid email address.';
   }
-  if (url.protocol !== 'https:' || url.username || url.password) return false;
-
-  const base = shareBaseUrl?.trim();
-  if (base) {
-    let baseUrl: URL;
-    try {
-      baseUrl = new URL(base);
-    } catch {
-      return false;
+  if (field === 'message') {
+    if (issue.code === 'too_big') {
+      return `The recap is too long. Keep it under ${RECAP_MAX_MESSAGE_LENGTH.toLocaleString('en-US')} characters.`;
     }
-    const prefix = baseUrl.pathname.replace(/\/+$/, '');
-    return (
-      baseUrl.protocol === 'https:' &&
-      url.origin === baseUrl.origin &&
-      url.pathname.startsWith(`${prefix}/`) &&
-      url.pathname.length > prefix.length + 1
-    );
+    return 'Write a message to send.';
   }
+  if (field === 'includeLink') return 'includeLink must be true or false.';
+  return 'The recap email request is not valid.';
+}
 
-  // URL() lowercases the host and strips a default :443; anything else is refused.
-  return (
-    !url.port &&
-    (url.hostname === DEFAULT_SHARE_HOST || url.hostname.endsWith(`.${DEFAULT_SHARE_HOST}`))
-  );
+/** The same URL meeting-service's ShareLinkService.buildShareUrl returns. */
+export function buildShareUrl(token: string, shareBaseUrl?: string): string {
+  return `${shareBaseUrl || DEFAULT_SHARE_BASE_URL}/${token}`;
 }
 
 const DISPLAY_NAME_MAX = 64;

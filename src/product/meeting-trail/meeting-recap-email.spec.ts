@@ -1,5 +1,6 @@
 import {
-  isAllowedRecapLink,
+  buildShareUrl,
+  describeRecapEmailError,
   recapEmailSchema,
   recapFromHeader,
   recapSubject,
@@ -34,32 +35,56 @@ describe('recapEmailSchema', () => {
   });
 });
 
-describe('isAllowedRecapLink', () => {
-  it('allows https collabute.ai links when SHARE_BASE_URL is not set', () => {
-    expect(isAllowedRecapLink('https://collabute.ai/share/tok_1')).toBe(true);
-    expect(isAllowedRecapLink('https://app.collabute.ai/share/tok_1')).toBe(true);
+describe('includeLink', () => {
+  it('defaults to false and accepts a boolean', () => {
+    expect(recapEmailSchema.parse({ to: ['a@b.co'], message: 'Hi' }).includeLink).toBe(false);
+    expect(
+      recapEmailSchema.parse({ to: ['a@b.co'], message: 'Hi', includeLink: true }).includeLink,
+    ).toBe(true);
+    expect(
+      recapEmailSchema.safeParse({ to: ['a@b.co'], message: 'Hi', includeLink: 'yes' }).success,
+    ).toBe(false);
   });
 
-  it('refuses everything else', () => {
-    for (const link of [
-      'http://collabute.ai/share/tok_1',
-      'https://collabute.ai.evil.com/share/tok_1',
-      'https://evilcollabute.ai/share/tok_1',
-      'https://user:pw@collabute.ai/share/tok_1',
-      'https://collabute.ai:8443/share/tok_1',
-      'javascript:alert(1)',
-      'not a url',
-    ]) {
-      expect(isAllowedRecapLink(link)).toBe(false);
-    }
+  it('ignores a client-supplied link', () => {
+    const parsed = recapEmailSchema.parse({
+      to: ['a@b.co'],
+      message: 'Hi',
+      linkUrl: 'https://evil.example',
+    });
+    expect(parsed).not.toHaveProperty('linkUrl');
   });
+});
 
-  it('follows SHARE_BASE_URL when it is set', () => {
-    const base = 'https://share.example.com/share';
-    expect(isAllowedRecapLink('https://share.example.com/share/tok_1', base)).toBe(true);
-    expect(isAllowedRecapLink('https://share.example.com/other/tok_1', base)).toBe(false);
-    expect(isAllowedRecapLink('https://share.example.com/share/', base)).toBe(false);
-    expect(isAllowedRecapLink('https://collabute.ai/share/tok_1', base)).toBe(false);
+describe('describeRecapEmailError', () => {
+  const message = (body: unknown) => {
+    const parsed = recapEmailSchema.safeParse(body);
+    if (parsed.success) throw new Error('expected a failure');
+    return describeRecapEmailError(parsed.error);
+  };
+
+  it('gives one short message per problem', () => {
+    const to = Array.from({ length: 21 }, (_, i) => `p${i}@acme.com`);
+    expect(message({ to, message: 'Hi' })).toBe('Up to 20 recipients per email.');
+    expect(message({ to: [], message: 'Hi' })).toBe('Add at least one recipient.');
+    expect(message({ to: ['nope'], message: 'Hi' })).toBe(
+      'One of the recipients is not a valid email address.',
+    );
+    expect(message({ to: ['a@b.co'], message: ' ' })).toBe('Write a message to send.');
+    expect(message({ to: ['a@b.co'], message: 'x'.repeat(20_001) })).toBe(
+      'The recap is too long. Keep it under 20,000 characters.',
+    );
+    expect(message(null)).toBe('The recap email request is not valid.');
+  });
+});
+
+describe('buildShareUrl', () => {
+  it('matches meeting-service: SHARE_BASE_URL or the collabute.ai default, then the token', () => {
+    expect(buildShareUrl('tok_1')).toBe('https://collabute.ai/share/tok_1');
+    expect(buildShareUrl('tok_1', '')).toBe('https://collabute.ai/share/tok_1');
+    expect(buildShareUrl('tok_1', 'https://app.collabute.ai/s')).toBe(
+      'https://app.collabute.ai/s/tok_1',
+    );
   });
 });
 

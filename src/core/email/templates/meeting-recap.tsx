@@ -6,7 +6,7 @@ import { BRAND, BRAND_NAME, BRAND_URL } from './brand-tokens';
 export interface MeetingRecapEmailProps {
   meetingTitle: string;
   senderName: string;
-  /** Light markdown the sender wrote: #-### headings, **bold**, - or * bullets, > quotes. */
+  /** Light markdown the sender wrote. See parseRecapMessage for what it understands. */
   message: string;
   /** The meeting's share link. The button is left out without one. */
   linkUrl?: string;
@@ -15,13 +15,54 @@ export interface MeetingRecapEmailProps {
 export type RecapBlock =
   | { type: 'heading'; level: 1 | 2 | 3; content: string }
   | { type: 'paragraph'; lines: string[] }
-  | { type: 'list-item'; content: string }
+  /** `ordered` items keep their number at the start of `content` ("1. Ship it"). */
+  | { type: 'list-item'; content: string; ordered?: true }
   | { type: 'quote'; lines: string[] };
+
+export const LINK_REMOVED = '[link removed]';
+
+const MARKDOWN_LINK = /!?\[([^\]\n]*)\]\([^)\n]*\)/g;
+const INLINE_CODE = /`([^`\n]+)`/g;
+const STAR_ITALIC = /(?<!\*)\*(?![\s*])([^*\n]+?)(?<!\s)\*(?!\*)/g;
+const UNDERSCORE_ITALIC = /(?<![\w_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\w_])/g;
+// Trailing sentence punctuation stays outside the token.
+const BARE_URL = /\b(?:https?:\/\/|www\.)[^\s<>"']*[^\s<>"'.,;:!?)\]]/gi;
+
+/** Replaces http(s):// and www. tokens with "[link removed]". */
+export function stripBareUrls(text: string): string {
+  return text.replace(BARE_URL, LINK_REMOVED);
+}
+
+/** Inline rules, in this order: links, code, italics, then bare URLs. Bold stays marked. */
+function cleanInline(content: string): string {
+  return stripBareUrls(
+    content
+      .replace(MARKDOWN_LINK, '$1')
+      .replace(INLINE_CODE, '$1')
+      .replace(STAR_ITALIC, '$1')
+      .replace(UNDERSCORE_ITALIC, '$1'),
+  ).trim();
+}
 
 /**
  * Splits the sender's message into blocks. Everything stays plain text: there
  * is no HTML passthrough and no link syntax, so nothing a sender types turns
- * into markup or an anchor.
+ * into markup or an anchor. The desktop preview mirrors these rules:
+ *
+ * Lines (trimmed; a blank line ends a paragraph or quote):
+ * - `#`, `##`, `###` + space: heading levels 1-3; `####` to `######`: level 3.
+ * - `- x` or `* x`: list item. A leading `[ ]`, `[x]` or `[X]` box is removed;
+ *   an item that is only a box is dropped.
+ * - `1. x` or `1) x` (up to 3 digits): list item whose content is "1. x".
+ * - `> x`: quote line. Consecutive quote lines form one quote.
+ * - Anything else: paragraph line. Consecutive lines form one paragraph.
+ *
+ * Inline, in this order:
+ * - `[text](url)` and `![text](url)` become `text`.
+ * - `` `code` `` becomes `code`.
+ * - `*italic*` and `_italic_` become `italic` (not inside words like snake_case).
+ * - Bare `http://`, `https://` and `www.` tokens become `[link removed]`.
+ * - `**bold**` is kept: the HTML version renders it bold, plain text drops the stars.
  */
 export function parseRecapMessage(markdown: string): RecapBlock[] {
   const blocks: RecapBlock[] = [];
@@ -45,31 +86,45 @@ export function parseRecapMessage(markdown: string): RecapBlock[] {
     const quoteLine = /^>\s?(.*)$/.exec(line);
     if (quoteLine) {
       if (paragraph.length > 0) flush();
-      const content = quoteLine[1].trim();
+      const content = cleanInline(quoteLine[1]);
       if (content) quote.push(content);
       continue;
     }
     if (quote.length > 0) flush();
 
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {
       flush();
-      blocks.push({
-        type: 'heading',
-        level: heading[1].length as 1 | 2 | 3,
-        content: heading[2].trim(),
-      });
+      const content = cleanInline(heading[2]);
+      if (content) {
+        blocks.push({
+          type: 'heading',
+          level: Math.min(heading[1].length, 3) as 1 | 2 | 3,
+          content,
+        });
+      }
       continue;
     }
 
     const listItem = /^[-*]\s+(.+)$/.exec(line);
     if (listItem) {
       flush();
-      blocks.push({ type: 'list-item', content: listItem[1].trim() });
+      const content = cleanInline(listItem[1].replace(/^\[[ xX]\](?:\s+|$)/, ''));
+      if (content) blocks.push({ type: 'list-item', content });
       continue;
     }
 
-    paragraph.push(line);
+    const numbered = /^(\d{1,3})[.)]\s+(.+)$/.exec(line);
+    if (numbered) {
+      flush();
+      const content = cleanInline(numbered[2]);
+      if (content)
+        blocks.push({ type: 'list-item', content: `${numbered[1]}. ${content}`, ordered: true });
+      continue;
+    }
+
+    const content = cleanInline(line);
+    if (content) paragraph.push(content);
   }
 
   flush();
@@ -131,7 +186,11 @@ function RecapBlockView({ block, first }: { block: RecapBlock; first: boolean })
     case 'list-item':
       return (
         <Text style={{ ...BODY_TEXT, margin: '8px 0', paddingLeft: '20px' }}>
-          <span style={{ color: BRAND.accent, marginLeft: '-20px', paddingRight: '10px' }}>●</span>
+          {block.ordered ? null : (
+            <span style={{ color: BRAND.accent, marginLeft: '-20px', paddingRight: '10px' }}>
+              ●
+            </span>
+          )}
           {renderInline(block.content)}
         </Text>
       );
@@ -155,12 +214,10 @@ function RecapBlockView({ block, first }: { block: RecapBlock; first: boolean })
 }
 
 /** A meeting recap a Collabute user sent to people of their choosing. */
-export function MeetingRecapEmail({
-  meetingTitle,
-  senderName,
-  message,
-  linkUrl,
-}: MeetingRecapEmailProps) {
+export function MeetingRecapEmail(props: MeetingRecapEmailProps) {
+  const { message, linkUrl } = props;
+  const meetingTitle = stripBareUrls(props.meetingTitle);
+  const senderName = stripBareUrls(props.senderName);
   const blocks = parseRecapMessage(message);
   const firstText = blocks.find((block) => block.type !== 'heading');
   const previewSource =
@@ -176,7 +233,9 @@ export function MeetingRecapEmail({
       heading={meetingTitle}
       eyebrow="Meeting recap"
     >
-      <Text style={{ color: BRAND.muted, fontSize: '14px', lineHeight: '1.5', margin: '-10px 0 24px' }}>
+      <Text
+        style={{ color: BRAND.muted, fontSize: '14px', lineHeight: '1.5', margin: '-10px 0 24px' }}
+      >
         Shared by {senderName} via {BRAND_NAME}
       </Text>
 
@@ -208,19 +267,17 @@ export function MeetingRecapEmail({
 }
 
 /** The plain-text alternative, written out rather than scraped from the HTML. */
-export function meetingRecapPlainText({
-  meetingTitle,
-  senderName,
-  message,
-  linkUrl,
-}: MeetingRecapEmailProps): string {
+export function meetingRecapPlainText(props: MeetingRecapEmailProps): string {
+  const { message, linkUrl } = props;
+  const meetingTitle = stripBareUrls(props.meetingTitle);
+  const senderName = stripBareUrls(props.senderName);
   const blocks = parseRecapMessage(message);
   const plain = (block: RecapBlock): string => {
     switch (block.type) {
       case 'heading':
         return stripInline(block.content);
       case 'list-item':
-        return `- ${stripInline(block.content)}`;
+        return block.ordered ? stripInline(block.content) : `- ${stripInline(block.content)}`;
       case 'quote':
         return block.lines.map((line) => `> ${stripInline(line)}`).join('\n');
       case 'paragraph':

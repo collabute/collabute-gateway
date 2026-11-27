@@ -263,13 +263,23 @@ describe('MeetingTrailService', () => {
       meetingId: 'meeting_1',
       organizationId: 'org_1',
       userId: 'user_1',
-      recipients: ['dana@acme.com', 'sam@acme.com'],
-      externalRef: 'ses_1',
+      recipients: [
+        { address: 'dana@acme.com', externalRef: 'ses_1' },
+        { address: 'sam@acme.com', externalRef: 'ses_2' },
+      ],
     });
     expect(inserted).toEqual([
       [
-        expect.objectContaining({ targetLabel: 'dana@acme.com', channel: 'email', externalRef: 'ses_1' }),
-        expect.objectContaining({ targetLabel: 'sam@acme.com', channel: 'email', externalRef: 'ses_1' }),
+        expect.objectContaining({
+          targetLabel: 'dana@acme.com',
+          channel: 'email',
+          externalRef: 'ses_1',
+        }),
+        expect.objectContaining({
+          targetLabel: 'sam@acme.com',
+          channel: 'email',
+          externalRef: 'ses_2',
+        }),
       ],
     ]);
   });

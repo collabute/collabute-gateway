@@ -342,7 +342,7 @@ export class MeetingTrailService {
       meetingId: request.meetingId,
       organizationId: request.organizationId,
       userId: request.user.id,
-      recipients: [request.target],
+      recipients: [{ address: request.target }],
     });
   }
 
@@ -351,8 +351,8 @@ export class MeetingTrailService {
     meetingId: string;
     organizationId: string;
     userId: string;
-    recipients: string[];
-    externalRef?: string;
+    /** Each address, with the provider's message id when there is one. */
+    recipients: { address: string; externalRef?: string | null }[];
   }): Promise<void> {
     if (input.recipients.length === 0) return;
     await this.drizzle.db.insert(meetingShareEvents).values(
@@ -361,8 +361,8 @@ export class MeetingTrailService {
         organizationId: input.organizationId,
         sharedByUserId: input.userId,
         channel: 'email' as const,
-        targetLabel: recipient.trim(),
-        externalRef: input.externalRef ?? null,
+        targetLabel: recipient.address.trim(),
+        externalRef: recipient.externalRef ?? null,
       })),
     );
   }

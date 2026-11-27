@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -10,7 +10,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { createElement } from 'react';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { ConfigService } from '@/core/config/config.service';
 import { MailerService } from '@/core/email/mailer.service';
 import { MeetingRecapEmail, meetingRecapPlainText } from '@/core/email/templates/meeting-recap';
@@ -20,17 +20,24 @@ import { meetings } from '@/database/schema';
 import type { RequestUser } from '@/identity/session/types';
 import { buildMeetingAccessCondition } from '@/intelligence/retrieval/meeting-access-condition';
 import {
-  isAllowedRecapLink,
+  buildShareUrl,
   recapFromHeader,
   recapSubject,
   type RecapEmailInput,
 } from './meeting-recap-email';
+import { meetingShareLinksReadModel } from './meeting-share-links.read-model';
 import { MeetingTrailService } from './meeting-trail.service';
 
 /** Per sender, per hour: recap emails sent, and people they went to. */
 export const RECAP_SENDS_PER_HOUR = 10;
 export const RECAP_RECIPIENTS_PER_HOUR = 100;
-const RATE_WINDOW_SECONDS = 60 * 60;
+/** Per workspace, per day: people recap emails went to. */
+export const RECAP_ORG_RECIPIENTS_PER_DAY = 300;
+const HOUR_SECONDS = 60 * 60;
+const DAY_SECONDS = 24 * HOUR_SECONDS;
+
+/** Recipients are sent to this many at a time, one message each. */
+const SEND_CONCURRENCY = 5;
 
 const UNTITLED_MEETING = 'Untitled meeting';
 
@@ -40,13 +47,26 @@ export interface SendRecapRequest extends RecapEmailInput {
   user: RequestUser;
 }
 
+export interface SendRecapResult {
+  success: true;
+  /** Recipients the email went to. */
+  sent: number;
+  /** Recipients it could not be sent to. */
+  failed: string[];
+}
+
 function hashIdentifier(value: string): string {
   return createHash('sha256').update(value).digest('hex').slice(0, 32);
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Sends a meeting recap the user wrote as a branded Collabute email, from our
- * domain with the user as Reply-To, and notes it on the meeting trail.
+ * domain with the user as Reply-To, one message per recipient, and notes each
+ * sent one on the meeting trail.
  */
 @Injectable()
 export class MeetingRecapEmailService {
@@ -60,14 +80,15 @@ export class MeetingRecapEmailService {
     private readonly meetingTrail: MeetingTrailService,
   ) {}
 
-  async send(request: SendRecapRequest): Promise<{ success: true; sent: number }> {
+  async send(request: SendRecapRequest): Promise<SendRecapResult> {
     const { user, organizationId, to, message } = request;
 
-    const linkUrl = request.linkUrl || undefined;
-    if (linkUrl && !isAllowedRecapLink(linkUrl, this.configService.get('SHARE_BASE_URL'))) {
-      throw new BadRequestException({
-        code: 'RECAP_LINK_NOT_ALLOWED',
-        message: 'Only Collabute meeting share links can go in a recap email.',
+    // users.email_verified. JIT provisioning writes true for every WorkOS
+    // user, so this only stops rows explicitly marked unverified.
+    if (user.emailVerified === false) {
+      throw new ForbiddenException({
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Verify your email address before sending recap emails.',
       });
     }
 
@@ -81,53 +102,99 @@ export class MeetingRecapEmailService {
       });
     }
 
-    await this.consumeRateLimit(user.id, to.length);
+    const linkUrl = request.includeLink ? await this.activeShareUrl(request) : undefined;
+
+    await this.consumeRateLimit(user.id, organizationId, to.length);
 
     const meetingTitle = meeting.title?.trim() || UNTITLED_MEETING;
     const senderName = user.name?.trim() || user.email.split('@')[0] || user.email;
     const props = { meetingTitle, senderName, message, linkUrl };
+    const shared = {
+      from: recapFromHeader(senderName, fromAddress),
+      replyTo: user.email,
+      subject: recapSubject(meetingTitle),
+      react: createElement(MeetingRecapEmail, props),
+      text: meetingRecapPlainText(props),
+      tags: [{ name: 'kind', value: 'meeting_recap' }],
+      template: 'meeting-recap',
+      userId: user.id,
+      organizationId,
+    };
 
-    let messageId: string;
-    try {
-      ({ messageId } = await this.mailer.send({
-        from: recapFromHeader(senderName, fromAddress),
-        replyTo: user.email,
-        to,
-        subject: recapSubject(meetingTitle),
-        react: createElement(MeetingRecapEmail, props),
-        text: meetingRecapPlainText(props),
-        tags: [{ name: 'kind', value: 'meeting_recap' }],
-        template: 'meeting-recap',
-        userId: user.id,
-        organizationId,
-      }));
-    } catch (error) {
-      this.logger.error(
-        `Recap email for meeting ${request.meetingId} failed: ${error instanceof Error ? error.message : String(error)}`,
+    // One message per recipient, so nobody sees who else got it.
+    const delivered: { address: string; externalRef: string }[] = [];
+    const failed: string[] = [];
+    for (let index = 0; index < to.length; index += SEND_CONCURRENCY) {
+      const batch = to.slice(index, index + SEND_CONCURRENCY);
+      const results = await Promise.allSettled(
+        batch.map((recipient) => this.mailer.send({ ...shared, to: [recipient] })),
       );
+      results.forEach((result, position) => {
+        const address = batch[position];
+        if (result.status === 'fulfilled') {
+          delivered.push({ address, externalRef: result.value.messageId });
+        } else {
+          failed.push(address);
+          this.logger.error(
+            `Recap email for meeting ${request.meetingId} failed for one recipient: ${errorMessage(result.reason)}`,
+          );
+        }
+      });
+    }
+
+    if (delivered.length === 0) {
       throw new ServiceUnavailableException({
         code: 'RECAP_EMAIL_SEND_FAILED',
         message: 'The recap email could not be sent. Try again in a moment.',
       });
     }
 
-    // The email is out. A failed trail write is logged, not thrown, so the app
-    // doesn't offer a retry that would send it twice.
+    // The emails are out. A failed trail write is logged, not thrown, so the
+    // app doesn't offer a retry that would send them twice.
     try {
       await this.meetingTrail.insertEmailShares({
         meetingId: request.meetingId,
         organizationId,
         userId: user.id,
-        recipients: to,
-        externalRef: messageId,
+        recipients: delivered,
       });
     } catch (error) {
       this.logger.warn(
-        `Recap email ${messageId} sent but not added to the trail: ${error instanceof Error ? error.message : String(error)}`,
+        `Recap email for meeting ${request.meetingId} sent but not added to the trail: ${errorMessage(error)}`,
       );
     }
 
-    return { success: true, sent: to.length };
+    return { success: true, sent: delivered.length, failed };
+  }
+
+  /**
+   * The meeting's active share link, found the way meeting-service's
+   * ShareLinkService.getShareLink finds it. The app creates one before it
+   * asks for a link, so a missing one is a conflict, not something to make here.
+   */
+  private async activeShareUrl({ meetingId, organizationId }: SendRecapRequest): Promise<string> {
+    const shares = meetingShareLinksReadModel;
+    const [share] = await this.drizzle.db
+      .select({ token: shares.token })
+      .from(shares)
+      .where(
+        and(
+          eq(shares.meetingId, meetingId),
+          eq(shares.organizationId, organizationId),
+          isNull(shares.revokedAt),
+          gt(shares.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(shares.createdAt))
+      .limit(1);
+
+    if (!share?.token) {
+      throw new ConflictException({
+        code: 'RECAP_LINK_MISSING',
+        message: 'This meeting has no active share link. Create one and try again.',
+      });
+    }
+    return buildShareUrl(share.token, this.configService.get('SHARE_BASE_URL'));
   }
 
   /**
@@ -176,47 +243,65 @@ export class MeetingRecapEmailService {
   }
 
   /**
-   * Fixed hourly windows in Redis. Without Redis, production refuses to send
-   * rather than send unmetered; other environments carry on.
+   * Fixed windows in Redis: sends per sender per hour, then recipients per
+   * sender per hour and per workspace per day. Recipient quota is only
+   * charged once the send count passes. Without Redis, production refuses to
+   * send rather than send unmetered; other environments carry on.
    */
-  private async consumeRateLimit(userId: string, recipients: number): Promise<void> {
+  private async consumeRateLimit(
+    userId: string,
+    organizationId: string,
+    recipients: number,
+  ): Promise<void> {
     const production = this.configService.isProduction;
     if (!this.redis.isAvailable()) {
       if (production) throw this.limiterUnavailable();
       return;
     }
 
-    const key = hashIdentifier(userId);
+    const userKey = hashIdentifier(userId);
+    const orgKey = hashIdentifier(organizationId);
     try {
-      const [sends, people] = await Promise.all([
+      const sends = await this.redis.consumeFixedWindow(
+        `meeting-recap:sends:${userKey}`,
+        RECAP_SENDS_PER_HOUR,
+        HOUR_SECONDS,
+      );
+      if (!sends.allowed) throw this.rateLimited([sends.retryAfterSeconds]);
+
+      const quotas = await Promise.all([
         this.redis.consumeFixedWindow(
-          `meeting-recap:sends:${key}`,
-          RECAP_SENDS_PER_HOUR,
-          RATE_WINDOW_SECONDS,
+          `meeting-recap:recipients:${userKey}`,
+          RECAP_RECIPIENTS_PER_HOUR,
+          HOUR_SECONDS,
+          recipients,
         ),
         this.redis.consumeFixedWindow(
-          `meeting-recap:recipients:${key}`,
-          RECAP_RECIPIENTS_PER_HOUR,
-          RATE_WINDOW_SECONDS,
+          `meeting-recap:org-recipients:${orgKey}`,
+          RECAP_ORG_RECIPIENTS_PER_DAY,
+          DAY_SECONDS,
           recipients,
         ),
       ]);
-      const denied = [sends, people].filter((limit) => !limit.allowed);
-      if (denied.length > 0) {
-        throw new HttpException(
-          {
-            code: 'RECAP_EMAIL_RATE_LIMITED',
-            message: 'You have sent a lot of recap emails. Try again later.',
-            retryAfterSeconds: Math.max(...denied.map((limit) => limit.retryAfterSeconds)),
-          },
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
+      const denied = quotas.filter((limit) => !limit.allowed);
+      if (denied.length > 0) throw this.rateLimited(denied.map((limit) => limit.retryAfterSeconds));
     } catch (error) {
       if (error instanceof HttpException) throw error;
       this.logger.error('Recap email limiter failed code=RATE_LIMIT_UNAVAILABLE');
       if (production) throw this.limiterUnavailable();
     }
+  }
+
+  private rateLimited(retryAfter: number[]) {
+    return new HttpException(
+      {
+        code: 'RECAP_EMAIL_RATE_LIMITED',
+        message: 'You have sent a lot of recap emails. Try again later.',
+        // The exception filter passes `details` through for 4xx responses.
+        details: { retryAfterSeconds: Math.max(...retryAfter) },
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 
   private limiterUnavailable() {
