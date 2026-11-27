@@ -84,17 +84,19 @@ export class RedisService implements OnModuleDestroy {
     await this.client.del(key);
   }
 
+  /** Adds `cost` (default 1) to the window's count, e.g. one per email recipient. */
   async consumeFixedWindow(
     key: string,
     limit: number,
     windowSeconds: number,
+    cost = 1,
   ): Promise<FixedWindowRateLimitResult> {
     if (!this.client) throw new Error('Redis is not configured');
 
     const result = (await this.client.eval(
       `
-        local current = redis.call('INCR', KEYS[1])
-        if current == 1 then
+        local current = redis.call('INCRBY', KEYS[1], ARGV[2])
+        if current == tonumber(ARGV[2]) then
           redis.call('EXPIRE', KEYS[1], ARGV[1])
         end
         local ttl = redis.call('TTL', KEYS[1])
@@ -103,6 +105,7 @@ export class RedisService implements OnModuleDestroy {
       1,
       key,
       windowSeconds,
+      cost,
     )) as [number, number];
 
     const count = Number(result[0]);

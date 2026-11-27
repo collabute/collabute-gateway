@@ -338,13 +338,33 @@ export class MeetingTrailService {
     request: TrailRequest & { channel: 'email'; target: string },
   ): Promise<void> {
     await this.assertMeetingAccess(request);
-    await this.drizzle.db.insert(meetingShareEvents).values({
+    await this.insertEmailShares({
       meetingId: request.meetingId,
       organizationId: request.organizationId,
-      sharedByUserId: request.user.id,
-      channel: request.channel,
-      targetLabel: request.target.trim(),
+      userId: request.user.id,
+      recipients: [request.target],
     });
+  }
+
+  /** One "Sent on Email" trail entry per recipient. Callers check access first. */
+  async insertEmailShares(input: {
+    meetingId: string;
+    organizationId: string;
+    userId: string;
+    recipients: string[];
+    externalRef?: string;
+  }): Promise<void> {
+    if (input.recipients.length === 0) return;
+    await this.drizzle.db.insert(meetingShareEvents).values(
+      input.recipients.map((recipient) => ({
+        meetingId: input.meetingId,
+        organizationId: input.organizationId,
+        sharedByUserId: input.userId,
+        channel: 'email' as const,
+        targetLabel: recipient.trim(),
+        externalRef: input.externalRef ?? null,
+      })),
+    );
   }
 
   /** Proactive follow-ups, summaries people shared, and share links they made. */
