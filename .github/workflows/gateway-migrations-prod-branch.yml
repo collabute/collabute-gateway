@@ -1,0 +1,189 @@
+name: Gateway Migrations
+
+# Runs pending migrations against a throwaway Neon branch copied from the PROD
+# `production` branch, the same way a PROD gateway container runs them on
+# start (scripts/start.sh -> scripts/migrate.ts, with the audit guard), then
+# runs the postflight guard. The branch is always deleted afterwards and also
+# carries a short expiry, so a cancelled or crashed run can't leak it.
+#
+# Connection strings only ever point at the ephemeral branch: they are fetched
+# by that branch's id and their hosts are checked against its endpoint before
+# anything connects. Nothing here connects to `production` itself.
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+      - master
+      - "release/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gateway-migrations-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  migrations-on-prod-branch:
+    name: Migrations on PROD branch
+    # Fork and Dependabot PRs don't get repo secrets; skip rather than fail.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      NEON_API_HOST: https://console.neon.tech/api/v2
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+      NEON_PARENT_BRANCH: production
+      NEON_DATABASE: neondb
+      # Roles inherit from the parent branch. Same roles PROD uses:
+      NEON_MIGRATION_ROLE: neondb_owner # MIGRATION_DATABASE_URL (direct)
+      NEON_RUNTIME_ROLE: collabute_gateway_runtime # DATABASE_URL (pooler)
+      NEON_AUDIT_ROLE: collabute_migration_audit # DATABASE_AUDIT_URL (read-only guard)
+
+    steps:
+      - name: Check Neon credentials
+        id: creds
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          if [ -z "$NEON_API_KEY" ] || [ -z "$NEON_PROJECT_ID" ]; then
+            echo "::notice::NEON_API_KEY or NEON_PROJECT_ID is not available to this run; skipping the PROD-branch migration check."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        if: steps.creds.outputs.enabled == 'true'
+        # Version comes from package.json "packageManager"; don't duplicate it
+        # here or pnpm/action-setup@v4 fails with ERR_PNPM_BAD_PM_VERSION.
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+
+      - name: Setup Node
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.creds.outputs.enabled == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Name ephemeral branch
+        id: meta
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "name=ci-pr-${PR_NUMBER}-run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          # Neon deletes the branch by itself at this time if cleanup never runs.
+          echo "expires_at=$(date -u -d '+2 hours' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # Never reference this step's db_url / db_url_pooled / password outputs:
+      # the action doesn't mask them and step headers would print them.
+      - name: Create ephemeral Neon branch from production
+        id: branch
+        if: steps.creds.outputs.enabled == 'true'
+        uses: neondatabase/create-branch-action@fb620d43d4c565abaf088b848a4e28e5c4ea4d9c # v6.3.1
+        with:
+          api_key: ${{ secrets.NEON_API_KEY }}
+          project_id: ${{ env.NEON_PROJECT_ID }}
+          parent_branch: ${{ env.NEON_PARENT_BRANCH }}
+          branch_name: ${{ steps.meta.outputs.name }}
+          database: ${{ env.NEON_DATABASE }}
+          role: ${{ env.NEON_MIGRATION_ROLE }}
+          expires_at: ${{ steps.meta.outputs.expires_at }}
+
+      - name: Resolve branch connection strings
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          BRANCH_ID: ${{ steps.branch.outputs.branch_id }}
+          BRANCH_CREATED: ${{ steps.branch.outputs.created }}
+          BRANCH_NAME: ${{ steps.meta.outputs.name }}
+        run: |
+          set -euo pipefail
+          api() {
+            curl -fsS --retry 3 --retry-all-errors \
+              -H "Authorization: Bearer ${NEON_API_KEY}" -H "Accept: application/json" \
+              "${NEON_API_HOST}$1"
+          }
+
+          # Only ever run against a branch this run just created from production.
+          if [ "$BRANCH_CREATED" != "true" ] || [ -z "$BRANCH_ID" ]; then
+            echo "::error::Expected a newly created branch, got created='${BRANCH_CREATED}' id='${BRANCH_ID}'."
+            exit 1
+          fi
+          branch_json=$(api "/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}")
+          name=$(jq -r '.branch.name' <<<"$branch_json")
+          parent_id=$(jq -r '.branch.parent_id // empty' <<<"$branch_json")
+          is_default=$(jq -r '.branch.default' <<<"$branch_json")
+          parent_name=$(api "/projects/${NEON_PROJECT_ID}/branches/${parent_id}" | jq -r '.branch.name')
+          if [ "$name" != "$BRANCH_NAME" ] || [ "$is_default" != "false" ] \
+            || [ "$parent_name" != "$NEON_PARENT_BRANCH" ] || [ "$parent_id" = "$BRANCH_ID" ]; then
+            echo "::error::Branch ${BRANCH_ID} is not an ephemeral child of ${NEON_PARENT_BRANCH} (name=${name}, parent=${parent_name}, default=${is_default})."
+            exit 1
+          fi
+          endpoint_id=$(api "/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}/endpoints" \
+            | jq -r '[.endpoints[] | select(.type == "read_write")][0].id // empty')
+          if [ -z "$endpoint_id" ]; then
+            echo "::error::Branch ${BRANCH_ID} has no read-write endpoint."
+            exit 1
+          fi
+          echo "Ephemeral branch ${name} (${BRANCH_ID}), parent ${parent_name} (${parent_id}), endpoint ${endpoint_id}"
+
+          # fetch_uri <role> <pooled>: sets URI to a masked connection string
+          # for this branch's endpoint (not via $(...), so masks reach the log).
+          fetch_uri() {
+            URI=$(api "/projects/${NEON_PROJECT_ID}/connection_uri?branch_id=${BRANCH_ID}&endpoint_id=${endpoint_id}&database_name=${NEON_DATABASE}&role_name=$1&pooled=$2" | jq -r '.uri')
+            echo "::add-mask::${URI}"
+            while IFS= read -r secret; do
+              [ -n "$secret" ] && echo "::add-mask::${secret}"
+            done < <(node -e 'const u = new URL(process.argv[1]); console.log(u.password); console.log(decodeURIComponent(u.password))' "$URI")
+            host=$(node -e 'console.log(new URL(process.argv[1]).hostname.split(".")[0])' "$URI")
+            if [ "$host" != "$endpoint_id" ] && [ "$host" != "${endpoint_id}-pooler" ]; then
+              echo "::error::Connection string for role $1 does not point at the ephemeral branch endpoint."
+              exit 1
+            fi
+          }
+
+          fetch_uri "$NEON_MIGRATION_ROLE" false
+          echo "MIGRATION_DATABASE_URL=${URI}" >> "$GITHUB_ENV"
+          fetch_uri "$NEON_RUNTIME_ROLE" true
+          echo "DATABASE_URL=${URI}" >> "$GITHUB_ENV"
+          fetch_uri "$NEON_AUDIT_ROLE" false
+          echo "DATABASE_AUDIT_URL=${URI}" >> "$GITHUB_ENV"
+
+      # Same command and env shape as a PROD gateway container on start
+      # (scripts/start.sh; MIGRATION_ENVIRONMENT=PROD from collabute-infra
+      # prod-stack.ts, which makes the guard require the read-only audit URL).
+      - name: Run migrations like a PROD deploy
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          MIGRATION_ENVIRONMENT: PROD
+          REQUIRE_DATABASE_AUDIT_URL: "true"
+        run: node --import tsx scripts/migrate.ts
+
+      - name: Postflight
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          MIGRATION_ENVIRONMENT: PROD
+          REQUIRE_DATABASE_AUDIT_URL: "true"
+        run: pnpm run db:postflight
+
+      # Deletes by id, and only a branch this run created (never the parent).
+      - name: Delete ephemeral Neon branch
+        if: always() && steps.branch.outputs.created == 'true' && steps.branch.outputs.branch_id != ''
+        uses: neondatabase/delete-branch-action@4468d825d5a88ef4012f1705a82f02ec3072f776 # v3.2.1
+        with:
+          api_key: ${{ secrets.NEON_API_KEY }}
+          project_id: ${{ env.NEON_PROJECT_ID }}
+          branch: ${{ steps.branch.outputs.branch_id }}
