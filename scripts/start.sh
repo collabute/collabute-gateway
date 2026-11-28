@@ -1,5 +1,5 @@
 #!/bin/sh
-# Production startup script (ECS on PROD, docker compose on DEV).
+# Production startup script (ECS on PROD).
 # Every gateway container runs the advisory-lock-protected migration before
 # accepting traffic, so releases stay migration-safe. Concurrent containers
 # wait on the lock; only one applies pending migrations.

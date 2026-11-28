@@ -33,9 +33,9 @@ All services are located in `/Users/behroozshahabedin/Documents/builds/`:
 
 All Collabute services (meeting, task, communication, desktop) share one PostgreSQL database. Only this repo creates and applies migration SQL.
 
-### Production / staging / DEV — migrations are automatic
+### Production — migrations are automatic
 
-Migrations run automatically every time a gateway container starts (PROD on ECS Fargate, DEV on the docker compose host) — no manual step. The container's start command is [`scripts/start.sh`](scripts/start.sh):
+Migrations run automatically every time a gateway container starts (PROD on ECS Fargate) — no manual step. There is no DEV environment; merges to `develop` deploy nothing, and PROD deploys from `main`. The container's start command is [`scripts/start.sh`](scripts/start.sh):
 
 ```sh
 node --import tsx scripts/migrate.ts   # apply pending migrations
@@ -51,15 +51,14 @@ exec node dist/main.js                 # then start serving
 
 **Agents must NOT:**
 
-- Tell users to run `pnpm run migrate:prod`, `migrate:dev`, or raw SQL on DEV/PROD databases as a normal deploy/merge step
+- Tell users to run `pnpm run migrate:prod`, `migrate:dev`, or raw SQL on the PROD database as a normal deploy/merge step
 - Put "run migrations manually before merge" in PR checklists, ship plans, or agent todos
 - Suggest shell access + SQL unless **debugging a failed startup migration** with the user
-- **Edit migration SQL after it has been applied** to any environment (DEV, staging, or PROD)
+- **Edit migration SQL after it has been applied** to any environment
 
 If a deploy fails because the migration failed (the container exits before serving and the deploy rolls back), inspect the `scripts/migrate.ts` output in the gateway logs:
 
 - PROD: CloudWatch log group `/collabute/prod/gateway` (e.g. `aws logs tail /collabute/prod/gateway --since 30m`)
-- DEV: `docker logs collabute-gateway-1` on the DEV host (SSM Session Manager)
 
 ### Immutable migration files
 
