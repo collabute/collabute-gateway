@@ -30,7 +30,7 @@ ORG_NAME="Muse Reviewer" \
 pnpm run muse:seed-reviewer -- --dry-run
 ```
 
-Use DEV or a dedicated review DB. Do not point this at production unless you intend to host Meta there.
+Use a dedicated review DB. Do not point this at production unless you intend to host Meta there.
 
 The script is idempotent on `organization.slug` + meeting `external_id` values:
 
