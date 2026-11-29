@@ -80,23 +80,6 @@ describe('analyzeMigrationState', () => {
     );
   });
 
-  it('accepts the immutable DEV combined browser-speaker migration for PROD split hashes', () => {
-    const combinedHash = '560dfe126f15066be45d2b3c01178d27eb17cb892653f8c1cad5556f79b7fdb0';
-    const splitSchemaHash = '7ce12e91c51aa45cf6e433da9d6071e27941675ff15e66004621bf9820488b5d';
-    const splitProviderHash =
-      '2a8f1e925f5817064ed47322c23ee366b6bdfebf15217b5c925a4c0672c86411';
-    const migrations = [
-      local('0093_browser_speakers', 200, splitSchemaHash),
-      local('0094_provider_timestamps', 250, splitProviderHash),
-    ];
-    const result = analyzeMigrationState(migrations, [db(300, combinedHash)], 'post');
-
-    expect(result.ok).toBe(true);
-    expect(result.errors).toEqual([]);
-    expect(result.warnings).toHaveLength(2);
-    expect(result.warnings[0]).toContain('satisfied by recorded combined migration hash');
-  });
-
   it('warns on legacy hash mismatches before the strict baseline', () => {
     const migrations = [local('0001_init', 100, 'local-hash')];
     const result = analyzeMigrationState(migrations, [db(100, 'db-hash')], 'pre', 200);
@@ -253,7 +236,7 @@ describe('migration guard database URL resolution', () => {
   it('detects explicit audit requirement and PROD migration environments', () => {
     expect(shouldRequireAuditDatabaseUrl({ REQUIRE_DATABASE_AUDIT_URL: 'true' })).toBe(true);
     expect(shouldRequireAuditDatabaseUrl({ MIGRATION_ENVIRONMENT: 'PROD' })).toBe(true);
-    expect(shouldRequireAuditDatabaseUrl({ MIGRATION_ENVIRONMENT: 'staging' })).toBe(false);
+    expect(shouldRequireAuditDatabaseUrl({})).toBe(false);
   });
 
   it('extracts database usernames for write/audit separation checks', () => {

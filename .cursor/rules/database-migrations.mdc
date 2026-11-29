@@ -11,7 +11,7 @@ This repo owns the shared PostgreSQL schema for all Collabute services.
 
 - Every gateway container runs `scripts/migrate.ts` on **start** (`scripts/start.sh`, PROD on ECS Fargate) before serving traffic.
 - `scripts/migrate.ts` applies `./drizzle` with advisory locks + pre/post guards (`check-migrations-against-db`).
-- **Do NOT** tell users to run `migrate:prod`, `migrate:dev`, or raw SQL on the PROD database as a normal ship step.
+- **Do NOT** tell users to run `migrate:prod` or raw SQL on the PROD database as a normal ship step.
 - **Do NOT** add "run migrations manually before merge" to PR checklists or agent plans.
 - If the startup migration fails, debug from the gateway logs (CloudWatch `/collabute/prod/gateway`) — do not bypass with manual SQL unless explicitly debugging with the user.
 
