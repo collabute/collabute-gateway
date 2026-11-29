@@ -19,7 +19,6 @@
     "start:docker": "ts-node src/main.ts",
     "migrate:deploy": "tsx scripts/migrate.ts",
     "migrate:prod": "node --env-file=.env.production --import tsx scripts/migrate.ts",
-    "migrate:staging": "node --env-file=.env.staging --import tsx scripts/migrate.ts",
     "migrate:dev": "node --env-file=.env.development --import tsx scripts/migrate.ts",
     "local:dev": "ENV_FILE=.env.development NODE_ENV=development pnpm run start:dev",
     "local:dev:alt": "PORT=8081 ENV_FILE=.env.development NODE_ENV=development pnpm run start:dev",

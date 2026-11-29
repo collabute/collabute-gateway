@@ -51,7 +51,7 @@ exec node dist/main.js                 # then start serving
 
 **Agents must NOT:**
 
-- Tell users to run `pnpm run migrate:prod`, `migrate:dev`, or raw SQL on the PROD database as a normal deploy/merge step
+- Tell users to run `pnpm run migrate:prod` or raw SQL on the PROD database as a normal deploy/merge step
 - Put "run migrations manually before merge" in PR checklists, ship plans, or agent todos
 - Suggest shell access + SQL unless **debugging a failed startup migration** with the user
 - **Edit migration SQL after it has been applied** to any environment
