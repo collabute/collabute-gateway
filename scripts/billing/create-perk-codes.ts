@@ -8,7 +8,7 @@
  *     tsx scripts/billing/create-perk-codes.ts            # dry run
  *   ... tsx scripts/billing/create-perk-codes.ts --apply  # write
  *
- * Run it against test mode (DEV) first. Live mode needs the user's go-ahead.
+ * Run it against Stripe test mode first. Live mode needs the user's go-ahead.
  */
 import Stripe from 'stripe';
 import {

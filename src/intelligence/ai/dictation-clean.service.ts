@@ -17,12 +17,11 @@ export const DICTATION_CLEAN_RATE_LIMIT = 240;
 const RATE_LIMIT_WINDOW_SECONDS = 60;
 
 /**
- * OpenRouter routing for every clean-up request: only providers with a Zero
- * Data Retention agreement that don't train on prompts, fastest first.
+ * OpenRouter routing for every clean-up request: fastest provider first. Zero
+ * Data Retention and no data collection are forced by the shared OpenRouter
+ * fetch (OPENROUTER_PRIVACY_ROUTING) on every request.
  */
 export const DICTATION_CLEAN_PROVIDER_ROUTING = {
-  zdr: true,
-  data_collection: 'deny',
   sort: 'latency',
 } as const;
 
@@ -30,8 +29,8 @@ export const DICTATION_CLEAN_PROVIDER_ROUTING = {
 export const DICTATION_CLEAN_REASONING = { effort: 'none' } as const;
 
 /**
- * Adds the dictation routing to OpenRouter chat requests. It wins over any
- * provider settings already in the body, so ZDR can't be switched off.
+ * Adds the dictation routing to OpenRouter chat requests. Pass it as the base
+ * fetch of createOpenRouterProvider, whose shared fetch forces ZDR routing.
  */
 export function withDictationCleanRouting(baseFetch: typeof fetch = fetch): typeof fetch {
   return (input, init) => {

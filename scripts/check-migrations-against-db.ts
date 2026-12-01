@@ -64,21 +64,6 @@ const MIGRATION_HASH_STRICT_AFTER = Number(
   process.env.MIGRATION_HASH_STRICT_AFTER ?? AMENDED_MIGRATION_BASELINE_CREATED_AT,
 );
 
-// DEV originally published browser-speaker schema and provider timestamps together in
-// 0094, while PROD published the same changes as 0093 + 0094. Both histories are
-// immutable and already applied. The production journal is canonical after the branch
-// reconciliation, and this equivalence lets DEV recognize the two split migrations as
-// satisfied by its combined migration without weakening checks for any other hash.
-const MIGRATION_HASH_EQUIVALENCES = new Map<string, string[]>([
-  [
-    '7ce12e91c51aa45cf6e433da9d6071e27941675ff15e66004621bf9820488b5d',
-    ['560dfe126f15066be45d2b3c01178d27eb17cb892653f8c1cad5556f79b7fdb0'],
-  ],
-  [
-    '2a8f1e925f5817064ed47322c23ee366b6bdfebf15217b5c925a4c0672c86411',
-    ['560dfe126f15066be45d2b3c01178d27eb17cb892653f8c1cad5556f79b7fdb0'],
-  ],
-]);
 const AUDIT_SECRET_NAMES = 'DATABASE_AUDIT_URL or PROD_DATABASE_AUDIT_URL';
 const MIGRATION_SECRET_NAME = 'MIGRATION_DATABASE_URL';
 
@@ -222,17 +207,6 @@ export function analyzeMigrationState(
     if (equivalentRecord) {
       warnings.push(
         `${local.tag} has hash ${local.hash} recorded at created_at ${equivalentRecord.createdAt} instead of ${local.when}. Treating it as an equivalent migration record.`,
-      );
-      continue;
-    }
-
-    const equivalentDatabaseHashes = recorded
-      ? undefined
-      : MIGRATION_HASH_EQUIVALENCES.get(local.hash);
-    const equivalentDatabaseHash = equivalentDatabaseHashes?.find((hash) => dbByHash.has(hash));
-    if (equivalentDatabaseHash) {
-      warnings.push(
-        `${local.tag} has split migration hash ${local.hash}, satisfied by recorded combined migration hash ${equivalentDatabaseHash}.`,
       );
       continue;
     }

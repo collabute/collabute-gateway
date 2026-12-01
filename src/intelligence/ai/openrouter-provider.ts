@@ -38,47 +38,67 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
+/**
+ * Forced onto the `provider` routing of every OpenRouter request body (chat
+ * completions, embeddings and any other endpoint): only Zero Data Retention
+ * endpoints, and only providers that don't collect or train on the data. It
+ * is applied last, so callers can't switch it off.
+ */
+export const OPENROUTER_PRIVACY_ROUTING = { zdr: true, data_collection: 'deny' } as const;
+
+/** Chat-only defaults: model pinning, fallbacks, reasoning and the priority tier. */
+function withChatRouting(parsed: Record<string, unknown>): Record<string, unknown> {
+  const provider = isJsonObject(parsed.provider) ? parsed.provider : {};
+  const isChatModel = parsed.model === OPENROUTER_CHAT_MODEL;
+  const request = { ...parsed };
+  if (isChatModel) {
+    for (const param of CHAT_MODEL_UNSUPPORTED_PARAMS) delete request[param];
+    request.reasoning = {
+      ...OPENROUTER_CHAT_REASONING,
+      ...(isJsonObject(parsed.reasoning) ? parsed.reasoning : {}),
+    };
+  }
+  return {
+    ...request,
+    ...(isChatModel && parsed.models === undefined
+      ? { models: [OPENROUTER_CHAT_MODEL, ...OPENROUTER_CHAT_FALLBACK_MODELS] }
+      : {}),
+    service_tier: parsed.service_tier ?? OPENROUTER_SERVICE_TIER,
+    provider: {
+      ...provider,
+      allow_fallbacks: provider.allow_fallbacks ?? true,
+    },
+  };
+}
+
 export function createOpenRouterFetch(baseFetch: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
-    const url = requestUrl(input);
     const body = init?.body;
-    if (!url.includes('/chat/completions') || typeof body !== 'string') {
+    if (typeof body !== 'string') {
       return baseFetch(input, init);
     }
 
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(body);
-      if (!isJsonObject(parsed)) {
-        return baseFetch(input, init);
-      }
-
-      const provider = isJsonObject(parsed.provider) ? parsed.provider : {};
-      const isChatModel = parsed.model === OPENROUTER_CHAT_MODEL;
-      const request = { ...parsed };
-      if (isChatModel) {
-        for (const param of CHAT_MODEL_UNSUPPORTED_PARAMS) delete request[param];
-        request.reasoning = {
-          ...OPENROUTER_CHAT_REASONING,
-          ...(isJsonObject(parsed.reasoning) ? parsed.reasoning : {}),
-        };
-      }
-      return baseFetch(input, {
-        ...init,
-        body: JSON.stringify({
-          ...request,
-          ...(isChatModel && parsed.models === undefined
-            ? { models: [OPENROUTER_CHAT_MODEL, ...OPENROUTER_CHAT_FALLBACK_MODELS] }
-            : {}),
-          service_tier: parsed.service_tier ?? OPENROUTER_SERVICE_TIER,
-          provider: {
-            ...provider,
-            allow_fallbacks: provider.allow_fallbacks ?? true,
-          },
-        }),
-      });
+      parsed = JSON.parse(body);
     } catch {
       return baseFetch(input, init);
     }
+    if (!isJsonObject(parsed)) {
+      return baseFetch(input, init);
+    }
+
+    const request = requestUrl(input).includes('/chat/completions')
+      ? withChatRouting(parsed)
+      : parsed;
+    const provider = isJsonObject(request.provider) ? request.provider : {};
+    return baseFetch(input, {
+      ...init,
+      body: JSON.stringify({
+        ...request,
+        provider: { ...provider, ...OPENROUTER_PRIVACY_ROUTING },
+      }),
+    });
   };
 }
 

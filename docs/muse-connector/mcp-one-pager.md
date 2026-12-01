@@ -1,6 +1,6 @@
 # Collabute MCP — Muse reviewer one-pager
 
-Production surface. Do not use DEV URLs (`api-dev.collabute.ai`).
+Production surface.
 
 ## Endpoint
 

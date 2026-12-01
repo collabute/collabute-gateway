@@ -35,11 +35,14 @@ overrides:
   fast-copy: 3.1.0
   '@opentelemetry/auto-instrumentations-node': 0.80.0
   systeminformation: 5.33.16
-  glob@>=13.0.0 <14.0.2: 14.0.2
-  minimatch: 11.0.1
+  glob@>=13.0.0 <14.0.6: 14.0.6
+  minimatch: 11.0.8
   zod: 4.6.6
   deepmerge: file:vendor/deepmerge-4.3.2.tgz
   fast-xml-parser: 5.12.0
+  cross-spawn@<7.1.0: ^7.1.0
+  ws@>=8.0.0 <8.23.0: ^8.23.0
+  terser@>=5.0.0 <5.51.3: ^5.51.3
 
 importers:
 
@@ -83,7 +86,7 @@ importers:
         version: 3.3.0
       '@posthog/ai':
         specifier: ^7.16.13
-        version: 7.20.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-http@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(posthog-node@5.35.6(rxjs@7.8.2))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.21.0)(zod-to-json-schema@3.25.2(zod@4.6.6))
+        version: 7.20.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-http@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(posthog-node@5.35.6(rxjs@7.8.2))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
       '@posthog/mcp':
         specifier: 0.10.0
         version: 0.10.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6))(posthog-node@5.35.6(rxjs@7.8.2))
@@ -143,13 +146,13 @@ importers:
         version: 1.12.2
       mjml:
         specifier: ^5.4.1
-        version: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+        version: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
       nestjs-pino:
         specifier: ^4.6.1
         version: 4.6.1(@nestjs/common@11.1.24(reflect-metadata@0.2.2)(rxjs@7.8.2))(pino-http@11.0.0)(pino@8.21.0)(rxjs@7.8.2)
       openai:
         specifier: ^6.35.0
-        version: 6.39.1(ws@8.21.0)(zod@4.6.6)
+        version: 6.39.1(ws@8.23.1)(zod@4.6.6)
       pdf-parse:
         specifier: ^2.4.5
         version: 2.4.5
@@ -196,8 +199,8 @@ importers:
         specifier: 14.0.0
         version: 14.0.0
       ws:
-        specifier: ^8.20.0
-        version: 8.21.0
+        specifier: ^8.23.0
+        version: 8.23.1
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -1051,8 +1054,8 @@ packages:
   '@ioredis/commands@1.10.0':
     resolution: {integrity: sha512-UmeW7z4LfctwoQ5wkhVzgq8tXkreED2xZGpX+Bg+zA+WJFZCT6c062AfCK/Dfk81xZnnwdhJCUMkitihRaoC2Q==}
 
-  '@isaacs/nonrecursive-glob-match@1.0.3':
-    resolution: {integrity: sha512-SI7kyKHq4XXDRozw+r9GlRZkia1ZkFrpLW98r2IC2Bpr8YkFGE3fvjzmxCG0x78A++69HmDNrDvSMYBZmHGpKA==}
+  '@isaacs/nonrecursive-glob-match@1.1.0':
+    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     resolution: {integrity: sha512-VjeHSlIzpv/NyD3N0YuHfXOPDIixcA1q2ZV98wsMqcYlPmv2n3Yb2lYP9XMElnaFVXg5A7YLTeLu6V84uQDjmQ==}
@@ -3388,8 +3391,8 @@ packages:
   cross-fetch@4.1.0:
     resolution: {integrity: sha512-uKm5PU+MHTootlWEY+mZ4vvXoCn4fLQxT9dSc1sXVMSFkINTJVN8cAQROpwcKm8bJ/c7rgZVIBWzH5T78sNZZw==}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   css-declaration-sorter@7.4.0:
@@ -3987,8 +3990,8 @@ packages:
   glob-to-regexp@0.4.1:
     resolution: {integrity: sha512-lkX1HJXwyMcprw/5YUZc2s7DrpAiHB21/V+E1rHUrVNokkvB6bqMzT0VfV6/86ZNabt1k14YOIaT7nDvOX3Iiw==}
 
-  glob@14.0.2:
-    resolution: {integrity: sha512-vfMgTR2djMHPUchsJMLpZlYQvtjVL+mHpEr5wPpoCbQs2vr/FBNK+3Gnl9Ara1DSs4Aeg4eG9HiADb5/rkY/ZA==}
+  glob@14.0.6:
+    resolution: {integrity: sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==}
     engines: {node: 18 || 20 || >=22}
 
   glob@7.2.3:
@@ -4066,7 +4069,7 @@ packages:
       relateurl: ^0.2.7
       srcset: ^5.0.1
       svgo: ^4.0.0
-      terser: ^5.21.0
+      terser: ^5.51.3
       uncss: ^0.17.3
     peerDependenciesMeta:
       cssnano:
@@ -4579,7 +4582,7 @@ packages:
       '@opentelemetry/exporter-trace-otlp-proto': '*'
       '@opentelemetry/sdk-trace-base': '*'
       openai: '*'
-      ws: '>=7'
+      ws: ^8.23.0
     peerDependenciesMeta:
       '@opentelemetry/api':
         optional: true
@@ -4813,9 +4816,9 @@ packages:
   minimalistic-assert@1.0.1:
     resolution: {integrity: sha512-UtJcAD4yEaGtjPezWuO9wC4nwUnVH/8/Im3yEHQP4b67cXlD/Qr9hdITCU1xDbSEXg2XKNaP8jsReV7vQd00/A==}
 
-  minimatch@11.0.1:
-    resolution: {integrity: sha512-t+Vn6DX4wPCxS23y03C0uhF7S1jpi1GfqPrnlEipCJaA2ykiNbMkVlDutZtmvLfRcUN6R8AYVlzTsQrT4RZoLQ==}
-    engines: {node: 18 || 20 || >=22}
+  minimatch@11.0.8:
+    resolution: {integrity: sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==}
+    engines: {node: 20 || >=22}
 
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
@@ -5050,7 +5053,7 @@ packages:
     resolution: {integrity: sha512-z3dO9fEWOXBzlXynVb/xZ/tujzUjFWQWn3C0n0mw6Vo0zJTbEkaN4b2cLWjhJ6haJQx8LlREoafHRl+Gu/Hl+A==}
     hasBin: true
     peerDependencies:
-      ws: ^8.18.0
+      ws: ^8.23.0
       zod: 4.6.6
     peerDependenciesMeta:
       ws:
@@ -6026,8 +6029,8 @@ packages:
       uglify-js:
         optional: true
 
-  terser@5.48.0:
-    resolution: {integrity: sha512-J/9An6vs9Us6wKRriSFXBWdRZapREHqFzdNUKk0pmu804EMR6dr6winwo7e5JDxN4xahxQsuysyYFwlwj4XN/Q==}
+  terser@5.51.4:
+    resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -6343,8 +6346,8 @@ packages:
     resolution: {integrity: sha512-7KxauUdBmSdWnmpaGFg+ppNjKF8uNLry8LyzjauQDOVONfFLNKrKvQOxZ/VuTIcS/gge/YNahf5RIIQWTSarlg==}
     engines: {node: ^12.13.0 || ^14.15.0 || >=16.0.0}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -7202,7 +7205,7 @@ snapshots:
       google-auth-library: 10.6.2
       p-retry: 4.6.2
       protobufjs: 7.6.5
-      ws: 8.21.0
+      ws: 8.23.1
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6)
     transitivePeerDependencies:
@@ -7373,7 +7376,7 @@ snapshots:
 
   '@ioredis/commands@1.10.0': {}
 
-  '@isaacs/nonrecursive-glob-match@1.0.3': {}
+  '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     dependencies:
@@ -7580,12 +7583,12 @@ snapshots:
 
   '@js-sdsl/ordered-map@4.4.2': {}
 
-  '@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)':
+  '@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)':
     dependencies:
       '@cfworker/json-schema': 4.1.1
       '@standard-schema/spec': 1.1.0
       js-tiktoken: 1.0.21
-      langsmith: 0.7.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
+      langsmith: 0.7.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
       mustache: 4.2.0
       p-queue: 6.6.2
       zod: 4.6.6
@@ -7596,14 +7599,14 @@ snapshots:
       - openai
       - ws
 
-  '@langchain/langgraph-checkpoint@1.0.3(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))':
+  '@langchain/langgraph-checkpoint@1.0.3(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))':
     dependencies:
-      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
+      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
       uuid: 14.0.0
 
-  '@langchain/langgraph-sdk@1.9.10(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
+  '@langchain/langgraph-sdk@1.9.10(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
-      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
+      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
       '@langchain/protocol': 0.0.16
       '@types/json-schema': 7.0.15
       p-queue: 9.3.0
@@ -7613,11 +7616,11 @@ snapshots:
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
 
-  '@langchain/langgraph@1.3.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)':
+  '@langchain/langgraph@1.3.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)':
     dependencies:
-      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
-      '@langchain/langgraph-checkpoint': 1.0.3(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))
-      '@langchain/langgraph-sdk': 1.9.10(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/langgraph-checkpoint': 1.0.3(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+      '@langchain/langgraph-sdk': 1.9.10(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@langchain/protocol': 0.0.15
       '@standard-schema/spec': 1.1.0
       uuid: 14.0.0
@@ -7643,7 +7646,7 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.0
       express: 5.2.1
@@ -7715,7 +7718,7 @@ snapshots:
       cli-table3: 0.6.5
       commander: 4.1.1
       fork-ts-checker-webpack-plugin: 9.1.0(typescript@5.9.3)(webpack@5.106.0(cssnano@7.1.9(postcss@8.5.33))(postcss@8.5.33))
-      glob: 14.0.2
+      glob: 14.0.6
       node-emoji: 1.11.0
       ora: 5.4.1
       tsconfig-paths: 4.2.0
@@ -8834,14 +8837,14 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
-  '@posthog/ai@7.20.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-http@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(posthog-node@5.35.6(rxjs@7.8.2))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.21.0)(zod-to-json-schema@3.25.2(zod@4.6.6))':
+  '@posthog/ai@7.20.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-http@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(posthog-node@5.35.6(rxjs@7.8.2))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))':
     dependencies:
       '@anthropic-ai/sdk': 0.78.0(zod@4.6.6)
       '@google/genai': 1.52.0(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(zod@4.6.6))
-      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
+      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
       '@posthog/core': 1.29.13
-      langchain: 1.4.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.21.0)(zod-to-json-schema@3.25.2(zod@4.6.6))
-      openai: 6.39.1(ws@8.21.0)(zod@4.6.6)
+      langchain: 1.4.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6))
+      openai: 6.39.1(ws@8.23.1)(zod@4.6.6)
       posthog-node: 5.35.6(rxjs@7.8.2)
       uuid: 14.0.0
       zod: 4.6.6
@@ -10026,7 +10029,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -10234,7 +10237,7 @@ snapshots:
     dependencies:
       '@one-ini/wasm': 0.2.1
       commander: 14.0.3
-      minimatch: 11.0.1
+      minimatch: 11.0.8
       semver: 7.8.1
 
   ee-first@1.1.1: {}
@@ -10368,7 +10371,7 @@ snapshots:
 
   execa@5.1.1:
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       get-stream: 6.0.1
       human-signals: 2.1.0
       is-stream: 2.0.1
@@ -10520,7 +10523,7 @@ snapshots:
       deepmerge: file:vendor/deepmerge-4.3.2.tgz
       fs-extra: 10.1.0
       memfs: 3.5.3
-      minimatch: 11.0.1
+      minimatch: 11.0.8
       node-abort-controller: 3.1.1
       schema-utils: 3.3.0
       semver: 7.8.1
@@ -10613,9 +10616,9 @@ snapshots:
 
   glob-to-regexp@0.4.1: {}
 
-  glob@14.0.2:
+  glob@14.0.6:
     dependencies:
-      minimatch: 11.0.1
+      minimatch: 11.0.8
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -10624,7 +10627,7 @@ snapshots:
       fs.realpath: 1.0.0
       inflight: 1.0.6
       inherits: 2.0.4
-      minimatch: 11.0.1
+      minimatch: 11.0.8
       once: 1.4.0
       path-is-absolute: 1.0.1
 
@@ -10696,7 +10699,7 @@ snapshots:
       htmlparser2: 8.0.2
       selderee: 0.11.0
 
-  htmlnano@3.3.1(cssnano@7.1.9(postcss@8.5.33))(postcss@8.5.33)(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  htmlnano@3.3.1(cssnano@7.1.9(postcss@8.5.33))(postcss@8.5.33)(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@types/relateurl': 0.2.33
       commander: 14.0.3
@@ -10706,7 +10709,7 @@ snapshots:
       cssnano: 7.1.9(postcss@8.5.33)
       postcss: 8.5.33
       svgo: 4.1.0
-      terser: 5.48.0
+      terser: 5.51.4
     transitivePeerDependencies:
       - typescript
 
@@ -11302,7 +11305,7 @@ snapshots:
     dependencies:
       config-chain: 1.1.13
       editorconfig: 3.0.2
-      glob: 14.0.2
+      glob: 14.0.6
       js-cookie: 3.0.8
       nopt: 10.0.1
 
@@ -11384,12 +11387,12 @@ snapshots:
 
   kleur@3.0.3: {}
 
-  langchain@1.4.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.21.0)(zod-to-json-schema@3.25.2(zod@4.6.6)):
+  langchain@1.4.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(ws@8.23.1)(zod-to-json-schema@3.25.2(zod@4.6.6)):
     dependencies:
-      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
-      '@langchain/langgraph': 1.3.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)
-      '@langchain/langgraph-checkpoint': 1.0.3(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0))
-      langsmith: 0.7.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0)
+      '@langchain/core': 1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
+      '@langchain/langgraph': 1.3.2(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod-to-json-schema@3.25.2(zod@4.6.6))(zod@4.6.6)
+      '@langchain/langgraph-checkpoint': 1.0.3(@langchain/core@1.1.48(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1))
+      langsmith: 0.7.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1)
       zod: 4.6.6
     transitivePeerDependencies:
       - '@opentelemetry/api'
@@ -11403,15 +11406,15 @@ snapshots:
       - ws
       - zod-to-json-schema
 
-  langsmith@0.7.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.21.0)(zod@4.6.6))(ws@8.21.0):
+  langsmith@0.7.3(@opentelemetry/api@1.9.1)(@opentelemetry/exporter-trace-otlp-proto@0.222.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.11.0(@opentelemetry/api@1.9.1))(openai@6.39.1(ws@8.23.1)(zod@4.6.6))(ws@8.23.1):
     dependencies:
       p-queue: 6.6.2
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/exporter-trace-otlp-proto': 0.222.0(@opentelemetry/api@1.9.1)
       '@opentelemetry/sdk-trace-base': 2.11.0(@opentelemetry/api@1.9.1)
-      openai: 6.39.1(ws@8.21.0)(zod@4.6.6)
-      ws: 8.21.0
+      openai: 6.39.1(ws@8.23.1)(zod@4.6.6)
+      ws: 8.23.1
 
   leac@0.6.0: {}
 
@@ -11661,20 +11664,20 @@ snapshots:
 
   minimalistic-assert@1.0.1: {}
 
-  minimatch@11.0.1:
+  minimatch@11.0.8:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.0.3
+      '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12
 
   minimist@1.2.8: {}
 
   minipass@7.1.3: {}
 
-  mjml-accordion@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-accordion@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11684,11 +11687,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-body@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-body@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11698,11 +11701,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-button@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-button@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11712,11 +11715,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-carousel@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-carousel@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11726,16 +11729,16 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-cli@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-cli@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       chokidar: 4.0.3
-      glob: 14.0.2
+      glob: 14.0.6
       lodash: 4.18.1
-      minimatch: 11.0.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      minimatch: 11.0.8
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
       mjml-parser-xml: 5.4.1
-      mjml-preset-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-preset-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
       mjml-validator: 5.4.1
       yargs: 17.7.2
     transitivePeerDependencies:
@@ -11747,11 +11750,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-column@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-column@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11761,14 +11764,14 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-core@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-core@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       cheerio: 1.2.0
       cssnano: 7.1.9(postcss@8.5.33)
       cssnano-preset-lite: 4.0.6(postcss@8.5.33)
       detect-node: 2.1.0
-      htmlnano: 3.3.1(cssnano@7.1.9(postcss@8.5.33))(postcss@8.5.33)(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      htmlnano: 3.3.1(cssnano@7.1.9(postcss@8.5.33))(postcss@8.5.33)(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
       js-beautify: 2.0.3
       juice: 11.1.1
       lodash: 4.18.1
@@ -11784,11 +11787,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-divider@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-divider@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11798,11 +11801,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-group@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-group@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11812,11 +11815,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-attributes@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-attributes@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11826,11 +11829,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-breakpoint@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-breakpoint@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11840,11 +11843,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-font@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-font@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11854,11 +11857,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-html-attributes@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-html-attributes@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11868,11 +11871,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-preview@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-preview@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11882,11 +11885,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-style@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-style@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11896,11 +11899,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head-title@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head-title@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11910,11 +11913,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-head@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-head@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11924,11 +11927,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-hero@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-hero@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11938,11 +11941,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-image@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-image@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11952,11 +11955,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-navbar@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-navbar@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -11973,34 +11976,34 @@ snapshots:
       htmlparser2: 9.1.0
       lodash: 4.18.1
 
-  mjml-preset-core@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-preset-core@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
-      mjml-accordion: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-body: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-button: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-carousel: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-column: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-divider: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-group: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-attributes: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-breakpoint: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-font: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-html-attributes: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-preview: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-style: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-head-title: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-hero: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-image: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-navbar: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-raw: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-section: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-social: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-spacer: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-table: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-text: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-wrapper: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-accordion: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-body: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-button: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-carousel: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-column: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-divider: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-group: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-attributes: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-breakpoint: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-font: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-html-attributes: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-preview: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-style: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-head-title: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-hero: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-image: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-navbar: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-raw: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-section: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-social: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-spacer: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-table: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-text: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-wrapper: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12010,11 +12013,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-raw@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-raw@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12024,11 +12027,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-section@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-section@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12038,11 +12041,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-social@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-social@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12052,11 +12055,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-spacer@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-spacer@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12066,11 +12069,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-table@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-table@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12080,11 +12083,11 @@ snapshots:
       - typescript
       - uncss
 
-  mjml-text@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-text@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12098,12 +12101,12 @@ snapshots:
     dependencies:
       '@babel/runtime': 7.29.7
 
-  mjml-wrapper@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml-wrapper@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
       lodash: 4.18.1
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-section: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-section: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
     transitivePeerDependencies:
       - purgecss
       - relateurl
@@ -12113,12 +12116,12 @@ snapshots:
       - typescript
       - uncss
 
-  mjml@5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3):
+  mjml@5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3):
     dependencies:
       '@babel/runtime': 7.29.7
-      mjml-cli: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
-      mjml-preset-core: 5.4.1(svgo@4.1.0)(terser@5.48.0)(typescript@5.9.3)
+      mjml-cli: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
+      mjml-preset-core: 5.4.1(svgo@4.1.0)(terser@5.51.4)(typescript@5.9.3)
       mjml-validator: 5.4.1
     transitivePeerDependencies:
       - purgecss
@@ -12231,9 +12234,9 @@ snapshots:
       iconv-lite: 0.7.2
       undici: 7.30.1
 
-  openai@6.39.1(ws@8.21.0)(zod@4.6.6):
+  openai@6.39.1(ws@8.23.1)(zod@4.6.6):
     optionalDependencies:
-      ws: 8.21.0
+      ws: 8.23.1
       zod: 4.6.6
 
   option@0.2.4: {}
@@ -13206,13 +13209,13 @@ snapshots:
       '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
       schema-utils: 4.3.3
-      terser: 5.48.0
+      terser: 5.51.4
       webpack: 5.106.0(cssnano@7.1.9(postcss@8.5.33))(postcss@8.5.33)
     optionalDependencies:
       cssnano: 7.1.9(postcss@8.5.33)
       postcss: 8.5.33
 
-  terser@5.48.0:
+  terser@5.51.4:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.16.0
@@ -13223,7 +13226,7 @@ snapshots:
     dependencies:
       '@istanbuljs/schema': 0.1.6
       glob: 7.2.3
-      minimatch: 11.0.1
+      minimatch: 11.0.8
 
   thread-stream@2.7.0:
     dependencies:
@@ -13563,7 +13566,7 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 3.0.7
 
-  ws@8.21.0: {}
+  ws@8.23.1: {}
 
   xml-js@1.6.11:
     dependencies:
