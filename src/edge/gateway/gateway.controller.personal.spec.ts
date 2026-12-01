@@ -1,8 +1,6 @@
 import { HttpException } from '@nestjs/common';
-import { PassThrough } from 'node:stream';
 import type { Request, Response } from 'express';
 import { GatewayController } from './gateway.controller';
-import { TtsController } from './tts.controller';
 import { VoiceTokenController } from './voice-token.controller';
 import type { IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
 import type { PermissionsService } from '@/identity/permissions/permissions.service';
@@ -246,41 +244,6 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
   it('leaves billing routes open', async () => {
     await controller.handleRequest(request('POST', '/api/billing/credits/checkout'), response());
     expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
-  });
-
-  describe('TTS', () => {
-    function ttsResponse() {
-      const stream = new PassThrough();
-      return Object.assign(stream, {
-        status: jest.fn(),
-        setHeader: jest.fn(),
-        socket: null,
-      }) as unknown as Response;
-    }
-
-    it('meters spoken replies at 15 characters a second', async () => {
-      await subscribe('pro');
-      const tts = new TtsController(
-        entitlementService,
-        { isAvailable: () => false } as never,
-        { stream: jest.fn().mockResolvedValue(new ReadableStream({ start: (c) => c.close() })) } as never,
-      );
-      await tts.speak(USER, { text: 'x'.repeat(150) }, ttsResponse(), 'tts_req_1');
-      expect([...store.events.entries()]).toEqual([
-        ['user_1\u0000tts:tts_req_1', { seconds: 10, source: 'tts' }],
-      ]);
-    });
-
-    it('refuses Lite with PLAN_REQUIRED_PRO before speaking', async () => {
-      await subscribe('lite');
-      const stream = jest.fn();
-      const tts = new TtsController(entitlementService, { isAvailable: () => false } as never, {
-        stream,
-      } as never);
-      const result = await denial(tts.speak(USER, { text: 'hello' }, ttsResponse()));
-      expect(result.body).toMatchObject({ code: 'PLAN_REQUIRED_PRO' });
-      expect(stream).not.toHaveBeenCalled();
-    });
   });
 
   describe('voice token (dictation)', () => {

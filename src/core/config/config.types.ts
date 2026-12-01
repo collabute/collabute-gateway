@@ -145,10 +145,6 @@ export const ConfigSchema = z
     // spacexai/grok-voice-3.0. Empty voice name = the model's default voice.
     REALTIME_VOICE_MODEL: z.string().optional(),
     REALTIME_VOICE_NAME: z.string().optional(),
-    // ElevenLabs — spoken replies for the voice agent (api/ai/tts)
-    ELEVENLABS_API_KEY: z.string().min(1).optional(),
-    ELEVENLABS_VOICE_ID: z.string().min(1).optional(),
-    ELEVENLABS_TTS_MODEL: z.string().min(1).optional(),
     // TypeSafe Jev — structured judgments (live coach trial). Optional; heuristic fallback if unset.
     TYPESAFE_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),

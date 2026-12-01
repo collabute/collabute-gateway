@@ -3,7 +3,6 @@ import { PLAN_LIMITS, type PersonalTier } from './billing.types';
 import {
   assertPersonalGate,
   computeUserEntitlement,
-  estimateTtsSeconds,
   estimateVoiceTurnSeconds,
   personalGateDenial,
   resolveUsagePeriod,
@@ -416,10 +415,5 @@ describe('Obvee metering estimates', () => {
 
   it('estimates from the transcript alone at a typical pace', () => {
     expect(estimateVoiceTurnSeconds({ transcript: 'one two three four five' })).toBe(2);
-  });
-
-  it('bills speech at 15 characters a second', () => {
-    expect(estimateTtsSeconds('x'.repeat(150))).toBe(10);
-    expect(estimateTtsSeconds('hi')).toBe(1);
   });
 });

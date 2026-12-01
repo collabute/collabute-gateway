@@ -396,11 +396,6 @@ export function estimateVoiceTurnSeconds(body: unknown): number {
   return Math.max(1, Math.ceil(seconds));
 }
 
-/** Seconds billed for spoken text: about 15 characters a second. */
-export function estimateTtsSeconds(text: string): number {
-  return Math.max(1, Math.ceil(text.length / 15));
-}
-
 /** Throws the 402/403 a closed personal-plan gate maps to. */
 export function assertPersonalGate(entitlement: UserEntitlement, gate: PersonalGate): void {
   const denial = personalGateDenial(entitlement, gate);
