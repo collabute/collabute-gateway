@@ -7,8 +7,6 @@ import { VoiceTokenController } from './voice-token.controller';
 import { VoiceTokenService } from './voice-token.service';
 import { RealtimeVoiceController } from './realtime-voice.controller';
 import { RealtimeVoiceService } from './realtime-voice.service';
-import { TtsController } from './tts.controller';
-import { TtsService } from './tts.service';
 import { LiveCoachController } from './live-coach.controller';
 import { LiveCoachService } from './live-coach.service';
 
@@ -17,10 +15,9 @@ import { LiveCoachService } from './live-coach.service';
   controllers: [
     VoiceTokenController,
     RealtimeVoiceController,
-    TtsController,
     LiveCoachController,
     GatewayController,
   ],
-  providers: [VoiceTokenService, RealtimeVoiceService, TtsService, LiveCoachService],
+  providers: [VoiceTokenService, RealtimeVoiceService, LiveCoachService],
 })
 export class GatewayModule {}
