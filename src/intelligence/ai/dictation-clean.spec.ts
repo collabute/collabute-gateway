@@ -28,7 +28,11 @@ import {
   withDictationCleanRouting,
 } from './dictation-clean.service';
 import { DICTATION_CLEAN_MODEL } from './model-constants';
-import { createOpenRouterFetch, createOpenRouterProvider } from './openrouter-provider';
+import {
+  createOpenRouterFetch,
+  createOpenRouterProvider,
+  OPENROUTER_PRIVACY_ROUTING,
+} from './openrouter-provider';
 
 jest.mock('ai', () => ({ generateText: jest.fn() }));
 jest.mock('./openrouter-provider', () => ({
@@ -570,21 +574,26 @@ describe('DictationCleanController', () => {
     const inner = jest.fn<Promise<Response>, Parameters<typeof fetch>>(() =>
       Promise.resolve(new Response('{}')),
     );
-    const routed = withDictationCleanRouting(inner as unknown as typeof fetch);
-    await routed('https://openrouter.ai/api/v1/chat/completions', {
+    const chain = createOpenRouterFetch(withDictationCleanRouting(inner as unknown as typeof fetch));
+    await chain('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       body: JSON.stringify({
         model: DICTATION_CLEAN_MODEL,
         provider: { allow_fallbacks: true, zdr: false, data_collection: 'allow' },
+        reasoning: { effort: 'high' },
       }),
     });
     const sent = JSON.parse(String(inner.mock.calls[0][1]?.body)) as Record<string, unknown>;
     expect(sent).toMatchObject({
       model: DICTATION_CLEAN_MODEL,
-      provider: { allow_fallbacks: true, ...DICTATION_CLEAN_PROVIDER_ROUTING },
+      provider: {
+        allow_fallbacks: true,
+        ...OPENROUTER_PRIVACY_ROUTING,
+        ...DICTATION_CLEAN_PROVIDER_ROUTING,
+      },
       reasoning: DICTATION_CLEAN_REASONING,
     });
-    expect(DICTATION_CLEAN_PROVIDER_ROUTING).toMatchObject({ zdr: true, data_collection: 'deny' });
+    expect(sent.provider).toMatchObject({ zdr: true, data_collection: 'deny' });
   });
 
   it('ends up with ZDR, no reasoning and no temperature after the shared OpenRouter fetch', async () => {
