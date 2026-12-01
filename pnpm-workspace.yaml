@@ -74,3 +74,5 @@ overrides:
   # (minimatch), GHSA-37g9-w4hg-h9qr (ws: direct dependency bumped to ^8.23.0, override for @google/genai).
   'cross-spawn@<7.1.0': ^7.1.0
   'ws@>=8.0.0 <8.23.0': ^8.23.0
+  # GHSA-6jpm-p5cq-9q44 (terser, build tooling).
+  'terser@>=5.0.0 <5.51.3': ^5.51.3
