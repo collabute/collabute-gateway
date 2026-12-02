@@ -1,6 +1,7 @@
 import { PgDialect } from 'drizzle-orm/pg-core';
 import {
   actionSource,
+  canonicalTimeZone,
   isSelf,
   isTalkMeasurable,
   isValidTimeZone,
@@ -15,6 +16,7 @@ import {
   summarizePeople,
   summarizeTalk,
   yearBounds,
+  yearInReviewCacheKey,
   zonedMidnightUtc,
   type ActionRow,
   type MeetingRow,
@@ -43,6 +45,26 @@ describe('time zones', () => {
     expect(isValidTimeZone('')).toBe(false);
     expect(isValidTimeZone(undefined)).toBe(false);
     expect(isValidTimeZone(['Asia/Tokyo'])).toBe(false);
+  });
+
+  it('canonicalises zone names and rejects offset zones', () => {
+    expect(canonicalTimeZone('asia/tokyo')).toBe('Asia/Tokyo');
+    expect(canonicalTimeZone('ASIA/TOKYO')).toBe('Asia/Tokyo');
+    expect(canonicalTimeZone(' Asia/Tokyo ')).toBe('Asia/Tokyo');
+    expect(canonicalTimeZone('utc')).toBe('UTC');
+    expect(canonicalTimeZone('Etc/UTC')).toBe('UTC');
+    expect(canonicalTimeZone('US/Pacific')).toBe('America/Los_Angeles');
+    expect(canonicalTimeZone('+05:30')).toBeNull();
+    expect(canonicalTimeZone('-0800')).toBeNull();
+    expect(canonicalTimeZone('UTC+5')).toBeNull();
+    expect(isValidTimeZone('+05:30')).toBe(false);
+  });
+
+  it('resolves to a canonical zone, skipping offsets to the next option', () => {
+    expect(resolveTimeZone('asia/tokyo', 'Europe/Berlin')).toBe('Asia/Tokyo');
+    expect(resolveTimeZone(null, 'ASIA/TOKYO')).toBe('Asia/Tokyo');
+    expect(resolveTimeZone('+09:00', 'europe/berlin')).toBe('Europe/Berlin');
+    expect(resolveTimeZone(null, '+05:30')).toBe('UTC');
   });
 
   it('prefers the saved zone, then a valid ?tz, then UTC', () => {
@@ -93,6 +115,17 @@ describe('time zones', () => {
       weekday: 0,
     });
     expect(localParts(new Date('2026-03-02T00:15:00Z'), 'UTC').hour).toBe(0);
+  });
+});
+
+describe('yearInReviewCacheKey', () => {
+  it('changes when the user joins or leaves an org, and ignores order and duplicates', () => {
+    const both = yearInReviewCacheKey(USER, 'Asia/Tokyo', ['org_b', 'org_a']);
+    expect(yearInReviewCacheKey(USER, 'Asia/Tokyo', ['org_a', 'org_b', 'org_a'])).toBe(both);
+    expect(yearInReviewCacheKey(USER, 'Asia/Tokyo', ['org_a'])).not.toBe(both);
+    expect(yearInReviewCacheKey(USER, 'Asia/Tokyo', [])).not.toBe(both);
+    expect(yearInReviewCacheKey(USER, 'UTC', ['org_a', 'org_b'])).not.toBe(both);
+    expect(yearInReviewCacheKey('someone_else', 'Asia/Tokyo', ['org_a', 'org_b'])).not.toBe(both);
   });
 });
 
@@ -204,13 +237,15 @@ describe('summarizeMeetings', () => {
 describe('people', () => {
   const self = { userId: USER, email: 'Me@Example.com', name: 'Sam Me' };
   const yearStart = new Date('2026-01-01T00:00:00Z');
+  /** `count` distinct meetings `${prefix}1..n`, each `minutes` long. */
+  const meetingsOf = (prefix: string, count: number, minutes = 30) =>
+    Array.from({ length: count }, (_, index) => ({ meetingId: `${prefix}${index + 1}`, minutes }));
   const row = (overrides: Partial<PeopleRow>): PeopleRow => ({
     matchedUserId: null,
     email: null,
     displayName: null,
     firstSeen: new Date('2026-02-01T00:00:00Z'),
-    yearMeetings: 1,
-    yearMinutes: 30,
+    yearMeetings: meetingsOf('m', 1),
     ...overrides,
   });
 
@@ -242,15 +277,19 @@ describe('people', () => {
   it('never lists the user, merges rows for one person, and ranks the top 5', () => {
     const people = summarizePeople(
       [
-        row({ matchedUserId: USER, displayName: 'Sam Me', yearMeetings: 40 }),
-        row({ email: 'me@example.com', displayName: 'Sam (laptop)', yearMeetings: 40 }),
-        row({ email: 'maya@x.com', displayName: 'Maya Ross', yearMeetings: 6, yearMinutes: 180 }),
-        row({ email: 'MAYA@x.com', displayName: 'Maya R', yearMeetings: 2, yearMinutes: 60 }),
-        row({ displayName: 'Lee', yearMeetings: 5, yearMinutes: 100 }),
-        row({ displayName: 'Ana', yearMeetings: 5, yearMinutes: 200 }),
-        row({ displayName: 'Bo', yearMeetings: 3 }),
-        row({ displayName: 'Cy', yearMeetings: 2 }),
-        row({ displayName: 'Di', yearMeetings: 1 }),
+        row({ matchedUserId: USER, displayName: 'Sam Me', yearMeetings: meetingsOf('s', 40) }),
+        row({
+          email: 'me@example.com',
+          displayName: 'Sam (laptop)',
+          yearMeetings: meetingsOf('s', 40),
+        }),
+        row({ email: 'maya@x.com', displayName: 'Maya Ross', yearMeetings: meetingsOf('ma', 6) }),
+        row({ email: 'MAYA@x.com', displayName: 'Maya R', yearMeetings: meetingsOf('mb', 2) }),
+        row({ displayName: 'Lee', yearMeetings: meetingsOf('l', 5, 20) }),
+        row({ displayName: 'Ana', yearMeetings: meetingsOf('a', 5, 40) }),
+        row({ displayName: 'Bo', yearMeetings: meetingsOf('b', 3, 10) }),
+        row({ displayName: 'Cy', yearMeetings: meetingsOf('c', 2, 15) }),
+        row({ displayName: 'Di', yearMeetings: meetingsOf('d', 1) }),
       ],
       self,
       yearStart,
@@ -271,17 +310,17 @@ describe('people', () => {
         row({
           displayName: 'Old friend',
           firstSeen: new Date('2025-12-10T00:00:00Z'),
-          yearMeetings: 3,
+          yearMeetings: meetingsOf('o', 3),
         }),
         row({
           displayName: 'New face',
           firstSeen: new Date('2026-04-01T00:00:00Z'),
-          yearMeetings: 1,
+          yearMeetings: meetingsOf('n', 1),
         }),
         row({
           displayName: 'Only last year',
           firstSeen: new Date('2025-12-05T00:00:00Z'),
-          yearMeetings: 0,
+          yearMeetings: [],
         }),
       ],
       self,
@@ -290,6 +329,76 @@ describe('people', () => {
     expect(people.distinct).toBe(2);
     expect(people.newThisYear).toBe(1);
     expect(people.top.map((person) => person.name)).toEqual(['Old friend', 'New face']);
+  });
+
+  it('folds email-only and browser name-only rows into the matched person, counting each meeting once', () => {
+    const people = summarizePeople(
+      [
+        row({
+          matchedUserId: 'u_alice',
+          email: 'alice@x.com',
+          displayName: 'Alice Chen',
+          firstSeen: new Date('2025-12-15T00:00:00Z'),
+          yearMeetings: [
+            { meetingId: 'k1', minutes: 30 },
+            { meetingId: 'k2', minutes: 60 },
+          ],
+        }),
+        // Browser-observed: name only. k2 is the same meeting as above.
+        row({
+          displayName: 'alice chen',
+          firstSeen: new Date('2026-03-01T00:00:00Z'),
+          yearMeetings: [
+            { meetingId: 'k2', minutes: 60 },
+            { meetingId: 'k3', minutes: 45 },
+          ],
+        }),
+        // Calendar row before her account was matched.
+        row({
+          email: 'ALICE@x.com',
+          displayName: 'A. Chen',
+          firstSeen: new Date('2026-05-01T00:00:00Z'),
+          yearMeetings: [{ meetingId: 'k4', minutes: 15 }],
+        }),
+        row({ displayName: 'Bob', yearMeetings: [{ meetingId: 'k1', minutes: 30 }] }),
+      ],
+      self,
+      yearStart,
+    );
+    expect(people.top).toEqual([
+      { name: 'Alice Chen', meetings: 4, minutes: 150 },
+      { name: 'Bob', meetings: 1, minutes: 30 },
+    ]);
+    expect(people.distinct).toBe(2);
+    // Alice was first seen in 2025 through her matched row, so only Bob is new.
+    expect(people.newThisYear).toBe(1);
+  });
+
+  it('folds a name-only row into an email-only person with that name, keeping their name', () => {
+    const people = summarizePeople(
+      [
+        row({ email: 'lee@x.com', displayName: 'Lee Park', yearMeetings: meetingsOf('e', 1) }),
+        // Seen by the browser in more meetings, lower-cased; the calendar name still wins.
+        row({ displayName: 'lee park', yearMeetings: meetingsOf('b', 2) }),
+      ],
+      self,
+      yearStart,
+    );
+    expect(people.distinct).toBe(1);
+    expect(people.top).toEqual([{ name: 'Lee Park', meetings: 3, minutes: 90 }]);
+  });
+
+  it('keeps a name-only row separate when more than one person has that name', () => {
+    const people = summarizePeople(
+      [
+        row({ matchedUserId: 'u3', displayName: 'Sam Lee', yearMeetings: meetingsOf('x', 2) }),
+        row({ matchedUserId: 'u4', displayName: 'Sam Lee', yearMeetings: meetingsOf('y', 2) }),
+        row({ displayName: 'sam lee', yearMeetings: meetingsOf('z', 1) }),
+      ],
+      self,
+      yearStart,
+    );
+    expect(people.distinct).toBe(3);
   });
 });
 

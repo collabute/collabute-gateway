@@ -18,6 +18,7 @@ import {
   summarizeTalk,
   toNumber,
   yearBounds,
+  yearInReviewCacheKey,
   type ActionRow,
   type FlowAppRow,
   type MeetingRow,
@@ -87,12 +88,13 @@ export class YearInReviewService {
         .where(eq(member.userId, userId)),
     ]);
     const timezone = resolveTimeZone(profile?.timezone, queryTimezone);
-    const key = `${userId}|${timezone}`;
+    const organizationIds = [...new Set(memberships.map((row) => row.organizationId))].sort();
+    // Membership is part of the key: leaving an org takes its meetings out on the next request.
+    const key = yearInReviewCacheKey(userId, timezone, organizationIds);
 
     const cached = this.cache.get(key);
     if (cached && now.getTime() - cached.at < CACHE_TTL_MS) return cached.value;
 
-    const organizationIds = [...new Set(memberships.map((row) => row.organizationId))];
     const entry: CacheEntry = {
       at: now.getTime(),
       value: this.compute({
@@ -175,8 +177,8 @@ export class YearInReviewService {
 
   /**
    * Participants of all of the user's meetings up to the year's end, one row per
-   * (matched user, email, name) with first-seen and in-year totals. Keying, merging and
-   * leaving out the user happen in `summarizePeople`.
+   * (matched user, email, name) with first-seen and the in-year meeting ids and minutes.
+   * Keying, merging and leaving out the user happen in `summarizePeople`.
    */
   private async loadPeople(scope: SQL, bounds: { start: Date; end: Date }): Promise<PeopleRow[]> {
     const start = bounds.start.toISOString();
@@ -185,8 +187,8 @@ export class YearInReviewService {
       email: string | null;
       display_name: string | null;
       first_seen: Date | string;
-      year_meetings: number | string;
-      year_minutes: number | string;
+      year_meeting_ids: string[] | null;
+      year_meeting_minutes: (number | string)[] | null;
     }>(sql`
       with scoped as (
         select ${meetings.id} as id, ${meetings.actualStart} as actual_start, ${meetings.actualEnd} as actual_end
@@ -207,9 +209,10 @@ export class YearInReviewService {
         pm.email,
         max(pm.display_name) as display_name,
         min(s.actual_start) as first_seen,
-        (count(*) filter (where s.actual_start >= ${start}::timestamptz))::int as year_meetings,
-        coalesce(sum(extract(epoch from (s.actual_end - s.actual_start)) / 60)
-          filter (where s.actual_start >= ${start}::timestamptz), 0)::float8 as year_minutes
+        array_agg(s.id order by s.id)
+          filter (where s.actual_start >= ${start}::timestamptz) as year_meeting_ids,
+        array_agg((extract(epoch from (s.actual_end - s.actual_start)) / 60)::float8 order by s.id)
+          filter (where s.actual_start >= ${start}::timestamptz) as year_meeting_minutes
       from per_meeting pm
       join scoped s on s.id = pm.meeting_id
       group by pm.matched_user_id, pm.email, pm.name_key
@@ -219,8 +222,10 @@ export class YearInReviewService {
       email: row.email,
       displayName: row.display_name,
       firstSeen: new Date(row.first_seen),
-      yearMeetings: toNumber(row.year_meetings),
-      yearMinutes: toNumber(row.year_minutes),
+      yearMeetings: (row.year_meeting_ids ?? []).map((meetingId, index) => ({
+        meetingId,
+        minutes: toNumber(row.year_meeting_minutes?.[index]),
+      })),
     }));
   }
 

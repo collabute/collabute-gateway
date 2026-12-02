@@ -38,24 +38,45 @@ const MAX_TITLE_LENGTH = 200;
 // Time zones
 // ---------------------------------------------------------------------------
 
-export function isValidTimeZone(timezone: unknown): timezone is string {
-  if (typeof timezone !== 'string' || !timezone.trim() || timezone.length > 64) return false;
+/**
+ * The canonical name of an IANA zone ('asia/tokyo' → 'Asia/Tokyo', 'Etc/UTC' → 'UTC'), or
+ * null for anything else. Offset zones ('+05:30') are rejected: they have no DST rules and
+ * would let any string variant mint a new cache entry.
+ */
+export function canonicalTimeZone(timezone: unknown): string | null {
+  if (typeof timezone !== 'string' || !timezone.trim() || timezone.length > 64) return null;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-    return true;
+    const canonical = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone.trim(),
+    }).resolvedOptions().timeZone;
+    return /^[+-]/.test(canonical) ? null : canonical;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** The user's saved zone, else the zone the app sent, else UTC. */
+export function isValidTimeZone(timezone: unknown): timezone is string {
+  return canonicalTimeZone(timezone) !== null;
+}
+
+/** The user's saved zone, else the zone the app sent, else UTC; always canonical. */
 export function resolveTimeZone(
   userTimezone: string | null | undefined,
   queryTimezone: unknown,
 ): string {
-  if (isValidTimeZone(userTimezone)) return userTimezone;
-  if (isValidTimeZone(queryTimezone)) return queryTimezone;
-  return 'UTC';
+  return canonicalTimeZone(userTimezone) ?? canonicalTimeZone(queryTimezone) ?? 'UTC';
+}
+
+/**
+ * Cache key for one user's stats. Includes the organizations they belong to right now, so
+ * leaving an org stops its meetings showing at once instead of after the cache expires.
+ */
+export function yearInReviewCacheKey(
+  userId: string,
+  timezone: string,
+  organizationIds: readonly string[],
+): string {
+  return `${userId}|${timezone}|${[...new Set(organizationIds)].sort().join(',')}`;
 }
 
 export interface LocalParts {
@@ -75,10 +96,16 @@ export interface LocalParts {
 
 const WEEKDAYS: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const formatters = new Map<string, Intl.DateTimeFormat>();
+/**
+ * Zones reach here canonical (resolveTimeZone), so there's one entry per IANA zone in use
+ * (a few hundred at most). The cap is a backstop for direct callers passing raw strings.
+ */
+const MAX_FORMATTERS = 1_000;
 
 function formatterFor(timezone: string): Intl.DateTimeFormat {
   let formatter = formatters.get(timezone);
   if (!formatter) {
+    if (formatters.size >= MAX_FORMATTERS) formatters.clear();
     formatter = new Intl.DateTimeFormat('en-US', {
       timeZone: timezone,
       hourCycle: 'h23',
@@ -90,7 +117,6 @@ function formatterFor(timezone: string): Intl.DateTimeFormat {
       second: '2-digit',
       weekday: 'short',
     });
-    // Zones are validated before use, so this stays small (one entry per zone in use).
     formatters.set(timezone, formatter);
   }
   return formatter;
@@ -281,10 +307,61 @@ export function isSelf(participant: ParticipantIdentity, self: SelfIdentity): bo
 export interface PeopleRow extends ParticipantIdentity {
   /** Earliest start of any of the user's meetings this person was in. */
   firstSeen: Date;
-  /** The user's meetings this person was in during the year. */
-  yearMeetings: number;
-  /** Minutes of those meetings. */
-  yearMinutes: number;
+  /** The user's meetings this person was in during the year, with each meeting's minutes. */
+  yearMeetings: { meetingId: string; minutes: number }[];
+}
+
+interface PersonEntry {
+  name: string;
+  nameWeight: number;
+  /** meeting id → minutes; a set, so a meeting counts once however many rows a person has in it. */
+  meetings: Map<string, number>;
+  firstSeen: number;
+  emails: Set<string>;
+  names: Set<string>;
+}
+
+/** `keepName`: the target is a better-known identity, so its name wins whatever the weights. */
+function mergeInto(target: PersonEntry, source: PersonEntry, keepName = false): void {
+  for (const [meetingId, minutes] of source.meetings) target.meetings.set(meetingId, minutes);
+  target.firstSeen = Math.min(target.firstSeen, source.firstSeen);
+  for (const email of source.emails) target.emails.add(email);
+  for (const name of source.names) target.names.add(name);
+  if (!keepName && source.nameWeight > target.nameWeight) {
+    target.name = source.name;
+    target.nameWeight = source.nameWeight;
+  }
+}
+
+/**
+ * Folds entries that are one person seen through different rows: an `email:` entry into the
+ * `user:` entry seen with that email, then a `name:` entry (browser-observed rows carry only a
+ * display name) into the one `user:`/`email:` entry seen with that name. Ambiguous matches
+ * (two or more candidates) stay separate.
+ */
+function foldPeople(people: Map<string, PersonEntry>): void {
+  const fold = (prefix: string, candidatesFor: (entry: PersonEntry) => PersonEntry[]) => {
+    for (const [key, entry] of [...people]) {
+      if (!key.startsWith(prefix)) continue;
+      const candidates = candidatesFor(entry);
+      if (candidates.length !== 1) continue;
+      mergeInto(candidates[0], entry, true);
+      people.delete(key);
+    }
+  };
+  const entries = (prefixes: string[]) =>
+    [...people].filter(([key]) => prefixes.some((prefix) => key.startsWith(prefix)));
+
+  fold('email:', (entry) =>
+    entries(['user:'])
+      .filter(([, user]) => [...entry.emails].some((email) => user.emails.has(email)))
+      .map(([, user]) => user),
+  );
+  fold('name:', (entry) =>
+    entries(['user:', 'email:'])
+      .filter(([, known]) => [...entry.names].some((name) => known.names.has(name)))
+      .map(([, known]) => known),
+  );
 }
 
 export function summarizePeople(
@@ -292,36 +369,35 @@ export function summarizePeople(
   self: SelfIdentity,
   yearStart: Date,
 ): YearInReviewPeople {
-  const people = new Map<
-    string,
-    { name: string; nameWeight: number; meetings: number; minutes: number; firstSeen: number }
-  >();
+  const people = new Map<string, PersonEntry>();
   for (const row of rows) {
     if (isSelf(row, self)) continue;
     const key = participantKey(row);
     if (!key) continue;
-    const name = row.displayName?.trim() || row.email?.trim() || 'Someone';
+    const email = normalized(row.email);
+    const normalizedName = normalized(row.displayName);
+    const entry: PersonEntry = {
+      name: row.displayName?.trim() || row.email?.trim() || 'Someone',
+      nameWeight: row.yearMeetings.length,
+      meetings: new Map(row.yearMeetings.map((meeting) => [meeting.meetingId, meeting.minutes])),
+      firstSeen: row.firstSeen.getTime(),
+      emails: new Set(email ? [email] : []),
+      names: new Set(normalizedName ? [normalizedName] : []),
+    };
     const existing = people.get(key);
-    if (!existing) {
-      people.set(key, {
-        name,
-        nameWeight: row.yearMeetings,
-        meetings: row.yearMeetings,
-        minutes: row.yearMinutes,
-        firstSeen: row.firstSeen.getTime(),
-      });
-      continue;
-    }
-    existing.meetings += row.yearMeetings;
-    existing.minutes += row.yearMinutes;
-    existing.firstSeen = Math.min(existing.firstSeen, row.firstSeen.getTime());
-    if (row.yearMeetings > existing.nameWeight) {
-      existing.name = name;
-      existing.nameWeight = row.yearMeetings;
-    }
+    if (existing) mergeInto(existing, entry);
+    else people.set(key, entry);
   }
+  foldPeople(people);
 
-  const met = [...people.values()].filter((person) => person.meetings > 0);
+  const met = [...people.values()]
+    .filter((person) => person.meetings.size > 0)
+    .map((person) => ({
+      name: person.name,
+      meetings: person.meetings.size,
+      minutes: [...person.meetings.values()].reduce((sum, minutes) => sum + minutes, 0),
+      firstSeen: person.firstSeen,
+    }));
   const top = [...met]
     .sort(
       (a, b) => b.meetings - a.meetings || b.minutes - a.minutes || a.name.localeCompare(b.name),
