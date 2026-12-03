@@ -3,6 +3,8 @@ import { GatewayController } from './gateway.controller';
 import { PermissionsModule } from '@/identity/permissions/permissions.module';
 import { ProxyModule } from '@/edge/proxy/proxy.module';
 import { BillingModule } from '@/commerce/billing/billing.module';
+import { FlowTranscribeController } from './flow-transcribe.controller';
+import { FlowTranscribeService } from './flow-transcribe.service';
 import { VoiceTokenController } from './voice-token.controller';
 import { VoiceTokenService } from './voice-token.service';
 import { RealtimeVoiceController } from './realtime-voice.controller';
@@ -14,10 +16,11 @@ import { LiveCoachService } from './live-coach.service';
   imports: [ProxyModule, PermissionsModule, BillingModule],
   controllers: [
     VoiceTokenController,
+    FlowTranscribeController,
     RealtimeVoiceController,
     LiveCoachController,
     GatewayController,
   ],
-  providers: [VoiceTokenService, RealtimeVoiceService, LiveCoachService],
+  providers: [VoiceTokenService, FlowTranscribeService, RealtimeVoiceService, LiveCoachService],
 })
 export class GatewayModule {}
