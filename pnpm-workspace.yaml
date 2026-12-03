@@ -64,8 +64,8 @@ overrides:
   minimatch: 11.0.8
   zod: 4.6.6
   deepmerge: "file:vendor/deepmerge-4.3.2.tgz"
-  # GHSA-474x-hrwr-fgx4 (fast-xml-parser, via @aws-sdk/xml-builder).
-  fast-xml-parser: 5.12.0
+  # GHSA-474x-hrwr-fgx4 and GHSA-7cfw-w2rf-f3jc (fast-xml-parser, via @aws-sdk/xml-builder).
+  fast-xml-parser: 5.12.1
   # The hono and @hono/node-server pins above: GHSA-3gg2-335m-rxc6, GHSA-46wx-v44x-9hh2,
   # GHSA-4h7h-rv7c-7m2v, GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq (hono, fixed in 4.13.16);
   # GHSA-jpvv-r467-5p4w, GHSA-qv5m-9pm6-hqp3 (@hono/node-server, fixed in 2.1.6).
