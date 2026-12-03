@@ -17,6 +17,8 @@ describe('jsonBodyLimitFor', () => {
   it('allows high-quality audio chunks on the real public route', () => {
     expect(jsonBodyLimitFor('/api/meetings/meeting-1/audio/chunks')).toBe('20mb');
     expect(jsonBodyLimitFor('/api/meetings/meeting-1/audio/chunks?retry=1')).toBe('20mb');
+    expect(jsonBodyLimitFor('/api/ai/flow-transcribe')).toBe('25mb');
+    expect(jsonBodyLimitFor('/api/ai/flow-transcribe?retry=1')).toBe('25mb');
   });
 
   it('keeps unrelated JSON requests conservative', () => {
