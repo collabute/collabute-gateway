@@ -4,7 +4,7 @@ import type { IncomingMessage } from 'http';
 import net from 'net';
 import type { Duplex } from 'stream';
 import tls from 'tls';
-import { WebSocketProxyService } from './websocket-proxy.service';
+import { WEBSOCKET_TLS_GROUPS, WebSocketProxyService } from './websocket-proxy.service';
 import type { IRouteRegistry } from '@/edge/routing/interfaces/route-registry.interface';
 import type {
   ISessionEnricher,
@@ -470,10 +470,23 @@ describe('WebSocketProxyService', () => {
         host: 'meeting-service.example.com',
         port: 443,
         servername: 'meeting-service.example.com',
+        ecdhCurve: WEBSOCKET_TLS_GROUPS,
       }),
       expect.any(Function),
     );
+    const tlsOptions = tlsConnectSpy.mock.calls[0]?.[0];
+    expect(tlsOptions).not.toHaveProperty('ciphers');
+    expect(tlsOptions).not.toHaveProperty('sigalgs');
     expect(netConnectSpy).not.toHaveBeenCalled();
+  });
+
+  it('prefers the TLS 1.3 hybrid group and keeps classical fallbacks', () => {
+    expect(WEBSOCKET_TLS_GROUPS.split(':')).toEqual([
+      'X25519MLKEM768',
+      'X25519',
+      'P-256',
+      'P-384',
+    ]);
   });
 });
 
