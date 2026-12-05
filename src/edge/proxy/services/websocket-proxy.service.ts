@@ -61,6 +61,12 @@ const NODE_MAX_TIMER_MS = 2_147_483_647;
 const COMPANION_TICKET_PARAM = 'companionTicket';
 /** How often a Flow in Chrome socket checks its installation is still connected. */
 const COMPANION_REVALIDATE_MS = 60_000;
+/**
+ * TLS groups for the backend WebSocket client.
+ * Node's `ecdhCurve` option sets the TLS 1.3 supported groups. The hybrid is
+ * first, so its key share is offered; X25519, P-256, and P-384 stay as fallbacks.
+ */
+export const WEBSOCKET_TLS_GROUPS = 'X25519MLKEM768:X25519:P-256:P-384';
 
 export interface WebSocketProxyContext {
   request: IncomingMessage;
@@ -186,6 +192,7 @@ export class WebSocketProxyService {
             {
               ...connectOptions,
               servername: backendWsUrl.hostname,
+              ecdhCurve: WEBSOCKET_TLS_GROUPS,
             },
             onConnect,
           )
