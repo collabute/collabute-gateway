@@ -1044,6 +1044,13 @@
       "when": 1795361352526,
       "tag": "0147_email_composer",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1796567779157,
+      "tag": "0148_meeting_user_notes",
+      "breakpoints": true
     }
   ]
 }
