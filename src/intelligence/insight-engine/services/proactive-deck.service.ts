@@ -3,7 +3,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { VercelAiService, PROACTIVE_DECK_MODEL } from '@/intelligence/ai';
-import { ConfigService } from '@/core/config/config.service';
 import {
   getBriefingProfileConfig,
   resolveBriefingProfile,
@@ -23,9 +22,6 @@ import {
   users,
 } from '@/database/schema';
 import {
-  INTERNAL_CONTEXT_HEADER,
-  INTERNAL_CONTEXT_TTL_MS,
-  signInternalContext,
 } from '@/edge/proxy/internal-context';
 import { MorningBriefingService } from './morning-briefing.service';
 import { buildCalendarProactiveCandidate } from '../utils/calendar-briefing.util';
@@ -134,14 +130,6 @@ interface BlockerRecord {
   detectedAt: string | null;
 }
 
-interface ProjectSprintSummary {
-  sprintStatus: string;
-  sprintDetail: string;
-  daysRemaining: number | null;
-  openIssueCount: number;
-  inProgressCount: number;
-}
-
 interface ProactiveDeckGenerationInput {
   userId: string;
   organizationId: string;
@@ -173,7 +161,6 @@ export class ProactiveDeckService {
     private readonly drizzle: DrizzleService,
     private readonly morningBriefing: MorningBriefingService,
     private readonly ai: VercelAiService,
-    private readonly config: ConfigService,
   ) {}
 
   async getProactiveDeck(input: {
@@ -611,13 +598,6 @@ export class ProactiveDeckService {
           ? await this.morningBriefing.resolveBlockerSourceMeeting(input.organizationId, topBlocker)
           : null;
 
-        const sprint = await this.fetchProjectSprintSummary({
-          organizationId: input.organizationId,
-          userId: input.userId,
-          projectId,
-          providerType: row.provider_type,
-        });
-
         const health = this.computeProjectHealth({
           overdueCount: row.overdue_count,
           highPriorityCount: row.high_priority_count,
@@ -625,8 +605,6 @@ export class ProactiveDeckService {
           unattendedCount: row.unassigned_no_due_count,
           staleUnattendedCount: row.stale_unattended_count,
           topBlocker,
-          daysRemaining: sprint.daysRemaining,
-          openIssueCount: row.open_count,
         });
 
         const title = topBlocker
@@ -647,7 +625,6 @@ export class ProactiveDeckService {
               ? `${row.unassigned_no_due_count} ownerless and undated`
               : null,
           row.overdue_count > 0 ? `${row.overdue_count} overdue` : null,
-          sprint.sprintStatus,
         ].filter((fact): fact is string => Boolean(fact));
         const body = facts.join(' · ').slice(0, 200);
 
@@ -682,8 +659,6 @@ export class ProactiveDeckService {
               projectName,
               provider,
               health,
-              sprintStatus: sprint.sprintStatus,
-              sprintDetail: sprint.sprintDetail,
               topBlocker: topBlocker
                 ? {
                     id: topBlocker.id,
@@ -773,8 +748,6 @@ export class ProactiveDeckService {
     unattendedCount: number;
     staleUnattendedCount: number;
     topBlocker: BlockerRecord | null;
-    daysRemaining: number | null;
-    openIssueCount: number;
   }): ProjectHealthSignal {
     const blockerSeverity = input.topBlocker?.severity?.toLowerCase() ?? '';
     const severeBlocker =
@@ -787,8 +760,7 @@ export class ProactiveDeckService {
       input.overdueCount > 0 ||
       input.highPriorityCount >= 3 ||
       input.staleUnattendedCount > 0 ||
-      input.unattendedCount >= 5 ||
-      (input.daysRemaining !== null && input.daysRemaining <= 2 && input.openIssueCount > 0)
+      input.unattendedCount >= 5
     ) {
       return 'at_risk';
     }
@@ -800,102 +772,6 @@ export class ProactiveDeckService {
     if (health === 'blocked') return 'critical';
     if (health === 'at_risk') return 'high';
     return 'normal';
-  }
-
-  private buildTaskServiceInternalHeaders(input: {
-    organizationId: string;
-    userId: string;
-  }): Record<string, string> | null {
-    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
-    if (!internalKey) return null;
-
-    const now = Date.now();
-    const signedContext = signInternalContext(
-      {
-        userId: input.userId,
-        organizationId: input.organizationId,
-        requestId: `proactive_deck_${input.organizationId}_${input.userId}_${now}`,
-        iat: now,
-        exp: now + INTERNAL_CONTEXT_TTL_MS,
-      },
-      internalKey,
-    );
-
-    return {
-      'x-internal-service-key': internalKey,
-      'x-organization-id': input.organizationId,
-      [INTERNAL_CONTEXT_HEADER]: signedContext,
-    };
-  }
-
-  private async fetchProjectSprintSummary(input: {
-    organizationId: string;
-    userId: string;
-    projectId: string;
-    providerType: string;
-  }): Promise<ProjectSprintSummary> {
-    const taskServiceUrl = this.config.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const headers = this.buildTaskServiceInternalHeaders({
-      organizationId: input.organizationId,
-      userId: input.userId,
-    });
-    if (!headers) {
-      return {
-        sprintStatus: 'Sprint status unavailable',
-        sprintDetail: 'Task service is not configured',
-        daysRemaining: null,
-        openIssueCount: 0,
-        inProgressCount: 0,
-      };
-    }
-
-    try {
-      const response = await fetch(
-        `${taskServiceUrl}/internal/projects/${encodeURIComponent(input.projectId)}/sprint-summary`,
-        {
-          headers: {
-            ...headers,
-            'x-provider-type': input.providerType,
-          },
-          signal: AbortSignal.timeout(5000),
-        },
-      );
-      if (!response.ok) {
-        throw new Error(`Sprint summary failed with status ${response.status}`);
-      }
-      const payload = (await response.json()) as {
-        sprintStatus: string;
-        sprintDetail: string;
-        daysRemaining: number;
-        openIssueCount: number;
-        inProgressCount: number;
-      };
-      return {
-        sprintStatus: payload.sprintStatus,
-        sprintDetail: payload.sprintDetail,
-        daysRemaining: payload.daysRemaining,
-        openIssueCount: payload.openIssueCount,
-        inProgressCount: payload.inProgressCount,
-      };
-    } catch (error) {
-      this.logger.debug(
-        `Project sprint summary unavailable for ${input.projectId}: ${
-          error instanceof Error ? error.message : 'Unknown'
-        }`,
-      );
-      const fallbackStatus =
-        input.providerType === 'JIRA' ? 'Active sprint' : 'Sprint status unavailable';
-      return {
-        sprintStatus: fallbackStatus,
-        sprintDetail:
-          input.providerType === 'JIRA'
-            ? 'Sprint details unavailable for Jira'
-            : 'Could not load sprint data from Linear',
-        daysRemaining: null,
-        openIssueCount: 0,
-        inProgressCount: 0,
-      };
-    }
   }
 
   private async buildSlackCandidates(input: {

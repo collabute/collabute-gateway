@@ -3,7 +3,6 @@ import type { Request, Response } from 'express';
 import { GatewayController } from './gateway.controller';
 import { VoiceTokenController } from './voice-token.controller';
 import type { IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
-import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { ConfigService } from '@/core/config/config.service';
 import type { RequestUser } from '@/identity/session/types';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
@@ -75,7 +74,6 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
     } as unknown as jest.Mocked<IBackendProxy>;
     controller = new GatewayController(
       backendProxy,
-      { canUseIntegration: jest.fn().mockResolvedValue(true) } as unknown as PermissionsService,
       entitlementService,
       { get: jest.fn(() => undefined) } as unknown as ConfigService,
     );

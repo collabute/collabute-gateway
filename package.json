@@ -73,8 +73,6 @@
     "@posthog/mcp": "0.10.0",
     "@react-email/components": "^1.0.12",
     "@react-email/render": "^2.0.10",
-    "@spectrum-ts/core": "^9.1.0",
-    "@spectrum-ts/imessage": "^9.1.0",
     "@tryfabric/martian": "^1.2.4",
     "@typesafe-ai/sdk": "^0.6.0",
     "@workos-inc/node": "^7.82.0",

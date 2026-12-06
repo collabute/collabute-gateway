@@ -23,15 +23,15 @@ All services are located in `/Users/behroozshahabedin/Documents/builds/`:
 | ------------------------- | ----------------------------------- | -------------------------------------------------------- |
 | **API Gateway**           | `collabute-gateway`                 | Auth, session management, request routing (THIS SERVICE) |
 | **Meeting Service**       | `collabute-meeting-service`         | Meetings, audio, transcription, calendar                 |
-| **Task Service**          | `collabute-task-management-service` | Task management, Linear integration                      |
-| **Communication Service** | `collabute-communication-service`   | Notifications, Slack integration                         |
 | **Desktop App**           | `collabute-desktop`                 | macOS Electron app for recording                         |
+
+The task-management and communication services are retired. The gateway no longer routes to or calls them; Flow's implement tasks (`external_tasks`) are created and looked up by the gateway itself (`/internal/external-tasks`).
 
 ## Database Schema Management
 
 **IMPORTANT: This service (gateway) is the single source of truth for database schema.**
 
-All Collabute services (meeting, task, communication, desktop) share one PostgreSQL database. Only this repo creates and applies migration SQL.
+All Collabute services (gateway, meeting, desktop) share one PostgreSQL database. Only this repo creates and applies migration SQL.
 
 ### Production — migrations are automatic
 

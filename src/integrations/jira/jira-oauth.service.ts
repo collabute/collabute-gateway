@@ -322,9 +322,6 @@ export class JiraOAuthService {
     // Delete webhook from Jira before cleaning up local data
     await this.deleteWebhookForOrganization(organizationId);
 
-    // Clean up task-service cached data
-    await this.cleanupTaskServiceData(organizationId);
-
     await this.drizzle.db.transaction(async (tx) => {
       // Delete jira projects (must come before sites due to FK reference)
       if (site) {
@@ -734,35 +731,5 @@ export class JiraOAuthService {
     }
 
     return (await response.json()) as JiraCloudResource[];
-  }
-
-  private async cleanupTaskServiceData(organizationId: string): Promise<void> {
-    const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
-
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'x-organization-id': organizationId,
-      };
-      if (internalKey) {
-        headers['x-internal-service-key'] = internalKey;
-      }
-
-      const response = await fetch(`${taskServiceUrl}/internal/jira/cleanup`, {
-        method: 'POST',
-        headers,
-      });
-
-      if (!response.ok) {
-        this.logger.error(`Task-service Jira cleanup failed: ${response.status}`);
-      }
-    } catch (error) {
-      this.logger.error(
-        `Failed to clean up Jira task-service data for org ${organizationId}:`,
-        error,
-      );
-      // Don't re-throw: cleanup failure should not block disconnect
-    }
   }
 }

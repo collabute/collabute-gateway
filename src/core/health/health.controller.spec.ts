@@ -19,8 +19,6 @@ describe('HealthController', () => {
     const mockConfigService = {
       get: jest.fn((key: string) => {
         if (key === 'MEETING_SERVICE_URL') return 'http://localhost:3001';
-        if (key === 'TASK_SERVICE_URL') return 'http://localhost:3004';
-        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://localhost:3003';
         return '';
       }),
     };
@@ -73,9 +71,7 @@ describe('HealthController', () => {
 
       expect(result.status).toBe('healthy');
       expect(result.checks.database).toBe('healthy');
-      expect(result.checks.services.meeting).toBe('healthy');
-      expect(result.checks.services.task).toBe('healthy');
-      expect(result.checks.services.communication).toBe('healthy');
+      expect(result.checks.services).toEqual({ meeting: 'healthy' });
       expect(result).toHaveProperty('timestamp');
       // Public payload is intentionally minimal — no build/runtime fingerprint.
       expect(result).not.toHaveProperty('uptime');
@@ -110,7 +106,6 @@ describe('HealthController', () => {
       expect(result.status).toBe('degraded');
       expect(result.checks.database).toBe('healthy');
       expect(result.checks.services.meeting).toBe('unhealthy');
-      expect(result.checks.services.task).toBe('healthy');
     });
 
     it('should return unhealthy when all checks fail', async () => {
@@ -121,9 +116,7 @@ describe('HealthController', () => {
 
       expect(result.status).toBe('unhealthy');
       expect(result.checks.database).toBe('unhealthy');
-      expect(result.checks.services.meeting).toBe('unhealthy');
-      expect(result.checks.services.task).toBe('unhealthy');
-      expect(result.checks.services.communication).toBe('unhealthy');
+      expect(result.checks.services).toEqual({ meeting: 'unhealthy' });
     });
   });
 });

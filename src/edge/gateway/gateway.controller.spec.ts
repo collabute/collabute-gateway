@@ -2,7 +2,6 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { GatewayController } from './gateway.controller';
 import type { IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
-import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
 import type { ConfigService } from '@/core/config/config.service';
 
@@ -43,7 +42,6 @@ function response(statusCode = 200): Response {
 
 describe('GatewayController subscription enforcement', () => {
   let backendProxy: jest.Mocked<IBackendProxy>;
-  let permissionsService: jest.Mocked<PermissionsService>;
   let entitlementService: jest.Mocked<EntitlementService>;
   let internalServiceKey: string | undefined;
   let controller: GatewayController;
@@ -52,9 +50,6 @@ describe('GatewayController subscription enforcement', () => {
     backendProxy = {
       proxyRequest: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<IBackendProxy>;
-    permissionsService = {
-      canUseIntegration: jest.fn().mockResolvedValue(true),
-    } as unknown as jest.Mocked<PermissionsService>;
     entitlementService = {
       getEntitlement: jest.fn().mockResolvedValue(entitlement({})),
       incrementMeetingsUsed: jest.fn().mockResolvedValue(undefined),
@@ -68,66 +63,7 @@ describe('GatewayController subscription enforcement', () => {
       ),
     } as unknown as ConfigService;
 
-    controller = new GatewayController(
-      backendProxy,
-      permissionsService,
-      entitlementService,
-      configService,
-    );
-  });
-
-  it('treats task suggestions as a premium route', async () => {
-    entitlementService.getEntitlement.mockResolvedValueOnce(
-      entitlement({ canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' }),
-    );
-
-    await expect(
-      controller.handleRequest(request('GET', '/api/suggestions'), response()),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
-  });
-
-  it('treats Microsoft Teams as a premium route', async () => {
-    entitlementService.getEntitlement.mockResolvedValueOnce(
-      entitlement({ canUsePremiumIntegrations: false, reason: 'TEAMS_PLAN_REQUIRED' }),
-    );
-
-    await expect(
-      controller.handleRequest(request('GET', '/api/teams/status'), response()),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
-  });
-
-  it('checks Microsoft Teams integration access before proxying', async () => {
-    permissionsService.canUseIntegration.mockResolvedValueOnce(false);
-
-    await expect(
-      controller.handleRequest(request('GET', '/api/teams/status'), response()),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
-      {
-        userId: 'user_1',
-        organizationId: 'org_1',
-        role: 'member',
-      },
-      'microsoft_teams',
-    );
-    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
-  });
-
-  it('blocks suggestion generation when AI usage is not allowed', async () => {
-    entitlementService.getEntitlement.mockResolvedValueOnce(
-      entitlement({ canUseAI: false, reason: 'FREE_QUOTA_EXCEEDED' }),
-    );
-
-    await expect(
-      controller.handleRequest(request('POST', '/api/suggestions/generate'), response()),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+    controller = new GatewayController(backendProxy, entitlementService, configService);
   });
 
   it.each([
@@ -142,20 +78,28 @@ describe('GatewayController subscription enforcement', () => {
   });
 
   it.each([
-    ['POST', '/api/suggestions/generate'],
-    ['PATCH', '/api/suggestions/sug_1/modify'],
-    ['PATCH', '/api/suggestions/sug_1'],
-  ])('increments AI usage after successful %s %s', async (method, path) => {
-    await controller.handleRequest(request(method, path), response());
-
-    expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
-    expect(entitlementService.incrementAiActionsUsed).toHaveBeenCalledWith('org_1');
-  });
-
-  it.each([
+    // Retired task, communication and iMessage services.
     ['GET', '/api/imessage'],
     ['DELETE', '/api/imessage/status'],
     ['GET', '/api/imessage/unknown'],
+    ['GET', '/api/tasks'],
+    ['POST', '/api/tasks/ai/stream'],
+    ['GET', '/api/suggestions'],
+    ['POST', '/api/suggestions/generate'],
+    ['GET', '/api/external-tasks/task_1'],
+    ['POST', '/api/webhooks/linear'],
+    ['POST', '/api/webhooks/jira'],
+    ['GET', '/api/linear/team-members'],
+    ['POST', '/api/linear/sync-users'],
+    ['GET', '/api/jira/members'],
+    ['GET', '/api/slack'],
+    ['GET', '/api/slack/channels'],
+    ['POST', '/slack/events'],
+    ['GET', '/api/teams/status'],
+    ['GET', '/api/notifications'],
+    ['GET', '/ws/notifications'],
+    ['POST', '/internal/linear/issues/ENG-1'],
+    ['POST', '/internal/jira/cleanup'],
     // Retired meeting bot (Recall notetaker) API and webhook.
     ['GET', '/api/meeting-capture'],
     ['GET', '/api/meeting-capture/policy'],
@@ -188,75 +132,14 @@ describe('GatewayController subscription enforcement', () => {
     expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['/api/linear/teams', '/api/linear/team-members', '/api/linear/sync-users'])(
-    'checks Linear integration access before proxying %s',
+  it.each(['/api/slackbot', '/api/tasksboard', '/api/linear/status'])(
+    'still proxies %s, which only shares a prefix with a retired path',
     async (path) => {
-      permissionsService.canUseIntegration.mockResolvedValueOnce(false);
+      await controller.handleRequest(request('GET', path), response());
 
-      await expect(controller.handleRequest(request('GET', path), response())).rejects.toThrow(
-        new ForbiddenException('You do not have access to the Linear integration'),
-      );
-
-      expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
-        { userId: 'user_1', organizationId: 'org_1', role: 'member' },
-        'linear',
-      );
-      expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+      expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
     },
   );
-
-  it('proxies Linear routes once integration access is allowed', async () => {
-    await controller.handleRequest(request('GET', '/api/linear/teams'), response());
-
-    expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
-      { userId: 'user_1', organizationId: 'org_1', role: 'member' },
-      'linear',
-    );
-    expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not run the Linear integration check on other Linear routes', async () => {
-    await controller.handleRequest(request('GET', '/api/linear/status'), response());
-
-    expect(permissionsService.canUseIntegration).not.toHaveBeenCalled();
-    expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(['/api/slack', '/api/slack/channels'])(
-    'checks Slack integration access before proxying %s',
-    async (path) => {
-      permissionsService.canUseIntegration.mockResolvedValueOnce(false);
-
-      await expect(controller.handleRequest(request('GET', path), response())).rejects.toThrow(
-        new ForbiddenException('You do not have access to the Slack integration'),
-      );
-
-      expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
-        { userId: 'user_1', organizationId: 'org_1', role: 'member' },
-        'slack',
-      );
-      expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
-    },
-  );
-
-  it('uses the member role when checking Slack access for a user without a membership', async () => {
-    const req = request('GET', '/api/slack/channels');
-    (req.user as { membership?: unknown }).membership = undefined;
-
-    await controller.handleRequest(req, response());
-
-    expect(permissionsService.canUseIntegration).toHaveBeenCalledWith(
-      { userId: 'user_1', organizationId: 'org_1', role: 'member' },
-      'slack',
-    );
-    expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not treat /api/slackbot as a Slack route', async () => {
-    await controller.handleRequest(request('GET', '/api/slackbot'), response());
-
-    expect(permissionsService.canUseIntegration).not.toHaveBeenCalled();
-  });
 
   describe('x-internal-key', () => {
     const freePlan = entitlement({

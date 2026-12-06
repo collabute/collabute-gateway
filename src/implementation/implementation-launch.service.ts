@@ -25,10 +25,6 @@ import {
 } from './coding-agent-key-health';
 import { githubRepoUrl } from './context-packager';
 import { sanitizeImplementationError } from './implementation-close-loop';
-import {
-  IMPLEMENTATION_TRACKER_STATUS,
-  ImplementationTrackerService,
-} from './implementation-tracker.service';
 import type { LaunchImplementationPayload } from './implementation.types';
 
 @Injectable()
@@ -41,7 +37,6 @@ export class ImplementationLaunchService {
     private readonly tokenEncryption: TokenEncryptionService,
     private readonly agentTokens: AgentTokensService,
     private readonly packager: ContextPackagerService,
-    private readonly tracker: ImplementationTrackerService,
   ) {}
 
   async launchApprovedProposal(input: {
@@ -112,16 +107,6 @@ export class ImplementationLaunchService {
           executedAt: new Date(),
         })
         .where(eq(agentWriteProposals.id, proposal.id));
-
-      try {
-        await this.tracker.notifyTracker(run, {
-          status: IMPLEMENTATION_TRACKER_STATUS.inProgress,
-        });
-      } catch (trackerError) {
-        const trackerMessage =
-          trackerError instanceof Error ? trackerError.message : 'tracker failed';
-        this.logger.warn(`Tracker In Progress failed for ${run.id}: ${trackerMessage}`);
-      }
 
       return { runId: run.id };
     } catch (error) {

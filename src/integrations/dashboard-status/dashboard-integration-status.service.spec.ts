@@ -24,25 +24,7 @@ describe('DashboardIntegrationStatusService', () => {
     const calendly = { getStatus: jest.fn().mockResolvedValue({ connected: false }) };
     const calcom = { getStatus: jest.fn().mockResolvedValue({ connected: true }) };
     const team = { listIntegrationSettings: jest.fn().mockResolvedValue([]) };
-    const config = {
-      get: jest.fn((key: string) => {
-        if (key === 'COMMUNICATION_SERVICE_URL') return 'https://communication.test/';
-        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
-        return undefined;
-      }),
-    };
-    const fetchMock = jest
-      .spyOn(global, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ isConnected: true, workspaceName: 'Collabute' }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ connected: true, tenantName: 'Collabute' }), {
-          status: 200,
-        }),
-      );
+    const fetchMock = jest.spyOn(global, 'fetch');
 
     const service = new DashboardIntegrationStatusService(
       google as never,
@@ -57,7 +39,6 @@ describe('DashboardIntegrationStatusService', () => {
       calendly as never,
       calcom as never,
       team as never,
-      config as never,
     );
 
     const result = await service.getStatus({
@@ -72,8 +53,8 @@ describe('DashboardIntegrationStatusService', () => {
       outlook: { connected: false },
       linear: { isConnected: true },
       jira: { isConnected: false },
-      slack: { isConnected: true },
-      teams: { connected: true },
+      slack: { available: false, connected: false },
+      teams: { available: false, connected: false },
       vercel: { isConnected: true },
       github: { isConnected: true, connected: true },
       posthog: { connected: true },
@@ -83,15 +64,7 @@ describe('DashboardIntegrationStatusService', () => {
       calcom: { connected: true },
     });
     expect(team.listIntegrationSettings).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://communication.test/internal/slack/status',
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'x-internal-service-key': 'internal-secret',
-          'x-organization-id': 'org-1',
-        }),
-      }),
-    );
+    // Slack and Teams are retired; nothing calls the communication service.
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

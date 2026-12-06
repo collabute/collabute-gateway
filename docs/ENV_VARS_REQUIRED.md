@@ -40,8 +40,6 @@ These have defaults or are only needed for specific features:
 
 #### Service URLs (optional - defaults in routes.json)
 - `MEETING_SERVICE_URL` - URL for meeting service
-- `TASK_SERVICE_URL` - URL for task service
-- `COMMUNICATION_SERVICE_URL` - URL for communication service
 
 #### Application URLs (optional)
 - `FRONTEND_URL` - Frontend URL for CORS (defaults if not set)

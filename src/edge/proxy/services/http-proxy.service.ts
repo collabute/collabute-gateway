@@ -39,7 +39,6 @@ const STANDARD_PROXY_MAX_ATTEMPTS = 2;
 const FALLBACK_ORDER = [
   'meeting_transcript_summary_search',
   'recent_decisions_actions',
-  'tasks_linear_context',
   'feedback_insights_recommendations',
 ] as const;
 
@@ -704,19 +703,7 @@ export class HttpProxyService implements IBackendProxy {
         count: stage2.memory.items.length,
       });
 
-      const stage3 = await this.fetchTaskRecommendationEvidence({
-        query,
-        topK: 8,
-        context,
-      });
-      const stage3Items = this.normalizeTaskEvidenceItems(stage3);
-      normalizedFallbackItems.push(...stage3Items);
-      fallbackStages.push({
-        stage: FALLBACK_ORDER[2],
-        count: stage3Items.length,
-      });
-
-      const stage4 = await this.retrievalService.search({
+      const stage3 = await this.retrievalService.search({
         requestId: `${context.requestId}_f4`,
         user: syntheticUser,
         organizationId,
@@ -729,8 +716,8 @@ export class HttpProxyService implements IBackendProxy {
           filters: { types: ['feedback', 'insight', 'topic'] },
         },
       });
-      normalizedFallbackItems.push(...stage4.memory.items);
-      fallbackStages.push({ stage: FALLBACK_ORDER[3], count: stage4.memory.items.length });
+      normalizedFallbackItems.push(...stage3.memory.items);
+      fallbackStages.push({ stage: FALLBACK_ORDER[2], count: stage3.memory.items.length });
     }
 
     const dedupedFallbackItems = this.dedupeRetrievalItems(normalizedFallbackItems)
@@ -925,38 +912,10 @@ export class HttpProxyService implements IBackendProxy {
     return (await response.json()) as MeetingEvidenceResponse;
   }
 
-  private async fetchTaskRecommendationEvidence(input: {
-    query: string;
-    topK: number;
-    context: ProxyContext;
-  }): Promise<TaskEvidenceResponse | null> {
-    const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const path = '/internal/recommendations/evidence';
-    const response = await fetch(`${taskServiceUrl}${path}`, {
-      method: 'POST',
-      headers: this.buildInternalHeaders(input.context, {
-        audience: 'task',
-        includeServiceKey: true,
-        method: 'POST',
-        path,
-      }),
-      body: JSON.stringify({
-        query: input.query,
-        topK: input.topK,
-      }),
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return (await response.json()) as TaskEvidenceResponse;
-  }
-
   private buildInternalHeaders(
     context: ProxyContext,
     options: {
-      audience?: 'meeting' | 'task' | 'communication' | 'gateway-internal';
+      audience?: 'meeting' | 'gateway-internal';
       includeServiceKey?: boolean;
       method?: string;
       path?: string;
@@ -1083,24 +1042,6 @@ export class HttpProxyService implements IBackendProxy {
     }));
   }
 
-  private normalizeTaskEvidenceItems(
-    payload: TaskEvidenceResponse | null,
-  ): RetrievalSearchResponse['fallback']['items'] {
-    const evidence = payload?.evidence ?? [];
-    return evidence.map((item) => ({
-      id: item.id,
-      type: 'task',
-      title: item.title,
-      textSnippet: item.description,
-      score: item.score,
-      source: 'task_service',
-      date: item.createdAt,
-      metadata: {
-        sourceReferences: item.sourceReferences,
-      },
-    }));
-  }
-
   private dedupeRetrievalItems(
     items: RetrievalSearchResponse['fallback']['items'],
   ): RetrievalSearchResponse['fallback']['items'] {
@@ -1128,20 +1069,4 @@ interface MeetingEvidenceResponse {
       metadata?: Record<string, unknown>;
     }>;
   };
-}
-
-interface TaskEvidenceResponse {
-  evidence?: Array<{
-    id: string;
-    title: string;
-    description?: string;
-    score: number;
-    createdAt: string;
-    sourceReferences: Array<{
-      type: string;
-      id: string;
-      label: string;
-      excerpt?: string;
-    }>;
-  }>;
 }

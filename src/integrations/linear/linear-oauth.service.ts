@@ -486,9 +486,6 @@ export class LinearOAuthService {
     // Delete webhook from Linear before cleaning up local data
     await this.deleteWebhookForOrganization(organizationId);
 
-    // Clean up cached data in task-service before deleting connections
-    await this.cleanupTaskServiceData(organizationId);
-
     await this.drizzle.db.transaction(async (tx) => {
       await tx.delete(taskLinearIssues).where(eq(taskLinearIssues.workspaceId, workspace.id));
       await tx.delete(linearIdentities).where(eq(linearIdentities.workspaceId, workspace.id));
@@ -889,36 +886,6 @@ export class LinearOAuthService {
         matchConfidence: 'oauth',
       });
       this.logger.log(`Created Linear user mapping for user ${userId} -> ${viewer.id}`);
-    }
-  }
-
-  /**
-   * Notify task-service to remove cached Linear data (external tasks, comments)
-   */
-  private async cleanupTaskServiceData(organizationId: string): Promise<void> {
-    const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
-
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'x-organization-id': organizationId,
-      };
-      if (internalKey) {
-        headers['x-internal-service-key'] = internalKey;
-      }
-
-      const response = await fetch(`${taskServiceUrl}/internal/linear/cleanup`, {
-        method: 'POST',
-        headers,
-      });
-
-      if (!response.ok) {
-        this.logger.error(`Task-service Linear cleanup failed: ${response.status}`);
-      }
-    } catch (error) {
-      this.logger.error(`Failed to clean up task-service data for org ${organizationId}:`, error);
-      // Don't re-throw: cleanup failure should not block disconnect
     }
   }
 }

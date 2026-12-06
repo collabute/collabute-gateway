@@ -3,13 +3,8 @@ import {
   parseLaunchPayload,
 } from './implementation-launch.service';
 
-const silentTracker = { notifyTracker: jest.fn().mockResolvedValue(undefined) };
 
 describe('ImplementationLaunchService.launchApprovedProposal', () => {
-  beforeEach(() => {
-    silentTracker.notifyTracker.mockClear();
-  });
-
   it('does not launch a proposal that is still pending', async () => {
     const launch = jest.fn();
     const service = new ImplementationLaunchService(
@@ -35,14 +30,12 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       { decrypt: jest.fn() } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn() } as never,
-      silentTracker as never,
     );
 
     await expect(
       service.launchApprovedProposal({ proposalId: 'prop_1', organizationId: 'org_1' }),
     ).resolves.toEqual({ runId: '', skipped: true });
     expect(launch).not.toHaveBeenCalled();
-    expect(silentTracker.notifyTracker).not.toHaveBeenCalled();
   });
 
   it('does not re-dispatch after the vendor run id is already stored', async () => {
@@ -83,14 +76,12 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       { decrypt: jest.fn() } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn() } as never,
-      silentTracker as never,
     );
 
     await expect(
       service.launchApprovedProposal({ proposalId: 'prop_1', organizationId: 'org_1' }),
     ).resolves.toEqual({ runId: 'run_1', skipped: true });
     expect(launch).not.toHaveBeenCalled();
-    expect(silentTracker.notifyTracker).not.toHaveBeenCalled();
   });
 
   it('reuses an existing queued run and does not launch again when vendor id is present', async () => {
@@ -131,14 +122,12 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       { decrypt: jest.fn() } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn() } as never,
-      silentTracker as never,
     );
 
     await expect(
       service.launchApprovedProposal({ proposalId: 'prop_1', organizationId: 'org_1' }),
     ).resolves.toEqual({ runId: 'run_1', skipped: true });
     expect(launch).not.toHaveBeenCalled();
-    expect(silentTracker.notifyTracker).not.toHaveBeenCalled();
   });
 
   it('follows up on a Cursor session instead of launching a new agent', async () => {
@@ -218,16 +207,11 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
       { createToken } as never,
       { resolveMcpUrl: jest.fn().mockReturnValue('https://api.collabute.ai/api/mcp') } as never,
-      silentTracker as never,
     );
 
     await expect(
       service.launchApprovedProposal({ proposalId: 'prop_2', organizationId: 'org_1' }),
     ).resolves.toEqual({ runId: 'run_2' });
-    expect(silentTracker.notifyTracker).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'run_2' }),
-      { status: 'In Progress' },
-    );
     expect(followUp).toHaveBeenCalledWith(
       'api-key',
       'bc-1',
@@ -251,12 +235,11 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
     });
   });
 
-  it('still returns the run when tracker In Progress fails', async () => {
+  it('launches a new agent run and returns its id', async () => {
     const launch = jest.fn().mockResolvedValue({
       externalRunId: 'ext_9',
       agentUrl: 'https://cursor.com/agents/ext_9',
     });
-    const failingTracker = { notifyTracker: jest.fn().mockRejectedValue(new Error('4xx')) };
     const service = new ImplementationLaunchService(
       {
         db: {
@@ -319,13 +302,12 @@ describe('ImplementationLaunchService.launchApprovedProposal', () => {
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
       { createToken: jest.fn() } as never,
       { resolveMcpUrl: jest.fn().mockReturnValue(null) } as never,
-      failingTracker as never,
     );
 
     await expect(
       service.launchApprovedProposal({ proposalId: 'prop_3', organizationId: 'org_1' }),
     ).resolves.toEqual({ runId: 'run_3' });
-    expect(failingTracker.notifyTracker).toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -13,14 +13,12 @@ interface HealthResponse {
     database: ServiceHealth;
     services: {
       meeting: ServiceHealth;
-      task: ServiceHealth;
-      communication: ServiceHealth;
     };
   };
 }
 
 // This endpoint is public and does real work per call (a DB query plus a
-// fan-out to three services). Cache the computed result briefly so it cannot
+// meeting-service probe). Cache the computed result briefly so it cannot
 // be used to amplify load — rapid/repeated callers reuse the last snapshot
 // instead of re-running the checks.
 const HEALTH_CACHE_TTL_MS = 10_000;
@@ -51,21 +49,16 @@ export class HealthController {
   @Public()
   @Header('Cache-Control', 'public, max-age=10')
   async gatewayHealth(): Promise<HealthResponse> {
-    if (
-      this.healthCache &&
-      Date.now() - this.healthCache.at < HEALTH_CACHE_TTL_MS
-    ) {
+    if (this.healthCache && Date.now() - this.healthCache.at < HEALTH_CACHE_TTL_MS) {
       return this.healthCache.payload;
     }
 
-    const [database, meeting, task, communication] = await Promise.all([
+    const [database, meeting] = await Promise.all([
       this.checkDatabase(),
       this.checkService('MEETING_SERVICE_URL'),
-      this.checkService('TASK_SERVICE_URL'),
-      this.checkService('COMMUNICATION_SERVICE_URL'),
     ]);
 
-    const services = { meeting, task, communication };
+    const services = { meeting };
     const allServicesHealthy = Object.values(services).every((s) => s === 'healthy');
     const anyServiceUnhealthy = Object.values(services).some((s) => s === 'unhealthy');
 
@@ -103,18 +96,14 @@ export class HealthController {
     }
   }
 
-  private async checkService(
-    urlConfigKey: 'MEETING_SERVICE_URL' | 'TASK_SERVICE_URL' | 'COMMUNICATION_SERVICE_URL',
-  ): Promise<ServiceHealth> {
+  private async checkService(urlConfigKey: 'MEETING_SERVICE_URL'): Promise<ServiceHealth> {
     try {
       const serviceUrl = this.configService.get(urlConfigKey);
       if (!serviceUrl) {
         return 'unknown';
       }
 
-      // Probe `/health`: it is the one endpoint every downstream service
-      // exposes publicly. (`/healthz` is not registered on the task or
-      // communication services, so probing it gave false "unhealthy" results.)
+      // Probe `/health`: the downstream service exposes it publicly.
       const response = await fetch(`${serviceUrl}/health`, {
         method: 'GET',
         signal: AbortSignal.timeout(5000),

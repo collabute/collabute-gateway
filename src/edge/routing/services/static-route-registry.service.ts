@@ -17,17 +17,13 @@ export class StaticRouteRegistryService implements IRouteRegistry {
     this.serviceUrls = {
       meeting:
         this.configService.get('MEETING_SERVICE_URL') ?? this.config.services.meeting.baseUrl,
-      task: this.configService.get('TASK_SERVICE_URL') ?? this.config.services.task.baseUrl,
-      communication:
-        this.configService.get('COMMUNICATION_SERVICE_URL') ??
-        this.config.services.communication.baseUrl,
     };
 
     this.logger.log(
       `Route registry initialized with ${this.config.publicRoutes.length} public routes`,
     );
     this.logger.log(
-      `Services configured: meeting=${this.serviceUrls.meeting}, task=${this.serviceUrls.task}, communication=${this.serviceUrls.communication}`,
+      `Services configured: meeting=${this.serviceUrls.meeting}`,
     );
   }
 

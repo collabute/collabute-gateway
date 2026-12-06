@@ -7,7 +7,6 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { WebhookRegistrationService } from '@/core/common/services/webhook-registration.service';
 import { InngestModule } from '@/jobs/inngest/inngest.module';
 import { JiraController } from './jira.controller';
-import { InternalJiraController } from './internal-jira.controller';
 import { JiraOAuthService } from './jira-oauth.service';
 
 /**
@@ -21,7 +20,7 @@ import { JiraOAuthService } from './jira-oauth.service';
  */
 @Module({
   imports: [ConfigModule, DatabaseModule, SessionModule, RoutingModule, InngestModule],
-  controllers: [JiraController, InternalJiraController],
+  controllers: [JiraController],
   providers: [TokenEncryptionService, WebhookRegistrationService, JiraOAuthService],
   exports: [JiraOAuthService],
 })

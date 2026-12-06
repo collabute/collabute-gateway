@@ -8,7 +8,6 @@ import { WebhookRegistrationService } from '@/core/common/services/webhook-regis
 import { InngestModule } from '@/jobs/inngest/inngest.module';
 import { BillingModule } from '@/commerce/billing/billing.module';
 import { LinearController } from './linear.controller';
-import { InternalLinearController } from './internal-linear.controller';
 import { LinearOAuthService } from './linear-oauth.service';
 
 /**
@@ -30,7 +29,7 @@ import { LinearOAuthService } from './linear-oauth.service';
     InngestModule,
     BillingModule,
   ],
-  controllers: [LinearController, InternalLinearController],
+  controllers: [LinearController],
   providers: [
     TokenEncryptionService,
     WebhookRegistrationService,
