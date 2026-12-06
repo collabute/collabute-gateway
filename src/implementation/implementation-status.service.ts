@@ -26,10 +26,7 @@ import {
   sanitizeImplementationError,
   type AppliedImplementationStatus,
 } from './implementation-close-loop';
-import {
-  IMPLEMENTATION_TRACKER_STATUS,
-  ImplementationTrackerService,
-} from './implementation-tracker.service';
+import { ImplementationTrackerService } from './implementation-tracker.service';
 
 @Injectable()
 export class ImplementationStatusService {
@@ -160,14 +157,7 @@ export class ImplementationStatusService {
     const followUp = proposal?.payload.followUp === true;
     const comment = buildPrReadyComment(run.prUrl, followUp);
 
-    await Promise.allSettled([
-      this.tracker.notifyTracker(run, {
-        comment,
-        status: IMPLEMENTATION_TRACKER_STATUS.inReview,
-      }),
-      this.tracker.notifySlack(run.organizationId, proposal?.userId ?? null, comment),
-      this.notifyInbox(run, proposal?.userId ?? null, followUp, comment),
-    ]);
+    await this.notifyInbox(run, proposal?.userId ?? null, followUp, comment);
   }
 
   private async notifyInbox(

@@ -25,8 +25,6 @@ export const ConfigSchema = z
 
     // Service URLs (optional - defaults are in routes.json)
     MEETING_SERVICE_URL: z.string().url().optional(),
-    TASK_SERVICE_URL: z.string().url().optional(),
-    COMMUNICATION_SERVICE_URL: z.string().url().optional(),
 
     FRONTEND_URL: z.string().url().optional(),
     APP_URL: z.string().url().optional(),
@@ -226,18 +224,6 @@ export const ConfigSchema = z
     // Linear OAuth (shared between user integration and agent)
     LINEAR_CLIENT_ID: z.string().optional(),
     LINEAR_CLIENT_SECRET: z.string().optional(),
-
-    // Photon (@spectrum-ts) iMessage agent. Without a project id and secret the
-    // iMessage API reports `configured: false` and sends return
-    // `integration_not_configured`. SPECTRUM_* and PROJECT_* are the fallback
-    // names the communication service accepted.
-    PHOTON_PROJECT_ID: z.string().optional(),
-    PHOTON_PROJECT_SECRET: z.string().optional(),
-    SPECTRUM_PROJECT_ID: z.string().optional(),
-    SPECTRUM_PROJECT_SECRET: z.string().optional(),
-    PROJECT_ID: z.string().optional(),
-    PROJECT_SECRET: z.string().optional(),
-    PHOTON_IMESSAGE_PHONE_NUMBER: z.string().optional(),
 
     // Jira OAuth (Atlassian Cloud)
     JIRA_CLIENT_ID: z.string().optional(),

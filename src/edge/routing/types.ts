@@ -1,4 +1,4 @@
-export type ServiceName = 'meeting' | 'task' | 'communication';
+export type ServiceName = 'meeting';
 
 export interface ServiceBackend {
   baseUrl: string;
@@ -10,12 +10,10 @@ export interface RouteConfig {
   publicRoutes: string[];
   services: {
     meeting: ServiceBackend;
-    task: ServiceBackend;
-    communication: ServiceBackend;
   };
   routes: Array<{
     pattern: string;
-    service: 'meeting' | 'task' | 'communication';
+    service: ServiceName;
     handlerType?: 'websocket' | 'webhook' | 'file-upload' | 'sse';
   }>;
   specialHandlers: Record<string, string>;
@@ -24,7 +22,7 @@ export interface RouteConfig {
 export interface RouteMatch {
   isPublic: boolean;
   handlerType: 'standard' | 'websocket' | 'webhook' | 'file-upload' | 'sse';
-  service: 'meeting' | 'task' | 'communication';
+  service: ServiceName;
   backendUrl: string;
   timeout: number;
 }

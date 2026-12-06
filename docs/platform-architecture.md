@@ -14,23 +14,21 @@
 ┌──────────────────────────────────────────────────────────────────┐
 │              Collabute Gateway (Port 8080)                        │
 │   Auth (WorkOS), Session, Request Routing, JIT Provisioning      │
-└─────────┬────────────────┬────────────────────┬──────────────────┘
-          │                │                    │
-          ▼                ▼                    ▼
-┌─────────────────┐ ┌─────────────────┐ ┌─────────────────────────┐
-│ Meeting Service │ │  Task Service   │ │ Communication Service   │
-│   (Port 3001)   │ │  (Port 3004)    │ │     (Port 3003)         │
-│                 │ │                 │ │                         │
-│ • Meetings      │ │ • Suggestions   │ │ • Slack integration     │
-│ • Transcription │ │ • Linear integ. │ │ • Notifications         │
-│ • Audio/Chat    │ │ • External tasks│ │ • AI Slack agent        │
-│ • Calendar sync │ │ • AI extraction │ │                         │
-│ • WebSocket     │ │ • Webhooks      │ │                         │
-└─────────────────┘ └─────────────────┘ └─────────────────────────┘
-          │                │                    │
-          └────────────────┴────────────────────┘
+└───────────────────────────┬──────────────────────────────────────┘
                             │
                             ▼
+                  ┌─────────────────┐
+                  │ Meeting Service │
+                  │   (Port 3001)   │
+                  │                 │
+                  │ • Meetings      │
+                  │ • Transcription │
+                  │ • Audio/Chat    │
+                  │ • Calendar sync │
+                  │ • WebSocket     │
+                  └────────┬────────┘
+                           │
+                           ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │                 PostgreSQL (Shared Database)                      │
 │       Schema managed exclusively by collabute-gateway             │
@@ -45,9 +43,9 @@
 |---------|-----------|------|-------------|
 | **API Gateway** | `collabute-gateway` | 8080 | Auth, session management, request routing |
 | **Meeting Service** | `collabute-meeting-service` | 3001 | Meetings, audio, transcription, calendar |
-| **Task Service** | `collabute-task-management-service` | 3004 | Task management, Linear integration |
-| **Communication Service** | `collabute-communication-service` | 3003 | Notifications, Slack integration |
 | **Desktop App** | `collabute-desktop` | - | macOS Electron app for recording |
+
+The task-management and communication services are retired (see section 3).
 
 ---
 
@@ -69,7 +67,7 @@ The API Gateway is the single entry point for all client requests. It handles au
 
 1. **Authentication** via WorkOS (SSO, OAuth)
 2. **JIT Provisioning** - auto-creates users/orgs in DB when first authenticating
-3. **Request Routing** - proxies to meeting/task/communication services
+3. **Request Routing** - proxies to the meeting service
 4. **Session Management** - cookie + bearer token validation
 5. **Database Schema Owner** - all migrations run here
 
@@ -174,12 +172,7 @@ POST /api/auth/token/refresh        # Refresh access token
 ```
 GET  /api/integrations/google-calendar/connect   # Google OAuth start
 GET  /api/integrations/google-calendar/callback  # Google OAuth callback
-GET  /api/slack/oauth/callback                   # Slack OAuth callback
-POST /api/slack/events                           # Slack event webhooks
-POST /api/slack/commands                         # Slack slash commands
-POST /api/slack/interactive                      # Slack interactive components
 GET  /api/linear/oauth/callback                  # Linear OAuth callback
-POST /api/webhooks/linear                        # Linear webhooks
 POST /api/inngest                                # Inngest job processing
 ```
 
@@ -199,8 +192,6 @@ WORKOS_WEBHOOK_SECRET=whsec_...
 
 # Backend Services
 MEETING_SERVICE_URL=http://localhost:3001
-TASK_SERVICE_URL=http://localhost:3004
-COMMUNICATION_SERVICE_URL=http://localhost:3003
 
 # OAuth (optional)
 GOOGLE_CLIENT_ID=...
@@ -337,230 +328,29 @@ POST   /chat                  # Send chat message about meeting
 
 ---
 
-## 3. Task Service
+## 3. Retired: Task and Communication Services
 
-### Overview
+`collabute-task-management-service` (task suggestions, Linear/Jira sync) and
+`collabute-communication-service` (Slack, Teams, notifications, iMessage) are retired.
+The gateway has no routes to them, reads no `TASK_SERVICE_URL` or
+`COMMUNICATION_SERVICE_URL`, and refuses their old paths with 404.
 
-Extracts actionable tasks from meeting transcripts using AI, integrates with Linear for issue management, and provides task suggestions with confidence scoring.
-
-### Tech Stack
-
-- **Framework:** NestJS
-- **AI:** Vercel AI Gateway (`anthropic/claude-haiku-5.5`)
-- **Observability:** Langfuse
-- **Integration:** Linear API
-
-### Project Structure
+Flow's implement feature still needs a task row. The gateway creates and looks up
+`external_tasks` rows itself (`ExternalTasksService`, `src/implementation/external-tasks.service.ts`)
+and serves them to meeting-service on two internal endpoints, authenticated with
+`x-internal-key` plus a signed `x-collabute-internal-context` header (the organization
+comes from the signed context):
 
 ```
-src/
-├── ai/              # Vercel AI SDK, Langfuse integration
-├── common/          # Shared utilities, guards
-├── config/          # Environment configuration
-├── database/        # Drizzle schema (copied from gateway)
-├── external-tasks/  # Unified task interface
-├── inngest/         # Background job definitions
-├── linear/          # Linear OAuth, API, sync
-├── providers/       # Task provider abstraction
-├── redis/           # Redis connection
-├── suggestions/     # AI task extraction
-├── webhooks/        # Linear webhook handling
-├── app.module.ts
-└── main.ts
+GET  /internal/external-tasks/:identifier   # 200 { task: { id, externalKey, title, providerType } } or 404
+POST /internal/external-tasks               # body { title, description? } -> 201 { task } (COLLABUTE, key COL-<n>)
 ```
 
-### Modules
-
-| Module | Purpose |
-|--------|---------|
-| `SuggestionsModule` | AI task extraction from transcripts |
-| `LinearModule` | Linear OAuth, API, sync, user matching |
-| `ExternalTasksModule` | Unified task interface |
-| `WebhooksModule` | Linear webhook handling |
-| `ProvidersModule` | Task provider abstraction |
-| `AiModule` | OpenRouter/PostHog integration |
-
-### AI Suggestion Generation
-
-The suggestion generator uses `anthropic/claude-haiku-5.5` through Vercel AI Gateway with structured output to extract tasks from meeting transcripts.
-
-#### Confidence Scoring
-
-Each suggestion includes confidence factors:
-
-| Factor | Weight | Description |
-|--------|--------|-------------|
-| `explicitAssignment` | 0.30 | "John, can you..." = high |
-| `agreementSignals` | 0.15 | "sounds good", "let's do it" |
-| `negationSignals` | -0.20 | "actually, let's not" = reduces confidence |
-| `actionLanguageStrength` | 0.20 | "we need to" (0.8) vs "we might" (0.2) |
-| `specificity` | 0.35 | Clear deliverable vs vague idea |
-
-#### Post-Processing
-
-1. **Assignee Resolution** - matches names mentioned in transcript to Linear team members
-2. **Date Resolution** - parses expressions like "by Friday", "next week", "end of sprint"
-3. **Duplicate Detection** - checks against existing Linear issues
-4. **Label Inference** - detects task type (bug, feature), component, area
-
-### Suggestion Types
-
-```typescript
-type SuggestionType =
-  | 'CREATE_TASK'      // New task from meeting
-  | 'UPDATE_TASK'      // Update existing task
-  | 'CHANGE_STATUS'    // Status change
-  | 'CHANGE_PRIORITY'  // Priority change
-  | 'UPDATE_DUE_DATE'; // Due date change
-```
-
-### Linear Integration
-
-- **OAuth** - workspace connection with token refresh
-- **Sync** - bidirectional sync with Linear issues
-- **User Matching** - map meeting participants to Linear users
-- **Webhooks** - receive issue updates from Linear
-
-### API Endpoints
-
-```
-# Suggestions
-GET    /suggestions              # List suggestions
-GET    /suggestions/pending-count # Get pending suggestion count
-GET    /suggestions/:id          # Get suggestion detail
-POST   /suggestions/generate     # Generate from meeting
-PATCH  /suggestions/:id/modify   # AI-edit a pending suggestion
-PATCH  /suggestions/:id          # Alias for suggestion modify
-POST   /suggestions/:id/approve  # Accept and create task
-POST   /suggestions/:id/reject   # Dismiss suggestion
-PATCH  /suggestions/:id/transform # Convert create-task suggestion to update-task
-
-# External Tasks
-GET    /external-tasks           # List synced tasks
-GET    /external-tasks/:id       # Get task detail
-PATCH  /external-tasks/:id       # Update task
-
-# Linear
-GET    /linear/status            # Connection status
-POST   /linear/connect           # Start OAuth
-GET    /linear/callback          # OAuth callback
-GET    /linear/teams             # List Linear teams
-GET    /linear/projects          # List projects
-POST   /linear/sync              # Trigger sync
-```
+Their tables stay in the schema for now.
 
 ---
 
-## 4. Communication Service
-
-### Overview
-
-Handles all external communication including Slack integration, notifications, and AI-powered Slack bot responses.
-
-### Tech Stack
-
-- **Framework:** NestJS
-- **Slack:** @slack/web-api
-- **AI:** Vercel AI SDK
-
-### Project Structure
-
-```
-src/
-├── ai/              # AI service for Slack responses
-├── common/          # Shared utilities, token encryption
-├── config/          # Environment configuration
-├── database/        # Drizzle schema (copied from gateway)
-├── inngest/         # Background job definitions
-├── notifications/   # User notification management
-├── redis/           # Redis connection
-├── slack/           # Slack integration
-│   ├── agent/       # AI agent for Slack
-│   ├── internal/    # Internal services
-│   ├── suggestions/ # Slack-based suggestions
-│   └── types/       # TypeScript types
-├── app.module.ts
-└── main.ts
-```
-
-### Modules
-
-| Module | Purpose |
-|--------|---------|
-| `SlackModule` | Full Slack integration |
-| `NotificationsModule` | User notification management |
-| `InngestModule` | Background job processing |
-
-### Slack Features
-
-| Feature | Description |
-|---------|-------------|
-| **OAuth** | Workspace connection with token encryption |
-| **Commands** | Slash command handling |
-| **Events** | Message events, app mentions |
-| **Interactive** | Modals, buttons, block actions |
-| **AI Agent** | Conversational assistant |
-| **Rate Limiting** | Token bucket per workspace |
-| **Error Tracking** | Workspace health monitoring |
-
-### SlackApiService Capabilities
-
-```typescript
-// User & Channel Management
-listUsers(orgId)
-listChannels(orgId)
-getUserInfo(orgId, slackUserId)
-getChannelInfo(orgId, channelId)
-
-// Messaging
-sendMessage(orgId, channelId, text, options)
-sendDirectMessage(orgId, slackUserId, text, options)
-
-// Modals
-openModal(orgId, triggerId, view)
-updateModal(orgId, viewId, view)
-
-// Search & History
-searchMessages(orgId, query, options)
-getConversationMessages(orgId, channelId, limit, cursor)
-getThreadReplies(orgId, channelId, threadTs, limit)
-
-// Assistant API
-setAssistantThreadStatus(orgId, channelId, threadTs, status)
-setAssistantSuggestedPrompts(orgId, channelId, threadTs, prompts)
-setAssistantThreadTitle(orgId, channelId, threadTs, title)
-```
-
-### Rate Limiting
-
-- Token bucket algorithm per workspace
-- Configurable burst and refill rates
-- Retry-after header support
-- Graceful degradation on rate limit
-
-### API Endpoints
-
-```
-# Slack OAuth
-GET  /slack/status              # Connection status
-POST /slack/connect             # Start OAuth
-GET  /slack/oauth/callback      # OAuth callback
-POST /slack/disconnect          # Disconnect workspace
-
-# Slack Events (webhook)
-POST /slack/events              # Receive Slack events
-POST /slack/commands            # Handle slash commands
-POST /slack/interactive         # Handle interactive components
-
-# Notifications
-GET  /notifications             # List user notifications
-POST /notifications/:id/read    # Mark as read
-POST /notifications/:id/dismiss # Dismiss notification
-```
-
----
-
-## 5. Desktop App (Electron)
+## 4. Desktop App (Electron)
 
 ### Overview
 
@@ -688,7 +478,7 @@ collabute://auth/google/callback?code=...           # Google OAuth callback
 
 ---
 
-## 6. Database Schema
+## 5. Database Schema
 
 ### Schema Management
 
@@ -738,24 +528,22 @@ Organization ─────┬───── User (via Member)
 
 ---
 
-## 7. External Integrations
+## 6. External Integrations
 
 | Integration | Service | Purpose | Auth Method |
 |-------------|---------|---------|-------------|
 | **WorkOS** | Gateway | SSO, user management | API Key |
 | **Deepgram** | Meeting | Real-time transcription | API Key |
-| **Vercel AI Gateway** | Gateway, Meeting, Task, Communication | Text generation and embeddings | API Key |
-| **Linear** | Task | Issue sync | OAuth 2.0 |
-| **Slack** | Communication | Messaging, bot | OAuth 2.0 |
+| **Vercel AI Gateway** | Gateway, Meeting | Text generation and embeddings | API Key |
+| **Linear** | Gateway | OAuth connection; Flow uses Linear through MCP connectors | OAuth 2.0 |
 | **Google Calendar** | Meeting | Event sync | OAuth 2.0 |
 | **AWS S3** | Meeting | Audio storage | IAM Credentials |
-| **Langfuse** | Task | AI observability | API Key |
 | **Redis** | All | Caching, real-time | Connection URL |
 | **Inngest** | All | Background jobs | API Key |
 
 ---
 
-## 8. Background Processing
+## 7. Background Processing
 
 ### Inngest Functions
 
@@ -766,17 +554,9 @@ All services use Inngest for reliable background job processing.
 - `transcription.cleanup` - Clean up old transcripts from Redis
 - `calendar.sync` - Periodic calendar sync
 
-#### Task Service
-- `suggestions.generate` - Generate task suggestions from transcript
-- `linear.sync` - Sync with Linear issues
-
-#### Communication Service
-- `notification.send` - Send notifications
-- `slack.message` - Send Slack messages
-
 ---
 
-## 9. Development
+## 8. Development
 
 ### Prerequisites
 
@@ -792,8 +572,6 @@ All services use Inngest for reliable background job processing.
 cd ~/Documents/builds
 git clone <gateway-repo> collabute-gateway
 git clone <meeting-repo> collabute-meeting-service
-git clone <task-repo> collabute-task-management-service
-git clone <comm-repo> collabute-communication-service
 git clone <desktop-repo> collabute-desktop
 
 # Start infrastructure
@@ -817,8 +595,6 @@ pnpm run start:dev
 |---------|------|
 | Gateway | 8080 |
 | Meeting | 3001 |
-| Communication | 3003 |
-| Task | 3004 |
 | PostgreSQL | 5432 |
 | Redis | 6379 |
 
@@ -843,7 +619,7 @@ bun run build:mac        # Build macOS app
 
 ---
 
-## 10. Deployment
+## 9. Deployment
 
 ### Docker
 
@@ -874,7 +650,7 @@ GET /healthz   # Kubernetes-style probe
 
 ---
 
-## 11. Security
+## 10. Security
 
 ### Authentication
 
@@ -885,7 +661,7 @@ GET /healthz   # Kubernetes-style probe
 
 ### Data Protection
 
-- Token encryption at rest (Slack, Linear tokens)
+- Token encryption at rest (OAuth tokens such as Linear)
 - Context isolation in Electron
 - Sandboxed renderer process
 - Raw body preservation for webhook signatures
@@ -919,18 +695,17 @@ GET /healthz   # Kubernetes-style probe
 
 ---
 
-## 12. Context Graph
+## 11. Context Graph
 
 ### Overview
 
-The context graph is Flow's organizational memory: decisions, blockers, decision requests and suggestion outcomes captured from meetings, Slack and the task service, plus each user's own memories. All of it lives in PostgreSQL. Memgraph (and Neo4j before it) was removed on 2026-11-12, after its data was copied once into Postgres; the hosts are deleted, and the gateway has no graph-database client or `GRAPH_DB_*` settings.
+The context graph is Flow's organizational memory: decisions, blockers, decision requests and suggestion outcomes captured from meetings (earlier rows also came from Slack and the retired task service), plus each user's own memories. All of it lives in PostgreSQL. Memgraph (and Neo4j before it) was removed on 2026-11-12, after its data was copied once into Postgres; the hosts are deleted, and the gateway has no graph-database client or `GRAPH_DB_*` settings.
 
 ### Architecture
 
 ```
-  Gateway ───────────┐
-  Task Service       ├── Redis Pub/Sub ──► ContextGraphConsumerService ──► context_* tables
-  Communication Svc ─┘  (context-graph-events)
+  Gateway ── Redis Pub/Sub ──► ContextGraphConsumerService ──► context_* tables
+             (context-graph-events)
 
   Internal callers ──► ContextRetrievalService / MemoryInjectorService
                          ├── ContextStoreService ──► meetings, tasks, topics (their own tables)
@@ -967,7 +742,7 @@ A user memory without an embedding (written before the column existed, or whose 
 | `ContextPublisherService` | `src/intelligence/context-graph/services/context-publisher.service.ts` | Publish context events to Redis |
 | `ContextGraphConsumerService` | `src/intelligence/context-graph/services/context-graph-consumer.service.ts` | Subscribe to `context-graph-events` and write org memory to Postgres |
 | `ContextStoreService` | `src/intelligence/context-graph/services/context-store.service.ts` | Postgres reads for meetings, decisions, topics and tasks |
-| `ContextRetrievalService` | `src/intelligence/context-graph/services/context-retrieval.service.ts` | Context for internal callers (meeting, task and communication services) |
+| `ContextRetrievalService` | `src/intelligence/context-graph/services/context-retrieval.service.ts` | Context for internal callers (meeting service) |
 | `MemoryInjectorService` | `src/intelligence/context-graph/services/memory-injector.service.ts` | Assemble memory and context for AI prompts |
 | `UserMemoryService` | `src/intelligence/user-memory/user-memory.service.ts` | Flow's per-user memories |
 

@@ -10,7 +10,9 @@ import { CursorAdapter } from './adapters/cursor.adapter';
 import { DevinAdapter } from './adapters/devin.adapter';
 import { TemboAdapter } from './adapters/tembo.adapter';
 import { ContextPackagerService } from './context-packager.service';
+import { ExternalTasksService } from './external-tasks.service';
 import { ImplementationController } from './implementation.controller';
+import { InternalExternalTasksController } from './internal-external-tasks.controller';
 import { ImplementationLaunchService } from './implementation-launch.service';
 import { ImplementationPreflightService } from './implementation-preflight.service';
 import { ImplementationReviewService } from './implementation-review.service';
@@ -29,10 +31,11 @@ import { RepoBindingsService } from './repo-bindings.service';
     CodingAgentsModule,
     forwardRef(() => GithubModule),
   ],
-  controllers: [ImplementationController, RepoBindingsController],
+  controllers: [ImplementationController, InternalExternalTasksController, RepoBindingsController],
   providers: [
     TokenEncryptionService,
     ContextPackagerService,
+    ExternalTasksService,
     CursorAdapter,
     TemboAdapter,
     DevinAdapter,

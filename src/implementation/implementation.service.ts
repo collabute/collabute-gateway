@@ -11,14 +11,8 @@ import {
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { AgentProposalsService } from '@/agent/agent-proposals/agent-proposals.service';
 import { TokenEncryptionService } from '@/core/common/services/token-encryption.service';
-import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { isUniqueViolation } from '@/database/pg-error.util';
-import {
-  INTERNAL_CONTEXT_HEADER,
-  INTERNAL_CONTEXT_TTL_MS,
-  signInternalContext,
-} from '@/edge/proxy/internal-context';
 import {
   AGENT_WRITE_PROPOSAL_ACTION,
   agentWriteProposals,
@@ -36,6 +30,7 @@ import {
 } from '@/integrations/coding-agents/coding-agents.types';
 import { CodingAgentAdapterRegistry } from './adapters/adapter.registry';
 import { ContextPackagerService } from './context-packager.service';
+import { ExternalTasksService } from './external-tasks.service';
 import { pickDefaultCodingAgent } from './default-coding-agent';
 import {
   codingAgentLabel,
@@ -61,7 +56,7 @@ export class ImplementationService {
     private readonly proposals: AgentProposalsService,
     private readonly adapters: CodingAgentAdapterRegistry,
     private readonly tokenEncryption: TokenEncryptionService,
-    private readonly config?: ConfigService,
+    private readonly externalTasks: ExternalTasksService,
   ) {}
 
   async createProposal(
@@ -165,7 +160,6 @@ export class ImplementationService {
 
     return this.createExternalTaskForImplementation({
       organizationId: input.organizationId,
-      userId: input.userId,
       title,
       description: input.prompt?.trim(),
     });
@@ -173,56 +167,14 @@ export class ImplementationService {
 
   private async createExternalTaskForImplementation(input: {
     organizationId: string;
-    userId: string;
     title: string;
     description?: string;
   }): Promise<string> {
-    const taskServiceUrl = this.config?.get('TASK_SERVICE_URL') ?? process.env.TASK_SERVICE_URL;
-    const internalKey =
-      this.config?.get('INTERNAL_SERVICE_KEY') ?? process.env.INTERNAL_SERVICE_KEY;
-    if (!taskServiceUrl || !internalKey) {
-      throw new BadRequestException('Task service is not configured');
-    }
-
-    const now = Date.now();
-    const signedContext = signInternalContext(
-      {
-        userId: input.userId,
-        organizationId: input.organizationId,
-        requestId: `implement_create_${input.organizationId}_${input.userId}_${now}`,
-        iat: now,
-        exp: now + INTERNAL_CONTEXT_TTL_MS,
-      },
-      internalKey,
-    );
-
-    const response = await fetch(`${taskServiceUrl.replace(/\/+$/, '')}/external-tasks`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-internal-service-key': internalKey,
-        'x-organization-id': input.organizationId,
-        [INTERNAL_CONTEXT_HEADER]: signedContext,
-      },
-      body: JSON.stringify({
-        providerType: 'COLLABUTE',
-        title: input.title,
-        description: input.description,
-      }),
+    const task = await this.externalTasks.createCollabuteTask(input.organizationId, {
+      title: input.title,
+      description: input.description || undefined,
     });
-
-    if (!response.ok) {
-      const detail = await response.text();
-      this.logger.error(`Implement task create failed: ${response.status} ${detail}`);
-      throw new BadRequestException('Failed to create a task for this implementation');
-    }
-
-    const data = (await response.json()) as { task?: { id?: string } };
-    const taskId = data.task?.id;
-    if (!taskId) {
-      throw new BadRequestException('Failed to create a task for this implementation');
-    }
-    return taskId;
+    return task.id;
   }
 
   async listForTask(organizationId: string, taskId: string): Promise<ImplementationListDto> {

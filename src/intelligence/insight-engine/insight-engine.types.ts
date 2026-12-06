@@ -213,7 +213,7 @@ export interface ProactiveProjectTaskContent {
   projectName: string;
   provider: 'linear' | 'jira';
   health: ProjectHealthSignal;
-  sprintStatus: string;
+  sprintStatus?: string;
   sprintDetail?: string;
   topBlocker?: {
     id: string;

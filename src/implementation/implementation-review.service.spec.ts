@@ -53,7 +53,6 @@ describe('ImplementationReviewService', () => {
       { create: jest.fn() } as never,
       { pack: jest.fn() } as never,
       githubApp as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await expect(service.getReview('org_1', 'run_1')).resolves.toEqual({
@@ -92,10 +91,9 @@ describe('ImplementationReviewService', () => {
     });
   });
 
-  it('accepts a run without merging and moves the tracker to Done', async () => {
+  it('accepts a run without merging', async () => {
     const inReview = run();
     const delivered = { ...inReview, status: 'delivered' as const };
-    const notifyTracker = jest.fn().mockResolvedValue(undefined);
     const create = jest.fn();
     const service = new ImplementationReviewService(
       {
@@ -123,7 +121,6 @@ describe('ImplementationReviewService', () => {
         }),
         listCheckRuns: jest.fn().mockResolvedValue([]),
       } as never,
-      { notifyTracker } as never,
     );
 
     const result = await service.submitReview({
@@ -136,10 +133,6 @@ describe('ImplementationReviewService', () => {
     expect(result.run.status).toBe('delivered');
     expect(result.proposal).toBeNull();
     expect(create).not.toHaveBeenCalled();
-    expect(notifyTracker).toHaveBeenCalledWith(delivered, {
-      comment: 'Implementation accepted: https://github.com/acme/web/pull/4',
-      status: 'Done',
-    });
   });
 
   it('request_changes creates a pending follow-up proposal and does not launch', async () => {
@@ -150,7 +143,6 @@ describe('ImplementationReviewService', () => {
     const pack = jest.fn().mockResolvedValue({
       prompt: 'Implement this task in acme/web',
     });
-    const notifyTracker = jest.fn().mockResolvedValue(undefined);
     const service = new ImplementationReviewService(
       {
         db: {
@@ -171,7 +163,6 @@ describe('ImplementationReviewService', () => {
       { create } as never,
       { pack } as never,
       { getPullRequest: jest.fn(), listCheckRuns: jest.fn() } as never,
-      { notifyTracker } as never,
     );
 
     const result = await service.submitReview({
@@ -206,12 +197,6 @@ describe('ImplementationReviewService', () => {
     );
     // The note must not be dropped in favor of an older pending proposal.
     expect(supersedePendingProposals).toHaveBeenCalledWith('org_1', 'task_1', 'user_1');
-    expect(notifyTracker).toHaveBeenCalledWith(
-      requested,
-      expect.objectContaining({
-        comment: 'Changes requested on implementation: Add a test',
-      }),
-    );
   });
 
   it('rejects review on a running run', async () => {
@@ -221,7 +206,6 @@ describe('ImplementationReviewService', () => {
       { create: jest.fn() } as never,
       { pack: jest.fn() } as never,
       { getPullRequest: jest.fn(), listCheckRuns: jest.fn() } as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await expect(
@@ -245,7 +229,6 @@ describe('ImplementationReviewService', () => {
         getPullRequest: jest.fn().mockRejectedValue(new Error('GitHub down')),
         listCheckRuns: jest.fn(),
       } as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await expect(
@@ -308,7 +291,6 @@ describe('ImplementationReviewService', () => {
       { create } as never,
       { pack: jest.fn() } as never,
       { getPullRequest: jest.fn(), listCheckRuns: jest.fn() } as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await service.handleGithubIssueComment({
@@ -377,7 +359,6 @@ describe('ImplementationReviewService', () => {
       { create } as never,
       { pack: jest.fn() } as never,
       { getPullRequest: jest.fn(), listCheckRuns: jest.fn() } as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await service.handleGithubIssueComment({
@@ -451,7 +432,6 @@ describe('ImplementationReviewService', () => {
       { create } as never,
       { pack: jest.fn() } as never,
       { getPullRequest: jest.fn(), listCheckRuns: jest.fn() } as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await service.handleGithubIssueComment({
@@ -478,7 +458,6 @@ describe('ImplementationReviewService', () => {
       { create: jest.fn() } as never,
       { pack: jest.fn() } as never,
       { getPullRequest: jest.fn(), listCheckRuns: jest.fn() } as never,
-      { notifyTracker: jest.fn() } as never,
     );
 
     await service.handleGithubIssueComment({

@@ -1,7 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { DrizzleService } from '@/database/drizzle.service';
-import { contextSuggestionOutcomes } from '@/database/schema/context-memory';
 import { isoString, toNumber } from '../context-sql';
 import {
   ContextStoreService,
@@ -40,46 +37,6 @@ export interface RetrievedContext {
   totalScore: number;
 }
 
-export interface SuggestionOutcomeContext {
-  suggestionType: string;
-  suggestionTitle: string;
-  action: 'approved' | 'rejected' | 'modified';
-  modifications?: string[];
-}
-
-export interface UserSuggestionPreferences {
-  priorityBias?: 'increase' | 'decrease';
-  prefersVerbStartTitles?: boolean;
-  averageModificationRate?: number;
-}
-
-export interface SuggestionContext {
-  recentDecisions: DecisionContext[];
-  pastOutcomes: SuggestionOutcomeContext[];
-  userPreferences: UserSuggestionPreferences;
-}
-
-export interface ExistingDecision {
-  id: string;
-  title: string;
-  description: string;
-  decisionType: string;
-  sourceType: string;
-  sourceId?: string;
-  madeAt: string;
-}
-
-export interface TeamMemberAssignmentContext {
-  userId: string;
-  name: string;
-  email: string | null;
-  assignedTaskCount: number;
-  completedSimilarTasks: number;
-  meetingParticipation: number;
-  recentDecisionCount: number;
-  topicExpertiseScore: number;
-}
-
 export interface UserContext {
   recentMeetings: MeetingContext[];
   pendingTasks: TaskContext[];
@@ -88,19 +45,15 @@ export interface UserContext {
 }
 
 /**
- * Context for internal callers (meeting, task and communication services):
- * related meetings, decisions, tasks and topics for a query, a user's recent
- * context, suggestion history and assignee signals. Reads Postgres through
+ * Context for internal callers: related meetings, decisions, tasks and topics
+ * for a query, and a user's recent context. Reads Postgres through
  * ContextStoreService.
  */
 @Injectable()
 export class ContextRetrievalService {
   private readonly logger = new Logger(ContextRetrievalService.name);
 
-  constructor(
-    private readonly store: ContextStoreService,
-    private readonly drizzle: DrizzleService,
-  ) {}
+  constructor(private readonly store: ContextStoreService) {}
 
   /** Meetings and decisions closest to the query, plus what hangs off those meetings. */
   async retrieveContext(query: ContextQuery): Promise<RetrievedContext> {
@@ -227,151 +180,6 @@ export class ContextRetrievalService {
         recentDecisions: [],
         frequentTopics: [],
       };
-    }
-  }
-
-  async getSuggestionContext(
-    userId: string,
-    organizationId: string,
-    _meetingId: string,
-  ): Promise<SuggestionContext> {
-    try {
-      const outcomeScope = and(
-        eq(contextSuggestionOutcomes.userId, userId),
-        eq(contextSuggestionOutcomes.organizationId, organizationId),
-      );
-      const [recentDecisions, outcomes, [rates]] = await Promise.all([
-        this.store.organizationDecisions({
-          organizationId,
-          days: 30,
-          limit: 10,
-        }),
-        this.drizzle.db
-          .select()
-          .from(contextSuggestionOutcomes)
-          .where(outcomeScope)
-          .orderBy(desc(contextSuggestionOutcomes.createdAt))
-          .limit(20),
-        this.drizzle.db
-          .select({
-            total: sql<number>`count(*)::int`,
-            priority: sql<number>`count(*) filter (where ${contextSuggestionOutcomes.priorityModified})::int`,
-            title: sql<number>`count(*) filter (where ${contextSuggestionOutcomes.titleModified})::int`,
-          })
-          .from(contextSuggestionOutcomes)
-          .where(outcomeScope),
-      ]);
-
-      const total = rates?.total ?? 0;
-      const priorityModRate = total > 0 ? rates.priority / total : 0;
-      const titleModRate = total > 0 ? rates.title / total : 0;
-      const userPreferences: UserSuggestionPreferences = {
-        ...(priorityModRate > 0.3 ? { priorityBias: 'increase' as const } : {}),
-        ...(titleModRate > 0.5 ? { prefersVerbStartTitles: true } : {}),
-        averageModificationRate: (priorityModRate + titleModRate) / 2,
-      };
-
-      return {
-        recentDecisions: recentDecisions.map((decision) => ({
-          ...decision,
-          relevanceScore: 1,
-        })),
-        pastOutcomes: outcomes.map((outcome) => {
-          const modifications = [
-            outcome.titleModified && 'title',
-            outcome.priorityModified && 'priority',
-            outcome.dueDateModified && 'dueDate',
-            outcome.assigneeModified && 'assignee',
-          ].filter((value): value is string => Boolean(value));
-          return {
-            suggestionType: outcome.suggestionType || 'task',
-            suggestionTitle: outcome.suggestionTitle || '',
-            action:
-              modifications.length > 0
-                ? ('modified' as const)
-                : (outcome.action as SuggestionOutcomeContext['action']) || 'approved',
-            modifications: modifications.length > 0 ? modifications : undefined,
-          };
-        }),
-        userPreferences,
-      };
-    } catch (error) {
-      this.logger.error('Failed to get suggestion context', error);
-      return { recentDecisions: [], pastOutcomes: [], userPreferences: {} };
-    }
-  }
-
-  /** Workload and activity per organization member, for the auto-assign model. */
-  async getAutoAssignContext(
-    organizationId: string,
-    _taskEmbedding: number[] | null,
-  ): Promise<TeamMemberAssignmentContext[]> {
-    try {
-      const result = await this.drizzle.db.execute<Record<string, unknown>>(sql`
-        select u.id as user_id, u.name, u.email,
-          (select count(*) from tasks tk join meetings m on m.id = tk.meeting_id
-            where m.organization_id = ${organizationId} and tk.assignee_id = u.id
-              and tk.status::text in ('PENDING', 'IN_PROGRESS'))::int as assigned,
-          (select count(*) from tasks tk join meetings m on m.id = tk.meeting_id
-            where m.organization_id = ${organizationId} and tk.assignee_id = u.id
-              and tk.status::text = 'COMPLETED')::int as completed,
-          (select count(distinct m.id) from meetings m
-            where m.organization_id = ${organizationId}
-              and (m.created_by = u.id or exists (
-                select 1 from meeting_participants mp
-                where mp.meeting_id = m.id and mp.matched_user_id = u.id))
-              and coalesce(m.actual_start, m.scheduled_start, m.created_at)
-                > now() - interval '30 days')::int as meetings,
-          (select count(*) from context_decisions d
-            where d.organization_id = ${organizationId} and d.made_by_user_id = u.id
-              and d.made_at > now() - interval '30 days')::int as decisions
-        from member mb
-        join "user" u on u.id = mb.user_id
-        where mb.organization_id = ${organizationId}
-        order by assigned asc, completed desc
-      `);
-      return result.rows.map((row) => {
-        const email = typeof row.email === 'string' ? row.email.trim() : '';
-        return {
-          userId: String(row.user_id),
-          name: (row.name as string | null) ?? 'Unknown',
-          email: email || null,
-          assignedTaskCount: toNumber(row.assigned),
-          completedSimilarTasks: toNumber(row.completed),
-          meetingParticipation: toNumber(row.meetings),
-          recentDecisionCount: toNumber(row.decisions),
-          topicExpertiseScore: 0,
-        };
-      });
-    } catch (error) {
-      this.logger.error('Failed to get auto-assign context', error);
-      return [];
-    }
-  }
-
-  async getExistingDecisions(
-    organizationId: string,
-    timeWindowDays: number,
-    limit: number,
-  ): Promise<ExistingDecision[]> {
-    try {
-      const decisions = await this.store.organizationDecisions({
-        organizationId,
-        days: timeWindowDays,
-        limit,
-      });
-      return decisions.map((decision) => ({
-        id: decision.id,
-        title: decision.title,
-        description: decision.description,
-        decisionType: decision.decisionType,
-        sourceType: decision.sourceType ?? 'unknown',
-        ...(decision.sourceId ? { sourceId: decision.sourceId } : {}),
-        madeAt: decision.madeAt,
-      }));
-    } catch (error) {
-      this.logger.error('Failed to get existing decisions', error);
-      return [];
     }
   }
 }

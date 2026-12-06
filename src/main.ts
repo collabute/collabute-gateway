@@ -93,8 +93,6 @@ async function bootstrap() {
           reqWithRawBody.url?.startsWith('/api/webhooks/') ||
           reqWithRawBody.url?.startsWith('/api/auth/actions') ||
           reqWithRawBody.url?.startsWith('/api/inngest') ||
-          reqWithRawBody.url?.startsWith('/api/slack/') ||
-          reqWithRawBody.url?.startsWith('/slack/') ||
           reqWithRawBody.url?.startsWith('/api/booking-webhooks/')
         ) {
           reqWithRawBody.rawBody = buf;
@@ -131,16 +129,11 @@ async function bootstrap() {
   });
 
   const meetingUrl = configService.get('MEETING_SERVICE_URL') ?? 'http://localhost:3001';
-  const taskUrl = configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-  const communicationUrl =
-    configService.get('COMMUNICATION_SERVICE_URL') ?? 'http://localhost:3003';
 
   logger.log(`Gateway running on port ${port} in ${env} mode`);
   logger.log(`WebSocket proxy enabled for configured routes`);
   logger.log('Backend services:');
   logger.log(`  - Meeting: ${meetingUrl}`);
-  logger.log(`  - Task: ${taskUrl}`);
-  logger.log(`  - Communication: ${communicationUrl}`);
 
   // Fire-and-forget: a failed sync must never take the gateway down.
   void syncInngestApp({

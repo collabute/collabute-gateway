@@ -15,6 +15,7 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
 import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
+import { deleteCachedProviderTasks } from '@/integrations/shared/provider-task-cleanup';
 import type {
   JiraCloudResource,
   JiraOAuthState,
@@ -322,10 +323,11 @@ export class JiraOAuthService {
     // Delete webhook from Jira before cleaning up local data
     await this.deleteWebhookForOrganization(organizationId);
 
-    // Clean up task-service cached data
-    await this.cleanupTaskServiceData(organizationId);
-
+    let removedTasks = 0;
     await this.drizzle.db.transaction(async (tx) => {
+      // Cached Jira issues (and their comments); the task service used to delete these.
+      removedTasks = await deleteCachedProviderTasks(tx, organizationId, 'JIRA');
+
       // Delete jira projects (must come before sites due to FK reference)
       if (site) {
         await tx.delete(jiraProjects).where(eq(jiraProjects.siteId, site.id));
@@ -363,7 +365,9 @@ export class JiraOAuthService {
         );
     });
 
-    this.logger.log(`Jira site disconnected from org ${organizationId}`);
+    this.logger.log(
+      `Jira site disconnected from org ${organizationId}; removed ${removedTasks} cached tasks`,
+    );
   }
 
   /**
@@ -734,35 +738,5 @@ export class JiraOAuthService {
     }
 
     return (await response.json()) as JiraCloudResource[];
-  }
-
-  private async cleanupTaskServiceData(organizationId: string): Promise<void> {
-    const taskServiceUrl = this.configService.get('TASK_SERVICE_URL') ?? 'http://localhost:3004';
-    const internalKey = this.configService.get('INTERNAL_SERVICE_KEY');
-
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'x-organization-id': organizationId,
-      };
-      if (internalKey) {
-        headers['x-internal-service-key'] = internalKey;
-      }
-
-      const response = await fetch(`${taskServiceUrl}/internal/jira/cleanup`, {
-        method: 'POST',
-        headers,
-      });
-
-      if (!response.ok) {
-        this.logger.error(`Task-service Jira cleanup failed: ${response.status}`);
-      }
-    } catch (error) {
-      this.logger.error(
-        `Failed to clean up Jira task-service data for org ${organizationId}:`,
-        error,
-      );
-      // Don't re-throw: cleanup failure should not block disconnect
-    }
   }
 }

@@ -19,7 +19,6 @@ import { Public } from '@/core/common/decorators/public.decorator';
 import {
   ContextRetrievalService,
   type RetrievedContext,
-  type TeamMemberAssignmentContext,
 } from './services/context-retrieval.service';
 import { EmbeddingService } from './services/embedding.service';
 import { MemoryInjectorService } from './services/memory-injector.service';
@@ -130,84 +129,12 @@ interface RetrieveContextRequest {
   maxResults?: number;
 }
 
-interface GetSuggestionContextRequest {
-  userId: string;
-  organizationId: string;
-  meetingId: string;
-  meetingTopic?: string;
-}
-
-interface SuggestionOutcome {
-  type: string;
-  title: string;
-  outcome: 'approved' | 'rejected' | 'modified';
-  modifications?: string[];
-}
-
-interface UserSuggestionPreferences {
-  priorityBias?: 'increase' | 'decrease';
-  prefersVerbStartTitles?: boolean;
-  averageModificationRate?: number;
-}
-
-interface GetSuggestionContextResponse {
-  recentDecisions: Array<{
-    id: string;
-    title: string;
-    description: string;
-    decisionType: string;
-    madeAt: string;
-  }>;
-  pastSuggestionOutcomes: SuggestionOutcome[];
-  userPreferences: UserSuggestionPreferences;
-}
-
-interface GetExistingDecisionsRequest {
-  organizationId: string;
-  timeWindowDays?: number;
-  limit?: number;
-}
-
-interface ExistingDecision {
-  id: string;
-  title: string;
-  description: string;
-  decisionType: string;
-  sourceType: string;
-  sourceId?: string;
-  madeAt: string;
-}
-
-interface GetExistingDecisionsResponse {
-  decisions: ExistingDecision[];
-}
-
 interface EmbedRequest {
   texts: string[];
 }
 
 interface EmbedResponse {
   embeddings: number[][];
-}
-
-interface AutoAssignContextRequest {
-  organizationId: string;
-  taskTitle: string;
-  taskDescription?: string;
-}
-
-interface AutoAssignContextResponse {
-  memberContexts: TeamMemberAssignmentContext[];
-}
-
-interface SuggestionFeedbackRequest {
-  suggestionId: string;
-  organizationId: string;
-  userId: string;
-  action: 'sent' | 'skipped';
-  ruleId: string;
-  suggestionType?: string;
-  channelId?: string;
 }
 
 const trustToolRiskSchema = z.enum(['read', 'mutate_internal', 'mutate_external', 'destructive']);
@@ -444,101 +371,6 @@ export class InternalContextController {
       const message = error instanceof Error ? error.message : 'Unknown error';
       this.logger.error(`Failed to retrieve context: ${message}`);
       throw new HttpException('Failed to retrieve context', HttpStatus.INTERNAL_SERVER_ERROR);
-    }
-  }
-
-  /**
-   * POST /internal/context/suggestions
-   * Get context for task suggestion generation.
-   * Returns recent decisions, past suggestion outcomes, and user preferences.
-   */
-  @Post('suggestions')
-  @Public()
-  async getSuggestionContext(
-    @Headers('x-internal-key') internalKey: string | undefined,
-    @Body() body: GetSuggestionContextRequest,
-  ): Promise<GetSuggestionContextResponse> {
-    this.validateInternalKey(internalKey);
-
-    if (!body.userId || !body.organizationId || !body.meetingId) {
-      throw new HttpException(
-        'userId, organizationId, and meetingId are required',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    try {
-      const context = await this.contextRetrieval.getSuggestionContext(
-        body.userId,
-        body.organizationId,
-        body.meetingId,
-      );
-
-      this.logger.debug(
-        `Retrieved suggestion context: ${context.recentDecisions.length} decisions, ` +
-          `${context.pastOutcomes.length} past outcomes`,
-      );
-
-      return {
-        recentDecisions: context.recentDecisions.map((d) => ({
-          id: d.id,
-          title: d.title,
-          description: d.description,
-          decisionType: d.decisionType,
-          madeAt: d.madeAt,
-        })),
-        pastSuggestionOutcomes: context.pastOutcomes.map((o) => ({
-          type: o.suggestionType,
-          title: o.suggestionTitle,
-          outcome: o.action,
-          modifications: o.modifications,
-        })),
-        userPreferences: context.userPreferences,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`Failed to get suggestion context: ${message}`);
-      throw new HttpException(
-        'Failed to retrieve suggestion context',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
-  /**
-   * POST /internal/context/existing-decisions
-   * Get existing decisions for deduplication during extraction.
-   * Used by decision extractors to avoid creating duplicate decisions.
-   */
-  @Post('existing-decisions')
-  @Public()
-  async getExistingDecisions(
-    @Headers('x-internal-key') internalKey: string | undefined,
-    @Body() body: GetExistingDecisionsRequest,
-  ): Promise<GetExistingDecisionsResponse> {
-    this.validateInternalKey(internalKey);
-
-    if (!body.organizationId) {
-      throw new HttpException('organizationId is required', HttpStatus.BAD_REQUEST);
-    }
-
-    try {
-      const decisions = await this.contextRetrieval.getExistingDecisions(
-        body.organizationId,
-        body.timeWindowDays ?? 30,
-        body.limit ?? 20,
-      );
-
-      this.logger.debug(`Retrieved ${decisions.length} existing decisions for deduplication`);
-
-      return { decisions };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`Failed to get existing decisions: ${message}`);
-      throw new HttpException(
-        'Failed to retrieve existing decisions',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
     }
   }
 
@@ -892,113 +724,6 @@ export class InternalContextController {
       organizationId,
       input as TrustEvaluationInput,
     );
-  }
-
-  /**
-   * POST /internal/context/auto-assign
-   * Get team member assignment context for AI auto-assign.
-   * Returns workload, task history, meeting participation, and decision counts per user.
-   */
-  @Post('auto-assign')
-  @Public()
-  async getAutoAssignContext(
-    @Headers('x-internal-key') internalKey: string | undefined,
-    @Body() body: AutoAssignContextRequest,
-  ): Promise<AutoAssignContextResponse> {
-    this.validateInternalKey(internalKey);
-
-    if (!body.organizationId || !body.taskTitle) {
-      throw new HttpException('organizationId and taskTitle are required', HttpStatus.BAD_REQUEST);
-    }
-
-    try {
-      // Generate embedding for task content (for future topic expertise scoring)
-      const taskText = [body.taskTitle, body.taskDescription].filter(Boolean).join(' ');
-      let taskEmbedding: number[] | null = null;
-
-      if (this.embeddingService.isAvailable()) {
-        try {
-          const embeddings = await this.embeddingService.embedBatch([taskText]);
-          taskEmbedding = embeddings[0] ?? null;
-        } catch {
-          this.logger.warn('Failed to generate task embedding for auto-assign');
-        }
-      }
-
-      const memberContexts = await this.contextRetrieval.getAutoAssignContext(
-        body.organizationId,
-        taskEmbedding,
-      );
-
-      this.logger.debug(
-        `Retrieved auto-assign context: ${memberContexts.length} members for org=${body.organizationId}`,
-      );
-
-      return { memberContexts };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`Failed to get auto-assign context: ${message}`);
-      throw new HttpException(
-        'Failed to retrieve auto-assign context',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
-  }
-
-  /**
-   * POST /internal/context/suggestion-feedback
-   * Record suggestion sent/skipped feedback for preference learning.
-   * Creates Outcome nodes in the context graph with ruleId for per-rule tracking.
-   */
-  @Post('suggestion-feedback')
-  @Public()
-  async suggestionFeedback(
-    @Headers('x-internal-key') internalKey: string | undefined,
-    @Body() body: SuggestionFeedbackRequest,
-  ): Promise<{ success: boolean }> {
-    this.validateInternalKey(internalKey);
-
-    if (
-      !body.suggestionId ||
-      !body.organizationId ||
-      !body.userId ||
-      !body.action ||
-      !body.ruleId
-    ) {
-      throw new HttpException(
-        'suggestionId, organizationId, userId, action, and ruleId are required',
-        HttpStatus.BAD_REQUEST,
-      );
-    }
-
-    if (body.action !== 'sent' && body.action !== 'skipped') {
-      throw new HttpException('action must be "sent" or "skipped"', HttpStatus.BAD_REQUEST);
-    }
-
-    try {
-      await this.contextPublisher.publishSuggestionFeedback({
-        suggestionId: body.suggestionId,
-        organizationId: body.organizationId,
-        userId: body.userId,
-        action: body.action,
-        ruleId: body.ruleId,
-        suggestionType: body.suggestionType,
-        channelId: body.channelId,
-      });
-
-      this.logger.debug(
-        `Published suggestion feedback: ${body.suggestionId} ${body.action} rule=${body.ruleId}`,
-      );
-
-      return { success: true };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`Failed to publish suggestion feedback: ${message}`);
-      throw new HttpException(
-        'Failed to record suggestion feedback',
-        HttpStatus.INTERNAL_SERVER_ERROR,
-      );
-    }
   }
 
   /**

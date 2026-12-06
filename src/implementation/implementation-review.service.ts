@@ -30,10 +30,6 @@ import {
   truncateImplementationText,
   type GithubReviewCommentMatch,
 } from './implementation-close-loop';
-import {
-  IMPLEMENTATION_TRACKER_STATUS,
-  ImplementationTrackerService,
-} from './implementation-tracker.service';
 import { ImplementationService, toImplementationRunDto } from './implementation.service';
 import type {
   ImplementationProposalDto,
@@ -57,7 +53,6 @@ export class ImplementationReviewService {
     private readonly packager: ContextPackagerService,
     @Inject(forwardRef(() => GithubAppService))
     private readonly githubApp: GithubAppService,
-    private readonly tracker: ImplementationTrackerService,
   ) {}
 
   async getReview(organizationId: string, runId: string): Promise<ImplementationReviewDto> {
@@ -191,11 +186,6 @@ export class ImplementationReviewService {
 
     const updated = await this.setStatus(run, 'delivered');
     await this.rejectPendingFollowUps(updated, userId);
-    const prUrl = updated.prUrl ?? run.prUrl;
-    await this.tracker.notifyTracker(updated, {
-      comment: prUrl ? `Implementation accepted: ${prUrl}` : 'Implementation accepted',
-      status: IMPLEMENTATION_TRACKER_STATUS.done,
-    });
     return { run: toImplementationRunDto(updated), proposal: null };
   }
 
@@ -207,13 +197,6 @@ export class ImplementationReviewService {
     const updated = await this.setStatus(run, 'changes_requested');
     const prUrl = updated.prUrl ?? run.prUrl;
     const trimmedNote = note?.trim();
-    await this.tracker.notifyTracker(updated, {
-      comment: trimmedNote
-        ? `Changes requested on implementation: ${trimmedNote}`
-        : prUrl
-          ? `Changes requested on ${prUrl}`
-          : 'Changes requested on this implementation',
-    });
 
     const proposal = await this.ensureFollowUpProposal({
       run: updated,

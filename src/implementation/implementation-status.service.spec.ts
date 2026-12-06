@@ -9,7 +9,7 @@ describe('ImplementationStatusService', () => {
     jest.restoreAllMocks();
   });
 
-  it('notifies Linear and Slack once when a poll first sees a PR URL', async () => {
+  it('records the PR and notifies the inbox once when a poll first sees a PR URL', async () => {
     const run = {
       id: 'run_1',
       organizationId: 'org_1',
@@ -99,14 +99,6 @@ describe('ImplementationStatusService', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
     const inboxCreate = jest.fn().mockResolvedValue({ notification: { id: 'notif_1' } });
 
-    const config = {
-      get: jest.fn((key: string) => {
-        if (key === 'TASK_SERVICE_URL') return 'http://task.test';
-        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://comm.test';
-        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
-        return undefined;
-      }),
-    };
     const service = new ImplementationStatusService(
       drizzle as never,
       {
@@ -120,7 +112,7 @@ describe('ImplementationStatusService', () => {
       } as never,
       { decrypt: jest.fn().mockReturnValue('api-key') } as never,
       { create: inboxCreate } as never,
-      new ImplementationTrackerService(drizzle as never, config as never),
+      new ImplementationTrackerService(drizzle as never),
     );
 
     const result = await service.pollActiveRuns();
@@ -136,37 +128,8 @@ describe('ImplementationStatusService', () => {
         implementationBranch: 'cursor/logout',
       },
     });
-    const linearCall = fetchMock.mock.calls.find(([url]) =>
-      String(url).includes('/internal/linear/issues/lin_1'),
-    );
-    expect(linearCall).toBeDefined();
-    expect(linearCall?.[1]).toEqual(
-      expect.objectContaining({
-        method: 'PATCH',
-        headers: expect.objectContaining({
-          'x-internal-service-key': 'internal-secret',
-          'x-organization-id': 'org_1',
-        }),
-      }),
-    );
-    expect(JSON.parse(String(linearCall?.[1]?.body))).toEqual({
-      addComment: expect.stringContaining('https://github.com/acme/web/pull/4'),
-      status: 'In Review',
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://comm.test/internal/slack/dm',
-      expect.objectContaining({
-        method: 'POST',
-      }),
-    );
-    // notifySlack and commentOnTask race via Promise.allSettled — find by URL, not call order.
-    const slackCall = fetchMock.mock.calls.find(([url]) => url === 'http://comm.test/internal/slack/dm');
-    const slackBody = JSON.parse(slackCall?.[1]?.body as string) as {
-      userId: string;
-      text: string;
-    };
-    expect(slackBody.userId).toBe('user_1');
-    expect(slackBody.text).toContain('https://github.com/acme/web/pull/4');
+    // The retired task and communication services are no longer called.
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(inboxCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: 'user_1',
@@ -260,19 +223,12 @@ describe('ImplementationStatusService', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
     const inboxCreate = jest.fn().mockResolvedValue({ notification: { id: 'notif_1' } });
 
-    const config = {
-      get: jest.fn((key: string) => {
-        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://comm.test';
-        if (key === 'INTERNAL_SERVICE_KEY') return 'internal-secret';
-        return undefined;
-      }),
-    };
     const service = new ImplementationStatusService(
       drizzle as never,
       { get: jest.fn() } as never,
       { decrypt: jest.fn() } as never,
       { create: inboxCreate } as never,
-      new ImplementationTrackerService(drizzle as never, config as never),
+      new ImplementationTrackerService(drizzle as never),
     );
 
     await service.handleGithubPullRequest({
@@ -286,10 +242,7 @@ describe('ImplementationStatusService', () => {
     });
 
     expect(update).toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://comm.test/internal/slack/dm',
-      expect.objectContaining({ method: 'POST' }),
-    );
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(inboxCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'TASK_UPDATED',

@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@/core/config/config.service';
 import { TeamService } from '@/identity/team/team.service';
 import type { IntegrationSettingsResponse } from '@/identity/team/team.types';
 import { GoogleOAuthService } from '@/integrations/google-oauth/google-oauth.service';
@@ -43,7 +42,6 @@ export class DashboardIntegrationStatusService {
     private readonly calendly: CalendlyOAuthService,
     private readonly calcom: CalcomOAuthService,
     private readonly team: TeamService,
-    private readonly config: ConfigService,
   ) {}
 
   async getStatus(input: DashboardStatusInput): Promise<Record<string, StatusRecord>> {
@@ -55,8 +53,6 @@ export class DashboardIntegrationStatusService {
       this.safeStatus(() => this.microsoft.isConnected(input.userId)),
       this.safeStatus(() => this.linear.getWorkspaceStatus(input.organizationId)),
       this.safeStatus(() => this.jira.getWorkspaceStatus(input.organizationId)),
-      this.safeStatus(() => this.getCommunicationStatus('slack', input.organizationId)),
-      this.safeStatus(() => this.getCommunicationStatus('teams', input.organizationId)),
       this.safeStatus(() => this.vercel.getStatus(input.organizationId)),
       this.safeStatus(() => this.github.getStatus(input.organizationId)),
       this.safeStatus(() => this.posthog.getStatus(input.organizationId)),
@@ -72,8 +68,6 @@ export class DashboardIntegrationStatusService {
       outlook,
       linear,
       jira,
-      slack,
-      teams,
       vercel,
       github,
       posthog,
@@ -101,8 +95,10 @@ export class DashboardIntegrationStatusService {
       outlook,
       linear: visible('linear', linear),
       jira: visible('jira', jira),
-      slack: visible('slack', slack),
-      teams: visible('microsoft_teams', teams),
+      // Slack and Teams are retired (the communication service is gone). The
+      // keys stay so older desktop builds read them as unavailable.
+      slack: { available: false, connected: false },
+      teams: { available: false, connected: false },
       vercel: visible('vercel', vercel),
       github: visible('github', github),
       posthog: visible('posthog', posthog),
@@ -128,28 +124,5 @@ export class DashboardIntegrationStatusService {
     } finally {
       if (timeout) clearTimeout(timeout);
     }
-  }
-
-  private async getCommunicationStatus(
-    provider: 'slack' | 'teams',
-    organizationId: string,
-  ): Promise<StatusRecord> {
-    const baseUrl = this.config.get('COMMUNICATION_SERVICE_URL');
-    const internalKey = this.config.get('INTERNAL_SERVICE_KEY');
-    if (!baseUrl || !internalKey) {
-      throw new Error('Communication service is not configured');
-    }
-
-    const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/internal/${provider}/status`, {
-      headers: {
-        'x-internal-service-key': internalKey,
-        'x-organization-id': organizationId,
-      },
-      signal: AbortSignal.timeout(3_000),
-    });
-    if (!response.ok) {
-      throw new Error(`${provider} status returned ${response.status}`);
-    }
-    return (await response.json()) as StatusRecord;
   }
 }

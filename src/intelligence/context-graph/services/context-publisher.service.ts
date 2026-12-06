@@ -7,7 +7,6 @@ import type {
   ChatCompletedEvent,
   SuggestionReviewedEvent,
   UserActionEvent,
-  SuggestionFeedbackEvent,
   FeedbackProcessedEvent,
   RecommendationGeneratedEvent,
   BlockerSignalEvent,
@@ -79,14 +78,6 @@ export class ContextPublisherService {
   async publishUserAction(data: UserActionEvent['data']): Promise<void> {
     await this.publish({
       type: 'user.action',
-      timestamp: new Date().toISOString(),
-      data,
-    });
-  }
-
-  async publishSuggestionFeedback(data: SuggestionFeedbackEvent['data']): Promise<void> {
-    await this.publish({
-      type: 'suggestion.feedback',
       timestamp: new Date().toISOString(),
       data,
     });
