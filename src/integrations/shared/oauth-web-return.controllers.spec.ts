@@ -6,7 +6,6 @@ import type { JiraOAuthService } from '@/integrations/jira/jira-oauth.service';
 import { VercelController } from '@/integrations/vercel/vercel.controller';
 import type { VercelOAuthService } from '@/integrations/vercel/vercel-oauth.service';
 import type { PermissionsService } from '@/identity/permissions/permissions.service';
-import type { ConfigService } from '@/core/config/config.service';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
 
 describe('OAuth controllers web return', () => {
@@ -27,7 +26,6 @@ describe('OAuth controllers web return', () => {
     const controller = new LinearController(
       oauth,
       {} as PermissionsService,
-      {} as ConfigService,
       entitlementService,
     );
 

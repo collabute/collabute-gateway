@@ -31,8 +31,6 @@ services:
       - PORT=8080
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
       - MEETING_SERVICE_URL=http://meeting:3001
-      - TASK_SERVICE_URL=http://task:3004
-      - COMMUNICATION_SERVICE_URL=http://communication:3002
       - APP_URL=http://localhost:8080
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       # Set in .env or .env.development (min 32 chars)
@@ -65,10 +63,6 @@ services:
         condition: service_completed_successfully
       meeting:
         condition: service_started
-      task:
-        condition: service_started
-      communication:
-        condition: service_started
       inngest:
         condition: service_started
     command: ["pnpm", "run", "start:docker"]
@@ -94,8 +88,6 @@ services:
         "-u",
         "http://meeting:3001/api/inngest",
         "-u",
-        "http://task:3004/inngest",
-        "-u",
         "http://gateway:8080/api/inngest-gateway",
       ]
 
@@ -112,8 +104,6 @@ services:
       - PORT=3001
       - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
       - API_GATEWAY_URL=http://gateway:8080
-      - TASK_SERVICE_URL=http://task:3004
-      - COMMUNICATION_SERVICE_URL=http://communication:3002
       - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
       - INNGEST_DEV=1
       - INNGEST_BASE_URL=http://inngest:8288
@@ -136,100 +126,6 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-
-  task:
-    build:
-      context: ../collabute-task-management-service
-      dockerfile: Dockerfile
-    container_name: collabute-task-local
-    restart: unless-stopped
-    ports:
-      - "3004:3004"
-    environment:
-      - NODE_ENV=development
-      - PORT=3004
-      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
-      - APP_URL=http://localhost:8080
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
-      - INNGEST_DEV=1
-      - INNGEST_BASE_URL=http://inngest:8288
-    env_file:
-      - ../collabute-task-management-service/.env
-    networks:
-      - collabute-local
-    depends_on:
-      db-migrate:
-        condition: service_completed_successfully
-      inngest:
-        condition: service_started
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "node -e \"fetch('http://localhost:3004/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\"",
-        ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  communication:
-    build:
-      context: ../collabute-communication-service
-      dockerfile: Dockerfile
-    container_name: collabute-communication-local
-    restart: unless-stopped
-    ports:
-      - "3002:3002"
-    environment:
-      - NODE_ENV=development
-      - PORT=3002
-      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
-      - TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY:?TOKEN_ENCRYPTION_KEY is required}
-      - MEETING_SERVICE_URL=http://meeting:3001
-      - MEETINGS_SERVICE_URL=http://meeting:3001
-    env_file:
-      - ../collabute-communication-service/.env
-    networks:
-      - collabute-local
-    depends_on:
-      db-migrate:
-        condition: service_completed_successfully
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "node -e \"fetch('http://localhost:3002/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\"",
-        ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  communication-imessage-worker:
-    build:
-      context: ../collabute-communication-service
-      dockerfile: Dockerfile
-    container_name: collabute-communication-imessage-worker-local
-    restart: unless-stopped
-    environment:
-      - NODE_ENV=development
-      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL is required}
-      - INTERNAL_SERVICE_KEY=${INTERNAL_SERVICE_KEY}
-      - TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY:?TOKEN_ENCRYPTION_KEY is required}
-      - MEETING_SERVICE_URL=http://meeting:3001
-      - MEETINGS_SERVICE_URL=http://meeting:3001
-    env_file:
-      - ../collabute-communication-service/.env
-    networks:
-      - collabute-local
-    depends_on:
-      db-migrate:
-        condition: service_completed_successfully
-      communication:
-        condition: service_started
-      meeting:
-        condition: service_started
-    command: ["node", "dist/imessage/imessage.worker.js"]
 
 networks:
   collabute-local:

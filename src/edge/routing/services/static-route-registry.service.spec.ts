@@ -6,7 +6,6 @@ import { ConfigService } from '@/core/config/config.service';
 import type { EntitlementService } from '@/commerce/billing/entitlement.service';
 import { GatewayController } from '@/edge/gateway/gateway.controller';
 import type { IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
-import type { PermissionsService } from '@/identity/permissions/permissions.service';
 import * as routesConfig from '../config/routes.json';
 
 describe('StaticRouteRegistryService', () => {
@@ -16,8 +15,6 @@ describe('StaticRouteRegistryService', () => {
     const mockConfigService = {
       get: jest.fn((key: string) => {
         if (key === 'MEETING_SERVICE_URL') return 'http://localhost:3001';
-        if (key === 'TASK_SERVICE_URL') return 'http://localhost:3004';
-        if (key === 'COMMUNICATION_SERVICE_URL') return 'http://localhost:3003';
         return undefined;
       }),
     };
@@ -115,77 +112,56 @@ describe('StaticRouteRegistryService', () => {
       });
     });
 
-    it('should return protected standard route match for task service', () => {
-      const match = service.getRouteMatch('/api/tasks');
-      expect(match.isPublic).toBe(false);
-      expect(match.handlerType).toBe('standard');
-      expect(match.service).toBe('task');
-      expect(match.backendUrl).toBe('http://localhost:3004');
-    });
-
-    it('should return protected standard route match for communication service', () => {
-      const match = service.getRouteMatch('/api/slack');
-      expect(match.isPublic).toBe(false);
-      expect(match.handlerType).toBe('standard');
-      expect(match.service).toBe('communication');
-      expect(match.backendUrl).toBe('http://localhost:3003');
-    });
-
-    it('should route Microsoft Teams API requests to communication service', () => {
-      const match = service.getRouteMatch('/api/teams/status');
-      expect(match.isPublic).toBe(false);
-      expect(match.handlerType).toBe('standard');
-      expect(match.service).toBe('communication');
-      expect(match.backendUrl).toBe('http://localhost:3003');
+    it('routes nothing to the retired task and communication services', () => {
+      expect(Object.keys(routesConfig.services)).toEqual(['meeting']);
+      expect(routesConfig.routes.every((route) => route.service === 'meeting')).toBe(true);
+      for (const retired of ['/api/slack/events', '/api/teams/webhook', '/api/webhooks/linear']) {
+        expect(routesConfig.publicRoutes).not.toContain(retired);
+        expect(routesConfig.specialHandlers).not.toHaveProperty(retired);
+      }
     });
 
     it.each([
+      ['GET', '/api/tasks'],
+      ['GET', '/api/suggestions'],
+      ['GET', '/api/external-tasks'],
+      ['POST', '/api/webhooks/linear'],
+      ['POST', '/api/webhooks/jira'],
+      ['GET', '/api/slack'],
+      ['POST', '/api/teams/webhook'],
+      ['POST', '/slack/events'],
+      ['GET', '/api/notifications'],
+      ['GET', '/ws/notifications'],
       ['GET', '/api/imessage/status'],
       ['POST', '/api/imessage/setup-code'],
-      ['PATCH', '/api/imessage/settings'],
-      ['POST', '/api/imessage/disable'],
-      ['DELETE', '/api/imessage/status'],
       ['GET', '/api/imessage'],
-      ['GET', '/api/imessage/'],
       ['POST', '/api/imessage/unknown/subpath'],
-    ])(
-      'should never forward iMessage Agent API request %s %s to a backend',
-      async (method, path) => {
-        // The gateway serves /api/imessage/* itself (ImessageController). The
-        // registry has no iMessage route, so the catch-all must refuse anything
-        // under the prefix instead of defaulting to the meeting service.
-        const match = service.getRouteMatch(path);
-        expect(match.isPublic).toBe(false);
-        expect(match.service).not.toBe('communication');
+    ])('never forwards retired-service request %s %s to a backend', async (method, path) => {
+      // Unmatched paths default to the meeting service, so the catch-all must
+      // refuse the retired prefixes itself.
+      const match = service.getRouteMatch(path);
+      expect(match.isPublic).toBe(false);
+      expect(match.service).toBe('meeting');
 
-        const backendProxy = { proxyRequest: jest.fn() };
-        const entitlementService = { getEntitlement: jest.fn() };
-        const controller = new GatewayController(
-          backendProxy as unknown as IBackendProxy,
-          { canUseIntegration: jest.fn() } as unknown as PermissionsService,
-          entitlementService as unknown as EntitlementService,
-          { get: jest.fn() } as unknown as ConfigService,
-        );
-        const request = {
-          headers: {},
-          method,
-          path,
-          user: { id: 'user_1', activeOrganizationId: 'org_1' },
-        } as unknown as Request;
+      const backendProxy = { proxyRequest: jest.fn() };
+      const entitlementService = { getEntitlement: jest.fn() };
+      const controller = new GatewayController(
+        backendProxy as unknown as IBackendProxy,
+        entitlementService as unknown as EntitlementService,
+        { get: jest.fn() } as unknown as ConfigService,
+      );
+      const request = {
+        headers: {},
+        method,
+        path,
+        user: { id: 'user_1', activeOrganizationId: 'org_1' },
+      } as unknown as Request;
 
-        await expect(
-          controller.handleRequest(request, { statusCode: 200 } as Response),
-        ).rejects.toBeInstanceOf(NotFoundException);
-        expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
-        expect(entitlementService.getEntitlement).not.toHaveBeenCalled();
-      },
-    );
-
-    it('should treat Microsoft Teams webhook as a public communication webhook', () => {
-      const match = service.getRouteMatch('/api/teams/webhook');
-      expect(match.isPublic).toBe(true);
-      expect(match.handlerType).toBe('webhook');
-      expect(match.service).toBe('communication');
+      await expect(
+        controller.handleRequest(request, { statusCode: 200 } as Response),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
+      expect(entitlementService.getEntitlement).not.toHaveBeenCalled();
     });
 
     it('should return websocket handler type for meeting service', () => {
@@ -198,12 +174,6 @@ describe('StaticRouteRegistryService', () => {
       const match = service.getRouteMatch('/socket.io/?EIO=4&transport=websocket');
       expect(match.handlerType).toBe('websocket');
       expect(match.service).toBe('meeting');
-    });
-
-    it('should return websocket handler type for communication service', () => {
-      const match = service.getRouteMatch('/ws/notifications');
-      expect(match.handlerType).toBe('websocket');
-      expect(match.service).toBe('communication');
     });
 
     it('should return webhook handler type for /api/inngest (proxied to meeting-service)', () => {

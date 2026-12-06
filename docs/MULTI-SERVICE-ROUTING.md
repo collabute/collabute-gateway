@@ -11,34 +11,28 @@ The gateway has been updated to support routing requests to multiple backend ser
 Client → Gateway (Port 8080) → Single Backend (Port 3000)
 ```
 
-### After (Multi-Service)
+### Now
 ```
 Client → Gateway (Port 8080) → Meeting Service (Port 3001)
-                             → Task Service (Port 3004)
-                             → Communication Service (Port 3002)
 ```
+
+The task-management and communication services are retired. Their old paths
+(`/api/tasks*`, `/api/suggestions*`, `/api/external-tasks*`, `/api/webhooks/linear`,
+`/api/webhooks/jira`, `/api/slack*`, `/api/teams*`, `/slack*`, `/api/notifications*`,
+`/ws/notifications*`, `/api/imessage*`) return 404 from the catch-all
+(`GatewayController.isRetiredServicePath`) instead of defaulting to the meeting service.
 
 ## Configuration
 
 ### routes.json
 
-The routing configuration is defined in `src/routing/config/routes.json`:
+The routing configuration is defined in `src/edge/routing/config/routes.json`:
 
 ```json
 {
   "services": {
     "meeting": {
       "baseUrl": "http://localhost:3001",
-      "timeout": 30000,
-      "wsEnabled": true
-    },
-    "task": {
-      "baseUrl": "http://localhost:3004",
-      "timeout": 30000,
-      "wsEnabled": false
-    },
-    "communication": {
-      "baseUrl": "http://localhost:3002",
       "timeout": 30000,
       "wsEnabled": true
     }
@@ -64,8 +58,6 @@ You can override service URLs using environment variables:
 ```env
 # Optional - override defaults from routes.json
 MEETING_SERVICE_URL=http://localhost:3001
-TASK_SERVICE_URL=http://localhost:3004
-COMMUNICATION_SERVICE_URL=http://localhost:3002
 ```
 
 ## Routing Rules
@@ -77,17 +69,12 @@ COMMUNICATION_SERVICE_URL=http://localhost:3002
 | `/api/meetings*` | meeting | Meeting CRUD, start/end |
 | `/api/audio*` | meeting | Audio chunk uploads |
 | `/api/transcriptions*` | meeting | Transcription results |
-| `/api/tasks*` | task | Task management |
-| `/api/linear*` | task | Linear integration |
-| `/api/slack*` | communication | Slack integration |
-| `/api/notifications*` | communication | Notifications |
 
 ### WebSocket Routes
 
 | Pattern | Service | Description |
 |---------|---------|-------------|
 | `/ws/meetings*` | meeting | Real-time meeting updates |
-| `/ws/notifications*` | communication | Real-time notifications |
 
 ## WebSocket Proxying
 
@@ -164,12 +151,12 @@ To add a new service:
 
 2. **Update types** (if needed):
 ```typescript
-// src/routing/types.ts
+// src/edge/routing/types.ts
+export type ServiceName = 'meeting' | 'newservice'; // Add here
+
 export interface RouteConfig {
   services: {
     meeting: ServiceBackend;
-    task: ServiceBackend;
-    communication: ServiceBackend;
     newservice: ServiceBackend; // Add here
   };
   // ...
@@ -185,10 +172,6 @@ export interface RouteConfig {
 ```bash
 # Test meeting service route
 curl http://localhost:8080/api/meetings \
-  -H "Cookie: wos-session=YOUR_TOKEN"
-
-# Test task service route
-curl http://localhost:8080/api/tasks \
   -H "Cookie: wos-session=YOUR_TOKEN"
 ```
 

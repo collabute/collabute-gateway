@@ -26,24 +26,12 @@
     "/api/booking-webhooks/calendly",
     "/api/booking-webhooks/calcom",
     "/api/notion/oauth/callback",
-    "/api/slack/oauth/callback",
-    "/api/slack/events",
-    "/api/slack/commands",
-    "/api/slack/interactive",
-    "/api/teams/oauth/callback",
-    "/api/teams/webhook",
-    "/slack/oauth/callback",
-    "/slack/events",
-    "/slack/commands",
-    "/slack/interactive",
     "/api/linear/oauth/callback",
     "/api/linear/agent/oauth/callback",
     "/api/jira/oauth/callback",
     "/api/inngest",
     "/api/calendar/webhooks/google",
     "/api/calendar/webhooks/microsoft",
-    "/api/webhooks/linear",
-    "/api/webhooks/jira",
     "/api/webhooks/workos",
     "/api/webhooks/stripe",
     "/api/share/*"
@@ -51,16 +39,6 @@
   "services": {
     "meeting": {
       "baseUrl": "http://localhost:3001",
-      "timeout": 30000,
-      "wsEnabled": true
-    },
-    "task": {
-      "baseUrl": "http://localhost:3004",
-      "timeout": 30000,
-      "wsEnabled": false
-    },
-    "communication": {
-      "baseUrl": "http://localhost:3003",
       "timeout": 30000,
       "wsEnabled": true
     }
@@ -115,103 +93,15 @@
       "pattern": "/ws/meetings*",
       "service": "meeting",
       "handlerType": "websocket"
-    },
-    {
-      "pattern": "/api/tasks*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/suggestions*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/external-tasks*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/webhooks/linear",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/webhooks/jira",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/linear/teams*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/linear/team-members",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/linear/sync-users",
-      "service": "task"
-    },
-    {
-      "pattern": "/internal/linear*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/jira/projects*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/jira/members",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/jira/sync-users",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/jira/default-project",
-      "service": "task"
-    },
-    {
-      "pattern": "/internal/jira*",
-      "service": "task"
-    },
-    {
-      "pattern": "/api/slack*",
-      "service": "communication"
-    },
-    {
-      "pattern": "/api/teams*",
-      "service": "communication"
-    },
-    {
-      "pattern": "/slack*",
-      "service": "communication"
-    },
-    {
-      "pattern": "/api/notifications*",
-      "service": "communication"
-    },
-    {
-      "pattern": "/ws/notifications*",
-      "service": "communication",
-      "handlerType": "websocket"
     }
   ],
   "specialHandlers": {
     "/api/inngest": "webhook",
-    "/api/webhooks/linear": "webhook",
-    "/api/webhooks/jira": "webhook",
-    "/api/slack/events": "webhook",
-    "/api/slack/commands": "webhook",
-    "/api/slack/interactive": "webhook",
-    "/api/teams/webhook": "webhook",
-    "/slack/events": "webhook",
-    "/slack/commands": "webhook",
-    "/slack/interactive": "webhook",
     "/api/audio/meetings/*/chunks": "file-upload",
     "/api/meetings/*/audio/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse",
     "/api/chat/agent-stream": "sse",
-    "/api/chat/voice-turn": "sse",
-    "/api/tasks/*/ai/stream": "sse",
-    "/api/tasks/ai/stream": "sse"
+    "/api/chat/voice-turn": "sse"
   }
 }

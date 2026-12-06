@@ -12,8 +12,6 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { BACKEND_PROXY, type IBackendProxy } from '@/edge/proxy/interfaces/backend-proxy.interface';
-import { PermissionsService } from '@/identity/permissions/permissions.service';
-import { IntegrationType } from '@/identity/permissions/permissions.constants';
 import type { RequestUser } from '@/identity/session/types';
 import { EntitlementService } from '@/commerce/billing/entitlement.service';
 import { ConfigService } from '@/core/config/config.service';
@@ -24,7 +22,6 @@ import {
   type PersonalGate,
 } from '@/commerce/billing/personal-entitlement';
 import {
-  assertCanUseIntegration,
   hasInternalAuthHeader,
   isSubscriptionEnforcementDisabled,
   premiumIntegrationForbidden,
@@ -37,18 +34,28 @@ export class GatewayController {
   constructor(
     @Inject(BACKEND_PROXY)
     private readonly backendProxy: IBackendProxy,
-    private readonly permissionsService: PermissionsService,
     private readonly entitlementService: EntitlementService,
     private readonly configService: ConfigService,
   ) {}
 
   /**
-   * iMessage is served by ImessageController. Anything under /api/imessage that
-   * reaches the catch-all (an unknown subpath, a wrong method, or the bare
-   * prefix) must not be forwarded to the default backend.
+   * The task-management and communication services and the iMessage agent are
+   * retired. Unmatched paths default to the meeting service, so their old
+   * paths (tasks, suggestions, Linear/Jira task sync and webhooks, Slack,
+   * Teams, notifications, iMessage) are refused here instead of being
+   * forwarded.
    */
-  private isGatewayOwnedPath(path: string): boolean {
-    return /^\/api\/imessage(?:\/|$)/i.test(path);
+  private isRetiredServicePath(path: string): boolean {
+    return (
+      /^\/api\/(?:tasks|suggestions|external-tasks|slack|teams|notifications|imessage)(?:\/|$)/i.test(
+        path,
+      ) ||
+      /^\/(?:slack|ws\/notifications)(?:\/|$)/i.test(path) ||
+      /^\/api\/webhooks\/(?:linear|jira)(?:\/|$)/i.test(path) ||
+      /^\/api\/linear\/(?:teams|team-members|sync-users)(?:\/|$)/i.test(path) ||
+      /^\/api\/jira\/(?:projects|members|sync-users|default-project)(?:\/|$)/i.test(path) ||
+      /^\/internal\/(?:linear|jira)(?:\/|$)/i.test(path)
+    );
   }
 
   /**
@@ -78,12 +85,7 @@ export class GatewayController {
     return (
       /^\/api\/linear(?:\/|$)/i.test(path) ||
       /^\/api\/jira(?:\/|$)/i.test(path) ||
-      /^\/api\/slack(?:\/|$)/i.test(path) ||
-      /^\/api\/teams(?:\/|$)/i.test(path) ||
-      /^\/api\/vercel(?:\/|$)/i.test(path) ||
-      /^\/api\/external-tasks(?:\/|$)/i.test(path) ||
-      /^\/api\/tasks(?:\/|$)/i.test(path) ||
-      /^\/api\/suggestions(?:\/|$)/i.test(path)
+      /^\/api\/vercel(?:\/|$)/i.test(path)
     );
   }
 
@@ -93,14 +95,9 @@ export class GatewayController {
   }
 
   private isAiUsagePath(method: string, path: string): boolean {
-    if (method !== 'POST' && method !== 'PATCH') return false;
+    if (method !== 'POST') return false;
     return (
-      (method === 'POST' &&
-        (/^\/api\/chat\/stream$/i.test(path) ||
-          /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path) ||
-          /^\/api\/tasks\/([^/]+\/)?ai\/stream$/i.test(path) ||
-          /^\/api\/suggestions\/generate$/i.test(path))) ||
-      (method === 'PATCH' && /^\/api\/suggestions\/[^/]+(?:\/modify)?$/i.test(path))
+      /^\/api\/chat\/stream$/i.test(path) || /^\/api\/meetings\/[^/]+\/qa\/stream$/i.test(path)
     );
   }
 
@@ -175,7 +172,7 @@ export class GatewayController {
     const method = request.method.toUpperCase();
     const path = request.path;
 
-    if (this.isGatewayOwnedPath(path) || this.isRetiredMeetingBotPath(path)) {
+    if (this.isRetiredServicePath(path) || this.isRetiredMeetingBotPath(path)) {
       throw new NotFoundException(`Cannot ${method} ${path}`);
     }
 
@@ -233,39 +230,6 @@ export class GatewayController {
           );
         }
       }
-    }
-
-    // Check canUseIntegration for Linear routes proxied to task service
-    if (user && organizationId && /^\/api\/linear\/(teams|team-members|sync-users)/i.test(path)) {
-      await assertCanUseIntegration(
-        this.permissionsService,
-        user,
-        organizationId,
-        IntegrationType.LINEAR,
-        'Linear',
-      );
-    }
-
-    // Check canUseIntegration for Slack routes proxied to communication service
-    if (user && organizationId && /^\/api\/slack(?:\/|$)/i.test(path)) {
-      await assertCanUseIntegration(
-        this.permissionsService,
-        user,
-        organizationId,
-        IntegrationType.SLACK,
-        'Slack',
-      );
-    }
-
-    // Check canUseIntegration for Microsoft Teams routes proxied to communication service
-    if (user && organizationId && /^\/api\/teams(?:\/|$)/i.test(path)) {
-      await assertCanUseIntegration(
-        this.permissionsService,
-        user,
-        organizationId,
-        IntegrationType.MICROSOFT_TEAMS,
-        'Microsoft Teams',
-      );
     }
 
     await this.backendProxy.proxyRequest({
