@@ -28,6 +28,7 @@ import type {
   OAuthState,
   LinearOAuthReturnTarget,
 } from './linear.types';
+import { deleteCachedProviderTasks } from '@/integrations/shared/provider-task-cleanup';
 import { LinearWorkspaceAlreadyConnectedException } from './linear-oauth.errors';
 
 const LINEAR_OAUTH_URL = 'https://linear.app/oauth/authorize';
@@ -486,7 +487,10 @@ export class LinearOAuthService {
     // Delete webhook from Linear before cleaning up local data
     await this.deleteWebhookForOrganization(organizationId);
 
+    let removedTasks = 0;
     await this.drizzle.db.transaction(async (tx) => {
+      // Cached Linear issues (and their comments); the task service used to delete these.
+      removedTasks = await deleteCachedProviderTasks(tx, organizationId, 'LINEAR');
       await tx.delete(taskLinearIssues).where(eq(taskLinearIssues.workspaceId, workspace.id));
       await tx.delete(linearIdentities).where(eq(linearIdentities.workspaceId, workspace.id));
       await tx.delete(linearTeams).where(eq(linearTeams.workspaceId, workspace.id));
@@ -502,7 +506,9 @@ export class LinearOAuthService {
         );
     });
 
-    this.logger.log(`Linear workspace disconnected from org ${organizationId}`);
+    this.logger.log(
+      `Linear workspace disconnected from org ${organizationId}; removed ${removedTasks} cached tasks`,
+    );
   }
 
   /**

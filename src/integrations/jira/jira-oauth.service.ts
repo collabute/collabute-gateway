@@ -15,6 +15,7 @@ import { TokenEncryptionService } from '@/core/common/services/token-encryption.
 import { InngestService } from '@/jobs/inngest/inngest.service';
 import { safeOAuthErrorCode } from '@/integrations/shared/mobile-oauth-return.util';
 import type { OAuthReturnTarget } from '@/integrations/shared/oauth-state.util';
+import { deleteCachedProviderTasks } from '@/integrations/shared/provider-task-cleanup';
 import type {
   JiraCloudResource,
   JiraOAuthState,
@@ -322,7 +323,11 @@ export class JiraOAuthService {
     // Delete webhook from Jira before cleaning up local data
     await this.deleteWebhookForOrganization(organizationId);
 
+    let removedTasks = 0;
     await this.drizzle.db.transaction(async (tx) => {
+      // Cached Jira issues (and their comments); the task service used to delete these.
+      removedTasks = await deleteCachedProviderTasks(tx, organizationId, 'JIRA');
+
       // Delete jira projects (must come before sites due to FK reference)
       if (site) {
         await tx.delete(jiraProjects).where(eq(jiraProjects.siteId, site.id));
@@ -360,7 +365,9 @@ export class JiraOAuthService {
         );
     });
 
-    this.logger.log(`Jira site disconnected from org ${organizationId}`);
+    this.logger.log(
+      `Jira site disconnected from org ${organizationId}; removed ${removedTasks} cached tasks`,
+    );
   }
 
   /**
