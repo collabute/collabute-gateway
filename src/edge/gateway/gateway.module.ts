@@ -11,16 +11,26 @@ import { RealtimeVoiceController } from './realtime-voice.controller';
 import { RealtimeVoiceService } from './realtime-voice.service';
 import { LiveCoachController } from './live-coach.controller';
 import { LiveCoachService } from './live-coach.service';
+import { LiveMomentsController } from './live-moments.controller';
+import { LiveMomentsService } from './live-moments.service';
+import { AiModule } from '@/intelligence/ai/ai.module';
 
 @Module({
-  imports: [ProxyModule, PermissionsModule, BillingModule],
+  imports: [ProxyModule, PermissionsModule, BillingModule, AiModule],
   controllers: [
     VoiceTokenController,
     FlowTranscribeController,
     RealtimeVoiceController,
     LiveCoachController,
+    LiveMomentsController,
     GatewayController,
   ],
-  providers: [VoiceTokenService, FlowTranscribeService, RealtimeVoiceService, LiveCoachService],
+  providers: [
+    VoiceTokenService,
+    FlowTranscribeService,
+    RealtimeVoiceService,
+    LiveCoachService,
+    LiveMomentsService,
+  ],
 })
 export class GatewayModule {}
