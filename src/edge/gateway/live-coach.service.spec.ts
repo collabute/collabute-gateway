@@ -4,7 +4,8 @@ import { LiveCoachService } from './live-coach.service';
 
 describe('LiveCoachService', () => {
   const selectLimit = jest.fn();
-  const systemOne = jest.fn();
+  const fetchMock = jest.fn();
+  const config = { get: jest.fn() };
   const drizzle = {
     db: {
       select: jest.fn(() => ({
@@ -21,13 +22,21 @@ describe('LiveCoachService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    delete process.env.TYPESAFE_API_KEY;
+    config.get.mockReturnValue(undefined);
     selectLimit.mockResolvedValue([{ id: 'm1' }]);
-    service = new LiveCoachService(drizzle as never);
-    service.createClient = () => ({ systemOne });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    service = new LiveCoachService(drizzle as never, config as never);
   });
 
-  it('falls back to the heuristic when TypeSafe is not configured', async () => {
+  const gatewayAnswer = (probability: number) =>
+    ({
+      ok: true,
+      json: async () => ({
+        answers: { needsReply: { type: 'boolean', probability } },
+      }),
+    }) as Response;
+
+  it('falls back to the heuristic when the AI Gateway is not configured', async () => {
     await expect(
       service.judge({
         meetingId: 'm1',
@@ -40,12 +49,12 @@ describe('LiveCoachService', () => {
       noul: null,
       source: 'fallback',
     });
-    expect(systemOne).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('returns a TypeSafe noul when the key is set', async () => {
-    process.env.TYPESAFE_API_KEY = 'key';
-    systemOne.mockResolvedValue({ answers: { needsReply: { noul: 0.81 } } });
+  it('asks TypeSafe Jev through the Vercel AI Gateway when the key is set', async () => {
+    config.get.mockReturnValue('gateway-key');
+    fetchMock.mockResolvedValue(gatewayAnswer(0.81));
 
     await expect(
       service.judge({
@@ -59,11 +68,48 @@ describe('LiveCoachService', () => {
       noul: 0.81,
       source: 'typesafe',
     });
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://ai-gateway.vercel.sh/v1/evaluate');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer gateway-key');
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe('typesafe-ai/jev');
+    expect(body.state).toEqual({
+      utterance: 'Walk me through the pricing change.',
+    });
+    expect(body.questions.needsReply.type).toBe('boolean');
   });
 
-  it('uses the heuristic when TypeSafe throws', async () => {
-    process.env.TYPESAFE_API_KEY = 'key';
-    systemOne.mockRejectedValue(new Error('timeout'));
+  it('does not offer when the reply probability is under the threshold', async () => {
+    config.get.mockReturnValue('gateway-key');
+    fetchMock.mockResolvedValue(gatewayAnswer(0.4));
+
+    await expect(
+      service.judge({
+        meetingId: 'm1',
+        utterance: 'Okay then.',
+        user,
+        organizationId: 'org-1',
+      }),
+    ).resolves.toEqual({ offer: false, noul: 0.4, source: 'typesafe' });
+  });
+
+  it('uses the heuristic when the gateway returns an error status', async () => {
+    config.get.mockReturnValue('gateway-key');
+    fetchMock.mockResolvedValue({ ok: false, status: 502 } as Response);
+
+    await expect(
+      service.judge({
+        meetingId: 'm1',
+        utterance: 'Can you send the deck?',
+        user,
+        organizationId: 'org-1',
+      }),
+    ).resolves.toEqual({ offer: true, noul: null, source: 'fallback' });
+  });
+
+  it('uses the heuristic when the gateway call throws', async () => {
+    config.get.mockReturnValue('gateway-key');
+    fetchMock.mockRejectedValue(new Error('timeout'));
 
     await expect(
       service.judge({

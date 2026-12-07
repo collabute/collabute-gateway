@@ -5,7 +5,8 @@ import type {
 } from '@/intelligence/context-graph/interfaces/agent-memory.interface';
 
 export const DICTATION_DECISION_MODEL = 'typesafe-ai/jev' as const;
-export const DICTATION_EVALUATE_URL = 'https://ai-gateway.vercel.sh/v1/evaluate';
+export const AI_GATEWAY_EVALUATE_URL = 'https://ai-gateway.vercel.sh/v1/evaluate';
+export const DICTATION_EVALUATE_URL = AI_GATEWAY_EVALUATE_URL;
 
 const MEMORY_PROBABILITY_MIN = 0.6;
 const TRANSCRIPT_MAX = 4_000;

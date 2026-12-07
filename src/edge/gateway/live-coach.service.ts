@@ -1,11 +1,16 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
-import { noul, TypeSafeClient } from '@typesafe-ai/sdk';
+import { ConfigService } from '@/core/config/config.service';
 import { DrizzleService } from '@/database/drizzle.service';
 import { meetings } from '@/database/schema/meetings';
 import type { RequestUser } from '@/identity/session/types';
+import { AI_GATEWAY_EVALUATE_URL } from '@/intelligence/ai/dictation-route';
 import { buildMeetingAccessCondition } from '@/intelligence/retrieval/meeting-access-condition';
 import { isQuestionText, shouldOfferCoachFromNoul } from './live-coach.logic';
+
+/** TypeSafe's Jev model, reached through the Vercel AI Gateway (no direct TypeSafe account). */
+export const LIVE_COACH_MODEL = 'typesafe-ai/jev' as const;
+const LIVE_COACH_TIMEOUT_MS = 2_500;
 
 export type LiveCoachSource = 'typesafe' | 'fallback';
 
@@ -18,16 +23,11 @@ export interface LiveCoachJudgeResult {
 @Injectable()
 export class LiveCoachService {
   private readonly logger = new Logger(LiveCoachService.name);
-  private client: Pick<TypeSafeClient, 'systemOne'> | null = null;
 
-  constructor(private readonly drizzle: DrizzleService) {}
-
-  createClient = (apiKey: string): Pick<TypeSafeClient, 'systemOne'> =>
-    new TypeSafeClient({
-      apiKey,
-      timeout: 2500,
-      logLevel: 'warn',
-    });
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly configService: ConfigService,
+  ) {}
 
   async judge(input: {
     meetingId: string;
@@ -37,7 +37,7 @@ export class LiveCoachService {
   }): Promise<LiveCoachJudgeResult> {
     await this.assertMeetingAccess(input);
 
-    const apiKey = process.env.TYPESAFE_API_KEY?.trim();
+    const apiKey = this.configService.get('AI_GATEWAY_API_KEY');
     if (!apiKey) {
       return {
         offer: isQuestionText(input.utterance),
@@ -47,31 +47,17 @@ export class LiveCoachService {
     }
 
     try {
-      const client = this.getClient(apiKey);
-      const { answers } = await client.systemOne({
-        state: { utterance: input.utterance },
-        questions: {
-          needsReply: noul(
-            'Does `utterance` ask the user something that needs a spoken reply right now?',
-            {
-              true: 'A direct question, request, or check that expects the user to answer.',
-              false:
-                'Small talk, rhetorical speech, statements, or questions aimed at someone else.',
-            },
-          ),
-        },
-      });
-      const noulValue = answers.needsReply.noul;
-      const offer = shouldOfferCoachFromNoul(noulValue);
+      const probability = await this.evaluate(apiKey, input.utterance);
+      const offer = shouldOfferCoachFromNoul(probability);
       this.logger.log({
         meetingId: input.meetingId,
-        noul: noulValue,
+        noul: probability,
         offer,
         source: 'typesafe',
       });
-      return { offer, noul: noulValue, source: 'typesafe' };
+      return { offer, noul: probability, source: 'typesafe' };
     } catch (error) {
-      this.logger.warn('TypeSafe live-coach judgment failed; using heuristic', error);
+      this.logger.warn('Live-coach judgment failed; using heuristic', error);
       return {
         offer: isQuestionText(input.utterance),
         noul: null,
@@ -80,9 +66,22 @@ export class LiveCoachService {
     }
   }
 
-  private getClient(apiKey: string): Pick<TypeSafeClient, 'systemOne'> {
-    this.client ??= this.createClient(apiKey);
-    return this.client;
+  private async evaluate(apiKey: string, utterance: string): Promise<number> {
+    const response = await fetch(AI_GATEWAY_EVALUATE_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(liveCoachEvaluationBody(utterance)),
+      signal: AbortSignal.timeout(LIVE_COACH_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`Live-coach judgment failed: ${response.status}`);
+    }
+    const probability = readNeedsReplyProbability(await response.json());
+    if (probability === null) throw new Error('Live-coach judgment had no probability');
+    return probability;
   }
 
   private async assertMeetingAccess(input: {
@@ -116,7 +115,10 @@ export class LiveCoachService {
       .limit(1);
 
     if (!existing) {
-      throw new NotFoundException({ code: 'MEETING_NOT_FOUND', message: 'Meeting not found' });
+      throw new NotFoundException({
+        code: 'MEETING_NOT_FOUND',
+        message: 'Meeting not found',
+      });
     }
 
     throw new ForbiddenException({
@@ -124,4 +126,29 @@ export class LiveCoachService {
       message: 'You do not have access to this meeting.',
     });
   }
+}
+
+export function liveCoachEvaluationBody(utterance: string) {
+  return {
+    model: LIVE_COACH_MODEL,
+    state: { utterance },
+    questions: {
+      needsReply: {
+        type: 'boolean' as const,
+        instructions:
+          'Does `utterance` ask the user something that needs a spoken reply right now?',
+        criteria: {
+          true: 'A direct question, request, or check that expects the user to answer.',
+          false: 'Small talk, rhetorical speech, statements, or questions aimed at someone else.',
+        },
+      },
+    },
+  };
+}
+
+export function readNeedsReplyProbability(body: unknown): number | null {
+  const answer = (body as { answers?: { needsReply?: { probability?: unknown } } } | null)?.answers
+    ?.needsReply;
+  const probability = answer?.probability;
+  return typeof probability === 'number' && Number.isFinite(probability) ? probability : null;
 }
