@@ -38,8 +38,11 @@ export const LIVE_MOMENTS_MAX_MOMENTS = 2;
 export const LIVE_MOMENTS_TITLE_MAX_CHARS = 120;
 export const LIVE_MOMENTS_RECAP_MAX_LINES = 3;
 export const LIVE_MOMENTS_RECAP_LINE_MAX_CHARS = 200;
-const QUOTE_MIN_NORMALIZED_CHARS = 8;
-const QUOTE_MIN_WORD_OVERLAP = 0.7;
+const QUOTE_MIN_NORMALIZED_CHARS = 3;
+const QUOTE_MIN_OVERLAP_WORDS = 3;
+const QUOTE_MIN_WORD_OVERLAP = 0.85;
+/** Kinds whose quote carries a fact (a figure, a date) that a reworded quote could change. */
+const CONTAINMENT_ONLY_KINDS: ReadonlySet<LiveMomentKind> = new Set(['date', 'number']);
 
 export const liveMomentsBodySchema = z.object({
   meetingId: z.string().trim().min(1).max(160),
@@ -117,10 +120,20 @@ function collapseWhitespace(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-/** Lowercase, punctuation stripped, whitespace collapsed. Unicode-aware so non-Latin scripts survive. */
+/**
+ * For matching only: NFKC, lowercase, combining marks and zero-width joiners
+ * removed, Arabic ي/ك folded to Persian ی/ک, Persian and Arabic-Indic digits
+ * folded to ASCII, other punctuation and symbols turned into spaces.
+ */
 export function normalizeForMatch(value: string): string {
   return value
+    .normalize('NFKC')
     .toLowerCase()
+    .replace(/[\p{M}\u200C\u200D]/gu, '')
+    .replace(/\u064A/g, '\u06CC')
+    .replace(/\u0643/g, '\u06A9')
+    .replace(/[\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -163,18 +176,37 @@ function cutTo(value: string, max: number): string {
   return value.length > max ? value.slice(0, max).trimEnd() : value;
 }
 
-/** True when the quote comes from one of the NEW lines (verbatim, or mostly the same words). */
-export function quoteMatchesNewLine(quote: string, newLines: string[]): boolean {
-  const normalizedQuote = normalizeForMatch(quote);
-  if (normalizedQuote.length < QUOTE_MIN_NORMALIZED_CHARS) return false;
-  const quoteWords = normalizedQuote.split(' ');
+const hasDigit = (token: string): boolean => /\p{N}/u.test(token);
 
-  return newLines.some((line) => {
-    const normalizedLine = normalizeForMatch(line);
-    if (normalizedLine.includes(normalizedQuote)) return true;
-    const lineWords = new Set(normalizedLine.split(' '));
-    const shared = quoteWords.filter((word) => lineWords.has(word)).length;
-    return shared / quoteWords.length >= QUOTE_MIN_WORD_OVERLAP;
+/**
+ * Index of the NEW line the quote comes from, or -1. A quote matches when it
+ * appears in the line as whole words; otherwise (unless `containmentOnly`) when
+ * it has at least 3 words and 85% of them are in one line. Either way every
+ * token with a digit must be in that line, so a reworded figure never passes.
+ */
+export function matchQuoteToNewLine(
+  quote: string,
+  newLines: string[],
+  options: { containmentOnly?: boolean } = {},
+): number {
+  const normalizedQuote = normalizeForMatch(quote);
+  if (normalizedQuote.length < QUOTE_MIN_NORMALIZED_CHARS) return -1;
+  const quoteWords = normalizedQuote.split(' ');
+  const digitWords = quoteWords.filter(hasDigit);
+
+  const normalizedLines = newLines.map(normalizeForMatch);
+  const lineWords = normalizedLines.map((line) => new Set(line.split(' ')));
+  const hasDigitsOf = (index: number) => digitWords.every((word) => lineWords[index].has(word));
+
+  const contained = normalizedLines.findIndex(
+    (line, index) => ` ${line} `.includes(` ${normalizedQuote} `) && hasDigitsOf(index),
+  );
+  if (contained >= 0 || options.containmentOnly) return contained;
+  if (quoteWords.length < QUOTE_MIN_OVERLAP_WORDS) return -1;
+
+  return lineWords.findIndex((words, index) => {
+    const shared = quoteWords.filter((word) => words.has(word)).length;
+    return shared / quoteWords.length >= QUOTE_MIN_WORD_OVERLAP && hasDigitsOf(index);
   });
 }
 
@@ -190,15 +222,17 @@ function overlapsAny(normalizedTitle: string, seen: string[]): boolean {
 
 /**
  * Keeps at most two confident moments whose quote is from a NEW line and whose
- * title was not already shown (or repeated within this answer).
+ * title was not already shown (or repeated within this answer). The speaker is
+ * the matched line's label, not the model's.
  */
 export function filterMoments(input: {
   candidates: unknown;
-  newLines: string[];
+  newLines: LiveTranscriptLine[];
   alreadyShown: string[];
 }): LiveMoment[] {
   const candidates = Array.isArray(input.candidates) ? input.candidates : [];
   const seen = input.alreadyShown.map(normalizeForMatch).filter(Boolean);
+  const newLineTexts = input.newLines.map((line) => line.text);
 
   const confident = candidates
     .filter((candidate): candidate is LiveMomentCandidate => {
@@ -211,7 +245,8 @@ export function filterMoments(input: {
         typeof c.quote === 'string' &&
         typeof c.confidence === 'number' &&
         Number.isFinite(c.confidence) &&
-        c.confidence >= LIVE_MOMENTS_MIN_CONFIDENCE
+        c.confidence >= LIVE_MOMENTS_MIN_CONFIDENCE &&
+        c.confidence <= 1
       );
     })
     .sort((a, b) => b.confidence - a.confidence);
@@ -223,11 +258,14 @@ export function filterMoments(input: {
     const title = cutTo(collapseWhitespace(candidate.title), LIVE_MOMENTS_TITLE_MAX_CHARS);
     const normalizedTitle = normalizeForMatch(title);
     if (!normalizedTitle) continue;
-    if (!quoteMatchesNewLine(candidate.quote, input.newLines)) continue;
+    const lineIndex = matchQuoteToNewLine(candidate.quote, newLineTexts, {
+      containmentOnly: CONTAINMENT_ONLY_KINDS.has(candidate.kind),
+    });
+    if (lineIndex < 0) continue;
     if (overlapsAny(normalizedTitle, seen)) continue;
 
     seen.push(normalizedTitle);
-    const speaker = typeof candidate.speaker === 'string' ? collapseWhitespace(candidate.speaker) : '';
+    const speaker = collapseWhitespace(input.newLines[lineIndex].speaker);
     kept.push({
       kind: candidate.kind,
       title,

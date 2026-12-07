@@ -68,7 +68,7 @@ describe('LiveMomentsService', () => {
           {
             kind: 'their_action',
             title: 'Sara sends the revised quote by Friday',
-            speaker: 'Sara',
+            speaker: 'Someone',
             quote: secretText,
             confidence: 0.92,
           },
@@ -132,6 +132,17 @@ describe('LiveMomentsService', () => {
     const logged = JSON.stringify(warn.mock.calls);
     expect(logged).toContain('meetingId=m1');
     expect(logged).not.toContain('revised quote');
+    warn.mockRestore();
+  });
+
+  it('returns empty arrays when the call times out', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    generateTextMock.mockRejectedValue(
+      Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }),
+    );
+
+    await expect(service.detect(input())).resolves.toEqual({ moments: [], recap: [] });
+    expect(JSON.stringify(warn.mock.calls)).toContain('error=AbortError');
     warn.mockRestore();
   });
 

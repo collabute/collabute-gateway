@@ -88,7 +88,7 @@ export class LiveMomentsService {
     });
     const moments = filterMoments({
       candidates: (output as { moments?: unknown } | null)?.moments,
-      newLines: input.lines.slice(newFrom).map((line) => line.text),
+      newLines: input.lines.slice(newFrom),
       alreadyShown: input.alreadyShown,
     });
     return { moments, recap: [] };

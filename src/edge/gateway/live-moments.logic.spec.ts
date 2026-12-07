@@ -6,7 +6,7 @@ import {
   filterMoments,
   liveMomentsBodySchema,
   normalizeForMatch,
-  quoteMatchesNewLine,
+  matchQuoteToNewLine,
   type LiveTranscriptLine,
 } from './live-moments.logic';
 
@@ -26,7 +26,8 @@ const candidate = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const newLines = lines.slice(2).map((line) => line.text);
+const newLines = lines.slice(2);
+const newTexts = newLines.map((line) => line.text);
 
 describe('live-moments.logic', () => {
   describe('body schema', () => {
@@ -129,20 +130,73 @@ describe('live-moments.logic', () => {
 
   it('normalizes for matching', () => {
     expect(normalizeForMatch('  Budget, capped at $40K!  ')).toBe('budget capped at 40k');
-    expect(normalizeForMatch('بودجه، ۴۰ هزار دلار.')).toBe('بودجه ۴۰ هزار دلار');
+    expect(normalizeForMatch('بودجه، ۴۰ هزار دلار.')).toBe('بودجه 40 هزار دلار');
+    expect(normalizeForMatch('٤٠')).toBe('40');
+    expect(normalizeForMatch('يك')).toBe('یک');
+    expect(normalizeForMatch('می\u200Cفرستم')).toBe('میفرستم');
+    expect(normalizeForMatch('کتابِ')).toBe('کتاب');
   });
 
   describe('quote matching', () => {
-    it('accepts verbatim and near-verbatim quotes from NEW lines', () => {
-      expect(quoteMatchesNewLine('send the revised quote', newLines)).toBe(true);
-      expect(quoteMatchesNewLine('I will SEND the revised quote, by Friday', newLines)).toBe(true);
-      expect(quoteMatchesNewLine('budget capped at $40k this quarter', newLines)).toBe(true);
+    it('returns the index of the NEW line a verbatim or near-verbatim quote comes from', () => {
+      expect(matchQuoteToNewLine('send the revised quote', newTexts)).toBe(0);
+      expect(matchQuoteToNewLine('I will SEND the revised quote, by Friday', newTexts)).toBe(0);
+      expect(matchQuoteToNewLine('The budget is capped at $40k', newTexts)).toBe(1);
+      // Reworded ("the" for "this"), no figure changed.
+      expect(
+        matchQuoteToNewLine('the budget is capped at $40k for the quarter', newTexts),
+      ).toBe(1);
     });
 
     it('rejects quotes that are too short, invented or from context lines', () => {
-      expect(quoteMatchesNewLine('Friday', newLines)).toBe(false);
-      expect(quoteMatchesNewLine('We agreed to launch in March next year', newLines)).toBe(false);
-      expect(quoteMatchesNewLine('can you hear me', newLines)).toBe(false);
+      expect(matchQuoteToNewLine('by', newTexts)).toBe(-1);
+      expect(matchQuoteToNewLine('We agreed to launch in March next year', newTexts)).toBe(-1);
+      expect(matchQuoteToNewLine('can you hear me', newTexts)).toBe(-1);
+    });
+
+    it('rejects near-miss quotes with an altered fact', () => {
+      expect(matchQuoteToNewLine('we will send the quote by Monday', newTexts)).toBe(-1);
+      // 8 of 9 words overlap, but the figure differs.
+      expect(
+        matchQuoteToNewLine('the budget is capped at $50k for this quarter', newTexts),
+      ).toBe(-1);
+    });
+
+    it('accepts short figure quotes only as whole words in the line', () => {
+      expect(matchQuoteToNewLine('$40k', newTexts)).toBe(1);
+      expect(matchQuoteToNewLine('40', newTexts)).toBe(-1);
+      expect(matchQuoteToNewLine('$140k', newTexts)).toBe(-1);
+    });
+
+    it('needs at least three words for the overlap fallback', () => {
+      expect(matchQuoteToNewLine('quote Friday', newTexts)).toBe(-1);
+    });
+
+    it('uses containment only when asked', () => {
+      const reordered = 'the budget is capped at $40k for the quarter';
+      expect(matchQuoteToNewLine(reordered, newTexts, { containmentOnly: true })).toBe(-1);
+      expect(
+        matchQuoteToNewLine('capped at $40k', newTexts, { containmentOnly: true }),
+      ).toBe(1);
+    });
+
+    it('matches Persian with Arabic letters, missing ZWNJ, diacritics and digit variants', () => {
+      const persian = ['یک کتابِ خوب برای مدیر می\u200Cفرستم', 'بودجه ۴۰ هزار دلار است'];
+      // Arabic ي/ك, no ZWNJ, no kasra.
+      expect(matchQuoteToNewLine('يك كتاب خوب براي مدير ميفرستم', persian)).toBe(0);
+      expect(matchQuoteToNewLine('بودجه 40 هزار دلار', persian, { containmentOnly: true })).toBe(
+        1,
+      );
+      expect(matchQuoteToNewLine('بودجه ٤٠ هزار دلار', persian, { containmentOnly: true })).toBe(
+        1,
+      );
+      expect(matchQuoteToNewLine('بودجه 50 هزار دلار است', persian)).toBe(-1);
+    });
+
+    it('matches real Devanagari quotes and rejects made-up ones', () => {
+      const hindi = ['मैं शुक्रवार तक कोटेशन भेजूंगा'];
+      expect(matchQuoteToNewLine('शुक्रवार तक कोटेशन भेजूंगा', hindi)).toBe(0);
+      expect(matchQuoteToNewLine('मैं सोमवार तक रिपोर्ट भेजूंगा', hindi)).toBe(-1);
     });
   });
 
@@ -173,11 +227,55 @@ describe('live-moments.logic', () => {
             confidence: 0.95,
           }),
           candidate({ title: 'Third', confidence: 0.81 }),
+          candidate({ title: 'Overconfident', confidence: 1.5 }),
         ],
         newLines,
         alreadyShown: [],
       });
       expect(result.map((moment) => moment.title)).toEqual(['Budget capped at $40k', 'Second']);
+    });
+
+    it('takes the speaker from the matched line, not the model', () => {
+      const [moment] = filterMoments({
+        candidates: [candidate({ speaker: 'Omid' })],
+        newLines,
+        alreadyShown: [],
+      });
+      expect(moment.speaker).toBe('Sara');
+
+      const [mine] = filterMoments({
+        candidates: [
+          candidate({ kind: 'your_action', title: 'You confirm', quote: 'loud and clear' }),
+        ],
+        newLines: lines.slice(1),
+        alreadyShown: [],
+      });
+      expect(mine.speaker).toBe('You');
+    });
+
+    it('requires a verbatim quote for date and number moments', () => {
+      const reworded = 'the budget is capped at $40k for the quarter';
+      expect(
+        filterMoments({
+          candidates: [candidate({ kind: 'number', title: 'Budget $40k', quote: reworded })],
+          newLines,
+          alreadyShown: [],
+        }),
+      ).toEqual([]);
+      expect(
+        filterMoments({
+          candidates: [candidate({ kind: 'key_point', title: 'Budget $40k', quote: reworded })],
+          newLines,
+          alreadyShown: [],
+        }),
+      ).toHaveLength(1);
+      expect(
+        filterMoments({
+          candidates: [candidate({ kind: 'number', title: 'Budget $40k', quote: '$40k' })],
+          newLines,
+          alreadyShown: [],
+        }),
+      ).toHaveLength(1);
     });
 
     it('drops hallucinated quotes and quotes from context lines', () => {
@@ -219,7 +317,7 @@ describe('live-moments.logic', () => {
       ).toHaveLength(1);
     });
 
-    it('cleans the title, nulls an empty speaker and skips malformed entries', () => {
+    it('cleans the title, ignores the model speaker and skips malformed entries', () => {
       const [moment] = filterMoments({
         candidates: [
           null,
@@ -233,7 +331,7 @@ describe('live-moments.logic', () => {
       });
       expect(moment.title.startsWith('Sara sends x')).toBe(true);
       expect(moment.title).toHaveLength(120);
-      expect(moment.speaker).toBeNull();
+      expect(moment.speaker).toBe('Sara');
     });
 
     it('returns nothing for a non-array', () => {
