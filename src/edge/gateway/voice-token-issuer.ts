@@ -21,28 +21,30 @@ function hashIdentifier(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export interface VoiceTokenIssuerDeps {
+export interface VoiceAuthorizeDeps {
   entitlementService: Pick<EntitlementService, 'getEntitlement' | 'getUserEntitlement'>;
   redis: Pick<RedisService, 'isAvailable' | 'consumeFixedWindow'> &
     Partial<Pick<RedisService, 'addCredit'>>;
-  voiceTokenService: Pick<VoiceTokenService, 'mint'>;
   logger: Pick<Logger, 'error'>;
 }
 
+export interface VoiceTokenIssuerDeps extends VoiceAuthorizeDeps {
+  voiceTokenService: Pick<VoiceTokenService, 'mint'>;
+}
+
 /**
- * Checks the workspace may use AI and that the user and workspace are within
- * their voice-token limits, then mints a short-lived AI Gateway transcription
- * token. Shared by the desktop's session route (`/api/ai/voice-token`) and the
- * agent route (`/api/mcp/voice-token`), so both spend the same limits.
+ * The workspace may use AI, and the user and workspace are inside their
+ * voice limits. Shared by the streaming token and Flow's end-of-take
+ * transcription, so both spend the same allowance.
  */
-export async function issueVoiceToken(
-  deps: VoiceTokenIssuerDeps,
+export async function authorizeVoiceRequest(
+  deps: VoiceAuthorizeDeps,
   input: {
     userId: string;
     organizationId: string | null | undefined;
     setHeader: (name: string, value: string) => void;
   },
-) {
+): Promise<void> {
   const { userId, organizationId, setHeader } = input;
 
   if (isBillingV2Enabled()) {
@@ -103,13 +105,24 @@ export async function issueVoiceToken(
     }
   }
 
-  setHeader('Cache-Control', 'no-store');
+}
+
+export async function issueVoiceToken(
+  deps: VoiceTokenIssuerDeps,
+  input: {
+    userId: string;
+    organizationId: string | null | undefined;
+    setHeader: (name: string, value: string) => void;
+  },
+) {
+  await authorizeVoiceRequest(deps, input);
+  input.setHeader('Cache-Control', 'no-store');
   try {
     const token = await deps.voiceTokenService.mint();
     // Each transcription token lets one Flow take count toward the 2,000-word activation.
     if (deps.redis.addCredit && deps.redis.isAvailable()) {
       void deps.redis
-        .addCredit(flowSttKey(userId), FLOW_STT_WINDOW_SECONDS, FLOW_STT_MAX_CREDITS)
+        .addCredit(flowSttKey(input.userId), FLOW_STT_WINDOW_SECONDS, FLOW_STT_MAX_CREDITS)
         .catch(() => undefined);
     }
     return token;
