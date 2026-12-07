@@ -14,9 +14,9 @@ const MAX_WORDS_PER_MINUTE = 300;
 const MAX_WORDS_PER_TAKE = 500;
 
 /**
- * Each transcription token the gateway issues is one credit, and each reported
- * take spends one. The desktop mints a token per take (plus one spare), so real
- * dictation always has a credit and a replayed or invented report doesn't.
+ * Each Flow transcription is one credit, and each reported take spends one.
+ * The desktop transcribes once per take, so real dictation always has a credit
+ * and a replayed or invented report doesn't.
  */
 export const FLOW_STT_WINDOW_SECONDS = 30 * 60;
 export const FLOW_STT_MAX_CREDITS = 20;
