@@ -74,7 +74,6 @@
     "@react-email/components": "^1.0.12",
     "@react-email/render": "^2.0.10",
     "@tryfabric/martian": "^1.2.4",
-    "@typesafe-ai/sdk": "^0.6.0",
     "@workos-inc/node": "^7.82.0",
     "ai": "7.0.73",
     "cookie-parser": "^1.4.7",

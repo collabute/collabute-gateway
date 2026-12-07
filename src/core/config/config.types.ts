@@ -143,8 +143,6 @@ export const ConfigSchema = z
     // spacexai/grok-voice-3.0. Empty voice name = the model's default voice.
     REALTIME_VOICE_MODEL: z.string().optional(),
     REALTIME_VOICE_NAME: z.string().optional(),
-    // TypeSafe Jev — structured judgments (live coach trial). Optional; heuristic fallback if unset.
-    TYPESAFE_API_KEY: z.string().min(1).optional(),
     POSTHOG_PROJECT_API_KEY: z.string().optional(),
     POSTHOG_HOST: z.string().url().optional(),
     // Shared secret PostHog Workflows send on lifecycle nudge webhooks.
