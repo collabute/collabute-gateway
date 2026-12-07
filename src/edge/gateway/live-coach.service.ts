@@ -115,10 +115,7 @@ export class LiveCoachService {
       .limit(1);
 
     if (!existing) {
-      throw new NotFoundException({
-        code: 'MEETING_NOT_FOUND',
-        message: 'Meeting not found',
-      });
+      throw new NotFoundException({ code: 'MEETING_NOT_FOUND', message: 'Meeting not found' });
     }
 
     throw new ForbiddenException({
