@@ -101,7 +101,6 @@
     "/api/meetings/*/audio/chunks": "file-upload",
     "/api/meetings/*/qa/stream": "sse",
     "/api/chat/stream": "sse",
-    "/api/chat/agent-stream": "sse",
     "/api/chat/voice-turn": "sse"
   }
 }
