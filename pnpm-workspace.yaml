@@ -30,7 +30,7 @@ overrides:
   path-to-regexp: 8.4.2
   uuid: 14.0.0
   multer: 2.5.0
-  protobufjs: 7.6.5
+  protobufjs: 7.6.6
   '@opentelemetry/core': ^2.8.0
   esbuild: '>=0.28.1'
   js-yaml: 4.3.2
@@ -82,6 +82,10 @@ overrides:
   'ws@>=8.0.0 <8.23.0': ^8.23.0
   # GHSA-6jpm-p5cq-9q44 (terser, build tooling).
   'terser@>=5.0.0 <5.51.3': ^5.51.3
+  # GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4, GHSA-9j36-46c5-8qff (css-what, via css-select/cheerio-select
+  # in mjml's juice and svgo). 8.x keeps the 6.x/7.x API; it is ESM-only and loads through require(esm) on Node 24.
+  # GHSA-85hq-9rm8-3w8q, GHSA-vr58-973w-rrxh: protobufjs pin above moved to 7.6.6.
+  css-what: 8.1.0
 
 patchedDependencies:
   '@jest/reporters@29.7.0': patches/@jest__reporters@29.7.0.patch
