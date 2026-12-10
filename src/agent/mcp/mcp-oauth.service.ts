@@ -14,6 +14,7 @@ import { ConfigService } from '@/core/config/config.service';
 import {
   AGENT_TOKEN_SCOPES,
   DEFAULT_AGENT_TOKEN_SCOPES,
+  RETIRED_AGENT_TOKEN_SCOPES,
   type AgentTokenScope,
 } from '@/agent/agent-tokens/agent-tokens.service';
 
@@ -963,7 +964,13 @@ export class McpOAuthService {
     const fallback = [...DEFAULT_AGENT_TOKEN_SCOPES];
     if (!scopes || scopes.length === 0) return fallback;
 
-    const normalized = Array.from(new Set(scopes.map((scope) => scope.trim()).filter(Boolean)));
+    const normalized = Array.from(
+      new Set(
+        scopes
+          .map((scope) => scope.trim())
+          .filter((scope) => scope && !RETIRED_AGENT_TOKEN_SCOPES.includes(scope)),
+      ),
+    );
     const invalid = normalized.filter(
       (scope): scope is string => !AGENT_TOKEN_SCOPES.includes(scope as AgentTokenScope),
     );

@@ -184,4 +184,17 @@ describe('McpOAuthService default scopes', () => {
     expect(header).toContain('linear:read');
     expect(header).not.toContain('linear:write');
   });
+
+  it('drops the retired jira:read and slack:read scopes instead of rejecting them', async () => {
+    const { service, authCodes } = createService();
+
+    const registered = service.registerPublicClient({ scope: 'meeting:read slack:read jira:read' });
+    const authorization = await authorize(service, ['meeting:read', 'jira:read', 'slack:read']);
+
+    expect(registered.scope).toBe('meeting:read');
+    expect(authorization.scope).toBe('meeting:read');
+    expect(authCodes[0].scopes).toEqual(['meeting:read']);
+    expect(service.normalizeScopesFromScopeString('')).not.toContain('slack:read');
+    expect(service.getBearerAuthenticateHeader()).not.toMatch(/jira:read|slack:read/);
+  });
 });
