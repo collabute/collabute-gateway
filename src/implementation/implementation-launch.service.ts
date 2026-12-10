@@ -254,7 +254,6 @@ export class ImplementationLaunchService {
         'memory:read',
         'meeting:read',
         'linear:read',
-        'jira:read',
         'github:read',
         'write:propose',
         'notify:write',

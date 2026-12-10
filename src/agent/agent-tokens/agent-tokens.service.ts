@@ -22,8 +22,6 @@ export const AGENT_TOKEN_SCOPES = [
   'meeting:write',
   'linear:read',
   'linear:write',
-  'jira:read',
-  'slack:read',
   'calendar:read',
   'calendar:write',
   'gmail:read',
@@ -40,6 +38,14 @@ export const AGENT_TOKEN_SCOPES = [
 ] as const;
 
 export type AgentTokenScope = (typeof AGENT_TOKEN_SCOPES)[number];
+
+/**
+ * Scopes of integrations that were removed (Jira, and the Slack sync). Older
+ * MCP clients and stored grants and refresh tokens still name them, because
+ * they used to be granted by default, so they are dropped without an error
+ * rather than rejected.
+ */
+export const RETIRED_AGENT_TOKEN_SCOPES: readonly string[] = ['jira:read', 'slack:read'];
 
 /**
  * Scopes that must be asked for by name and are never part of a default

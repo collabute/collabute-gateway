@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, lte, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, inArray, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { MemoryInjectorService } from '@/intelligence/context-graph/services/memory-injector.service';
 import {
@@ -16,7 +16,6 @@ import {
   agentAccessTokens,
   bookingProviderConnections,
   caldavAccounts,
-  externalTasks,
   googleOAuthTokens,
   microsoftOAuthTokens,
   calendarEvents,
@@ -27,9 +26,6 @@ import {
   mcpOauthGrants,
   members,
   notionConnections,
-  slackMessageBuffer,
-  slackSuggestions,
-  slackWorkspaces,
   taskProviderConnections,
   transcriptionSegments,
   transcriptions,
@@ -141,28 +137,6 @@ const memoryListArgsSchema = z
 const memoryNameArgsSchema = z.object({ name: userMemoryNameSchema }).strict();
 
 const memoryWriteArgsSchema = userMemoryWriteSchema.strict();
-
-const jiraSearchArgsSchema = z.object({
-  query: z.string().trim().min(1).optional(),
-  status: z.string().trim().min(1).optional(),
-  assigneeUserId: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(100).default(20),
-});
-
-const jiraGetTaskArgsSchema = z.object({
-  externalTaskId: z.string().trim().min(1),
-});
-
-const slackSearchThreadsArgsSchema = z.object({
-  query: z.string().trim().min(1),
-  channelId: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(100).default(20),
-});
-
-const slackListSuggestionsArgsSchema = z.object({
-  status: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(100).default(20),
-});
 
 const calendarListEventsArgsSchema = z.object({
   from: z.string().datetime({ offset: true }).optional(),
@@ -387,7 +361,7 @@ const memoryProposeWriteArgsSchema = z.object({
 });
 
 const integrationProposeActionArgsSchema = z.object({
-  provider: z.enum(['linear', 'jira', 'slack', 'vercel', 'github', 'coding_agent']),
+  provider: z.enum(['linear', 'vercel', 'github', 'coding_agent']),
   actionType: z.string().trim().min(1),
   payload: z.record(z.string(), z.unknown()).optional(),
 });
@@ -457,10 +431,6 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
   'meeting.get': 'meeting:read',
   'meeting.get_transcript': 'meeting:read',
   'meeting.delete': 'meeting:write',
-  'jira.search_tasks': 'jira:read',
-  'jira.get_task': 'jira:read',
-  'slack.search_threads': 'slack:read',
-  'slack.list_suggestions': 'slack:read',
   'calendar.list_events': 'calendar:read',
   'calendar.create_event': 'calendar:write',
   'calendar.update_event': 'calendar:write',
@@ -510,8 +480,6 @@ const TOOL_SCOPE_REQUIREMENTS: Partial<Record<string, AgentTokenScope>> = {
 
 export type McpIntegrationProvider =
   | 'linear'
-  | 'jira'
-  | 'slack'
   | 'google_calendar'
   | 'outlook_calendar'
   | 'caldav_calendar'
@@ -525,8 +493,6 @@ export type McpIntegrationProvider =
 
 const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
   linear: 'linear.',
-  jira: 'jira.',
-  slack: 'slack.',
   google_calendar: 'calendar.',
   outlook_calendar: 'calendar.',
   caldav_calendar: 'calendar.',
@@ -541,8 +507,6 @@ const MCP_PROVIDER_TOOL_PREFIX: Record<McpIntegrationProvider, string> = {
 
 const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
   linear: 'linear:read',
-  jira: 'jira:read',
-  slack: 'slack:read',
   google_calendar: 'calendar:read',
   outlook_calendar: 'calendar:read',
   caldav_calendar: 'calendar:read',
@@ -557,8 +521,6 @@ const MCP_PROVIDER_SCOPE: Record<McpIntegrationProvider, AgentTokenScope> = {
 
 const MCP_PROVIDER_LABEL: Record<McpIntegrationProvider, string> = {
   linear: 'Linear',
-  jira: 'Jira',
-  slack: 'Slack',
   google_calendar: 'Google Calendar',
   outlook_calendar: 'Outlook Calendar',
   caldav_calendar: 'iCloud / CalDAV Calendar',
@@ -618,8 +580,8 @@ const PLAYBOOKS: Record<string, Record<string, unknown>> = {
   },
   'incident-triage': {
     title: 'Deployment incident triage',
-    goal: 'Correlate deployment failures with communication context.',
-    requiredScopes: ['vercel:read', 'slack:read', 'memory:read'],
+    goal: 'Correlate deployment failures with prior decisions and context.',
+    requiredScopes: ['vercel:read', 'memory:read'],
     sequence: [
       {
         step: 1,
@@ -628,11 +590,6 @@ const PLAYBOOKS: Record<string, Record<string, unknown>> = {
       },
       {
         step: 2,
-        tool: 'slack.search_threads',
-        why: 'Pull incident discussion context and ownership signals.',
-      },
-      {
-        step: 3,
         tool: 'memory.search',
         why: 'Retrieve cross-source prior decisions and action context.',
       },
@@ -966,82 +923,6 @@ export class McpRegistryService {
           readOnlyHint: false,
           destructiveHint: true,
           idempotentHint: false,
-        },
-      },
-      {
-        name: 'jira.search_tasks',
-        description:
-          'Search normalized Jira tasks cached in Collabute. Use for project status and task lookup.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string' },
-            status: { type: 'string' },
-            assigneeUserId: { type: 'string' },
-            limit: { type: 'number' },
-          },
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Search Jira Tasks',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-        },
-      },
-      {
-        name: 'jira.get_task',
-        description: 'Get one normalized Jira task by external task id/key.',
-        inputSchema: {
-          type: 'object',
-          properties: { externalTaskId: { type: 'string' } },
-          required: ['externalTaskId'],
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Get Jira Task',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-        },
-      },
-      {
-        name: 'slack.search_threads',
-        description:
-          'Search Slack threads/messages indexed in Collabute. Use for conversation context and ownership clues.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: { type: 'string' },
-            channelId: { type: 'string' },
-            limit: { type: 'number' },
-          },
-          required: ['query'],
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'Search Slack Threads',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-        },
-      },
-      {
-        name: 'slack.list_suggestions',
-        description: 'List Slack suggestions generated by Collabute.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            status: { type: 'string' },
-            limit: { type: 'number' },
-          },
-          additionalProperties: false,
-        },
-        annotations: {
-          title: 'List Slack Suggestions',
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
         },
       },
       {
@@ -1838,13 +1719,13 @@ export class McpRegistryService {
       {
         name: 'integration.propose_action',
         description:
-          'Create a pending proposal for integration action (Linear/Jira/Slack/Vercel/GitHub/coding agent). No direct external mutation.',
+          'Create a pending proposal for integration action (Linear/Vercel/GitHub/coding agent). No direct external mutation.',
         inputSchema: {
           type: 'object',
           properties: {
             provider: {
               type: 'string',
-              enum: ['linear', 'jira', 'slack', 'vercel', 'github', 'coding_agent'],
+              enum: ['linear', 'vercel', 'github', 'coding_agent'],
             },
             actionType: { type: 'string' },
             payload: { type: 'object' },
@@ -1862,7 +1743,7 @@ export class McpRegistryService {
       {
         name: 'meeting.propose_task_from_meeting',
         description:
-          'Create a pending proposal for creating a task (Linear/Jira) from meeting evidence with snippet citations.',
+          'Create a pending proposal for creating a task from meeting evidence with snippet citations.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -2039,23 +1920,6 @@ export class McpRegistryService {
       case 'meeting.delete':
         return this.ok(
           await this.meetingDelete(meetingDeleteArgsSchema.parse(input.args), input.auth),
-        );
-      case 'jira.search_tasks':
-        return this.ok(
-          await this.jiraSearchTasks(jiraSearchArgsSchema.parse(input.args), input.auth),
-        );
-      case 'jira.get_task':
-        return this.ok(await this.jiraGetTask(jiraGetTaskArgsSchema.parse(input.args), input.auth));
-      case 'slack.search_threads':
-        return this.ok(
-          await this.slackSearchThreads(slackSearchThreadsArgsSchema.parse(input.args), input.auth),
-        );
-      case 'slack.list_suggestions':
-        return this.ok(
-          await this.slackListSuggestions(
-            slackListSuggestionsArgsSchema.parse(input.args),
-            input.auth,
-          ),
         );
       case 'calendar.list_events':
         return this.ok(
@@ -2675,7 +2539,7 @@ export class McpRegistryService {
             role: 'system',
             content: {
               type: 'text',
-              text: 'Use Collabute MCP when requests are organization-specific, require recent org state, or need meeting/Slack/Linear/Vercel context. For requests like "recent meetings then create a task", follow: meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting. Use meeting.get_transcript only when full transcript text is explicitly requested.',
+              text: 'Use Collabute MCP when requests are organization-specific, require recent org state, or need meeting/Linear/Vercel context. For requests like "recent meetings then create a task", follow: meeting.list_recent -> meeting.get -> meeting.propose_task_from_meeting. Use meeting.get_transcript only when full transcript text is explicitly requested.',
             },
           },
           ...(task
@@ -2805,16 +2669,6 @@ export class McpRegistryService {
           actionUrl: 'https://github.com/acme/app/pull/42',
           priority: 'normal',
         },
-      },
-      'slack.search_threads': {
-        scope: 'slack:read',
-        whenToUse: 'Find conversation context and decisions in Slack threads.',
-        exampleArgs: { query: 'incident rollback', limit: 20 },
-      },
-      'slack.list_suggestions': {
-        scope: 'slack:read',
-        whenToUse: 'Review generated suggestions for follow-up messaging.',
-        exampleArgs: { status: 'PENDING', limit: 20 },
       },
       'vercel.list_projects': {
         scope: 'vercel:read',
@@ -3543,193 +3397,6 @@ export class McpRegistryService {
       createdAt: proposal.createdAt,
       meetingId: args.meetingId,
       snippetCount: args.sourceSnippetIds?.length ?? 0,
-    };
-  }
-
-  private async jiraSearchTasks(
-    args: z.infer<typeof jiraSearchArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'jira');
-
-    const conditions = [
-      eq(externalTasks.organizationId, auth.organizationId),
-      eq(externalTasks.providerType, 'JIRA'),
-    ];
-    if (args.status)
-      conditions.push(eq(externalTasks.status, args.status as typeof externalTasks.status._.data));
-    if (args.assigneeUserId) conditions.push(eq(externalTasks.assigneeUserId, args.assigneeUserId));
-    if (args.query) {
-      conditions.push(
-        or(
-          ilike(externalTasks.title, `%${args.query}%`),
-          ilike(externalTasks.description, `%${args.query}%`),
-        )!,
-      );
-    }
-
-    const rows = await this.drizzle.db
-      .select()
-      .from(externalTasks)
-      .where(and(...conditions))
-      .orderBy(desc(externalTasks.externalUpdatedAt), desc(externalTasks.updatedAt))
-      .limit(args.limit);
-
-    return {
-      provider: 'jira',
-      count: rows.length,
-      items: rows.map((r) => ({
-        id: r.id,
-        externalId: r.externalId,
-        externalKey: r.externalKey,
-        externalUrl: r.externalUrl,
-        title: r.title,
-        description: r.description,
-        status: r.status,
-        priority: r.priority,
-        assigneeUserId: r.assigneeUserId,
-        assigneeName: r.assigneeName,
-        dueDate: r.dueDate,
-        externalUpdatedAt: r.externalUpdatedAt,
-        metadata: r.providerMetadata,
-      })),
-    };
-  }
-
-  private async jiraGetTask(
-    args: z.infer<typeof jiraGetTaskArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'jira');
-
-    const [row] = await this.drizzle.db
-      .select()
-      .from(externalTasks)
-      .where(
-        and(
-          eq(externalTasks.organizationId, auth.organizationId),
-          eq(externalTasks.providerType, 'JIRA'),
-          or(
-            eq(externalTasks.externalId, args.externalTaskId),
-            eq(externalTasks.externalKey, args.externalTaskId),
-            eq(externalTasks.id, args.externalTaskId),
-          )!,
-        ),
-      )
-      .limit(1);
-
-    if (!row) {
-      return this.fail('MCP_NOT_FOUND', `Jira task ${args.externalTaskId} not found.`);
-    }
-
-    return {
-      provider: 'jira',
-      item: {
-        id: row.id,
-        externalId: row.externalId,
-        externalKey: row.externalKey,
-        externalUrl: row.externalUrl,
-        title: row.title,
-        description: row.description,
-        status: row.status,
-        priority: row.priority,
-        assigneeUserId: row.assigneeUserId,
-        assigneeName: row.assigneeName,
-        dueDate: row.dueDate,
-        externalUpdatedAt: row.externalUpdatedAt,
-        metadata: row.providerMetadata,
-      },
-    };
-  }
-
-  private async slackSearchThreads(
-    args: z.infer<typeof slackSearchThreadsArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'slack');
-
-    const workspaces = await this.drizzle.db
-      .select({ id: slackWorkspaces.id })
-      .from(slackWorkspaces)
-      .where(eq(slackWorkspaces.organizationId, auth.organizationId));
-    const workspaceIds = workspaces.map((w) => w.id);
-    if (!workspaceIds.length) {
-      return { provider: 'slack', count: 0, items: [] };
-    }
-
-    const messageConditions = [
-      inArray(slackMessageBuffer.workspaceId, workspaceIds),
-      ilike(slackMessageBuffer.text, `%${args.query}%`),
-    ];
-    if (args.channelId) {
-      messageConditions.push(eq(slackMessageBuffer.channelId, args.channelId));
-    }
-
-    const messages = await this.drizzle.db
-      .select()
-      .from(slackMessageBuffer)
-      .where(and(...messageConditions))
-      .orderBy(desc(slackMessageBuffer.createdAt))
-      .limit(args.limit);
-
-    const threadIds = Array.from(
-      new Set(messages.map((m) => `${m.workspaceId}:${m.channelId}:${m.threadTs ?? m.messageTs}`)),
-    );
-
-    return {
-      provider: 'slack',
-      count: messages.length,
-      items: messages.map((m) => ({
-        id: `${m.workspaceId}:${m.channelId}:${m.messageTs}`,
-        workspaceId: m.workspaceId,
-        channelId: m.channelId,
-        threadTs: m.threadTs ?? m.messageTs,
-        messageTs: m.messageTs,
-        text: m.text,
-        slackUserId: m.slackUserId,
-        createdAt: m.createdAt,
-      })),
-      matchedThreads: threadIds,
-    };
-  }
-
-  private async slackListSuggestions(
-    args: z.infer<typeof slackListSuggestionsArgsSchema>,
-    auth: McpAuthContext,
-  ): Promise<Record<string, unknown>> {
-    await this.assertIntegrationUse(auth, 'slack');
-
-    const whereClause = args.status
-      ? and(
-          eq(slackSuggestions.organizationId, auth.organizationId),
-          eq(slackSuggestions.status, args.status),
-        )
-      : eq(slackSuggestions.organizationId, auth.organizationId);
-
-    const rows = await this.drizzle.db
-      .select()
-      .from(slackSuggestions)
-      .where(whereClause)
-      .orderBy(desc(slackSuggestions.createdAt))
-      .limit(args.limit);
-
-    return {
-      provider: 'slack',
-      count: rows.length,
-      items: rows.map((r) => ({
-        id: r.id,
-        suggestionType: r.suggestionType,
-        status: r.status,
-        message: r.message,
-        relevanceScore: r.relevanceScore,
-        contextType: r.contextType,
-        contextId: r.contextId,
-        recipientId: r.recipientId,
-        recipientName: r.recipientName,
-        createdAt: r.createdAt,
-        actedAt: r.actedAt,
-        expiresAt: r.expiresAt,
-      })),
     };
   }
 
@@ -4586,27 +4253,6 @@ export class McpRegistryService {
           )
           .limit(1);
         return Boolean(connection);
-      }
-      case 'jira': {
-        const [connection] = await this.drizzle.db
-          .select({ id: taskProviderConnections.id })
-          .from(taskProviderConnections)
-          .where(
-            and(
-              eq(taskProviderConnections.organizationId, auth.organizationId),
-              eq(taskProviderConnections.providerType, 'JIRA'),
-            ),
-          )
-          .limit(1);
-        return Boolean(connection);
-      }
-      case 'slack': {
-        const [workspace] = await this.drizzle.db
-          .select({ id: slackWorkspaces.id })
-          .from(slackWorkspaces)
-          .where(eq(slackWorkspaces.organizationId, auth.organizationId))
-          .limit(1);
-        return Boolean(workspace);
       }
       case 'google_calendar': {
         const [token] = await this.drizzle.db
