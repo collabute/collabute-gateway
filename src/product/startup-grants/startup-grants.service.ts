@@ -143,6 +143,12 @@ export class StartupGrantsService {
       return existing;
     }
 
+    // A decision is final: the applicant already got its email (and a grant code
+    // if approved), so it can't be flipped afterwards.
+    if (existing.status !== 'pending') {
+      throw new ConflictException(`This application was already ${existing.status}.`);
+    }
+
     let promotionCode: string | undefined;
     let claimUrl: string | undefined;
     if (decision === 'approved') {
@@ -174,11 +180,13 @@ export class StartupGrantsService {
     const [updated] = await this.drizzle.db
       .update(startupGrantApplications)
       .set({ status: decision, decidedAt: new Date() })
-      .where(eq(startupGrantApplications.id, id))
+      .where(
+        and(eq(startupGrantApplications.id, id), eq(startupGrantApplications.status, 'pending')),
+      )
       .returning();
 
     if (!updated) {
-      throw new NotFoundException('Application not found.');
+      throw new ConflictException('This application was already decided.');
     }
 
     return updated;
