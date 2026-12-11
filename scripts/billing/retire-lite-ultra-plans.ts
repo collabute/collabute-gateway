@@ -23,7 +23,6 @@ import { user } from '../../src/database/schema/auth';
 import { userBilling } from '../../src/database/schema/billing';
 import { formatEmailFromHeader } from '../../src/core/email/email-from';
 import {
-  LIVE_SUBSCRIPTION_STATUSES,
   buildLiteRetirementEmail,
   formatRetireMigrationTable,
   planRetireLiteUltraMigration,
@@ -59,7 +58,18 @@ function toRetireStripeSubscription(sub: Stripe.Subscription): RetireStripeSubsc
     priceId,
     currentPeriodEnd: periodEnd(sub),
     scheduleId,
+    cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
   };
+}
+
+function isAlreadyCanceledOrMissingStripeError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { code?: unknown; statusCode?: unknown; message?: unknown };
+  if (record.code === 'resource_missing' || record.statusCode === 404) return true;
+  if (typeof record.message === 'string') {
+    return /no such subscription|already been canceled|canceled subscription/i.test(record.message);
+  }
+  return false;
 }
 
 async function listLiveStripeSubscriptionsForPrice(
@@ -129,7 +139,8 @@ export async function loadRetireMigrationInput(
       }
     }
 
-    // 2. Retrieve any subscription referenced on Lite/Ultra DB rows not already loaded.
+    // 2. Retrieve any subscription referenced on Lite/Ultra DB rows (including
+    // already-canceled ones) so stale DB rows are accurately reconciled.
     for (const row of dbRows) {
       if (!row.stripeSubscriptionId || subsById.has(row.stripeSubscriptionId)) continue;
       const relevant =
@@ -140,9 +151,7 @@ export async function loadRetireMigrationInput(
       if (!relevant) continue;
       try {
         const sub = await stripe.subscriptions.retrieve(row.stripeSubscriptionId);
-        if (LIVE_SUBSCRIPTION_STATUSES.has(sub.status)) {
-          subsById.set(sub.id, toRetireStripeSubscription(sub));
-        }
+        subsById.set(sub.id, toRetireStripeSubscription(sub));
       } catch (error) {
         console.warn(`Could not read subscription ${row.stripeSubscriptionId}: ${String(error)}`);
       }
@@ -184,7 +193,17 @@ async function applyChange(
 ): Promise<void> {
   switch (change.kind) {
     case 'cancel_subscription': {
-      await stripe.subscriptions.cancel(change.subscriptionId);
+      try {
+        await stripe.subscriptions.cancel(change.subscriptionId);
+      } catch (error) {
+        if (isAlreadyCanceledOrMissingStripeError(error)) {
+          console.warn(
+            `Subscription ${change.subscriptionId} (${change.email}) already canceled or missing in Stripe; skipping: ${String(error)}`,
+          );
+          return;
+        }
+        throw error;
+      }
       return;
     }
     case 'subscription_schedule': {
@@ -197,27 +216,43 @@ async function applyChange(
       const schedule = await stripe.subscriptionSchedules.create({
         from_subscription: change.subscriptionId,
       });
-      const current = schedule.phases[0];
-      await stripe.subscriptionSchedules.update(schedule.id, {
-        end_behavior: 'release',
-        metadata: { ...metadata, retire_ultra_migration: '1' },
-        phases: [
-          {
-            items: current.items.map((item) => ({
-              price: typeof item.price === 'string' ? item.price : item.price.id,
-              quantity: item.quantity ?? 1,
-            })),
-            start_date: current.start_date,
-            end_date: current.end_date,
-          },
-          {
-            items: [{ price: change.toPriceId, quantity: 1 }],
-            iterations: 1,
-            proration_behavior: 'none',
-            metadata,
-          },
-        ],
-      });
+      try {
+        const current = schedule.phases[0];
+        if (!current || !current.end_date) {
+          throw new Error(
+            `Subscription schedule ${schedule.id} for ${change.subscriptionId} is missing current phase end_date`,
+          );
+        }
+        await stripe.subscriptionSchedules.update(schedule.id, {
+          end_behavior: 'release',
+          metadata: { ...metadata, retire_ultra_migration: '1' },
+          phases: [
+            {
+              items: current.items.map((item) => ({
+                price: typeof item.price === 'string' ? item.price : item.price.id,
+                quantity: item.quantity ?? 1,
+              })),
+              start_date: current.start_date,
+              end_date: current.end_date,
+            },
+            {
+              items: [{ price: change.toPriceId, quantity: 1 }],
+              iterations: 1,
+              proration_behavior: 'none',
+              metadata,
+            },
+          ],
+        });
+      } catch (error) {
+        try {
+          await stripe.subscriptionSchedules.release(schedule.id);
+        } catch (releaseError) {
+          console.warn(
+            `Failed to release broken schedule ${schedule.id} after update error: ${String(releaseError)}`,
+          );
+        }
+        throw error;
+      }
       await stripe.subscriptions.update(change.subscriptionId, { metadata });
       return;
     }
@@ -285,20 +320,21 @@ async function main(): Promise<void> {
       prices,
       now: new Date(),
       skipEmails,
+      stripeChecked: Boolean(stripe),
     });
 
     console.log(formatRetireMigrationTable(changes));
 
+    const dbUpdates = changes.filter((c) => c.kind === 'user_billing' && c.action === 'update');
     const cancels = changes.filter((c) => c.kind === 'cancel_subscription');
     const schedules = changes.filter(
       (c) => c.kind === 'subscription_schedule' && c.action === 'create',
     );
-    const dbUpdates = changes.filter((c) => c.kind === 'user_billing' && c.action === 'update');
     const emails = changes.filter((c) => c.kind === 'send_email' && c.action === 'send');
     const reviews = changes.filter((c) => c.kind === 'review');
 
     console.log(
-      `\nSummary: ${cancels.length} cancel(s), ${schedules.length} schedule(s), ${dbUpdates.length} user_billing update(s), ${emails.length} email(s), ${reviews.length} manual review(s).`,
+      `\nSummary: ${dbUpdates.length} user_billing update(s), ${cancels.length} cancel(s), ${schedules.length} schedule(s), ${emails.length} email(s), ${reviews.length} manual review(s).`,
     );
 
     if (!apply) {
@@ -313,12 +349,40 @@ async function main(): Promise<void> {
       );
     }
 
-    // Apply in safe order: cancel Lite subs -> schedule Ultra->Pro -> update DB (stamps liteMigratedAt) -> send emails.
-    const ordered: RetireMigrationChange[] = [...cancels, ...schedules, ...dbUpdates, ...emails];
-    for (const change of ordered) {
+    // Apply in safe order:
+    // 1. Update DB rows FIRST (stamps liteMigratedAt before cancellation webhooks arrive)
+    // 2. Cancel live Lite subs in Stripe
+    // 3. Create Ultra -> Pro renewal schedules in Stripe
+    const nonEmailChanges: RetireMigrationChange[] = [...dbUpdates, ...cancels, ...schedules];
+    for (const change of nonEmailChanges) {
       await applyChange(db, stripe!, ses, change);
     }
-    console.log(`Applied ${ordered.length} action(s).`);
+
+    // 4. Send emails with per-user error handling so one SES failure never aborts the rest.
+    const failedEmails: Array<{ userId: string; email: string; error: string }> = [];
+    let sentEmails = 0;
+    for (const emailChange of emails) {
+      try {
+        await applyChange(db, stripe!, ses, emailChange);
+        sentEmails += 1;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`Failed to send email to ${emailChange.email} (${emailChange.userId}): ${message}`);
+        failedEmails.push({ userId: emailChange.userId, email: emailChange.email, error: message });
+      }
+    }
+
+    console.log(
+      `Applied ${nonEmailChanges.length} DB/Stripe action(s) and sent ${sentEmails}/${emails.length} email(s).`,
+    );
+
+    if (failedEmails.length > 0) {
+      console.error(`\nFailed to send ${failedEmails.length} email(s):`);
+      for (const failure of failedEmails) {
+        console.error(`  - ${failure.email} (${failure.userId}): ${failure.error}`);
+      }
+      process.exitCode = 1;
+    }
   } finally {
     await sql.end();
   }

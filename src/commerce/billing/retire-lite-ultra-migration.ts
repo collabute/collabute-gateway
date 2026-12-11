@@ -7,21 +7,27 @@ import { normalizePersonalTier, type PersonalTier } from './billing.types';
  *
  * - Lite customers (currentTier='lite', live Stripe Lite subscription, or
  *   compTier='lite'):
- *   1. Cancel live Stripe Lite subscription immediately.
- *   2. Move user_billing to Free, clear subscription fields and Lite comp,
- *      and stamp liteMigratedAt = existing.liteMigratedAt ?? now.
- *   3. Schedule a one-time transactional resubscribe email (skipped if
- *      liteMigratedAt is already set or --skip-emails was passed).
+ *   1. Cancel any live Stripe Lite subscription immediately.
+ *   2. Reset Lite user_billing rows to Free (never clobbering a concurrent
+ *      live Pro/Ultra/Enterprise DB subscription), clear Lite comp, and stamp
+ *      liteMigratedAt = existing.liteMigratedAt ?? now only when the user
+ *      actually had a live Lite subscription or active Lite comp and lands on
+ *      Free without a lifetime grant.
+ *   3. Schedule a one-time transactional resubscribe email for users landing
+ *      on Free from a live Lite sub/comp (skipped if liteMigratedAt is already
+ *      set or --skip-emails was passed).
  * - Ultra customers (currentTier='ultra', live Stripe Ultra subscription, or
  *   compTier='ultra'):
  *   1. Schedule live Stripe Ultra subscription to switch to Pro ($29/mo) at
  *      current_period_end (quantity 1, proration_behavior='none') unless it
- *      already has a schedule.
+ *      already has a schedule or is already set to cancel at period end. Flag
+ *      for manual review if current_period_end is missing.
  *   2. Update user_billing currentTier='pro', pendingTier='pro',
- *      pendingEffectiveAt=currentPeriodEnd, and compTier='pro' if Ultra comp.
+ *      pendingEffectiveAt=currentPeriodEnd (unless canceling at period end),
+ *      and compTier='pro' if Ultra comp.
  * - AppSumo lifetime users (lifetimeTier='lite' or 'ultra'):
  *   Update user_billing.lifetimeTier = 'pro' without canceling, downgrading,
- *   or setting liteMigratedAt (unless they also had a separate paid Lite sub).
+ *   setting liteMigratedAt, or sending Lite cancellation emails.
  *
  * Safe to re-run: field diffs skip unchanged rows, subscriptions with an
  * existing schedule are skipped, and emails only fire when liteMigratedAt was
@@ -29,6 +35,7 @@ import { normalizePersonalTier, type PersonalTier } from './billing.types';
  */
 
 export const LIVE_SUBSCRIPTION_STATUSES = new Set(['active', 'trialing', 'past_due', 'unpaid']);
+const ENDED_SUBSCRIPTION_STATUSES = new Set(['canceled', 'incomplete_expired']);
 
 export interface RetireUserBillingRow {
   userId: string;
@@ -57,6 +64,7 @@ export interface RetireStripeSubscription {
   priceId: string | null;
   currentPeriodEnd: Date | null;
   scheduleId: string | null;
+  cancelAtPeriodEnd?: boolean;
 }
 
 export interface RetireMigrationPrices {
@@ -278,8 +286,10 @@ export function planRetireLiteUltraMigration(input: {
   prices: RetireMigrationPrices;
   now: Date;
   skipEmails?: boolean;
+  /** True when Stripe was queried; disables DB-only fallback for stale rows. */
+  stripeChecked?: boolean;
 }): RetireMigrationChange[] {
-  const { now, prices, skipEmails = false } = input;
+  const { now, prices, skipEmails = false, stripeChecked = false } = input;
   const litePriceId = prices.litePriceId?.trim() || null;
   const ultraPriceId = prices.ultraPriceId?.trim() || null;
   const proPriceId = prices.proPriceId?.trim() || null;
@@ -294,6 +304,9 @@ export function planRetireLiteUltraMigration(input: {
   for (const row of sortedRows) {
     const subs = byUser.get(row.userId) ?? [];
     const liveSubs = subs.filter((sub) => LIVE_SUBSCRIPTION_STATUSES.has(sub.status));
+    const matchedDbSub = row.stripeSubscriptionId
+      ? (subs.find((sub) => sub.id === row.stripeSubscriptionId) ?? null)
+      : null;
 
     const liveLiteSubs = liveSubs.filter((sub) => {
       if (litePriceId && sub.priceId === litePriceId) return true;
@@ -311,23 +324,44 @@ export function planRetireLiteUltraMigration(input: {
       return false;
     });
 
+    // DB-only fallback ONLY applies when Stripe was not queried (dry run without a Stripe key).
     const hasDbLiveLiteSub =
+      !stripeChecked &&
       subs.length === 0 &&
       Boolean(row.stripeSubscriptionId) &&
       Boolean(row.status && LIVE_SUBSCRIPTION_STATUSES.has(row.status)) &&
       (row.currentTier === 'lite' || Boolean(litePriceId && row.stripePriceId === litePriceId));
 
     const hasDbLiveUltraSub =
+      !stripeChecked &&
       subs.length === 0 &&
       Boolean(row.stripeSubscriptionId) &&
       Boolean(row.status && LIVE_SUBSCRIPTION_STATUSES.has(row.status)) &&
       (row.currentTier === 'ultra' || Boolean(ultraPriceId && row.stripePriceId === ultraPriceId));
 
-    const isLiteSub =
-      row.currentTier === 'lite' || liveLiteSubs.length > 0 || hasDbLiveLiteSub;
+    const hasLiveLiteSub = liveLiteSubs.length > 0 || hasDbLiveLiteSub;
+    const hasLiveUltraSub = liveUltraSubs.length > 0 || hasDbLiveUltraSub;
+
+    const dbRowReferencesLiveLiteSub = Boolean(
+      row.stripeSubscriptionId && liveLiteSubs.some((sub) => sub.id === row.stripeSubscriptionId),
+    );
+    const dbRowIsLite =
+      row.currentTier === 'lite' ||
+      dbRowReferencesLiveLiteSub ||
+      hasDbLiveLiteSub ||
+      Boolean(litePriceId && row.stripePriceId === litePriceId);
+
+    const dbRowHasActiveNonLitePaidSub =
+      Boolean(row.status && LIVE_SUBSCRIPTION_STATUSES.has(row.status)) &&
+      (row.currentTier === 'pro' ||
+        row.currentTier === 'ultra' ||
+        row.currentTier === 'enterprise') &&
+      !dbRowReferencesLiveLiteSub &&
+      !(litePriceId && row.stripePriceId === litePriceId);
+
+    const isLiteSub = dbRowIsLite || hasLiveLiteSub;
     const isLiteComp = row.compTier === 'lite';
-    const isUltraSub =
-      row.currentTier === 'ultra' || liveUltraSubs.length > 0 || hasDbLiveUltraSub;
+    const isUltraSub = row.currentTier === 'ultra' || hasLiveUltraSub;
     const isUltraComp = row.compTier === 'ultra';
     const isLegacyLifetime = row.lifetimeTier === 'lite' || row.lifetimeTier === 'ultra';
     const isLegacyPending = row.pendingTier === 'lite' || row.pendingTier === 'ultra';
@@ -362,14 +396,14 @@ export function planRetireLiteUltraMigration(input: {
       liteMigratedAt: row.liteMigratedAt,
     };
 
-    // 1. AppSumo lifetime upgrade (never cancel or downgrade; never stamp liteMigratedAt on its own)
+    // 1. AppSumo lifetime upgrade (never cancel or downgrade; never stamp liteMigratedAt)
     if (isLegacyLifetime) {
       values.lifetimeTier = 'pro';
       notes.push(`AppSumo lifetime ${row.lifetimeTier} -> pro`);
     }
 
     // 2. Lite retirement
-    if (isLiteSub) {
+    if (hasLiveLiteSub) {
       for (const sub of liveLiteSubs) {
         changes.push({
           kind: 'cancel_subscription',
@@ -378,7 +412,9 @@ export function planRetireLiteUltraMigration(input: {
           email: row.email,
           subscriptionId: sub.id,
           status: sub.status,
-          note: 'retire Lite plan: cancel Stripe subscription immediately',
+          note: dbRowHasActiveNonLitePaidSub
+            ? 'retire stray Lite Stripe subscription (preserving active non-Lite DB plan)'
+            : 'retire Lite plan: cancel Stripe subscription immediately',
         });
       }
       if (hasDbLiveLiteSub && row.stripeSubscriptionId) {
@@ -392,18 +428,40 @@ export function planRetireLiteUltraMigration(input: {
           note: 'retire Lite plan: cancel Stripe subscription immediately (from DB row)',
         });
       }
+    }
 
+    // Only reset DB subscription columns when the DB row itself holds the Lite
+    // sub (or is Free with an unlinked live Lite sub), never when it holds an
+    // active Pro/Ultra/Enterprise subscription.
+    if (isLiteSub && !dbRowHasActiveNonLitePaidSub) {
+      const dbRowWasAlreadyEnded = Boolean(
+        (row.status && ENDED_SUBSCRIPTION_STATUSES.has(row.status)) ||
+          (matchedDbSub && ENDED_SUBSCRIPTION_STATUSES.has(matchedDbSub.status)),
+      );
       const hadSub = Boolean(row.stripeSubscriptionId || liveLiteSubs.length > 0);
       values.currentTier = 'free';
-      values.status = hadSub ? 'canceled' : null;
+      values.status = hadSub
+        ? row.status === 'incomplete_expired' || matchedDbSub?.status === 'incomplete_expired'
+          ? 'incomplete_expired'
+          : 'canceled'
+        : dbRowWasAlreadyEnded
+          ? row.status
+          : null;
       values.stripeSubscriptionId = null;
       values.stripePriceId = null;
       values.currentPeriodEnd = null;
       values.cancelAtPeriodEnd = false;
       values.pendingTier = null;
       values.pendingEffectiveAt = null;
-      values.liteMigratedAt = row.liteMigratedAt ?? now;
-      notes.push(hadSub ? 'Lite sub canceled -> free' : 'Lite row -> free');
+      notes.push(
+        hasLiveLiteSub
+          ? 'Lite sub canceled -> free'
+          : dbRowWasAlreadyEnded
+            ? 'normalized already-ended Lite row -> free'
+            : 'Lite row -> free',
+      );
+    } else if (hasLiveLiteSub && dbRowHasActiveNonLitePaidSub) {
+      notes.push('canceled stray Lite sub; kept active non-Lite plan');
     }
 
     const hasActiveLiteComp =
@@ -412,23 +470,161 @@ export function planRetireLiteUltraMigration(input: {
     if (isLiteComp) {
       values.compTier = null;
       values.compUntil = null;
-      if (
-        hasActiveLiteComp &&
-        !isLiteSub &&
-        !isUltraSub &&
-        values.currentTier === 'free' &&
-        !values.lifetimeTier
-      ) {
-        values.liteMigratedAt = row.liteMigratedAt ?? now;
-      }
       notes.push('cleared Lite comp');
     }
 
-    // Schedule Lite resubscribe email at most once (idempotent via liteMigratedAt).
-    const shouldNotifyLite =
-      isLiteSub ||
-      (hasActiveLiteComp && !isUltraSub && values.currentTier === 'free' && !values.lifetimeTier);
-    if (shouldNotifyLite) {
+    // 3. Ultra migration (switch to Pro $29/mo at renewal)
+    if (isUltraSub) {
+      const targetUltraSubs =
+        liveUltraSubs.length > 0
+          ? liveUltraSubs
+          : hasDbLiveUltraSub && row.stripeSubscriptionId
+            ? [
+                {
+                  id: row.stripeSubscriptionId,
+                  status: row.status ?? 'unknown',
+                  customerId: row.stripeCustomerId ?? 'unknown',
+                  userId: row.userId,
+                  priceId: row.stripePriceId,
+                  currentPeriodEnd: row.currentPeriodEnd,
+                  scheduleId: null,
+                  cancelAtPeriodEnd: row.cancelAtPeriodEnd,
+                },
+              ]
+            : [];
+
+      for (const sub of targetUltraSubs) {
+        const effectiveAt = sub.currentPeriodEnd ?? row.currentPeriodEnd;
+        const hasSchedule = Boolean(sub.scheduleId);
+        const willCancel = Boolean(sub.cancelAtPeriodEnd || row.cancelAtPeriodEnd);
+
+        if (hasSchedule) {
+          changes.push({
+            kind: 'subscription_schedule',
+            action: 'skip',
+            userId: row.userId,
+            email: row.email,
+            subscriptionId: sub.id,
+            fromTier: 'ultra',
+            toTier: 'pro',
+            toPriceId: proPriceId,
+            effectiveAt,
+            note: `already has schedule ${sub.scheduleId}`,
+          });
+        } else if (willCancel) {
+          changes.push({
+            kind: 'subscription_schedule',
+            action: 'skip',
+            userId: row.userId,
+            email: row.email,
+            subscriptionId: sub.id,
+            fromTier: 'ultra',
+            toTier: 'pro',
+            toPriceId: proPriceId,
+            effectiveAt,
+            note: 'subscription already set to cancel at period end',
+          });
+        } else if (!proPriceId) {
+          changes.push({
+            kind: 'subscription_schedule',
+            action: 'skip',
+            userId: row.userId,
+            email: row.email,
+            subscriptionId: sub.id,
+            fromTier: 'ultra',
+            toTier: 'pro',
+            toPriceId: null,
+            effectiveAt,
+            note: 'no STRIPE_PRO_MONTHLY_PRICE_ID_V2 configured',
+          });
+        } else if (!effectiveAt) {
+          changes.push({
+            kind: 'review',
+            userId: row.userId,
+            email: row.email,
+            note: `Ultra subscription ${sub.id} is missing current_period_end; cannot schedule Pro renewal`,
+          });
+        } else {
+          changes.push({
+            kind: 'subscription_schedule',
+            action: 'create',
+            userId: row.userId,
+            email: row.email,
+            subscriptionId: sub.id,
+            fromTier: 'ultra',
+            toTier: 'pro',
+            toPriceId: proPriceId,
+            effectiveAt,
+            note: 'switch Ultra to Pro ($29/mo) at renewal, quantity 1',
+          });
+        }
+      }
+
+      const ultraDbEnded =
+        !hasLiveUltraSub &&
+        Boolean(
+          (row.status && ENDED_SUBSCRIPTION_STATUSES.has(row.status)) ||
+            (matchedDbSub && ENDED_SUBSCRIPTION_STATUSES.has(matchedDbSub.status)),
+        );
+
+      if (ultraDbEnded) {
+        values.currentTier = 'free';
+        values.status =
+          row.status === 'incomplete_expired' || matchedDbSub?.status === 'incomplete_expired'
+            ? 'incomplete_expired'
+            : 'canceled';
+        values.stripeSubscriptionId = null;
+        values.stripePriceId = null;
+        values.currentPeriodEnd = null;
+        values.cancelAtPeriodEnd = false;
+        values.pendingTier = null;
+        values.pendingEffectiveAt = null;
+        notes.push('normalized already-ended Ultra row -> free');
+      } else {
+        const primaryUltra = targetUltraSubs[0] ?? null;
+        const effectiveAt = primaryUltra?.currentPeriodEnd ?? row.currentPeriodEnd;
+        const primaryWillCancel = Boolean(primaryUltra?.cancelAtPeriodEnd || row.cancelAtPeriodEnd);
+        values.currentTier = 'pro';
+        if (primaryWillCancel) {
+          values.pendingTier = null;
+          values.pendingEffectiveAt = null;
+          notes.push('Ultra canceling at period end -> pro (no renewal schedule)');
+        } else {
+          values.pendingTier = effectiveAt ? 'pro' : null;
+          values.pendingEffectiveAt = effectiveAt;
+          notes.push('Ultra -> Pro at renewal');
+        }
+      }
+    }
+
+    if (isUltraComp) {
+      values.compTier = 'pro';
+      notes.push('Ultra comp -> Pro comp');
+    }
+
+    if (isLegacyPending && !isLiteSub && !isUltraSub) {
+      if (row.pendingTier === 'lite') {
+        values.pendingTier = null;
+        values.pendingEffectiveAt = null;
+        notes.push('cleared legacy Lite pendingTier');
+      } else if (row.pendingTier === 'ultra') {
+        values.pendingTier = 'pro';
+        notes.push('Ultra pendingTier -> Pro');
+      }
+    }
+
+    // 4. Stamp liteMigratedAt & schedule Lite resubscribe email ONLY for users
+    // who actually lost a live Lite sub or active Lite comp AND land on Free
+    // (never for AppSumo lifetime, active Pro/Ultra/Enterprise, or already-ended Lite rows).
+    const shouldMarkAndNotifyLite =
+      (hasLiveLiteSub || hasActiveLiteComp) &&
+      !values.lifetimeTier &&
+      !isUltraSub &&
+      values.currentTier === 'free';
+
+    if (shouldMarkAndNotifyLite) {
+      values.liteMigratedAt = row.liteMigratedAt ?? now;
+
       if (row.liteMigratedAt) {
         changes.push({
           kind: 'send_email',
@@ -465,70 +661,6 @@ export function planRetireLiteUltraMigration(input: {
           name: row.name,
           note: 'Lite retirement & Pro resubscribe notice',
         });
-      }
-    }
-
-    // 3. Ultra migration (switch to Pro $29/mo at renewal)
-    if (isUltraSub) {
-      const targetUltraSubs =
-        liveUltraSubs.length > 0
-          ? liveUltraSubs
-          : hasDbLiveUltraSub && row.stripeSubscriptionId
-            ? [
-                {
-                  id: row.stripeSubscriptionId,
-                  status: row.status ?? 'unknown',
-                  customerId: row.stripeCustomerId ?? 'unknown',
-                  userId: row.userId,
-                  priceId: row.stripePriceId,
-                  currentPeriodEnd: row.currentPeriodEnd,
-                  scheduleId: null,
-                },
-              ]
-            : [];
-
-      for (const sub of targetUltraSubs) {
-        const effectiveAt = sub.currentPeriodEnd ?? row.currentPeriodEnd;
-        const hasSchedule = Boolean(sub.scheduleId);
-        changes.push({
-          kind: 'subscription_schedule',
-          action: hasSchedule || !proPriceId ? 'skip' : 'create',
-          userId: row.userId,
-          email: row.email,
-          subscriptionId: sub.id,
-          fromTier: 'ultra',
-          toTier: 'pro',
-          toPriceId: proPriceId,
-          effectiveAt,
-          note: hasSchedule
-            ? `already has schedule ${sub.scheduleId}`
-            : proPriceId
-              ? 'switch Ultra to Pro ($29/mo) at renewal, quantity 1'
-              : 'no STRIPE_PRO_MONTHLY_PRICE_ID_V2 configured',
-        });
-      }
-
-      const primaryUltra = targetUltraSubs[0] ?? null;
-      const effectiveAt = primaryUltra?.currentPeriodEnd ?? row.currentPeriodEnd;
-      values.currentTier = 'pro';
-      values.pendingTier = 'pro';
-      values.pendingEffectiveAt = effectiveAt;
-      notes.push('Ultra -> Pro at renewal');
-    }
-
-    if (isUltraComp) {
-      values.compTier = 'pro';
-      notes.push('Ultra comp -> Pro comp');
-    }
-
-    if (isLegacyPending && !isLiteSub && !isUltraSub) {
-      if (row.pendingTier === 'lite') {
-        values.pendingTier = null;
-        values.pendingEffectiveAt = null;
-        notes.push('cleared legacy Lite pendingTier');
-      } else if (row.pendingTier === 'ultra') {
-        values.pendingTier = 'pro';
-        notes.push('Ultra pendingTier -> Pro');
       }
     }
 

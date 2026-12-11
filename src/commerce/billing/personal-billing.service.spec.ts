@@ -287,6 +287,67 @@ describe('PersonalBillingService', () => {
       });
     });
 
+    it('preserves liteMigratedAt when a failed/incomplete subscription webhook arrives', async () => {
+      const migratedAt = new Date('2026-10-15T00:00:00.000Z');
+      await store.upsertBilling('user_1', {
+        currentTier: 'free',
+        liteMigratedAt: migratedAt,
+      });
+      await service.syncSubscription(
+        subscription({
+          id: 'sub_inc',
+          priceId: 'price_pro',
+          status: 'incomplete',
+          metadata: { user_id: 'user_1' },
+        }),
+      );
+      expect(await store.getBilling('user_1')).toMatchObject({
+        status: 'incomplete',
+        liteMigratedAt: migratedAt,
+      });
+    });
+
+    it('keeps pendingTier/pendingEffectiveAt while subscription is still on legacy Ultra price, and clears once switched to Pro price', async () => {
+      const renewal = new Date('2026-12-01T00:00:00.000Z');
+      await store.upsertBilling('user_1', {
+        stripeSubscriptionId: 'sub_1',
+        status: 'active',
+        currentTier: 'pro',
+        pendingTier: 'pro',
+        pendingEffectiveAt: renewal,
+      });
+
+      // Metadata update webhook before renewal (item still on price_ultra): keep pending info.
+      await service.syncSubscription(
+        subscription({
+          id: 'sub_1',
+          priceId: 'price_ultra',
+          status: 'active',
+          metadata: { user_id: 'user_1', targetTier: 'pro' },
+        }),
+      );
+      expect(await store.getBilling('user_1')).toMatchObject({
+        currentTier: 'pro',
+        pendingTier: 'pro',
+        pendingEffectiveAt: renewal,
+      });
+
+      // Renewal webhook after schedule switches item to price_pro: clear pending info.
+      await service.syncSubscription(
+        subscription({
+          id: 'sub_1',
+          priceId: 'price_pro',
+          status: 'active',
+          metadata: { user_id: 'user_1', targetTier: 'pro' },
+        }),
+      );
+      expect(await store.getBilling('user_1')).toMatchObject({
+        currentTier: 'pro',
+        pendingTier: null,
+        pendingEffectiveAt: null,
+      });
+    });
+
     it('ignores the end of a superseded subscription', async () => {
       await store.upsertBilling('user_1', {
         stripeSubscriptionId: 'sub_new',

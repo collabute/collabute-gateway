@@ -146,14 +146,19 @@ describe('planRetireLiteUltraMigration', () => {
         userId: 'u_lite_done',
         email: 'done@example.com',
         currentTier: 'lite',
+        status: 'active',
+        stripeSubscriptionId: 'sub_lite_done',
         liteMigratedAt: earlier,
       });
 
       const changes = planRetireLiteUltraMigration({
         rows: [liteUser],
-        stripeSubscriptions: [],
+        stripeSubscriptions: [
+          sub({ id: 'sub_lite_done', userId: 'u_lite_done', priceId: 'price_lite' }),
+        ],
         prices: PRICES,
         now: NOW,
+        stripeChecked: true,
       });
 
       expect(changes).toContainEqual(
@@ -162,7 +167,7 @@ describe('planRetireLiteUltraMigration', () => {
           action: 'update',
           values: expect.objectContaining({
             currentTier: 'free',
-            status: null,
+            status: 'canceled',
             liteMigratedAt: earlier,
           }),
         }),
@@ -172,6 +177,135 @@ describe('planRetireLiteUltraMigration', () => {
           kind: 'send_email',
           action: 'skip',
           userId: 'u_lite_done',
+        }),
+      );
+    });
+
+    it('normalizes already-canceled Lite DB rows without stamping liteMigratedAt or emailing', () => {
+      const staleCanceled = row({
+        userId: 'u_canceled_lite',
+        email: 'canceled@example.com',
+        currentTier: 'lite',
+        status: 'canceled',
+        stripeSubscriptionId: 'sub_old_lite',
+        stripePriceId: 'price_lite',
+      });
+
+      const changes = planRetireLiteUltraMigration({
+        rows: [staleCanceled],
+        stripeSubscriptions: [],
+        prices: PRICES,
+        now: NOW,
+        stripeChecked: true,
+      });
+
+      expect(changes.some((c) => c.kind === 'cancel_subscription')).toBe(false);
+      expect(changes.some((c) => c.kind === 'send_email')).toBe(false);
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'user_billing',
+          action: 'update',
+          values: expect.objectContaining({
+            currentTier: 'free',
+            status: 'canceled',
+            stripeSubscriptionId: null,
+            stripePriceId: null,
+            liteMigratedAt: null,
+          }),
+        }),
+      );
+    });
+
+    it('does not attempt to cancel or email a stale Lite DB row when Stripe confirms it is already canceled', () => {
+      const staleRow = row({
+        userId: 'u_stale',
+        email: 'stale@example.com',
+        stripeCustomerId: 'cus_stale',
+        stripeSubscriptionId: 'sub_stale',
+        stripePriceId: 'price_lite',
+        status: 'active',
+        currentTier: 'lite',
+      });
+
+      const changes = planRetireLiteUltraMigration({
+        rows: [staleRow],
+        stripeSubscriptions: [
+          sub({
+            id: 'sub_stale',
+            customerId: 'cus_stale',
+            userId: 'u_stale',
+            priceId: 'price_lite',
+            status: 'canceled',
+          }),
+        ],
+        prices: PRICES,
+        now: NOW,
+        stripeChecked: true,
+      });
+
+      expect(changes.some((c) => c.kind === 'cancel_subscription')).toBe(false);
+      expect(changes.some((c) => c.kind === 'send_email')).toBe(false);
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'user_billing',
+          action: 'update',
+          values: expect.objectContaining({
+            currentTier: 'free',
+            status: 'canceled',
+            stripeSubscriptionId: null,
+            liteMigratedAt: null,
+          }),
+        }),
+      );
+    });
+
+    it('cancels a stray live Lite Stripe sub without clobbering a concurrent live Pro DB subscription or emailing', () => {
+      const proWithStrayLite = row({
+        userId: 'u_pro_stray',
+        email: 'pro-stray@example.com',
+        stripeCustomerId: 'cus_pro_stray',
+        stripeSubscriptionId: 'sub_pro_live',
+        stripePriceId: 'price_pro_v2',
+        status: 'active',
+        currentTier: 'pro',
+        currentPeriodEnd: RENEWAL,
+      });
+      const strayLiteSub = sub({
+        id: 'sub_stray_lite',
+        customerId: 'cus_pro_stray',
+        userId: 'u_pro_stray',
+        priceId: 'price_lite',
+        status: 'active',
+      });
+
+      const changes = planRetireLiteUltraMigration({
+        rows: [proWithStrayLite],
+        stripeSubscriptions: [strayLiteSub],
+        prices: PRICES,
+        now: NOW,
+        stripeChecked: true,
+      });
+
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'cancel_subscription',
+          action: 'cancel',
+          subscriptionId: 'sub_stray_lite',
+        }),
+      );
+      expect(changes.some((c) => c.kind === 'send_email')).toBe(false);
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'user_billing',
+          action: 'unchanged',
+          values: expect.objectContaining({
+            currentTier: 'pro',
+            status: 'active',
+            stripeSubscriptionId: 'sub_pro_live',
+            stripePriceId: 'price_pro_v2',
+            currentPeriodEnd: RENEWAL,
+            liteMigratedAt: null,
+          }),
         }),
       );
     });
@@ -377,6 +511,135 @@ describe('planRetireLiteUltraMigration', () => {
         }),
       );
     });
+
+    it('skips creating a Pro renewal schedule when Ultra is already set to cancel at period end', () => {
+      const cancelingUltra = row({
+        userId: 'u_ultra_cancel',
+        email: 'ultracancel@example.com',
+        stripeCustomerId: 'cus_uc',
+        stripeSubscriptionId: 'sub_uc',
+        stripePriceId: 'price_ultra',
+        status: 'active',
+        currentTier: 'ultra',
+        currentPeriodEnd: RENEWAL,
+        cancelAtPeriodEnd: true,
+      });
+      const ultraSub = sub({
+        id: 'sub_uc',
+        customerId: 'cus_uc',
+        userId: 'u_ultra_cancel',
+        priceId: 'price_ultra',
+        currentPeriodEnd: RENEWAL,
+        cancelAtPeriodEnd: true,
+      });
+
+      const changes = planRetireLiteUltraMigration({
+        rows: [cancelingUltra],
+        stripeSubscriptions: [ultraSub],
+        prices: PRICES,
+        now: NOW,
+        stripeChecked: true,
+      });
+
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'subscription_schedule',
+          action: 'skip',
+          subscriptionId: 'sub_uc',
+          note: 'subscription already set to cancel at period end',
+        }),
+      );
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'user_billing',
+          action: 'update',
+          values: expect.objectContaining({
+            currentTier: 'pro',
+            pendingTier: null,
+            pendingEffectiveAt: null,
+          }),
+        }),
+      );
+    });
+
+    it('emits a manual review item instead of scheduling when Ultra current_period_end is missing', () => {
+      const noPeriodEnd = row({
+        userId: 'u_ultra_no_end',
+        email: 'noend@example.com',
+        stripeCustomerId: 'cus_ne',
+        stripeSubscriptionId: 'sub_ne',
+        stripePriceId: 'price_ultra',
+        status: 'active',
+        currentTier: 'ultra',
+        currentPeriodEnd: null,
+      });
+      const ultraSub = sub({
+        id: 'sub_ne',
+        customerId: 'cus_ne',
+        userId: 'u_ultra_no_end',
+        priceId: 'price_ultra',
+        currentPeriodEnd: null,
+      });
+
+      const changes = planRetireLiteUltraMigration({
+        rows: [noPeriodEnd],
+        stripeSubscriptions: [ultraSub],
+        prices: PRICES,
+        now: NOW,
+        stripeChecked: true,
+      });
+
+      expect(changes.some((c) => c.kind === 'subscription_schedule')).toBe(false);
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'review',
+          userId: 'u_ultra_no_end',
+          note: expect.stringContaining('missing current_period_end'),
+        }),
+      );
+    });
+
+    it('normalizes a stale Ultra DB row without scheduling when Stripe confirms it is already canceled', () => {
+      const staleUltra = row({
+        userId: 'u_ultra_stale',
+        email: 'ultrastale@example.com',
+        stripeCustomerId: 'cus_us',
+        stripeSubscriptionId: 'sub_us',
+        stripePriceId: 'price_ultra',
+        status: 'active',
+        currentTier: 'ultra',
+      });
+
+      const changes = planRetireLiteUltraMigration({
+        rows: [staleUltra],
+        stripeSubscriptions: [
+          sub({
+            id: 'sub_us',
+            customerId: 'cus_us',
+            userId: 'u_ultra_stale',
+            priceId: 'price_ultra',
+            status: 'canceled',
+          }),
+        ],
+        prices: PRICES,
+        now: NOW,
+        stripeChecked: true,
+      });
+
+      expect(changes.some((c) => c.kind === 'subscription_schedule')).toBe(false);
+      expect(changes).toContainEqual(
+        expect.objectContaining({
+          kind: 'user_billing',
+          action: 'update',
+          values: expect.objectContaining({
+            currentTier: 'free',
+            status: 'canceled',
+            stripeSubscriptionId: null,
+            pendingTier: null,
+          }),
+        }),
+      );
+    });
   });
 
   describe('AppSumo lifetime users', () => {
@@ -411,7 +674,7 @@ describe('planRetireLiteUltraMigration', () => {
       },
     );
 
-    it('cancels a separate paid Lite sub while still upgrading AppSumo lifetimeTier to Pro', () => {
+    it('cancels a separate paid Lite sub while upgrading AppSumo lifetimeTier to Pro without stamping liteMigratedAt or emailing', () => {
       const comboUser = row({
         userId: 'u_combo',
         email: 'combo@example.com',
@@ -434,6 +697,7 @@ describe('planRetireLiteUltraMigration', () => {
         stripeSubscriptions: [comboSub],
         prices: PRICES,
         now: NOW,
+        stripeChecked: true,
       });
 
       expect(changes).toContainEqual(
@@ -442,6 +706,7 @@ describe('planRetireLiteUltraMigration', () => {
           subscriptionId: 'sub_combo_lite',
         }),
       );
+      expect(changes.some((c) => c.kind === 'send_email')).toBe(false);
       expect(changes).toContainEqual(
         expect.objectContaining({
           kind: 'user_billing',
@@ -450,7 +715,7 @@ describe('planRetireLiteUltraMigration', () => {
             currentTier: 'free',
             status: 'canceled',
             lifetimeTier: 'pro',
-            liteMigratedAt: NOW,
+            liteMigratedAt: null,
           }),
         }),
       );

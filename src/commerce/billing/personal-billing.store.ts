@@ -69,11 +69,12 @@ export class PersonalBillingStore {
   }
 
   /**
-   * Adds `days` of Pro comp in one statement, after any Pro comp still running,
-   * so two grants at once both count. A running Enterprise (or legacy Ultra) comp is left alone.
+   * Adds `days` of Pro comp in one statement, after any Pro (or legacy Ultra)
+   * comp still running, so two grants at once both count. A running Enterprise
+   * comp is left alone.
    */
   async extendProComp(userId: string, days: number): Promise<Date | null> {
-    const higherRunning = sql`(${userBilling.compTier} in ('enterprise', 'ultra') and ${userBilling.compUntil} > now())`;
+    const higherRunning = sql`(${userBilling.compTier} = 'enterprise' and ${userBilling.compUntil} > now())`;
     const [row] = await this.drizzle.db
       .insert(userBilling)
       .values({
@@ -85,7 +86,7 @@ export class PersonalBillingStore {
         target: userBilling.userId,
         set: {
           compTier: sql`case when ${higherRunning} then ${userBilling.compTier} else 'pro' end`,
-          compUntil: sql`case when ${higherRunning} then ${userBilling.compUntil} else greatest(case when ${userBilling.compTier} = 'pro' then ${userBilling.compUntil} end, now()) + make_interval(days => ${days}::int) end`,
+          compUntil: sql`case when ${higherRunning} then ${userBilling.compUntil} else greatest(case when ${userBilling.compTier} in ('pro', 'ultra') then ${userBilling.compUntil} end, now()) + make_interval(days => ${days}::int) end`,
           updatedAt: new Date(),
         },
       })

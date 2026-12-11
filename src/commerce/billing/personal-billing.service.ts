@@ -52,6 +52,12 @@ export const PERSONAL_BILLING_MODEL = 'personal_v2';
 export const OBVEE_CREDITS_KIND = 'obvee_credits';
 
 const ENDED_STATUSES = new Set<Stripe.Subscription.Status>(['canceled', 'incomplete_expired']);
+const LIVE_STATUSES = new Set<Stripe.Subscription.Status>([
+  'active',
+  'trialing',
+  'past_due',
+  'unpaid',
+]);
 
 /**
  * Stripe for personal plans (BILLING_V2): one customer per user
@@ -428,7 +434,11 @@ export class PersonalBillingService {
       | null,
   ): UserBillingPatch & { currentTier: PersonalTier } {
     const ended = ENDED_STATUSES.has(subscription.status);
+    const live = LIVE_STATUSES.has(subscription.status);
     const item = this.primaryItem(subscription);
+    const onLegacyUltraPrice = Boolean(
+      this.legacyUltraPriceId && item?.price?.id === this.legacyUltraPriceId,
+    );
     const tier: PersonalTier = ended
       ? 'free'
       : (this.tierForPriceId(item?.price?.id) ??
@@ -452,10 +462,12 @@ export class PersonalBillingService {
       ...(trialStarted && !existing?.trialUsedAt
         ? { trialUsedAt: new Date(trialStarted * 1000) }
         : {}),
-      ...(existing?.pendingTier && normalizePersonalTier(existing.pendingTier) === tier
+      ...(existing?.pendingTier &&
+      normalizePersonalTier(existing.pendingTier) === tier &&
+      !onLegacyUltraPrice
         ? { pendingTier: null, pendingEffectiveAt: null }
         : {}),
-      ...(!ended && tier !== 'free' ? { liteMigratedAt: null } : {}),
+      ...(live && tier !== 'free' ? { liteMigratedAt: null } : {}),
     };
   }
 
