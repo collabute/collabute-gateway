@@ -1,0 +1,1 @@
+ALTER TABLE "user_billing" ADD COLUMN IF NOT EXISTS "lite_migrated_at" timestamp with time zone;

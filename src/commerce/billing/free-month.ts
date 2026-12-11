@@ -5,7 +5,7 @@ export const FREE_MONTH_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type FreeMonthPlan =
-  /** Already pays for Pro or Ultra: a credit worth a month of Pro comes off the next invoice. */
+  /** Already pays for Pro or Enterprise: a credit worth a month of Pro comes off the next invoice. */
   | { kind: 'credit'; customerId: string; amountCents: number }
   /** Everyone else: Pro for `days`, added after any Pro comp they already have. */
   | { kind: 'comp'; compTier: 'pro'; compUntil: Date }
@@ -14,7 +14,7 @@ export type FreeMonthPlan =
 
 /**
  * How to give someone a free month of Pro (referral gifts, the /switch offer).
- * Paying Pro and Ultra users get Stripe credit; free and Lite users get a comp.
+ * Paying Pro and Enterprise users get Stripe credit; Free users get a comp.
  */
 export function planFreeMonth(
   billing: (PersonalBillingRow & { stripeCustomerId?: string | null }) | null,
@@ -35,7 +35,7 @@ export function planFreeMonth(
   }
 
   const comp = activeCompTier(billing, now);
-  if (comp === 'ultra') return { kind: 'none' };
+  if (comp === 'enterprise') return { kind: 'none' };
 
   const from =
     comp === 'pro' && billing?.compUntil && billing.compUntil.getTime() > now.getTime()

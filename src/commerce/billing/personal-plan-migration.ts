@@ -2,7 +2,6 @@ import {
   isPersonalTierAtLeast,
   normalizeBillingTier,
   normalizePersonalTier,
-  personalTierForOrgTier,
   type PaidPersonalTier,
   type PersonalTier,
 } from './billing.types';
@@ -14,8 +13,8 @@ import {
  *
  * - Free orgs: every member gets a free user_billing row.
  * - Paying orgs: the subscription owner keeps their Stripe customer and
- *   subscription, which is scheduled to become the flat plan at renewal
- *   (small_teams -> pro, big_teams -> ultra, quantity 1). Every other member
+ *   subscription, which is scheduled to become the flat Pro plan at renewal
+ *   (small_teams -> pro, big_teams -> pro, quantity 1). Every other member
  *   gets free plus a complimentary Pro for 30 days.
  * - Startup-grant orgs: every member gets a complimentary Pro until the
  *   grant's original end, and the grant's promotion code is deactivated.
@@ -112,7 +111,7 @@ export type MigrationChange =
       userId: string;
       email: string;
       fromTier: string;
-      toTier: 'pro' | 'ultra';
+      toTier: 'pro';
       toPriceId: string | null;
       effectiveAt: Date | null;
       note: string;
@@ -196,7 +195,7 @@ function betterComp(a: DesiredComp | null, b: DesiredComp | null): DesiredComp |
 export function planPersonalPlanMigration(input: {
   orgs: MigrationOrg[];
   existing: ExistingUserBilling[];
-  prices: { pro?: string; ultra?: string };
+  prices: { pro?: string };
   now: Date;
 }): MigrationChange[] {
   const { now } = input;
@@ -265,7 +264,7 @@ export function planPersonalPlanMigration(input: {
     // Paying org.
     const subscription = org.subscription!;
     const orgTier = normalizeBillingTier(org.billing?.tier) ?? 'small_teams';
-    const toTier = personalTierForOrgTier(orgTier) === 'ultra' ? 'ultra' : 'pro';
+    const toTier = 'pro' as const;
     const owner = findSubscriptionOwner(org);
     if (!owner) {
       changes.push({ kind: 'review', organizationId: org.organizationId, note: 'no owner found' });

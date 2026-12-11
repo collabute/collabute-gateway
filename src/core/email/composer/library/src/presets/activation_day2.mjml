@@ -15,7 +15,7 @@ footer: marketing
       <li>A few minutes after the call ends, your transcript, summary and follow-ups are ready.</li>
     </x-steps>
     <mj-button href="{{app_url}}" padding="16px 24px 8px 24px">Record a meeting</mj-button>
-    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription is included from Lite, $9 a month, and you can try Lite or Pro for 7 days for $2. Flow stays free and unlimited either way.</mj-text>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription is included on Pro at $29 a month, with unlimited meetings and 100 minutes of Obvee, and you can try Pro for 7 days for $2. Flow stays free and unlimited either way.</mj-text>
     <mj-text padding="32px 24px 0 24px">The Collabute team</mj-text>
   </mj-column>
 </mj-section>

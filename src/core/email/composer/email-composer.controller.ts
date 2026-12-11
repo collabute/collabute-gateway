@@ -18,7 +18,7 @@ const email = z.string().trim().toLowerCase().email().max(320);
 
 const audience = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all') }),
-  z.object({ kind: z.literal('plan'), plans: z.array(z.enum(['free', 'lite', 'pro', 'ultra', 'team'])).min(1) }),
+  z.object({ kind: z.literal('plan'), plans: z.array(z.enum(['free', 'pro', 'enterprise', 'team'])).min(1) }),
   z.object({ kind: z.literal('paying') }),
   z.object({ kind: z.literal('trial') }),
   z.object({ kind: z.literal('coupon') }),

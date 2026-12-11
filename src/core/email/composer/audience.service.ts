@@ -204,12 +204,10 @@ export class AudienceService {
       case 'plan': {
         const plans = new Set(audience.plans ?? []);
         const tier = sql<string>`case
-          when ${userBilling.lifetimeTier} = 'ultra' or (${userBilling.compTier} = 'ultra' and ${userBilling.compUntil} > now())
-            or (${userBilling.status} in ('active','trialing','past_due','unpaid') and ${userBilling.currentTier} = 'ultra') then 'ultra'
-          when ${userBilling.lifetimeTier} = 'pro' or (${userBilling.compTier} = 'pro' and ${userBilling.compUntil} > now())
-            or (${userBilling.status} in ('active','trialing','past_due','unpaid') and ${userBilling.currentTier} = 'pro') then 'pro'
-          when ${userBilling.lifetimeTier} = 'lite' or (${userBilling.compTier} = 'lite' and ${userBilling.compUntil} > now())
-            or (${userBilling.status} in ('active','trialing','past_due','unpaid') and ${userBilling.currentTier} = 'lite') then 'lite'
+          when ${userBilling.lifetimeTier} = 'enterprise' or (${userBilling.compTier} = 'enterprise' and ${userBilling.compUntil} > now())
+            or (${userBilling.status} in ('active','trialing','past_due','unpaid') and ${userBilling.currentTier} = 'enterprise') then 'enterprise'
+          when ${userBilling.lifetimeTier} in ('lite','pro','ultra') or (${userBilling.compTier} in ('pro','ultra') and ${userBilling.compUntil} > now())
+            or (${userBilling.status} in ('active','trialing','past_due','unpaid') and ${userBilling.currentTier} in ('pro','ultra')) then 'pro'
           else 'free' end`;
         const personal = await this.drizzle.db
           .select({ ...base, tier })

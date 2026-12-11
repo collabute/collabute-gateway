@@ -22,10 +22,10 @@ function event(overrides: Partial<AppSumoWebhookPayload>): AppSumoWebhookPayload
 }
 
 describe('AppSumo tier mapping', () => {
-  it('maps tiers 1/2/3 to Lite/Pro/Ultra and nothing else', () => {
-    expect(planForAppSumoTier(1)).toBe('lite');
+  it('maps tiers 1/2/3 all to Pro and nothing else', () => {
+    expect(planForAppSumoTier(1)).toBe('pro');
     expect(planForAppSumoTier(2)).toBe('pro');
-    expect(planForAppSumoTier(3)).toBe('ultra');
+    expect(planForAppSumoTier(3)).toBe('pro');
     expect(planForAppSumoTier(0)).toBeNull();
     expect(planForAppSumoTier(4)).toBeNull();
     expect(planForAppSumoTier(null)).toBeNull();
@@ -92,13 +92,13 @@ describe('AppSumoLicensingService', () => {
     expect(store.lifetimeTiers.get(USER)).toBeNull();
 
     await service.handleWebhook(event({ event: 'activate', tier: 3 }));
-    expect(store.lifetimeTiers.get(USER)).toBe('ultra');
+    expect(store.lifetimeTiers.get(USER)).toBe('pro');
   });
 
   it('moves the grant on upgrade and keeps it when the previous key is deactivated', async () => {
     await service.handleWebhook(event({ event: 'activate', tier: 1 }));
     await linkToUser(KEY_1);
-    expect(store.lifetimeTiers.get(USER)).toBe('lite');
+    expect(store.lifetimeTiers.get(USER)).toBe('pro');
 
     await service.handleWebhook(
       event({ event: 'upgrade', license_key: KEY_2, prev_license_key: KEY_1, tier: 2 }),
@@ -131,10 +131,10 @@ describe('AppSumoLicensingService', () => {
     await service.handleWebhook(
       event({ event: 'upgrade', license_key: KEY_2, prev_license_key: KEY_1, tier: 3 }),
     );
-    expect(store.lifetimeTiers.get(USER)).toBe('ultra');
+    expect(store.lifetimeTiers.get(USER)).toBe('pro');
   });
 
-  it('moves the grant down on downgrade', async () => {
+  it('keeps Pro on downgrade between AppSumo tiers', async () => {
     await service.handleWebhook(event({ event: 'activate', license_key: KEY_2, tier: 2 }));
     await linkToUser(KEY_2);
 
@@ -143,13 +143,13 @@ describe('AppSumoLicensingService', () => {
     );
     expect(store.licenses.get(KEY_2)?.status).toBe('deactivated');
     expect(store.licenses.get(KEY_3)).toMatchObject({ status: 'active', tier: 1, userId: USER });
-    expect(store.lifetimeTiers.get(USER)).toBe('lite');
+    expect(store.lifetimeTiers.get(USER)).toBe('pro');
   });
 
   it('removes the grant on deactivate and does not reactivate on a replayed activate', async () => {
     await service.handleWebhook(event({ event: 'activate', tier: 3 }));
     await linkToUser(KEY_1);
-    expect(store.lifetimeTiers.get(USER)).toBe('ultra');
+    expect(store.lifetimeTiers.get(USER)).toBe('pro');
 
     await service.handleWebhook(event({ event: 'deactivate', license_status: 'active' }));
     expect(store.licenses.get(KEY_1)?.status).toBe('deactivated');
@@ -181,7 +181,7 @@ describe('AppSumoLicensingService', () => {
     );
 
     expect(store.licenses.get(ADDON)).toMatchObject({ parentLicenseKey: KEY_2, status: 'active' });
-    expect(store.lifetimeTiers.get(USER)).toBe('lite');
+    expect(store.lifetimeTiers.get(USER)).toBe('pro');
     expect(store.events.map((record) => record.event)).toEqual([
       'activate',
       'purchase',

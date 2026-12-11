@@ -42,7 +42,7 @@ describe('planFreeMonth', () => {
     expect(plan).toEqual({ kind: 'comp', compTier: 'pro', compUntil: new Date(now.getTime() + 30 * day) });
   });
 
-  it('gives a Lite subscriber a Pro comp, since Lite is below Pro', () => {
+  it('gives a legacy Lite row a Pro comp, since Lite normalizes to Free', () => {
     const plan = planFreeMonth(
       row({ stripeSubscriptionId: 'sub_1', status: 'active', currentTier: 'lite', stripeCustomerId: 'cus_1' }),
       now,
@@ -50,8 +50,8 @@ describe('planFreeMonth', () => {
     expect(plan.kind).toBe('comp');
   });
 
-  it('gives a paying Pro or Ultra subscriber a month of Pro as Stripe credit', () => {
-    for (const tier of ['pro', 'ultra']) {
+  it('gives a paying Pro, Enterprise, or legacy Ultra subscriber a month of Pro as Stripe credit', () => {
+    for (const tier of ['pro', 'enterprise', 'ultra']) {
       const plan = planFreeMonth(
         row({ stripeSubscriptionId: 'sub_1', status: 'active', currentTier: tier, stripeCustomerId: 'cus_1' }),
         now,
@@ -60,8 +60,8 @@ describe('planFreeMonth', () => {
     }
   });
 
-  it('adds nothing while an Ultra comp is running', () => {
-    const plan = planFreeMonth(row({ compTier: 'ultra', compUntil: new Date(now.getTime() + day) }), now);
+  it('adds nothing while an Enterprise comp is running', () => {
+    const plan = planFreeMonth(row({ compTier: 'enterprise', compUntil: new Date(now.getTime() + day) }), now);
     expect(plan).toEqual({ kind: 'none' });
   });
 });

@@ -35,7 +35,7 @@ export interface CaptureSessionContext {
 /** The signed-in user's own plan (personal plans, BILLING_V2=1 only). */
 export interface PersonalBillingSummary {
   billingModel: 'personal_v2';
-  tier: 'free' | 'lite' | 'pro' | 'ultra';
+  tier: 'free' | 'pro' | 'enterprise';
   status: string | null;
   gates: {
     canDictate: boolean;

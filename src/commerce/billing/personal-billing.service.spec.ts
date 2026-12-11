@@ -79,25 +79,30 @@ describe('PersonalBillingService', () => {
   }
 
   describe('checkout and the $2 trial', () => {
-    it.each(['lite', 'pro'] as const)('adds a 7-day trial and the $2 fee on %s', async (tier) => {
-      await service.createCheckoutSession(USER, { targetTier: tier, trial: true });
+    it('adds a 7-day trial and the $2 fee on Pro', async () => {
+      await service.createCheckoutSession(USER, { targetTier: 'pro', trial: true });
       const params = lastCheckoutParams();
       expect(params.mode).toBe('subscription');
       expect(params.line_items).toEqual([
-        { price: `price_${tier}`, quantity: 1 },
+        { price: 'price_pro', quantity: 1 },
         { price: 'price_trial_fee', quantity: 1 },
       ]);
       expect(params.subscription_data).toMatchObject({
         trial_period_days: 7,
-        metadata: { user_id: 'user_1', targetTier: tier, trial: '1' },
+        metadata: { user_id: 'user_1', targetTier: 'pro', trial: '1' },
       });
     });
 
-    it('never gives Ultra a trial', async () => {
-      await service.createCheckoutSession(USER, { targetTier: 'ultra', trial: true });
-      const params = lastCheckoutParams();
-      expect(params.line_items).toEqual([{ price: 'price_ultra', quantity: 1 }]);
-      expect(params.subscription_data?.trial_period_days).toBeUndefined();
+    it('rejects retired or non-self-serve tiers at checkout', async () => {
+      await expect(
+        service.createCheckoutSession(USER, { targetTier: 'lite' as never }),
+      ).rejects.toThrow();
+      await expect(
+        service.createCheckoutSession(USER, { targetTier: 'ultra' as never }),
+      ).rejects.toThrow();
+      await expect(
+        service.createCheckoutSession(USER, { targetTier: 'enterprise' as never }),
+      ).rejects.toThrow();
     });
 
     it('gives the trial only once per user', async () => {
@@ -113,13 +118,13 @@ describe('PersonalBillingService', () => {
     });
 
     it('creates one Stripe customer per user, tagged with the user id', async () => {
-      await service.createCheckoutSession(USER, { targetTier: 'lite' });
+      await service.createCheckoutSession(USER, { targetTier: 'pro' });
       expect(stripe.customers.create).toHaveBeenCalledWith(
         { email: 'person@example.com', name: 'Person', metadata: { user_id: 'user_1' } },
         { idempotencyKey: 'personal-customer-user_1' },
       );
       expect((await store.getBilling('user_1'))?.stripeCustomerId).toBe('cus_new');
-      expect(lastCheckoutParams().line_items).toEqual([{ price: 'price_lite', quantity: 1 }]);
+      expect(lastCheckoutParams().line_items).toEqual([{ price: 'price_pro', quantity: 1 }]);
     });
 
     it('sends subscribers to the portal instead', async () => {
@@ -127,7 +132,7 @@ describe('PersonalBillingService', () => {
         stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         status: 'active',
-        currentTier: 'lite',
+        currentTier: 'pro',
       });
       await expect(
         service.createCheckoutSession(USER, { targetTier: 'pro' }),
@@ -190,20 +195,24 @@ describe('PersonalBillingService', () => {
 
   describe('webhooks: price -> tier', () => {
     it.each([
-      ['price_lite', 'lite'],
+      ['price_lite', null],
       ['price_pro', 'pro'],
-      ['price_ultra', 'ultra'],
+      ['price_ultra', 'pro'],
       ['price_legacy_teams', 'pro'],
-      ['price_legacy_business', 'ultra'],
+      ['price_legacy_business', 'pro'],
       ['price_unknown', null],
     ])('%s -> %s', (priceId, tier) => {
       expect(service.tierForPriceId(priceId)).toBe(tier);
     });
 
-    it('writes the subscription onto the user and marks the trial used', async () => {
+    it('writes the subscription onto the user, marks the trial used, and clears liteMigratedAt', async () => {
+      await store.upsertBilling('user_1', {
+        currentTier: 'free',
+        liteMigratedAt: new Date('2026-10-15T00:00:00.000Z'),
+      });
       const trialStart = Date.UTC(2026, 10, 1) / 1000;
       const sub = subscription({
-        priceId: 'price_lite',
+        priceId: 'price_pro',
         status: 'trialing',
         trial_start: trialStart,
         trial_end: trialStart + 7 * 24 * 60 * 60,
@@ -214,14 +223,15 @@ describe('PersonalBillingService', () => {
         stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         status: 'trialing',
-        currentTier: 'lite',
-        stripePriceId: 'price_lite',
+        currentTier: 'pro',
+        stripePriceId: 'price_pro',
         currentPeriodEnd: new Date(Date.UTC(2026, 11, 1)),
         trialUsedAt: new Date(trialStart * 1000),
+        liteMigratedAt: null,
       });
     });
 
-    it('finds the user from the checkout session and maps the price', async () => {
+    it('keeps legacy Ultra subscriptions on Pro until migrated at renewal', async () => {
       stripe.subscriptions.retrieve.mockResolvedValue(subscription({ priceId: 'price_ultra' }));
       const handled = await service.handleCheckoutCompleted({
         id: 'cs_sub',
@@ -230,7 +240,7 @@ describe('PersonalBillingService', () => {
         metadata: { user_id: 'user_1', billingModel: 'personal_v2' },
       } as unknown as Stripe.Checkout.Session);
       expect(handled).toBe(true);
-      expect((await store.getBilling('user_1'))?.currentTier).toBe('ultra');
+      expect((await store.getBilling('user_1'))?.currentTier).toBe('pro');
     });
 
     it('leaves organization checkouts to organization billing', async () => {
@@ -255,24 +265,48 @@ describe('PersonalBillingService', () => {
       });
     });
 
+    it('preserves liteMigratedAt when a canceled Lite subscription webhook arrives', async () => {
+      const migratedAt = new Date('2026-10-15T00:00:00.000Z');
+      await store.upsertBilling('user_1', {
+        stripeSubscriptionId: 'sub_lite',
+        status: 'canceled',
+        currentTier: 'free',
+        liteMigratedAt: migratedAt,
+      });
+      await service.syncSubscription(
+        subscription({
+          id: 'sub_lite',
+          priceId: 'price_lite',
+          status: 'canceled',
+          metadata: { user_id: 'user_1' },
+        }),
+      );
+      expect(await store.getBilling('user_1')).toMatchObject({
+        currentTier: 'free',
+        liteMigratedAt: migratedAt,
+      });
+    });
+
     it('ignores the end of a superseded subscription', async () => {
       await store.upsertBilling('user_1', {
         stripeSubscriptionId: 'sub_new',
         status: 'active',
-        currentTier: 'ultra',
+        currentTier: 'pro',
       });
       await service.syncSubscription(
         subscription({ id: 'sub_old', status: 'canceled', metadata: { user_id: 'user_1' } }),
       );
       expect(await store.getBilling('user_1')).toMatchObject({
         stripeSubscriptionId: 'sub_new',
-        currentTier: 'ultra',
+        currentTier: 'pro',
       });
     });
 
-    it('recognises personal subscriptions by metadata, price or stored id', async () => {
+    it('recognises personal subscriptions by metadata, price (including legacy Lite/Ultra) or stored id', async () => {
       expect(await service.isPersonalSubscription(subscription({ metadata: { user_id: 'u' } }))).toBe(true);
+      expect(await service.isPersonalSubscription(subscription({ priceId: 'price_pro' }))).toBe(true);
       expect(await service.isPersonalSubscription(subscription({ priceId: 'price_lite' }))).toBe(true);
+      expect(await service.isPersonalSubscription(subscription({ priceId: 'price_ultra' }))).toBe(true);
       expect(
         await service.isPersonalSubscription(subscription({ priceId: 'price_legacy_teams' })),
       ).toBe(false);
@@ -280,14 +314,14 @@ describe('PersonalBillingService', () => {
   });
 
   describe('portal', () => {
-    it('switches plans at quantity 1', async () => {
+    it('switches plans to Pro at quantity 1', async () => {
       await store.upsertBilling('user_1', {
         stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         status: 'active',
-        currentTier: 'lite',
+        currentTier: 'pro',
       });
-      stripe.subscriptions.retrieve.mockResolvedValue(subscription({ priceId: 'price_lite' }));
+      stripe.subscriptions.retrieve.mockResolvedValue(subscription({ priceId: 'price_ultra' }));
       await service.createPortalSession(USER, { targetTier: 'pro', returnUrl: 'https://app.test/x' });
       expect(stripe.billingPortal.sessions.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -308,9 +342,9 @@ describe('PersonalBillingService', () => {
         stripeCustomerId: 'cus_1',
         stripeSubscriptionId: 'sub_1',
         status: 'active',
-        currentTier: 'lite',
+        currentTier: 'pro',
       });
-      stripe.subscriptions.retrieve.mockResolvedValue(subscription({ priceId: 'price_lite' }));
+      stripe.subscriptions.retrieve.mockResolvedValue(subscription({ priceId: 'price_pro' }));
       const returnUrls = async (returnUrl: string) => {
         stripe.billingPortal.sessions.create.mockClear();
         await service.createPortalSession(USER, { returnUrl });

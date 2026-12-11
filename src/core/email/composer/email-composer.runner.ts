@@ -20,6 +20,7 @@ import {
   type EmailCampaignRecipientRow,
   type EmailCampaignRow,
 } from '@/database/schema';
+import { normalizePersonalTier } from '@/commerce/billing/billing.types';
 import { effectivePersonalTier } from '@/commerce/billing/personal-entitlement';
 import { AudienceService, firstNameOf, type ExclusionLists } from './audience.service';
 import { AutomationConditions, allHold, firstThatHolds } from './automation-conditions';
@@ -38,7 +39,7 @@ const RETRY_DELAY_MS = 5 * 60 * 1000;
 const NEXT_CHARGE_TAG = /\{\{\s*next_charge\b/;
 const EVENT_BATCH = 500;
 
-const PLAN_LABELS: Record<string, string> = { free: 'Free', lite: 'Lite', pro: 'Pro', ultra: 'Ultra' };
+const PLAN_LABELS: Record<string, string> = { free: 'Free', pro: 'Pro', enterprise: 'Enterprise' };
 
 function isThrottle(error: unknown): boolean {
   const name = (error as { name?: string })?.name ?? '';
@@ -370,7 +371,10 @@ export class EmailComposerRunner {
     if (!run.userId) return values;
     const [billing] = await this.drizzle.db.select().from(userBilling).where(eq(userBilling.userId, run.userId)).limit(1);
     if (billing) {
-      const tier = billing.status === 'trialing' ? billing.currentTier : effectivePersonalTier(billing, new Date());
+      const tier =
+        billing.status === 'trialing'
+          ? (normalizePersonalTier(billing.currentTier) ?? 'free')
+          : effectivePersonalTier(billing, new Date());
       values.plan_name ??= PLAN_LABELS[tier] ?? tier;
       const trialEnd = run.data.trial_end_at ? new Date(run.data.trial_end_at) : billing.trialEndsAt;
       if (trialEnd && !Number.isNaN(trialEnd.getTime())) values.trial_end_date ??= formatDate(trialEnd);

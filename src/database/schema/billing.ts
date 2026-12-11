@@ -229,6 +229,7 @@ export const userBilling = pgTable(
     compTier: text('comp_tier'),
     compUntil: timestamp('comp_until', { withTimezone: true }),
     lifetimeTier: text('lifetime_tier'),
+    liteMigratedAt: timestamp('lite_migrated_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .defaultNow()

@@ -10,7 +10,7 @@ import {
 const NOW = new Date('2026-11-01T00:00:00.000Z');
 const RENEWAL = new Date('2026-11-20T00:00:00.000Z');
 const GRANT_END = new Date('2027-03-15T00:00:00.000Z');
-const PRICES = { pro: 'price_pro', ultra: 'price_ultra' };
+const PRICES = { pro: 'price_pro' };
 
 const payingOrg: MigrationOrg = {
   organizationId: 'org_paying',
@@ -139,11 +139,11 @@ describe('personal plans migration (dry run)', () => {
       });
     });
 
-    it('maps big_teams to Ultra', () => {
+    it('maps big_teams to Pro', () => {
       const big = plan([], [{ ...payingOrg, billing: { ...payingOrg.billing!, tier: 'big_teams' } }]);
-      expect(userChange(big, 'u_owner').values.currentTier).toBe('ultra');
+      expect(userChange(big, 'u_owner').values.currentTier).toBe('pro');
       expect(big).toContainEqual(
-        expect.objectContaining({ kind: 'subscription_schedule', toTier: 'ultra', toPriceId: 'price_ultra' }),
+        expect.objectContaining({ kind: 'subscription_schedule', toTier: 'pro', toPriceId: 'price_pro' }),
       );
     });
   });
@@ -231,13 +231,13 @@ describe('personal plans migration (dry run)', () => {
         currentPeriodEnd: null,
         pendingTier: null,
         pendingEffectiveAt: null,
-        compTier: 'ultra',
+        compTier: 'enterprise',
         compUntil: new Date('2028-01-01T00:00:00.000Z'),
       },
     ]);
     expect(userChange(changes, 'u_engineer')).toMatchObject({
       action: 'unchanged',
-      values: { compTier: 'ultra', compUntil: new Date('2028-01-01T00:00:00.000Z') },
+      values: { compTier: 'enterprise', compUntil: new Date('2028-01-01T00:00:00.000Z') },
     });
   });
 

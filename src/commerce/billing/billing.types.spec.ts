@@ -1,9 +1,16 @@
 import {
+  PLAN_LIMITS,
+  TRIAL_ELIGIBLE_TIERS,
   createCheckoutSchema,
+  createPersonalCheckoutSchema,
+  createPersonalPortalSchema,
   createPortalSchema,
   getBillableSeatQuantity,
   getBillingTierForTeamSize,
   getMinimumSeatQuantity,
+  normalizeLifetimeTier,
+  normalizePersonalTier,
+  personalTierForOrgTier,
   toPublicBillingEntitlement,
   toPublicBillingStatus,
 } from './billing.types';
@@ -127,5 +134,45 @@ describe('per-seat billing rules', () => {
     expect(getBillableSeatQuantity('small_teams', 3)).toBe(3);
     expect(getBillableSeatQuantity('big_teams', 2)).toBe(5);
     expect(getBillableSeatQuantity('big_teams', 8)).toBe(8);
+  });
+});
+
+describe('personal plan tier helpers (Free / Pro / Enterprise)', () => {
+  it('normalizes active and legacy personal tiers', () => {
+    expect(normalizePersonalTier('free')).toBe('free');
+    expect(normalizePersonalTier('pro')).toBe('pro');
+    expect(normalizePersonalTier('enterprise')).toBe('enterprise');
+    expect(normalizePersonalTier('ultra')).toBe('pro');
+    expect(normalizePersonalTier('lite')).toBe('free');
+    expect(normalizePersonalTier('unknown')).toBeNull();
+  });
+
+  it('honors all AppSumo lifetime tiers as Pro', () => {
+    expect(normalizeLifetimeTier('lite')).toBe('pro');
+    expect(normalizeLifetimeTier('pro')).toBe('pro');
+    expect(normalizeLifetimeTier('ultra')).toBe('pro');
+    expect(normalizeLifetimeTier('enterprise')).toBe('enterprise');
+    expect(normalizeLifetimeTier('free')).toBe('free');
+    expect(normalizeLifetimeTier(null)).toBeNull();
+  });
+
+  it('only allows Pro for self-serve checkout and portal switching', () => {
+    expect(TRIAL_ELIGIBLE_TIERS).toEqual(['pro']);
+    expect(PLAN_LIMITS.pro.meetingsPerMonth).toBeNull();
+    expect(createPersonalCheckoutSchema.parse({ targetTier: 'pro', trial: true })).toEqual({
+      targetTier: 'pro',
+      trial: true,
+    });
+    expect(createPersonalCheckoutSchema.safeParse({ targetTier: 'lite' }).success).toBe(false);
+    expect(createPersonalCheckoutSchema.safeParse({ targetTier: 'ultra' }).success).toBe(false);
+    expect(createPersonalCheckoutSchema.safeParse({ targetTier: 'enterprise' }).success).toBe(false);
+    expect(createPersonalPortalSchema.safeParse({ targetTier: 'pro' }).success).toBe(true);
+    expect(createPersonalPortalSchema.safeParse({ targetTier: 'lite' }).success).toBe(false);
+  });
+
+  it('maps both paid org tiers to Pro', () => {
+    expect(personalTierForOrgTier('free')).toBe('free');
+    expect(personalTierForOrgTier('small_teams')).toBe('pro');
+    expect(personalTierForOrgTier('big_teams')).toBe('pro');
   });
 });

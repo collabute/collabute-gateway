@@ -436,7 +436,7 @@ export function summarizePersonalPlans(input: {
   creditSecondsSold30d: number;
   now: Date;
 }): PersonalPlanSummary {
-  const usersByTier: Record<PersonalTier, number> = { free: 0, lite: 0, pro: 0, ultra: 0 };
+  const usersByTier: Record<PersonalTier, number> = { free: 0, pro: 0, enterprise: 0 };
   let payingUsers = 0;
   let trialingUsers = 0;
   let compedUsers = 0;
@@ -456,7 +456,7 @@ export function summarizePersonalPlans(input: {
     if (activeCompTier(row, input.now)) compedUsers += 1;
   }
 
-  const paidOrComped = usersByTier.lite + usersByTier.pro + usersByTier.ultra;
+  const paidOrComped = usersByTier.pro + usersByTier.enterprise;
   usersByTier.free = Math.max(0, input.totalUsers - paidOrComped);
   const creditRevenueCents30d = Math.round(
     (Math.max(0, input.creditSecondsSold30d) / OBVEE_CREDIT_PACK_SECONDS) * OBVEE_CREDIT_PACK_CENTS,

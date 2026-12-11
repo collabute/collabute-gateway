@@ -29,6 +29,7 @@ import {
   normalizePersonalTier,
   personalTierForOrgTier,
   type BillingPriceMatrix,
+  type CheckoutPersonalTier,
   type CreateObveeCreditsCheckoutDto,
   type CreatePersonalCheckoutDto,
   type CreatePersonalPortalDto,
@@ -54,14 +55,16 @@ const ENDED_STATUSES = new Set<Stripe.Subscription.Status>(['canceled', 'incompl
 
 /**
  * Stripe for personal plans (BILLING_V2): one customer per user
- * (metadata.user_id), flat monthly subscriptions at quantity 1, one-time
- * Obvee credit packs, and a $2 7-day trial once per user on Lite or Pro.
+ * (metadata.user_id), flat monthly Pro subscription at quantity 1, one-time
+ * Obvee credit packs, and a $2 7-day trial once per user on Pro.
  */
 @Injectable()
 export class PersonalBillingService {
   private readonly logger = new Logger(PersonalBillingService.name);
   private readonly stripe: Stripe | null;
   private readonly prices: PersonalPriceMap;
+  private readonly legacyLitePriceId: string | undefined;
+  private readonly legacyUltraPriceId: string | undefined;
   private readonly legacyPrices: BillingPriceMatrix;
   private readonly creditsPriceId: string | undefined;
   private readonly trialFeePriceId: string | undefined;
@@ -74,10 +77,10 @@ export class PersonalBillingService {
     const secretKey = this.config('STRIPE_SECRET_KEY');
     this.stripe = secretKey ? new Stripe(secretKey, { apiVersion: '2025-08-27.basil' }) : null;
     this.prices = {
-      lite: this.config('STRIPE_LITE_MONTHLY_PRICE_ID'),
       pro: this.config('STRIPE_PRO_MONTHLY_PRICE_ID_V2'),
-      ultra: this.config('STRIPE_ULTRA_MONTHLY_PRICE_ID'),
     };
+    this.legacyLitePriceId = this.config('STRIPE_LITE_MONTHLY_PRICE_ID');
+    this.legacyUltraPriceId = this.config('STRIPE_ULTRA_MONTHLY_PRICE_ID');
     this.legacyPrices = {
       small_teams: {
         monthly: this.config('STRIPE_PRO_MONTHLY_PRICE_ID'),
@@ -102,11 +105,11 @@ export class PersonalBillingService {
     return this.stripe;
   }
 
-  /** The tier a Stripe price bills for: a personal price, or a legacy team price mapped forward. */
   /**
-   * A free month of Pro (referral gifts, the /switch offer). Paying Pro and Ultra
-   * users get the month as Stripe credit off their next invoice; everyone else
-   * gets a Pro comp. `idempotencyKey` stops a retried grant from crediting twice.
+   * A free month of Pro (referral gifts, the /switch offer). Paying Pro and
+   * Enterprise users get the month as Stripe credit off their next invoice;
+   * everyone else gets a Pro comp. `idempotencyKey` stops a retried grant from
+   * crediting twice.
    */
   async grantFreeMonth(
     userId: string,
@@ -133,9 +136,11 @@ export class PersonalBillingService {
     return plan;
   }
 
+  /** The tier a Stripe price bills for: Pro, or a legacy Ultra/team price mapped to Pro. */
   tierForPriceId(priceId: string | null | undefined): PaidPersonalTier | null {
     const personal = findPersonalTierForPriceId(this.prices, priceId);
     if (personal) return personal;
+    if (priceId && this.legacyUltraPriceId && priceId === this.legacyUltraPriceId) return 'pro';
     const legacy = findBillingPlanForPriceId(this.legacyPrices, priceId ?? null);
     if (!legacy) return null;
     const mapped = personalTierForOrgTier(legacy.tier);
@@ -210,7 +215,7 @@ export class PersonalBillingService {
       throw new HttpException(
         {
           code: 'PLAN_REQUIRED_PRO',
-          message: 'Obvee minutes can be bought on the Pro plan or higher.',
+          message: 'Obvee minutes can be bought on the Pro plan.',
           requiredTier: 'pro',
         },
         403,
@@ -301,7 +306,11 @@ export class PersonalBillingService {
   async isPersonalSubscription(subscription: Stripe.Subscription): Promise<boolean> {
     if (subscription.metadata?.user_id) return true;
     if (subscription.metadata?.billingModel === PERSONAL_BILLING_MODEL) return true;
-    if (findPersonalTierForPriceId(this.prices, this.primaryItem(subscription)?.price?.id)) {
+    const priceId = this.primaryItem(subscription)?.price?.id;
+    if (
+      findPersonalTierForPriceId(this.prices, priceId) ||
+      (priceId && (priceId === this.legacyUltraPriceId || priceId === this.legacyLitePriceId))
+    ) {
       return true;
     }
     if (await this.store.findBillingByStripeSubscription(subscription.id)) return true;
@@ -443,9 +452,10 @@ export class PersonalBillingService {
       ...(trialStarted && !existing?.trialUsedAt
         ? { trialUsedAt: new Date(trialStarted * 1000) }
         : {}),
-      ...(existing?.pendingTier && existing.pendingTier === tier
+      ...(existing?.pendingTier && normalizePersonalTier(existing.pendingTier) === tier
         ? { pendingTier: null, pendingEffectiveAt: null }
         : {}),
+      ...(!ended && tier !== 'free' ? { liteMigratedAt: null } : {}),
     };
   }
 
@@ -456,7 +466,7 @@ export class PersonalBillingService {
     return items.find((item) => this.tierForPriceId(item.price?.id)) ?? items[0] ?? null;
   }
 
-  private requirePrice(tier: PaidPersonalTier): string {
+  private requirePrice(tier: CheckoutPersonalTier): string {
     const priceId = this.prices[tier];
     if (!priceId) throw new BadRequestException(`Billing is not configured for the ${tier} plan`);
     return priceId;
