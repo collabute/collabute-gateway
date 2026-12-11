@@ -25,11 +25,12 @@ function billing(overrides: Partial<PersonalBillingRow> = {}): PersonalBillingRo
     trialEndsAt: null,
     compTier: null,
     compUntil: null,
+    liteMigratedAt: null,
     ...overrides,
   };
 }
 
-function subscribed(tier: PersonalTier, overrides: Partial<PersonalBillingRow> = {}) {
+function subscribed(tier: PersonalTier | 'lite' | 'ultra', overrides: Partial<PersonalBillingRow> = {}) {
   return billing({
     stripeSubscriptionId: 'sub_1',
     status: 'active',
@@ -60,7 +61,7 @@ function entitlement(
 }
 
 describe('PLAN_LIMITS', () => {
-  it('defines the four flat personal plans', () => {
+  it('defines the three personal plans (Free, Pro, Enterprise)', () => {
     expect(PLAN_LIMITS).toEqual({
       free: {
         priceCents: 0,
@@ -70,24 +71,16 @@ describe('PLAN_LIMITS', () => {
         canBuyObveeCredits: false,
         trialEligible: false,
       },
-      lite: {
-        priceCents: 900,
-        meetingsPerMonth: 10,
-        obveeIncludedSeconds: 0,
-        aiActionsPerMonth: null,
-        canBuyObveeCredits: false,
-        trialEligible: true,
-      },
       pro: {
         priceCents: 2900,
-        meetingsPerMonth: 100,
+        meetingsPerMonth: null,
         obveeIncludedSeconds: 6000,
         aiActionsPerMonth: null,
         canBuyObveeCredits: true,
         trialEligible: true,
       },
-      ultra: {
-        priceCents: 9900,
+      enterprise: {
+        priceCents: 0,
         meetingsPerMonth: null,
         obveeIncludedSeconds: 12000,
         aiActionsPerMonth: null,
@@ -100,10 +93,9 @@ describe('PLAN_LIMITS', () => {
 
 describe('computeUserEntitlement gates per tier', () => {
   it.each([
-    ['free', null, { meetings: false, obvee: false, ai: true, premium: false, reason: 'PLAN_REQUIRED_LITE' }],
-    ['lite', subscribed('lite'), { meetings: true, obvee: false, ai: true, premium: true, reason: 'PLAN_REQUIRED_PRO' }],
+    ['free', null, { meetings: false, obvee: false, ai: true, premium: false, reason: 'PLAN_REQUIRED_PRO' }],
     ['pro', subscribed('pro'), { meetings: true, obvee: true, ai: true, premium: true, reason: undefined }],
-    ['ultra', subscribed('ultra'), { meetings: true, obvee: true, ai: true, premium: true, reason: undefined }],
+    ['enterprise', subscribed('enterprise'), { meetings: true, obvee: true, ai: true, premium: true, reason: undefined }],
   ] as const)('%s', (_tier, row, expected) => {
     const result = entitlement(row);
     expect(result.gates).toEqual({
@@ -116,6 +108,11 @@ describe('computeUserEntitlement gates per tier', () => {
     });
   });
 
+  it('normalizes legacy Ultra rows to Pro and legacy Lite rows to Free', () => {
+    expect(entitlement(subscribed('ultra')).tier).toBe('pro');
+    expect(entitlement(subscribed('lite')).tier).toBe('free');
+  });
+
   it('returns exactly the documented shape', () => {
     const result = entitlement(subscribed('pro'), usage({ meetingsUsed: 3, obveeSecondsUsed: 60 }), 600);
     expect(result).toEqual({
@@ -125,16 +122,17 @@ describe('computeUserEntitlement gates per tier', () => {
       currentPeriodEnd: MONTH.end.toISOString(),
       cancelAtPeriodEnd: false,
       compUntil: null,
+      liteMigratedAt: null,
       trial: {
         available: false,
         active: false,
         endsAt: null,
         priceCents: 200,
         days: 7,
-        eligibleTiers: ['lite', 'pro'],
+        eligibleTiers: ['pro'],
       },
       usagePeriod: { start: MONTH.start.toISOString(), end: MONTH.end.toISOString() },
-      meetings: { included: 100, used: 3 },
+      meetings: { included: null, used: 3 },
       obvee: { includedSeconds: 6000, usedSeconds: 60, creditSeconds: 600 },
       aiActions: { included: null, used: 0 },
       gates: {
@@ -147,12 +145,23 @@ describe('computeUserEntitlement gates per tier', () => {
     });
   });
 
+  it('exposes liteMigratedAt only while the user is on Free', () => {
+    const migratedAt = new Date('2026-11-10T00:00:00.000Z');
+    expect(entitlement(billing({ liteMigratedAt: migratedAt })).liteMigratedAt).toBe(
+      migratedAt.toISOString(),
+    );
+    expect(entitlement(subscribed('pro', { liteMigratedAt: migratedAt })).liteMigratedAt).toBeNull();
+    expect(
+      entitlement(billing({ lifetimeTier: 'lite', liteMigratedAt: migratedAt })).liteMigratedAt,
+    ).toBeNull();
+  });
+
   it('keeps the free AI quota at 100 actions a month', () => {
     expect(entitlement(null, usage({ aiActionsUsed: 99 })).gates.canUseAI).toBe(true);
     const exhausted = entitlement(null, usage({ aiActionsUsed: 100 }));
     expect(exhausted.gates.canUseAI).toBe(false);
     expect(exhausted.gates.reason).toBe('FREE_QUOTA_EXCEEDED');
-    expect(entitlement(subscribed('lite'), usage({ aiActionsUsed: 5000 })).gates.canUseAI).toBe(true);
+    expect(entitlement(subscribed('pro'), usage({ aiActionsUsed: 5000 })).gates.canUseAI).toBe(true);
   });
 
   it('treats a canceled subscription as free', () => {
@@ -181,33 +190,32 @@ describe('comp tier', () => {
 
   it('never lowers a higher paid tier', () => {
     const result = entitlement(
-      subscribed('ultra', { compTier: 'pro', compUntil: new Date('2027-01-01T00:00:00.000Z') }),
+      subscribed('enterprise', { compTier: 'pro', compUntil: new Date('2027-01-01T00:00:00.000Z') }),
     );
-    expect(result.tier).toBe('ultra');
+    expect(result.tier).toBe('enterprise');
   });
 });
 
 describe('lifetime tier (AppSumo)', () => {
-  it.each([
-    ['lite', 10, 0],
-    ['pro', 100, 6_000],
-    ['ultra', null, 12_000],
-  ] as const)('grants %s limits with no subscription and no expiry', (tier, meetings, obveeSeconds) => {
-    const result = entitlement(billing({ lifetimeTier: tier }));
-    expect(result.tier).toBe(tier);
-    expect(result.meetings.included).toBe(meetings);
-    expect(result.obvee.includedSeconds).toBe(obveeSeconds);
-    expect(result.gates.canDictate).toBe(true);
-    expect(result.gates.canTranscribeMeetings).toBe(true);
-    expect(result.gates.canUseObvee).toBe(tier !== 'lite');
-    expect(result.compUntil).toBeNull();
-  });
+  it.each(['lite', 'pro', 'ultra'] as const)(
+    'grants Pro limits for AppSumo lifetime tier %s with no subscription and no expiry',
+    (storedTier) => {
+      const result = entitlement(billing({ lifetimeTier: storedTier }));
+      expect(result.tier).toBe('pro');
+      expect(result.meetings.included).toBeNull();
+      expect(result.obvee.includedSeconds).toBe(6_000);
+      expect(result.gates.canDictate).toBe(true);
+      expect(result.gates.canTranscribeMeetings).toBe(true);
+      expect(result.gates.canUseObvee).toBe(true);
+      expect(result.compUntil).toBeNull();
+    },
+  );
 
   it('takes the higher of a lifetime grant, a paid plan, and a comp', () => {
-    expect(entitlement(subscribed('ultra', { lifetimeTier: 'lite' })).tier).toBe('ultra');
-    expect(entitlement(subscribed('lite', { lifetimeTier: 'pro' })).tier).toBe('pro');
-    const ultraComp = { compTier: 'ultra', compUntil: new Date('2027-01-01T00:00:00.000Z') };
-    expect(entitlement(billing({ lifetimeTier: 'lite', ...ultraComp })).tier).toBe('ultra');
+    expect(entitlement(subscribed('enterprise', { lifetimeTier: 'lite' })).tier).toBe('enterprise');
+    expect(entitlement(subscribed('pro', { lifetimeTier: 'pro' })).tier).toBe('pro');
+    const enterpriseComp = { compTier: 'enterprise', compUntil: new Date('2027-01-01T00:00:00.000Z') };
+    expect(entitlement(billing({ lifetimeTier: 'lite', ...enterpriseComp })).tier).toBe('enterprise');
     const expiredComp = { compTier: 'pro', compUntil: new Date('2026-11-01T00:00:00.000Z') };
     expect(entitlement(billing({ lifetimeTier: 'pro', ...expiredComp })).tier).toBe('pro');
   });
@@ -219,8 +227,8 @@ describe('lifetime tier (AppSumo)', () => {
 
 describe('past due', () => {
   it.each(['past_due', 'unpaid'])('%s blocks everything except dictation', (status) => {
-    const result = entitlement(subscribed('ultra', { status }));
-    expect(result.tier).toBe('ultra');
+    const result = entitlement(subscribed('enterprise', { status }));
+    expect(result.tier).toBe('enterprise');
     expect(result.gates).toEqual({
       canDictate: true,
       canTranscribeMeetings: false,
@@ -238,34 +246,20 @@ describe('past due', () => {
 });
 
 describe('meeting limits', () => {
-  it.each([
-    ['lite', 10],
-    ['pro', 100],
-  ] as const)('%s allows %i meetings per period', (tier, limit) => {
-    expect(entitlement(subscribed(tier), usage({ meetingsUsed: limit - 1 })).gates.canTranscribeMeetings).toBe(true);
-    const atLimit = entitlement(subscribed(tier), usage({ meetingsUsed: limit }));
-    expect(atLimit.gates.canTranscribeMeetings).toBe(false);
-    expect(atLimit.gates.reason).toBe('MEETING_LIMIT_REACHED');
-    const denial = personalGateDenial(atLimit, 'canTranscribeMeetings');
-    expect(denial?.status).toBe(402);
-    expect(denial?.body.code).toBe('MEETING_LIMIT_REACHED');
-    expect(denial?.body.message).toContain('meeting limit');
-  });
-
-  it('ultra is unlimited', () => {
-    const result = entitlement(subscribed('ultra'), usage({ meetingsUsed: 100_000 }));
+  it.each(['pro', 'enterprise'] as const)('%s allows unlimited meetings', (tier) => {
+    const result = entitlement(subscribed(tier), usage({ meetingsUsed: 100_000 }));
     expect(result.meetings).toEqual({ included: null, used: 100_000 });
     expect(result.gates.canTranscribeMeetings).toBe(true);
   });
 
-  it('free needs Lite (403)', () => {
+  it('free needs Pro (403)', () => {
     const denial = personalGateDenial(entitlement(null), 'canTranscribeMeetings');
     expect(denial).toEqual({
       status: 403,
       body: {
-        code: 'PLAN_REQUIRED_LITE',
-        message: expect.stringContaining('Lite plan'),
-        requiredTier: 'lite',
+        code: 'PLAN_REQUIRED_PRO',
+        message: 'Meeting transcription needs the Pro plan.',
+        requiredTier: 'pro',
       },
     });
   });
@@ -276,7 +270,7 @@ describe('meeting limits', () => {
       periodStart: new Date('2026-10-01T00:00:00.000Z'),
       periodEnd: new Date('2026-11-01T00:00:00.000Z'),
     });
-    expect(entitlement(subscribed('lite'), stale).meetings.used).toBe(0);
+    expect(entitlement(subscribed('pro'), stale).meetings.used).toBe(0);
   });
 });
 
@@ -301,13 +295,13 @@ describe('Obvee minutes', () => {
     });
   });
 
-  it('needs Pro on Lite even with leftover credits (403)', () => {
-    const result = entitlement(subscribed('lite'), null, 600);
+  it('needs Pro on Free even with leftover credits (403)', () => {
+    const result = entitlement(null, null, 600);
     expect(result.gates.canUseObvee).toBe(false);
     const denial = personalGateDenial(result, 'canUseObvee');
     expect(denial?.status).toBe(403);
     expect(denial?.body).toMatchObject({ code: 'PLAN_REQUIRED_PRO', requiredTier: 'pro' });
-    expect(denial?.body.message).toContain('the Pro plan');
+    expect(denial?.body.message).toBe('Obvee voice needs the Pro plan.');
   });
 
   it('splits an event across included seconds and credits', () => {
@@ -329,7 +323,7 @@ describe('gate error copy', () => {
       personalGateDenial(entitlement(null), 'canTranscribeMeetings'),
       personalGateDenial(entitlement(null), 'canUsePremiumIntegrations'),
       personalGateDenial(entitlement(null, usage({ aiActionsUsed: 100 })), 'canUseAI'),
-      personalGateDenial(entitlement(subscribed('lite')), 'canUseObvee'),
+      personalGateDenial(entitlement(null), 'canUseObvee'),
       personalGateDenial(entitlement(subscribed('pro'), usage({ obveeSecondsUsed: 6000 })), 'canUseObvee'),
       personalGateDenial(entitlement(subscribed('pro', { status: 'past_due' })), 'canUseAI'),
     ];
@@ -346,7 +340,10 @@ describe('gate error copy', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(HttpException);
       expect((error as HttpException).getStatus()).toBe(403);
-      expect((error as HttpException).getResponse()).toMatchObject({ code: 'PLAN_REQUIRED_LITE' });
+      expect((error as HttpException).getResponse()).toMatchObject({
+        code: 'PLAN_REQUIRED_PRO',
+        requiredTier: 'pro',
+      });
     }
   });
 });
@@ -355,7 +352,7 @@ describe('trial', () => {
   it('is available once, before any subscription', () => {
     expect(entitlement(null).trial.available).toBe(true);
     expect(entitlement(billing({ trialUsedAt: new Date('2026-01-01') })).trial.available).toBe(false);
-    expect(entitlement(subscribed('lite')).trial.available).toBe(false);
+    expect(entitlement(subscribed('pro')).trial.available).toBe(false);
   });
 
   it('reports an active trial and uses the trial window as the period', () => {

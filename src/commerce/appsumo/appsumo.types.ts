@@ -12,11 +12,11 @@ export const APPSUMO_EVENTS = [
 ] as const;
 export type AppSumoEvent = (typeof APPSUMO_EVENTS)[number];
 
-/** Deal 201176 (Collabute lifetime deal): tier 1/2/3 are Lite/Pro/Ultra, the same limits as the personal plans. */
+/** Deal 201176 (Collabute lifetime deal): all lifetime tiers (1/2/3) grant Pro. */
 export const APPSUMO_TIER_TO_PLAN: Readonly<Record<number, PaidPersonalTier>> = {
-  1: 'lite',
+  1: 'pro',
   2: 'pro',
-  3: 'ultra',
+  3: 'pro',
 };
 
 export function planForAppSumoTier(tier: number | null | undefined): PaidPersonalTier | null {

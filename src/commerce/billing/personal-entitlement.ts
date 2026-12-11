@@ -7,6 +7,7 @@ import {
   TRIAL_ELIGIBLE_TIERS,
   TRIAL_FEE_CENTS,
   isPersonalTierAtLeast,
+  normalizeLifetimeTier,
   normalizePersonalTier,
   type PersonalGateReason,
   type PersonalTier,
@@ -31,6 +32,8 @@ export interface PersonalBillingRow {
   compUntil: Date | null;
   /** Never billed and never expires (AppSumo). Optional for rows read without it. */
   lifetimeTier?: string | null;
+  /** Set when a retired Lite subscription was migrated to Free. */
+  liteMigratedAt?: Date | null;
 }
 
 /** Columns of `user_usage_counters` the rules read. */
@@ -79,7 +82,7 @@ export function effectivePersonalTier(billing: PersonalBillingRow | null, now: D
     billing && billing.status && LIVE_SUBSCRIPTION_STATUSES.has(billing.status)
       ? (normalizePersonalTier(billing.currentTier) ?? 'free')
       : 'free';
-  const lifetime = normalizePersonalTier(billing?.lifetimeTier) ?? 'free';
+  const lifetime = normalizeLifetimeTier(billing?.lifetimeTier) ?? 'free';
   const comp = activeCompTier(billing, now) ?? 'free';
   return [lifetime, comp].reduce(
     (best, tier) => (isPersonalTierAtLeast(tier, best) ? tier : best),
@@ -173,11 +176,11 @@ export function computeUserEntitlement(input: {
   const canTranscribeMeetings = !pastDue && tier !== 'free' && meetingsWithinLimit;
   const canUseObvee = !pastDue && isPersonalTierAtLeast(tier, 'pro') && obveeAvailable;
   const canUseAI = !pastDue && aiWithinLimit;
-  const canUsePremiumIntegrations = !pastDue && isPersonalTierAtLeast(tier, 'lite');
+  const canUsePremiumIntegrations = !pastDue && isPersonalTierAtLeast(tier, 'pro');
 
   let reason: PersonalGateReason | undefined;
   if (pastDue) reason = 'PAST_DUE';
-  else if (tier === 'free') reason = aiWithinLimit ? 'PLAN_REQUIRED_LITE' : 'FREE_QUOTA_EXCEEDED';
+  else if (tier === 'free') reason = aiWithinLimit ? 'PLAN_REQUIRED_PRO' : 'FREE_QUOTA_EXCEEDED';
   else if (!meetingsWithinLimit) reason = 'MEETING_LIMIT_REACHED';
   else if (!isPersonalTierAtLeast(tier, 'pro')) reason = 'PLAN_REQUIRED_PRO';
   else if (!obveeAvailable) reason = 'OBVEE_MINUTES_EXHAUSTED';
@@ -190,6 +193,8 @@ export function computeUserEntitlement(input: {
     currentPeriodEnd: billing?.currentPeriodEnd?.toISOString() ?? null,
     cancelAtPeriodEnd: billing?.cancelAtPeriodEnd ?? false,
     compUntil: activeCompTier(billing, now) ? (billing?.compUntil?.toISOString() ?? null) : null,
+    liteMigratedAt:
+      tier === 'free' && billing?.liteMigratedAt ? billing.liteMigratedAt.toISOString() : null,
     trial: {
       available: !billing?.trialUsedAt && !hasLiveSubscription(billing),
       active: trialActive,
@@ -255,9 +260,8 @@ function nextTier(tier: PersonalTier): Exclude<PersonalTier, 'free'> | undefined
 
 const TIER_NAME: Record<PersonalTier, string> = {
   free: 'Free',
-  lite: 'Lite',
   pro: 'Pro',
-  ultra: 'Ultra',
+  enterprise: 'Enterprise',
 };
 
 /** Why `gate` is closed, as the HTTP status and body the client gets. null when open. */
@@ -293,9 +297,9 @@ export function personalGateDenial(
         return {
           status: 403,
           body: {
-            code: 'PLAN_REQUIRED_LITE',
-            message: 'Meeting transcription needs the Lite plan or higher.',
-            requiredTier: 'lite',
+            code: 'PLAN_REQUIRED_PRO',
+            message: 'Meeting transcription needs the Pro plan.',
+            requiredTier: 'pro',
           },
         };
       }
@@ -318,7 +322,7 @@ export function personalGateDenial(
           status: 403,
           body: {
             code: 'PLAN_REQUIRED_PRO',
-            message: 'Obvee voice needs the Pro plan or higher.',
+            message: 'Obvee voice needs the Pro plan.',
             requiredTier: 'pro',
             obvee,
           },
@@ -338,17 +342,17 @@ export function personalGateDenial(
         status: 402,
         body: {
           code: 'FREE_QUOTA_EXCEEDED',
-          message: `You've used all ${entitlement.aiActions.included ?? 0} free AI actions this month. Upgrade to the Lite plan for unlimited AI actions.`,
-          requiredTier: 'lite',
+          message: `You've used all ${entitlement.aiActions.included ?? 0} free AI actions this month. Upgrade to the Pro plan for unlimited AI actions.`,
+          requiredTier: 'pro',
         },
       };
     case 'canUsePremiumIntegrations':
       return {
         status: 403,
         body: {
-          code: 'PLAN_REQUIRED_LITE',
-          message: 'Integrations need the Lite plan or higher.',
-          requiredTier: 'lite',
+          code: 'PLAN_REQUIRED_PRO',
+          message: 'Integrations need the Pro plan.',
+          requiredTier: 'pro',
         },
       };
     case 'canDictate':

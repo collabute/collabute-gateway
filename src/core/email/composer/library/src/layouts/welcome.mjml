@@ -19,7 +19,7 @@ footer: marketing
       <li><strong>Record a meeting.</strong> Start Collabute when a call begins. You get the transcript with every speaker labeled, a short summary, and the decisions and follow-ups.</li>
     </x-steps>
     <mj-button href="https://collabute.ai" padding="16px 24px 8px 24px">Download for Mac</mj-button>
-    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription starts on Lite at $9 a month. You can try Lite or Pro for 7 days for $2.</mj-text>
+    <mj-text css-class="t-muted px" font-size="14px" line-height="20px" color="#6e6e73" padding="8px 24px 0 24px">Meeting transcription is included on Pro at $29 a month, with unlimited meetings and 100 minutes of Obvee. You can try Pro for 7 days for $2.</mj-text>
     <mj-text padding="24px 24px 0 24px">Questions? Just reply to this email. A person reads every reply.</mj-text>
     <mj-text padding="32px 24px 0 24px">Welcome aboard,<br>The Collabute team</mj-text>
   </mj-column>

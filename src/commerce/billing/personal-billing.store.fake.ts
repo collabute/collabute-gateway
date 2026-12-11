@@ -66,6 +66,7 @@ export class FakePersonalBillingStore
       compTier: null,
       compUntil: null,
       lifetimeTier: null,
+      liteMigratedAt: null,
       createdAt: now,
       updatedAt: now,
     };

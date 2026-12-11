@@ -37,29 +37,20 @@ describe('EntitlementService personal plans', () => {
     expect(entitlement.gates.canDictate).toBe(true);
   });
 
-  it('stops Lite at 10 meetings and refreshes the cached entitlement on each meeting', async () => {
-    await subscribe('user_1', 'lite');
-    for (let index = 0; index < 9; index += 1) await service.incrementUserMeetingsUsed('user_1');
-    expect((await service.getUserEntitlement('user_1')).gates.canTranscribeMeetings).toBe(true);
-
-    await service.incrementUserMeetingsUsed('user_1');
-    const entitlement = await service.getUserEntitlement('user_1');
-    expect(entitlement.meetings).toEqual({ included: 10, used: 10 });
-    expect(entitlement.gates.canTranscribeMeetings).toBe(false);
-    expect(entitlement.gates.reason).toBe('MEETING_LIMIT_REACHED');
-  });
-
-  it('stops Pro at 100 meetings and never stops Ultra', async () => {
+  it('allows unlimited meetings on Pro and Enterprise and tracks meeting count', async () => {
     await subscribe('pro_user', 'pro');
-    await subscribe('ultra_user', 'ultra');
-    for (let index = 0; index < 100; index += 1) {
+    await subscribe('enterprise_user', 'enterprise');
+    for (let index = 0; index < 105; index += 1) {
       await service.incrementUserMeetingsUsed('pro_user');
-      await service.incrementUserMeetingsUsed('ultra_user');
+      await service.incrementUserMeetingsUsed('enterprise_user');
     }
-    expect((await service.getUserEntitlement('pro_user')).gates.canTranscribeMeetings).toBe(false);
-    const ultra = await service.getUserEntitlement('ultra_user');
-    expect(ultra.meetings).toEqual({ included: null, used: 100 });
-    expect(ultra.gates.canTranscribeMeetings).toBe(true);
+    const pro = await service.getUserEntitlement('pro_user');
+    expect(pro.meetings).toEqual({ included: null, used: 105 });
+    expect(pro.gates.canTranscribeMeetings).toBe(true);
+
+    const enterprise = await service.getUserEntitlement('enterprise_user');
+    expect(enterprise.meetings).toEqual({ included: null, used: 105 });
+    expect(enterprise.gates.canTranscribeMeetings).toBe(true);
   });
 
   it('records Obvee usage once per event key', async () => {
@@ -91,8 +82,8 @@ describe('EntitlementService personal plans', () => {
     expect(entitlement.gates.reason).toBe('OBVEE_MINUTES_EXHAUSTED');
   });
 
-  it('gives Ultra 200 included minutes', async () => {
-    await subscribe('user_1', 'ultra');
+  it('gives Enterprise 200 included minutes', async () => {
+    await subscribe('user_1', 'enterprise');
     await service.recordObveeUsage('user_1', 'a', 11_999, 'voice_turn');
     expect((await service.getUserEntitlement('user_1')).gates.canUseObvee).toBe(true);
     await service.recordObveeUsage('user_1', 'b', 1, 'voice_turn');

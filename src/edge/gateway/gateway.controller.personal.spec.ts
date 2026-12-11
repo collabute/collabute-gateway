@@ -91,39 +91,35 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
   }
 
   describe('meetings', () => {
-    it('refuses a free user with 403 PLAN_REQUIRED_LITE', async () => {
+    it('refuses a free user with 403 PLAN_REQUIRED_PRO', async () => {
       const result = await denial(
         controller.handleRequest(request('POST', '/api/meetings'), response()),
       );
       expect(result).toEqual({
         status: 403,
         body: {
-          code: 'PLAN_REQUIRED_LITE',
-          message: expect.stringContaining('Lite plan'),
-          requiredTier: 'lite',
+          code: 'PLAN_REQUIRED_PRO',
+          message: 'Meeting transcription needs the Pro plan.',
+          requiredTier: 'pro',
         },
       });
       expect(backendProxy.proxyRequest).not.toHaveBeenCalled();
     });
 
-    it('counts each started meeting and stops Lite at 10 with 402', async () => {
-      await subscribe('lite');
-      for (let index = 0; index < 10; index += 1) {
+    it('counts each started meeting and allows unlimited meetings on Pro', async () => {
+      await subscribe('pro');
+      for (let index = 0; index < 12; index += 1) {
         await controller.handleRequest(request('POST', '/api/meetings/quick-start'), response());
       }
-      expect((await entitlementService.getUserEntitlement(USER.id)).meetings.used).toBe(10);
-
-      const result = await denial(
-        controller.handleRequest(request('POST', '/api/meetings'), response()),
-      );
-      expect(result.status).toBe(402);
-      expect(result.body).toMatchObject({ code: 'MEETING_LIMIT_REACHED', requiredTier: 'pro' });
-      expect((result.body as { message: string }).message).toContain('meeting limit');
-      expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(10);
+      expect((await entitlementService.getUserEntitlement(USER.id)).meetings).toEqual({
+        included: null,
+        used: 12,
+      });
+      expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(12);
     });
 
     it('does not count a meeting the backend refused', async () => {
-      await subscribe('lite');
+      await subscribe('pro');
       await controller.handleRequest(request('POST', '/api/meetings'), response(500));
       expect((await entitlementService.getUserEntitlement(USER.id)).meetings.used).toBe(0);
     });
@@ -131,9 +127,8 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
 
   describe('Obvee voice', () => {
     it.each(['/api/chat/voice-turn', '/api/chat/voice-decision'])(
-      'refuses %s below Pro with 403 PLAN_REQUIRED_PRO',
+      'refuses %s on Free with 403 PLAN_REQUIRED_PRO',
       async (path) => {
-        await subscribe('lite');
         const result = await denial(controller.handleRequest(request('POST', path), response()));
         expect(result.status).toBe(403);
         expect(result.body).toMatchObject({
@@ -217,22 +212,22 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
     const result = await denial(
       controller.handleRequest(request('POST', '/api/chat/stream'), response()),
     );
-    expect(result).toMatchObject({ status: 402, body: { code: 'FREE_QUOTA_EXCEEDED', requiredTier: 'lite' } });
+    expect(result).toMatchObject({ status: 402, body: { code: 'FREE_QUOTA_EXCEEDED', requiredTier: 'pro' } });
   });
 
-  it('requires Lite for premium integrations', async () => {
+  it('requires Pro for premium integrations', async () => {
     const result = await denial(
       controller.handleRequest(request('GET', '/api/linear/issues'), response()),
     );
-    expect(result).toMatchObject({ status: 403, body: { code: 'PLAN_REQUIRED_LITE' } });
+    expect(result).toMatchObject({ status: 403, body: { code: 'PLAN_REQUIRED_PRO', requiredTier: 'pro' } });
 
-    await subscribe('lite');
+    await subscribe('pro');
     await controller.handleRequest(request('GET', '/api/linear/issues'), response());
     expect(backendProxy.proxyRequest).toHaveBeenCalledTimes(1);
   });
 
   it('blocks a past-due user with 402 PAST_DUE', async () => {
-    await subscribe('ultra', 'past_due');
+    await subscribe('enterprise', 'past_due');
     const result = await denial(
       controller.handleRequest(request('POST', '/api/meetings'), response()),
     );
@@ -246,7 +241,7 @@ describe('GatewayController with personal plans (BILLING_V2=1)', () => {
 
   describe('voice token (dictation)', () => {
     it('is allowed on every plan, even past due, and is not metered', async () => {
-      await subscribe('lite', 'past_due');
+      await subscribe('pro', 'past_due');
       const controller = new VoiceTokenController(
         entitlementService,
         { isAvailable: () => false } as never,

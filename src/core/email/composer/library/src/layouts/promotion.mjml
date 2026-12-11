@@ -12,7 +12,7 @@ footer: marketing
   <mj-column>
     <mj-text css-class="t-accent px" padding="40px 24px 10px 24px" font-size="14px" line-height="20px" font-weight="600" color="#6b5fc4">Offer ends December 1</mj-text>
     <mj-text css-class="t-ink h1 px" padding="0 24px 16px 24px" font-size="36px" line-height="42px" font-weight="600" letter-spacing="-0.025em" color="#111111">Pro, half price for 3 months.</mj-text>
-    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, if you record a lot of meetings, Pro gives you 100 meetings a month and 100 minutes of Obvee, the voice assistant. Until December 1, your first 3 months are half price.</mj-text>
+    <mj-text font-size="17px" line-height="26px">Hi {{first_name|there}}, if you record a lot of meetings, Pro gives you unlimited meetings and 100 minutes of Obvee, the voice assistant. Until December 1, your first 3 months are half price.</mj-text>
       </mj-column>
 </mj-section>
 <mj-section padding="16px 0 8px 0">
@@ -21,7 +21,7 @@ footer: marketing
     <mj-text css-class="t-ink" padding="0 0 4px 0" font-size="40px" line-height="46px" font-weight="600" letter-spacing="-0.03em" color="#111111">$14.50<span style="font-size:17px;line-height:24px;font-weight:400;letter-spacing:0;color:#6e6e73;"> a month</span></mj-text>
     <mj-text padding="0 0 18px 0">For your first 3 months, then $29 a month. Flat for your account.</mj-text>
     <x-bullets padding="0 0 20px 0">
-      <li>100 meetings a month, transcribed with speaker labels</li>
+      <li>Unlimited meetings, transcribed with speaker labels</li>
       <li>Obvee, 100 minutes a month</li>
       <li>Unlimited Flow, as on every plan</li>
     </x-bullets>
