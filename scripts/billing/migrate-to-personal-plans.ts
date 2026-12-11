@@ -250,7 +250,6 @@ async function main(): Promise<void> {
       ...input,
       prices: {
         pro: process.env.STRIPE_PRO_MONTHLY_PRICE_ID_V2,
-        ultra: process.env.STRIPE_ULTRA_MONTHLY_PRICE_ID,
       },
       now: new Date(),
     });

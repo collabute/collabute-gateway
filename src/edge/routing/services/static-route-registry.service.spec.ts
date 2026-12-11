@@ -115,7 +115,12 @@ describe('StaticRouteRegistryService', () => {
     it('routes nothing to the retired task and communication services', () => {
       expect(Object.keys(routesConfig.services)).toEqual(['meeting']);
       expect(routesConfig.routes.every((route) => route.service === 'meeting')).toBe(true);
-      for (const retired of ['/api/slack/events', '/api/teams/webhook', '/api/webhooks/linear']) {
+      for (const retired of [
+        '/api/slack/events',
+        '/api/teams/webhook',
+        '/api/webhooks/linear',
+        '/api/chat/agent-stream',
+      ]) {
         expect(routesConfig.publicRoutes).not.toContain(retired);
         expect(routesConfig.specialHandlers).not.toHaveProperty(retired);
       }

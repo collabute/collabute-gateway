@@ -543,10 +543,6 @@ export class McpController {
         return 'Cal.com';
       case 'linear':
         return 'Linear';
-      case 'jira':
-        return 'Jira';
-      case 'slack':
-        return 'Slack';
       case 'vercel':
         return 'Vercel';
       case 'github':

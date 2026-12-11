@@ -117,7 +117,7 @@ describe('RealtimeVoiceController with personal plans (BILLING_V2=1)', () => {
   }
 
   describe('POST /api/ai/realtime-voice-token', () => {
-    it.each(['free', 'lite'])('refuses %s with 403 PLAN_REQUIRED_PRO', async (tier) => {
+    it.each(['free'])('refuses %s with 403 PLAN_REQUIRED_PRO', async (tier) => {
       if (tier !== 'free') await subscribe(tier);
       const result = await denial(controller.createToken(USER, response as never));
       expect(result).toEqual({
@@ -132,15 +132,14 @@ describe('RealtimeVoiceController with personal plans (BILLING_V2=1)', () => {
       expect(voice.mint).not.toHaveBeenCalled();
     });
 
-    it('refuses a Lite user even with purchased credits', async () => {
-      await subscribe('lite');
+    it('refuses a Free user even with purchased credits', async () => {
       await grantCredits(600);
       const result = await denial(controller.createToken(USER, response as never));
       expect(result.status).toBe(403);
       expect(voice.mint).not.toHaveBeenCalled();
     });
 
-    it.each(['pro', 'ultra'])('mints a token for %s', async (tier) => {
+    it.each(['pro', 'enterprise'])('mints a token for %s', async (tier) => {
       await subscribe(tier);
       await expect(controller.createToken(USER, response as never)).resolves.toEqual(TOKEN);
       expect(redis.consumeFixedWindow).toHaveBeenCalledTimes(2);
@@ -170,7 +169,7 @@ describe('RealtimeVoiceController with personal plans (BILLING_V2=1)', () => {
     });
 
     it('refuses a past-due subscription with 402 PAST_DUE', async () => {
-      await subscribe('ultra', 'past_due');
+      await subscribe('enterprise', 'past_due');
       const result = await denial(controller.createToken(USER, response as never));
       expect(result.status).toBe(402);
       expect(result.body).toMatchObject({ code: 'PAST_DUE' });

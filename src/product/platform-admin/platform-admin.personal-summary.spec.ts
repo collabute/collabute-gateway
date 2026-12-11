@@ -22,9 +22,9 @@ describe('summarizePersonalPlans', () => {
     const summary = summarizePersonalPlans({
       totalUsers: 10,
       rows: [
-        row({ currentTier: 'lite', status: 'active', stripeSubscriptionId: 'sub_1' }),
-        row({ currentTier: 'pro', status: 'active', stripeSubscriptionId: 'sub_2' }),
-        row({ currentTier: 'ultra', status: 'active', stripeSubscriptionId: 'sub_3' }),
+        row({ currentTier: 'pro', status: 'active', stripeSubscriptionId: 'sub_1' }),
+        row({ currentTier: 'ultra', status: 'active', stripeSubscriptionId: 'sub_2' }),
+        row({ currentTier: 'enterprise', status: 'active', stripeSubscriptionId: 'sub_3' }),
         row({ currentTier: 'pro', status: 'trialing', stripeSubscriptionId: 'sub_4' }),
         row({ compTier: 'pro', compUntil: new Date('2026-12-01T00:00:00.000Z') }),
         row({ compTier: 'pro', compUntil: new Date('2026-11-01T00:00:00.000Z') }),
@@ -35,13 +35,13 @@ describe('summarizePersonalPlans', () => {
     });
 
     expect(summary).toEqual({
-      usersByTier: { free: 5, lite: 1, pro: 3, ultra: 1 },
+      usersByTier: { free: 5, pro: 4, enterprise: 1 },
       payingUsers: 3,
       trialingUsers: 1,
       compedUsers: 1,
-      subscriptionMonthlyCents: 900 + 2_900 + 9_900,
+      subscriptionMonthlyCents: 2_900 + 2_900,
       creditRevenueCents30d: 1_500,
-      monthlyCents: 900 + 2_900 + 9_900 + 1_500,
+      monthlyCents: 2_900 + 2_900 + 1_500,
     });
   });
 });

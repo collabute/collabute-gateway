@@ -1,6 +1,6 @@
 ---
 name: collabute-mcp
-description: Use Collabute MCP for organization-specific context retrieval and proposal-safe actions. Trigger when users ask about meetings, memory, Linear, Slack, or Vercel data from their Collabute workspace, or ask to create tasks from meeting context.
+description: Use Collabute MCP for organization-specific context retrieval and proposal-safe actions. Trigger when users ask about meetings, memory, Linear, or Vercel data from their Collabute workspace, or ask to create tasks from meeting context.
 license: Proprietary
 metadata:
   author: collabute
@@ -17,7 +17,6 @@ Use this skill when requests include:
 - Recent meetings, action items, owners, follow-ups, transcript content
 - Team memory, prior decisions, historical context
 - Linear task lookup from Collabute indexes
-- Slack thread/message retrieval from Collabute indexes
 - Vercel project/deployment status via Collabute integration
 - "Create a task from this meeting" or similar write intent
 
@@ -53,8 +52,6 @@ Do not use this skill for generic coding questions that do not require workspace
   - Intent-specific context packaging.
 - `linear.<tool>` (`linear:read`; `linear:write` for tools that change Linear)
   - Linear tools come from the user's own Linear connector: the tools of Linear's MCP server, namespaced `linear.` (for example `linear.list_issues`). They appear in `tools/list` only after the user connects Linear in Settings › Connectors; if they're missing, ask the user to connect it there.
-- `slack.search_threads` / `slack.list_suggestions` (`slack:read`)
-  - Slack retrieval.
 - `vercel.list_projects` / `vercel.list_deployments` / `vercel.get_deployment` (`vercel:read`)
   - Vercel retrieval.
 - `meeting.propose_task_from_meeting` (`write:propose`)
@@ -83,9 +80,9 @@ Do not use this skill for generic coding questions that do not require workspace
 2. Continue while `hasMore` is true using `nextOffset`.
 3. Summarize as needed and keep raw transcript output scoped to the user request.
 
-### Playbook C: "What changed in Linear/Slack/Vercel?"
+### Playbook C: "What changed in Linear/Vercel?"
 
-1. Start with the provider-specific read tool (`linear.*`, `slack.*`, `vercel.*`).
+1. Start with the provider-specific read tool (`linear.*`, `vercel.*`).
 2. Use `memory.search` only when additional cross-domain context is required.
 3. Report results with timestamps/status fields when present.
 

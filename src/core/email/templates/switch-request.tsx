@@ -94,7 +94,7 @@ export function SwitchRequestEmail({ kind, firstName, app, email, days, hasRecei
         <>
           <Text style={body}>
             We checked your {app} receipt, and Collabute Pro is now on for {days} days on the account that uses {email}:
-            100 meetings transcribed with no bot, 100 minutes of Obvee and unlimited Flow.
+            unlimited meetings transcribed with no bot, 100 minutes of Obvee and unlimited Flow.
           </Text>
           <Text style={body}>
             Restart the Collabute app if it was open. After {days} days your account goes back to Free, with unlimited Flow

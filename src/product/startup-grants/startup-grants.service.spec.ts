@@ -268,6 +268,29 @@ describe('StartupGrantsService decisions', () => {
     expect(updateReturning).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['approved', 'rejected'],
+    ['rejected', 'approved'],
+  ] as const)('refuses to change a %s application to %s', async (stored, decision) => {
+    const { service, updateReturning } = buildService({ ...pending, status: stored });
+
+    await expect(service.decideApplication('app_1', decision)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(mockCreatePromotionCode).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(updateReturning).not.toHaveBeenCalled();
+  });
+
+  it('refuses when another decision landed first', async () => {
+    const { service, updateReturning } = buildService(pending);
+    updateReturning.mockResolvedValue([]);
+
+    await expect(service.decideApplication('app_1', 'rejected')).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
+
   it('leaves the application pending when the decision email fails', async () => {
     mockSend.mockRejectedValue(new Error('blocked'));
     const { service, updateReturning } = buildService(pending);

@@ -223,14 +223,15 @@ export class SwitchRequestsService {
       .from(userBilling)
       .where(eq(userBilling.userId, account.id))
       .limit(1);
-    const hadPro = (tier: string | null | undefined) => tier === 'pro' || tier === 'ultra';
+    const hadPro = (tier: string | null | undefined) =>
+      tier === 'pro' || tier === 'enterprise' || tier === 'ultra';
     if (
       billing &&
       (hadPro(billing.currentTier) ||
         hadPro(billing.compTier) ||
         hadPro(this.personalBilling.tierForPriceId(billing.stripePriceId)))
     ) {
-      throw new ConflictException('This account has had Pro or Ultra before, so the offer does not apply.');
+      throw new ConflictException('This account has had Pro before, so the offer does not apply.');
     }
 
     // Claim a slot under a lock, so two approvals at once can't go over the limit.

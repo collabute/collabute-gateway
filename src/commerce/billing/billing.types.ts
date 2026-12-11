@@ -293,9 +293,10 @@ export function findBillingPlanForPriceId(
 // Personal plans (BILLING_V2=1): one flat monthly plan per user.
 // ---------------------------------------------------------------------------
 
-export const personalTierSchema = z.enum(['free', 'lite', 'pro', 'ultra']);
+export const personalTierSchema = z.enum(['free', 'pro', 'enterprise']);
 export type PersonalTier = z.infer<typeof personalTierSchema>;
 export type PaidPersonalTier = Exclude<PersonalTier, 'free'>;
+export type CheckoutPersonalTier = 'pro';
 
 export interface PlanLimits {
   priceCents: number;
@@ -319,24 +320,16 @@ export const PLAN_LIMITS: Readonly<Record<PersonalTier, Readonly<PlanLimits>>> =
     canBuyObveeCredits: false,
     trialEligible: false,
   },
-  lite: {
-    priceCents: 900,
-    meetingsPerMonth: 10,
-    obveeIncludedSeconds: 0,
-    aiActionsPerMonth: null,
-    canBuyObveeCredits: false,
-    trialEligible: true,
-  },
   pro: {
     priceCents: 2_900,
-    meetingsPerMonth: 100,
+    meetingsPerMonth: null,
     obveeIncludedSeconds: 6_000,
     aiActionsPerMonth: null,
     canBuyObveeCredits: true,
     trialEligible: true,
   },
-  ultra: {
-    priceCents: 9_900,
+  enterprise: {
+    priceCents: 0,
     meetingsPerMonth: null,
     obveeIncludedSeconds: 12_000,
     aiActionsPerMonth: null,
@@ -345,12 +338,12 @@ export const PLAN_LIMITS: Readonly<Record<PersonalTier, Readonly<PlanLimits>>> =
   },
 };
 
-export const PERSONAL_TIER_ORDER: readonly PersonalTier[] = ['free', 'lite', 'pro', 'ultra'];
+export const PERSONAL_TIER_ORDER: readonly PersonalTier[] = ['free', 'pro', 'enterprise'];
 export const TRIAL_DAYS_V2 = 7;
 export const TRIAL_FEE_CENTS = 200;
 export const TRIAL_ELIGIBLE_TIERS = PERSONAL_TIER_ORDER.filter(
   (tier) => PLAN_LIMITS[tier].trialEligible,
-) as Array<'lite' | 'pro'>;
+) as Array<'pro'>;
 /** One Obvee credit pack: 10 minutes for $5. Credits never expire. */
 export const OBVEE_CREDIT_PACK_SECONDS = 600;
 export const OBVEE_CREDIT_PACK_CENTS = 500;
@@ -360,7 +353,6 @@ export type ObveeUsageSource = 'voice_turn' | 'tts' | 'agent_job';
 export type ObveeCreditReason = 'purchase' | 'usage' | 'adjustment';
 
 export type PersonalGateReason =
-  | 'PLAN_REQUIRED_LITE'
   | 'PLAN_REQUIRED_PRO'
   | 'MEETING_LIMIT_REACHED'
   | 'OBVEE_MINUTES_EXHAUSTED'
@@ -374,13 +366,14 @@ export interface UserEntitlement {
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   compUntil: string | null;
+  liteMigratedAt: string | null;
   trial: {
     available: boolean;
     active: boolean;
     endsAt: string | null;
     priceCents: number;
     days: number;
-    eligibleTiers: Array<'lite' | 'pro'>;
+    eligibleTiers: Array<'pro'>;
   };
   usagePeriod: { start: string; end: string };
   meetings: { included: number | null; used: number };
@@ -397,7 +390,7 @@ export interface UserEntitlement {
 }
 
 export const createPersonalCheckoutSchema = z.object({
-  targetTier: z.enum(['lite', 'pro', 'ultra']),
+  targetTier: z.enum(['pro']),
   trial: z.boolean().optional(),
   returnUrl: z.string().min(1).max(2_000).optional(),
 });
@@ -411,16 +404,28 @@ export type CreateObveeCreditsCheckoutDto = z.infer<typeof createObveeCreditsChe
 
 export const createPersonalPortalSchema = z.object({
   returnUrl: z.string().min(1).max(2_000).optional(),
-  targetTier: z.enum(['lite', 'pro', 'ultra']).optional(),
+  targetTier: z.enum(['pro']).optional(),
 });
 export type CreatePersonalPortalDto = z.infer<typeof createPersonalPortalSchema>;
 
 export type PersonalPriceMap = Partial<Record<PaidPersonalTier, string>>;
 
 export function normalizePersonalTier(value: unknown): PersonalTier | null {
-  return value === 'free' || value === 'lite' || value === 'pro' || value === 'ultra'
-    ? value
-    : null;
+  if (value === 'free' || value === 'pro' || value === 'enterprise') return value;
+  if (value === 'ultra') return 'pro';
+  if (value === 'lite') return 'free';
+  return null;
+}
+
+/**
+ * Lifetime grants (AppSumo tiers 1/2/3) are always honored as Pro, even if
+ * stored as legacy 'lite' or 'ultra'.
+ */
+export function normalizeLifetimeTier(value: unknown): PersonalTier | null {
+  if (value === 'lite' || value === 'pro' || value === 'ultra') return 'pro';
+  if (value === 'enterprise') return 'enterprise';
+  if (value === 'free') return 'free';
+  return null;
 }
 
 export function comparePersonalTiers(left: PersonalTier, right: PersonalTier): number {
@@ -436,7 +441,7 @@ export function findPersonalTierForPriceId(
   priceId: string | null | undefined,
 ): PaidPersonalTier | null {
   if (!priceId) return null;
-  for (const tier of ['lite', 'pro', 'ultra'] as const) {
+  for (const tier of ['pro', 'enterprise'] as const) {
     if (prices[tier] === priceId) return tier;
   }
   return null;
@@ -444,8 +449,7 @@ export function findPersonalTierForPriceId(
 
 /** The flat personal plan an org-billed tier becomes in the personal-plans migration. */
 export function personalTierForOrgTier(tier: BillingTier): PersonalTier {
-  if (tier === 'big_teams') return 'ultra';
-  if (tier === 'small_teams') return 'pro';
+  if (tier === 'small_teams' || tier === 'big_teams') return 'pro';
   return 'free';
 }
 

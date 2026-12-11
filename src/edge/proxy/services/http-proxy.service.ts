@@ -32,7 +32,6 @@ const SSE_TIMEOUT = 5 * 60 * 1000;
 // several minutes.
 const CHAT_STREAM_SSE_TIMEOUT = 15 * 60 * 1000;
 const CHAT_STREAM_PATH = /^\/api\/chat\/stream$/i;
-const LONG_CHAT_STREAM_PATH = /^\/api\/chat\/(?:stream|agent-stream)$/i;
 const QA_STREAM_PATH = /^\/api\/meetings\/([^/]+)\/qa\/stream$/i;
 const STANDARD_PROXY_MAX_ATTEMPTS = 2;
 
@@ -331,7 +330,7 @@ export class HttpProxyService implements IBackendProxy {
         timedOut = true;
         controller.abort(new Error('SSE stream timeout'));
       },
-      LONG_CHAT_STREAM_PATH.test(request.path) || QA_STREAM_PATH.test(request.path)
+      CHAT_STREAM_PATH.test(request.path) || QA_STREAM_PATH.test(request.path)
         ? CHAT_STREAM_SSE_TIMEOUT
         : SSE_TIMEOUT,
     );

@@ -78,9 +78,6 @@ Do not require MCP when:
   - `memory.get_bundle`
 - Linear (the user's Linear MCP connector, proxied as `linear.<tool>`)
   - `linear.list_issues`
-- Slack
-  - `slack.search_threads`
-  - `slack.list_suggestions`
 - Vercel
   - `vercel.list_projects`
   - `vercel.list_deployments`
