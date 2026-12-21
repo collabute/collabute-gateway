@@ -85,7 +85,7 @@
     "inngest": "^3.54.1",
     "ioredis": "^5.10.1",
     "jose": "^5.10.0",
-    "mammoth": "^1.12.2",
+    "mammoth": "^1.12.3",
     "mjml": "^5.4.1",
     "nestjs-pino": "^4.6.1",
     "openai": "^6.35.0",
